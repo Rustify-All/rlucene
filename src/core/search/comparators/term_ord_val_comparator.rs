@@ -42,6 +42,7 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use std::borrow::Cow;
 use std::collections::VecDeque;
+use std::num::NonZeroU32;
 
 /// Sorts by field's natural Term sort order, using ordinals.
 ///
@@ -605,13 +606,14 @@ where
   max_doc: i32,
   dense: bool,
   doc: i32,
-  postings: VecDeque<i32>,
+  postings: VecDeque<LRPosting<LR>>,
+  first_postings_ord: i32,
   postings_init: bool,
   terms: LRTermsEnum<LR>,
   docs_with_field: Option<TermOrdValDocValues<LR>>,
   // if docs_with_field is active, dense must be false
   using_skip: bool,
-  disjunction: Option<PriorityQueue<PostingsEnumAndOrd<LRPosting<LR>>, PostingsEnumAndOrdCmp>>,
+  disjunction: Option<PriorityQueue<PostingsDocAndOrd, PostingsDocAndOrdCmp>>,
 }
 impl<LR> TermOrdValCompetitiveIterator<LR>
 where
@@ -633,6 +635,7 @@ where
       dense,
       doc: -1,
       postings: VecDeque::new(),
+      first_postings_ord: 0,
       postings_init: false,
       terms: terms_enum,
       docs_with_field,
@@ -656,36 +659,24 @@ where
     } else if !self.postings_init {
       self.init(doc_values, min_ord, max_ord)?;
     } else if size < self.postings.len() {
-      // One or more ords got removed
-      debug_assert!(self.postings.front().is_none_or(|ord| *ord <= min_ord));
-      while self.postings.front().is_some_and(|ord| *ord < min_ord) {
-        self.postings.pop_front();
-      }
+      // The deque holds the postings for one contiguous range of ords.
+      let count = self.postings.len() as i32;
+      debug_assert!(self.first_postings_ord <= min_ord);
+      let remove = (min_ord - self.first_postings_ord).clamp(0, count);
+      drop(self.postings.drain(..remove as usize));
+      self.first_postings_ord += remove;
+      debug_assert!(remove == count || max_ord < self.first_postings_ord + (count - remove));
+      let keep = (max_ord + 1 - self.first_postings_ord).clamp(0, count - remove);
+      self.postings.truncate(keep as usize);
 
-      debug_assert!(self.postings.back().is_none_or(|ord| *ord >= max_ord));
-      while self.postings.back().is_some_and(|ord| *ord > max_ord) {
-        self.postings.pop_back();
-      }
       let disjunction = self
         .disjunction
         .as_mut()
         .ok_or_else(|| LuceneError::illegal_state("postings disjunction is not initialized"))?;
-      let iterms = disjunction.take_heap_array();
-      // debug_assert!(
-      //   iterms.len() == self.postings.len(),
-      //   "priority queue size must match postings size"
-      // );
-      let (min_ord, max_ord) = match (self.postings.front(), self.postings.back()) {
-        (Some(min_ord), Some(max_ord)) => (*min_ord, *max_ord),
-        _ => (0, 0),
-      };
-      for v in iterms {
-        if v.ord < min_ord || v.ord > max_ord {
-          // this ord was removed
-          continue;
-        }
-        disjunction.add(v)?;
-      }
+      disjunction.clear();
+      disjunction.add_all_exact(self.postings.iter().enumerate().map(|(index, postings)| {
+        PostingsDocAndOrd::new(postings.doc_id(), self.first_postings_ord + index as i32)
+      }))?;
     }
 
     Ok(())
@@ -702,9 +693,9 @@ where
     self.postings_init = true;
     let size = std::cmp::max(0, max_ord - min_ord + 1) as usize;
     self.postings = VecDeque::with_capacity(size);
+    self.first_postings_ord = min_ord;
 
     debug_assert!(self.disjunction.is_none());
-    let mut disjunction = PriorityQueue::new(size, PostingsEnumAndOrdCmp)?;
     if size > 0 {
       let min_term = doc_values.lookup_ord(min_ord)?.into_value().into_cow();
       if !self.terms.seek_exact(&min_term)? {
@@ -714,36 +705,29 @@ where
         )));
       }
 
-      disjunction.add(PostingsEnumAndOrd::new(
-        self.terms.postings_with_flags(None, NONE as i32)?,
-        min_ord,
-      ))?;
-      self.postings.push_back(min_ord);
+      let postings = self.terms.postings_with_flags(None, NONE as i32)?;
+      self.postings.push_back(postings);
 
       for ord in (min_ord + 1)..=max_ord {
-        let expected_ord = {
-          let next = self.terms.next()?;
-          let next = match next {
-            Some(term) => term,
-            None => {
-              return Err(LuceneError::illegal_state(format!(
-                "Terms have more than {ord} unique terms while doc values have exactly {ord} terms"
-              )));
-            },
+        {
+          let Some(next) = self.terms.next()? else {
+            return Err(LuceneError::illegal_state(format!(
+              "Terms have more than {ord} unique terms while doc values have exactly {ord} terms"
+            )));
           };
-          doc_values.lookup_term(&next.as_bytes_ref())?
-        };
-        debug_assert!(
-          expected_ord == ord,
-          "docValuesTerms not aligned with terms index"
-        );
-        disjunction.add(PostingsEnumAndOrd::new(
-          self.terms.postings_with_flags(None, NONE as i32)?,
-          ord,
-        ))?;
-        self.postings.push_back(ord);
+          debug_assert!(
+            doc_values.lookup_term(&next.as_bytes_ref())? == ord,
+            "docValuesTerms not aligned with terms index"
+          );
+        }
+        let postings = self.terms.postings_with_flags(None, NONE as i32)?;
+        self.postings.push_back(postings);
       }
     }
+    let mut disjunction = PriorityQueue::new(size, PostingsDocAndOrdCmp)?;
+    disjunction.add_all_exact(self.postings.iter().enumerate().map(|(index, postings)| {
+      PostingsDocAndOrd::new(postings.doc_id(), min_ord + index as i32)
+    }))?;
     self.disjunction = Some(disjunction);
     Ok(())
   }
@@ -802,12 +786,21 @@ where
       return Ok(self.doc);
     };
 
-    while top.postings.doc_id() < target {
-      top.postings.advance(target)?;
+    while top.doc < target {
+      let index = (top.ord() - self.first_postings_ord) as usize;
+      let postings = &mut self.postings[index];
+      match postings.advance(target) {
+        Ok(doc) => top.doc = doc,
+        Err(error) => {
+          // The entry mirrors the cursor's doc ID even if advance fails.
+          top.doc = postings.doc_id();
+          return Err(error);
+        },
+      }
       top = disjunction.update_top()?;
     }
 
-    self.doc = top.postings.doc_id();
+    self.doc = top.doc;
     Ok(self.doc)
   }
 
@@ -815,22 +808,28 @@ where
     Ok(self.max_doc as i64)
   }
 }
-struct PostingsEnumAndOrd<PE> {
-  postings: PE,
-  ord: i32,
+struct PostingsDocAndOrd {
+  // The one-based ordinal lets an empty heap slot use zero.
+  ord_plus_one: NonZeroU32,
+  doc: i32,
 }
-impl<PE> PostingsEnumAndOrd<PE> {
-  pub fn new(postings: PE, ord: i32) -> Self {
-    Self { postings, ord }
+impl PostingsDocAndOrd {
+  fn new(doc: i32, ord: i32) -> Self {
+    Self {
+      ord_plus_one: NonZeroU32::new((ord + 1) as u32)
+        .expect("postings ordinal must be non-negative"),
+      doc,
+    }
+  }
+
+  fn ord(&self) -> i32 {
+    (self.ord_plus_one.get() - 1) as i32
   }
 }
-struct PostingsEnumAndOrdCmp;
-impl<PE> Compare<PostingsEnumAndOrd<PE>> for PostingsEnumAndOrdCmp
-where
-  PE: DocIdSetIterator,
-{
-  fn less_than(&self, a: &PostingsEnumAndOrd<PE>, b: &PostingsEnumAndOrd<PE>) -> Result<bool> {
-    Ok(a.postings.doc_id() < b.postings.doc_id())
+struct PostingsDocAndOrdCmp;
+impl Compare<PostingsDocAndOrd> for PostingsDocAndOrdCmp {
+  fn less_than(&self, a: &PostingsDocAndOrd, b: &PostingsDocAndOrd) -> Result<bool> {
+    Ok(a.doc < b.doc)
   }
 }
 pub enum TermOrdValDocValues<LR>

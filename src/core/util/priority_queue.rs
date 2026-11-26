@@ -411,10 +411,8 @@ where
     if self.size == 0 {
       return Vec::new();
     }
-    let taken = self.heap[1..=self.size]
-      .iter_mut()
-      .filter_map(Option::take)
-      .collect();
+    let mut taken = Vec::with_capacity(self.size);
+    taken.extend(self.heap[1..=self.size].iter_mut().filter_map(Option::take));
     self.size = 0;
     taken
   }

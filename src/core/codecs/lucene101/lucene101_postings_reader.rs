@@ -411,13 +411,18 @@ where
   }
 }
 
+struct PositionState<I> {
+  decoder: PostingDecodingUtil<I>,
+  deltas: [i32; ForUtil::BLOCK_SIZE],
+}
+
 pub struct BlockPostingsEnum<I> {
   doc_in_identity: Identity,
   for_delta_util: Option<ForDeltaUtil>,
   pfor_util: Option<PForUtil>,
 
   doc_buffer: [i32; ForUtil::BLOCK_SIZE],
-  freq_buffer: Box<[i32; ForUtil::BLOCK_SIZE]>,
+  freq_buffer: Option<Box<[i32; ForUtil::BLOCK_SIZE]>>,
   doc: i32,
 
   level0_last_doc_id: i32,
@@ -440,9 +445,8 @@ pub struct BlockPostingsEnum<I> {
   doc_buffer_size: usize,
   doc_buffer_upto: usize,
 
-  doc_in_util: Option<PostingDecodingUtil<I>>,
+  doc_in_util: Option<Box<PostingDecodingUtil<I>>>,
 
-  pos_delta_buffer: Box<[i32]>,
   payload_length_buffer: Box<[i32]>,
   payload_bytes: Vec<u8>,
   // The current payload borrows this block until a refill needs to overwrite it.
@@ -458,8 +462,8 @@ pub struct BlockPostingsEnum<I> {
 
   pos_buffer_upto: usize,
 
-  pub(crate) pos_in_util: Option<PostingDecodingUtil<I>>,
-  pub(crate) pay_in_util: Option<PostingDecodingUtil<I>>,
+  positions: Option<Box<PositionState<I>>>,
+  pub(crate) pay_in_util: Option<Box<PostingDecodingUtil<I>>>,
   pub(crate) payload: Option<BytesRef<Vec<u8>>>,
 
   pub(crate) options: IndexOptions,
@@ -549,16 +553,18 @@ where
       (None, None)
     };
 
-    let (pos_in_util, pos_delta_buffer) = if needs_pos {
+    let positions = if needs_pos {
       let pi = reader
         .pos_in
         .as_ref()
         .ok_or_else(|| LuceneError::illegal_state("positions input is missing"))?
         .try_clone()?;
-      let util = DEFAULT_VECTORIZATION_PROVIDER.new_posting_decoding_util(pi);
-      (Some(util), vec![0; ForUtil::BLOCK_SIZE])
+      Some(Box::new(PositionState {
+        decoder: DEFAULT_VECTORIZATION_PROVIDER.new_posting_decoding_util(pi),
+        deltas: [0; ForUtil::BLOCK_SIZE],
+      }))
     } else {
-      (None, vec![])
+      None
     };
 
     let pay_in_util = if needs_offsets_or_payloads {
@@ -568,7 +574,7 @@ where
         .ok_or_else(|| LuceneError::illegal_state("payload input is missing"))?
         .try_clone()?;
       let util = DEFAULT_VECTORIZATION_PROVIDER.new_posting_decoding_util(pi);
-      Some(util)
+      Some(Box::new(util))
     } else {
       None
     };
@@ -600,7 +606,7 @@ where
       for_delta_util: None,
       pfor_util: None,
       doc_buffer: [0; ForUtil::BLOCK_SIZE],
-      freq_buffer: Box::new([i32::from(!needs_freq); ForUtil::BLOCK_SIZE]),
+      freq_buffer: index_has_freq.then(|| Box::new([i32::from(!needs_freq); ForUtil::BLOCK_SIZE])),
       doc: -1,
       level0_last_doc_id: 0,
       level0_doc_end_fp: 0,
@@ -615,7 +621,6 @@ where
       doc_buffer_size: 0,
       doc_buffer_upto: 0,
       doc_in_util: None,
-      pos_delta_buffer: pos_delta_buffer.into_boxed_slice(),
       payload_length_buffer: payload_length_buffer.into_boxed_slice(),
       offset_start_delta_buffer: offset_start_delta_buffer.into_boxed_slice(),
       offset_length_buffer: offset_length_buffer.into_boxed_slice(),
@@ -630,7 +635,7 @@ where
 
       pos_buffer_upto: 0,
 
-      pos_in_util,
+      positions,
       pay_in_util,
       payload,
 
@@ -707,7 +712,9 @@ where
         Some(doc_in_util) => doc_in_util,
         slot @ None => {
           let doc_in = reader.doc_in.try_clone()?;
-          slot.insert(DEFAULT_VECTORIZATION_PROVIDER.new_posting_decoding_util(doc_in))
+          slot.insert(Box::new(
+            DEFAULT_VECTORIZATION_PROVIDER.new_posting_decoding_util(doc_in),
+          ))
         },
       };
       prefetch_postings(&mut doc_in_util.input, term_state)?;
@@ -731,8 +738,8 @@ where
     let pos_term_start_fp = term_state.pos_start_fp;
     // Where this term's payloads/offsets start in the .pay
     let pay_term_start_fp = term_state.pay_start_fp;
-    if let Some(ref mut pos_in) = self.pos_in_util {
-      pos_in.input.seek(pos_term_start_fp as usize)?;
+    if let Some(positions) = self.positions.as_deref_mut() {
+      positions.decoder.input.seek(pos_term_start_fp as usize)?;
       if let Some(ref mut pay_in) = self.pay_in_util {
         pay_in.input.seek(pay_term_start_fp as usize)?;
       }
@@ -823,7 +830,9 @@ where
 
     if self.doc_freq == 1 {
       self.doc_buffer[0] = self.singleton_doc_id;
-      self.freq_buffer[0] = self.total_term_freq as i32;
+      if let Some(freq_buffer) = self.freq_buffer.as_deref_mut() {
+        freq_buffer[0] = self.total_term_freq as i32;
+      }
       self.doc_buffer[1] = NO_MORE_DOCS;
       debug_assert!(self.freq_fp.is_none());
       self.doc_count_left = 0;
@@ -834,10 +843,15 @@ where
         .as_mut()
         .ok_or_else(|| LuceneError::illegal_state("documents input is missing"))?
         .input;
+      let freq_buffer = self
+        .freq_buffer
+        .as_deref_mut()
+        .map(|buffer| &mut buffer[..])
+        .unwrap_or_default();
       PostingsUtil::read_vint_block(
         doc_in,
         &mut self.doc_buffer,
-        &mut *self.freq_buffer,
+        freq_buffer,
         doc_count,
         self.index_has_freq,
         self.needs_freq,
@@ -925,7 +939,8 @@ where
   }
   fn do_move_to_next_level0_block(&mut self) -> Result<()> {
     debug_assert!(self.doc_buffer_upto == ForUtil::BLOCK_SIZE);
-    if let Some(ref mut pos_in) = self.pos_in_util {
+    if let Some(positions) = self.positions.as_deref_mut() {
+      let pos_in = &mut positions.decoder;
       if self.level0_pos_end_fp >= pos_in.input.get_file_pointer()? as i64 {
         pos_in.input.seek(self.level0_pos_end_fp as usize)?;
         self.pos_pending_count = self.level0_block_pos_upto;
@@ -938,7 +953,10 @@ where
       } else {
         debug_assert!(self.freq_fp.is_none());
         self.pos_pending_count += sum_over_range(
-          &self.freq_buffer[..],
+          self
+            .freq_buffer
+            .as_deref()
+            .unwrap_or(&[1; ForUtil::BLOCK_SIZE]),
           self.pos_doc_buffer_upto,
           ForUtil::BLOCK_SIZE,
         );
@@ -1033,9 +1051,10 @@ where
     // into posPendingCount instead of seeking backwards and decoding the
     // same pos block again.
     let pos_in = &mut self
-      .pos_in_util
-      .as_mut()
+      .positions
+      .as_deref_mut()
       .ok_or_else(|| LuceneError::illegal_state("positions input is missing"))?
+      .decoder
       .input;
     if pos_fp >= pos_in.get_file_pointer()? as i64 {
       pos_in.seek(pos_fp as usize)?;
@@ -1049,7 +1068,10 @@ where
       self.pos_buffer_upto = ForUtil::BLOCK_SIZE;
     } else {
       self.pos_pending_count += sum_over_range(
-        &self.freq_buffer[..],
+        self
+          .freq_buffer
+          .as_deref()
+          .unwrap_or(&[1; ForUtil::BLOCK_SIZE]),
         self.pos_doc_buffer_upto,
         ForUtil::BLOCK_SIZE,
       );
@@ -1120,7 +1142,7 @@ where
         }
       }
     }
-    if self.pos_in_util.is_some() {
+    if self.positions.is_some() {
       self.seek_pos_data(pos_fp, pos_upto, pay_fp, pay_upto)?;
     }
 
@@ -1158,9 +1180,10 @@ where
       to_skip -= left_in_block;
       {
         let pos_in = &mut self
-          .pos_in_util
-          .as_mut()
+          .positions
+          .as_deref_mut()
           .ok_or_else(|| LuceneError::illegal_state("positions input is missing"))?
+          .decoder
           .input;
         while to_skip >= ForUtil::BLOCK_SIZE {
           debug_assert!(pos_in.get_file_pointer()? as i64 != self.last_pos_block_fp);
@@ -1201,11 +1224,11 @@ where
     let mut offset_length = 0;
     self.payload_byte_upto = 0;
 
-    let pos_in = &mut self
-      .pos_in_util
-      .as_mut()
-      .ok_or_else(|| LuceneError::illegal_state("positions input is missing"))?
-      .input;
+    let positions = self
+      .positions
+      .as_deref_mut()
+      .ok_or_else(|| LuceneError::illegal_state("positions input is missing"))?;
+    let pos_in = &mut positions.decoder.input;
 
     for i in 0..count {
       let code = pos_in.read_vint()?;
@@ -1215,7 +1238,7 @@ where
         }
         if !self.payload_length_buffer.is_empty() {
           self.payload_length_buffer[i] = payload_length;
-          self.pos_delta_buffer[i] = ((code as u32) >> 1) as i32;
+          positions.deltas[i] = ((code as u32) >> 1) as i32;
 
           if payload_length != 0 {
             let payload_length = payload_length as usize;
@@ -1247,7 +1270,7 @@ where
           IndexInput::skip_bytes(&mut *pos_in, payload_length as i64)?;
         }
       } else {
-        self.pos_delta_buffer[i] = code;
+        positions.deltas[i] = code;
       }
 
       if self.index_has_offsets {
@@ -1345,9 +1368,10 @@ where
   fn refill_positions(&mut self) -> Result<()> {
     let pos = {
       let pos_in = &self
-        .pos_in_util
-        .as_mut()
+        .positions
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("positions input is missing"))?
+        .decoder
         .input;
       pos_in.get_file_pointer()?
     };
@@ -1360,11 +1384,11 @@ where
       .pfor_util
       .as_mut()
       .ok_or_else(|| LuceneError::illegal_state("PFor decoder is missing"))?;
-    let pos_in_util = self
-      .pos_in_util
-      .as_mut()
+    let positions = self
+      .positions
+      .as_deref_mut()
       .ok_or_else(|| LuceneError::illegal_state("positions input is missing"))?;
-    pfor_util.decode(pos_in_util, &mut self.pos_delta_buffer)?;
+    pfor_util.decode(&mut positions.decoder, &mut positions.deltas)?;
 
     if self.index_has_offsets_or_payloads {
       self.refill_offsets_or_payloads()?;
@@ -1380,7 +1404,10 @@ where
       freq
     } else {
       sum_over_range(
-        &self.freq_buffer[..],
+        self
+          .freq_buffer
+          .as_deref()
+          .unwrap_or(&[1; ForUtil::BLOCK_SIZE]),
         self.pos_doc_buffer_upto,
         self.doc_buffer_upto,
       )
@@ -1426,6 +1453,10 @@ where
 {
   #[inline(always)]
   fn freq(&mut self) -> Result<i32> {
+    let Some(freq_buffer) = self.freq_buffer.as_deref_mut() else {
+      // Fields indexed with DOCS only have an implicit term frequency of one.
+      return Ok(1);
+    };
     if let Some(freq_fp) = self.freq_fp {
       let doc_in_util = self
         .doc_in_util
@@ -1436,10 +1467,10 @@ where
         .pfor_util
         .as_mut()
         .ok_or_else(|| LuceneError::illegal_state("PFor decoder is missing"))?;
-      pfor_util.decode(doc_in_util, &mut *self.freq_buffer)?;
+      pfor_util.decode(doc_in_util, freq_buffer)?;
       self.freq_fp = None;
     }
-    Ok(self.freq_buffer[self.doc_buffer_upto - 1])
+    Ok(freq_buffer[self.doc_buffer_upto - 1])
   }
 
   #[inline(always)]
@@ -1461,7 +1492,11 @@ where
       self.pos_buffer_upto = 0;
     }
 
-    self.position += self.pos_delta_buffer[self.pos_buffer_upto];
+    let positions = self
+      .positions
+      .as_deref()
+      .ok_or_else(|| LuceneError::illegal_state("positions input is missing"))?;
+    self.position += positions.deltas[self.pos_buffer_upto];
 
     if self.needs_offsets_or_payloads {
       self.accumulate_payload_and_offsets()?;

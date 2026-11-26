@@ -477,7 +477,7 @@ where
     if self.index_options >= IndexOptions::DocsAndFreqs && feature_freqs {
       let mut wrap_reuse = match reuse {
         Some(SortingPostingsEnumType::A(sorting_enum)) => sorting_enum,
-        _ => SortingPostingsEnum::new(),
+        _ => Box::new(SortingPostingsEnum::new()),
       };
       let in_reuse = wrap_reuse.postings_enum.take();
 
@@ -510,7 +510,7 @@ where
 
     let mut wrap_reuse = match reuse {
       Some(SortingPostingsEnumType::B(sorting_enum)) => sorting_enum,
-      _ => SortingDocsEnum::new(),
+      _ => Box::new(SortingDocsEnum::new()),
     };
     let in_reuse = wrap_reuse.postings_enum.take();
     let in_docs = self.in_.postings_with_flags(in_reuse, flags)?;
@@ -529,10 +529,10 @@ where
   }
 }
 
-#[allow(clippy::large_enum_variant)] // Keep postings reuse allocation-free.
 pub enum SortingPostingsEnumType<P> {
-  A(SortingPostingsEnum<P>),
-  B(SortingDocsEnum<P>),
+  // Reuse the same allocation when the next term needs the same sorting cursor.
+  A(Box<SortingPostingsEnum<P>>),
+  B(Box<SortingDocsEnum<P>>),
 }
 
 impl<P> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions

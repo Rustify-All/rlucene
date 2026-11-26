@@ -34,7 +34,7 @@ pub struct MappingMultiPostingsEnum<PE, DM> {
   pub(crate) field: Arc<str>,
   doc_id_merger: DocIDMergerEnum<MappingPostingsSub<PE, DM>>,
   current: Option<usize>,
-  all_subs: Vec<MappingPostingsSub<PE, DM>>,
+  doc_maps: Vec<SharedDocMap<DM>>,
   idxs: Vec<(usize, usize)>,
 }
 impl<PE, DM> MappingMultiPostingsEnum<PE, DM>
@@ -78,24 +78,18 @@ where
     fields_producers_len: usize,
     needs_index_sort: bool,
   ) -> Result<Self> {
-    let mut all_subs = Vec::with_capacity(fields_producers_len);
+    let maps = (0..doc_maps[..fields_producers_len].len())
+      .map(|index| SharedDocMap::new(doc_maps.clone(), index))
+      .collect();
 
-    for index in 0..doc_maps[..fields_producers_len].len() {
-      all_subs.push(MappingPostingsSub::new(SharedDocMap::new(
-        doc_maps.clone(),
-        index,
-      )));
-    }
-    let subs = Vec::new();
-
-    let doc_id_merger = of_with_max_count(subs, all_subs.len(), needs_index_sort)?;
+    let doc_id_merger = of_with_max_count(Vec::new(), fields_producers_len, needs_index_sort)?;
 
     Ok(Self {
       multi_docs_and_positions_enum: None,
       field,
       doc_id_merger,
       current: None,
-      all_subs,
+      doc_maps: maps,
       idxs: Vec::new(),
     })
   }
@@ -110,19 +104,12 @@ where
     }
 
     self.doc_id_merger.clear_subs();
-    for &(reader_index, postings_enum_idx) in &self.idxs {
-      let sub = &mut self.all_subs[reader_index];
-      sub.postings = postings_enum.postings_enums_mut()[postings_enum_idx].take();
-    }
-
     let subs = self.doc_id_merger.get_subs_vec();
-    debug_assert!(subs.is_empty());
-    for (i, _) in self.idxs.iter_mut() {
-      let doc_map = self.all_subs[*i].doc_map.clone();
-      let padding = MappingPostingsSub::new(doc_map);
-      let v = std::mem::replace(&mut self.all_subs[*i], padding);
-      *i = subs.len();
-      subs.push(Sub::new(v));
+    for (reader_index, postings_enum_idx) in &mut self.idxs {
+      let doc_map = self.doc_maps[*reader_index].clone();
+      let postings = postings_enum.postings_enums_mut()[*postings_enum_idx].take();
+      *reader_index = subs.len();
+      subs.push(Sub::new(MappingPostingsSub::new(doc_map, postings)));
     }
     self.multi_docs_and_positions_enum = Some(postings_enum);
     self.doc_id_merger.reset()?;
@@ -241,11 +228,8 @@ pub(crate) struct MappingPostingsSub<PE, DM> {
   doc_map: SharedDocMap<DM>,
 }
 impl<PE, DM> MappingPostingsSub<PE, DM> {
-  fn new(doc_map: SharedDocMap<DM>) -> Self {
-    Self {
-      postings: None,
-      doc_map,
-    }
+  fn new(doc_map: SharedDocMap<DM>, postings: Option<PE>) -> Self {
+    Self { postings, doc_map }
   }
 }
 impl<PE, DM> SubBase for MappingPostingsSub<PE, DM>
