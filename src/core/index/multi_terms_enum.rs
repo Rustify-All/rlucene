@@ -205,6 +205,76 @@ where
   }
 }
 
+impl<TE: TermsEnum> MultiTermsEnum<TE> {
+  pub(crate) fn postings_with_reuse<const IN_PLACE: bool>(
+    &mut self,
+    reuse: Option<MultiPostingsEnum<TE::PostingsEnum>>,
+    flags: i32,
+  ) -> Result<MultiPostingsEnum<TE::PostingsEnum>> {
+    let mut docs_enum = match reuse {
+      Some(reuse) => {
+        if reuse.can_reuse(&self.parent) {
+          reuse
+        } else {
+          MultiPostingsEnum::new(self.parent.clone(), self.sub_reader_count)
+        }
+      },
+      None => MultiPostingsEnum::new(self.parent.clone(), self.sub_reader_count),
+    };
+    let mut upto: usize = 0;
+    let cmp = TopTermsEnumWithSliceCmp::new(self.queue.entries());
+    ArrayUtil::do_tim_sort(
+      &mut self.sub_indices[self.sub_reader_count..],
+      0,
+      self.num_top,
+      cmp,
+    )?;
+
+    for i in 0..(self.num_top) {
+      let entry_idx = self.sub_indices[self.sub_reader_count + i];
+      let entry = self.queue.entry_mut(entry_idx);
+
+      let sub_index = entry.base.sub_index;
+      debug_assert!(
+        sub_index < docs_enum.sub_postings_enums.len(),
+        "{} vs {}; {}",
+        sub_index,
+        docs_enum.sub_postings_enums.len(),
+        self.sub_reader_count
+      );
+
+      let terms_enum = entry
+        .base
+        .terms_enum
+        .as_mut()
+        .ok_or_else(|| LuceneError::illegal_state("terms enum is not initialized"))?;
+      let slot = &mut docs_enum.sub_postings_enums[sub_index];
+      let reused = if IN_PLACE {
+        match slot.as_mut() {
+          Some(cursor) => match terms_enum.try_reuse_postings(cursor, flags) {
+            Ok(reused) => reused,
+            Err(error) => {
+              *slot = None;
+              return Err(error);
+            },
+          },
+          None => false,
+        }
+      } else {
+        false
+      };
+      if !reused {
+        *slot = Some(terms_enum.postings_with_flags(slot.take(), flags)?);
+      }
+      docs_enum.subs[upto].postings_enum_idx = sub_index;
+      docs_enum.subs[upto].slice = entry.sub_slice;
+      upto += 1;
+    }
+    docs_enum.reset(&[], upto);
+    Ok(docs_enum)
+  }
+}
+
 impl<TE> TermsEnum for MultiTermsEnum<TE>
 where
   TE: TermsEnum,
@@ -479,52 +549,7 @@ where
     reuse: Option<Self::PostingsEnum>,
     flags: i32,
   ) -> Result<Self::PostingsEnum> {
-    let mut docs_enum = match reuse {
-      Some(reuse) => {
-        if reuse.can_reuse(&self.parent) {
-          reuse
-        } else {
-          MultiPostingsEnum::new(self.parent.clone(), self.sub_reader_count)
-        }
-      },
-      None => MultiPostingsEnum::new(self.parent.clone(), self.sub_reader_count),
-    };
-    let mut upto: usize = 0;
-    let cmp = TopTermsEnumWithSliceCmp::new(self.queue.entries());
-    ArrayUtil::do_tim_sort(
-      &mut self.sub_indices[self.sub_reader_count..],
-      0,
-      self.num_top,
-      cmp,
-    )?;
-
-    for i in 0..(self.num_top) {
-      let entry_idx = self.sub_indices[self.sub_reader_count + i];
-      let entry = self.queue.entry_mut(entry_idx);
-
-      let sub_index = entry.base.sub_index;
-      debug_assert!(
-        sub_index < docs_enum.sub_postings_enums.len(),
-        "{} vs {}; {}",
-        sub_index,
-        docs_enum.sub_postings_enums.len(),
-        self.sub_reader_count
-      );
-
-      let terms_enum = entry
-        .base
-        .terms_enum
-        .as_mut()
-        .ok_or_else(|| LuceneError::illegal_state("terms enum is not initialized"))?;
-      let sub_postings_enum =
-        terms_enum.postings_with_flags(docs_enum.sub_postings_enums[sub_index].take(), flags)?;
-      docs_enum.sub_postings_enums[sub_index] = Some(sub_postings_enum);
-      docs_enum.subs[upto].postings_enum_idx = sub_index;
-      docs_enum.subs[upto].slice = entry.sub_slice;
-      upto += 1;
-    }
-    docs_enum.reset(&[], upto);
-    Ok(docs_enum)
+    self.postings_with_reuse::<false>(reuse, flags)
   }
 
   type ImpactsEnum = SlowImpactsEnum<MultiPostingsEnum<TE::PostingsEnum>>;

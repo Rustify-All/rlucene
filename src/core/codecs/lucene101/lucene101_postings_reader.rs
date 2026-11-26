@@ -369,6 +369,25 @@ where
     Ok(Some(block))
   }
 
+  #[inline]
+  fn try_reuse_postings<'a, S, E>(
+    &self,
+    field_info: &FieldInfo,
+    term_state: S,
+    reuse: &mut Self::PostingsEnum,
+    flags: i32,
+  ) -> Result<bool>
+  where
+    S: TryInto<Self::TermStateRef<'a>, Error = E>,
+    E: Display,
+  {
+    if !reuse.can_reuse(&self.doc_in_identity, field_info, flags, false) {
+      return Ok(false);
+    }
+    reuse.reset(term_state, flags, self)?;
+    Ok(true)
+  }
+
   type ImpactsEnum = BlockPostingsEnum<I>;
 
   fn impacts<'a, S, E>(

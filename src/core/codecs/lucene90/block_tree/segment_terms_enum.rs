@@ -1026,6 +1026,40 @@ where
     Ok(v)
   }
 
+  fn try_reuse_postings(&mut self, reuse: &mut Self::PostingsEnum, flags: i32) -> Result<bool> {
+    debug_assert!(!self.eof);
+    let static_frame = self.current_frame_idx == STATIC_FRAME_IDX;
+    if static_frame {
+      SegmentTermsEnumFrame::<PR::TermState>::decode_meta_data::<true, _, _>(
+        self.current_frame_idx,
+        self,
+      )?;
+    } else {
+      SegmentTermsEnumFrame::<PR::TermState>::decode_meta_data::<false, _, _>(
+        self.current_frame_idx,
+        self,
+      )?;
+    }
+
+    let field_info = &self.fr.field_info;
+    let postings_reader = &self
+      .fr
+      .parent
+      .as_ref()
+      .ok_or_else(|| LuceneError::illegal_state("terms reader is missing"))?
+      .postings_reader;
+    if static_frame {
+      postings_reader.try_reuse_postings(field_info, &self.static_frame.state, reuse, flags)
+    } else {
+      postings_reader.try_reuse_postings(
+        field_info,
+        &self.stack[self.current_frame_idx].state,
+        reuse,
+        flags,
+      )
+    }
+  }
+
   type ImpactsEnum = PR::ImpactsEnum;
 
   fn impacts(&mut self, flags: i32) -> Result<Self::ImpactsEnum> {

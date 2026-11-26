@@ -476,7 +476,7 @@ where
       )?,
     };
     let v = mapping_docs_and_positions_enum.take_multi_docs_and_positions_enum();
-    let docs_and_positions_enum = self.in_.postings_with_flags(v, flags)?;
+    let docs_and_positions_enum = self.in_.postings_with_reuse::<true>(v, flags)?;
     mapping_docs_and_positions_enum.reset(docs_and_positions_enum)?;
     Ok(mapping_docs_and_positions_enum)
   }

@@ -169,6 +169,14 @@ pub trait TermsEnum: BytesRefIterator {
     _reuse: Option<Self::PostingsEnum>,
     _flags: i32,
   ) -> Result<Self::PostingsEnum>;
+
+  /// Tries to reset an existing cursor for the current term without taking ownership.
+  /// When this returns false, the caller can use the owned postings operation.
+  #[doc(hidden)]
+  fn try_reuse_postings(&mut self, _reuse: &mut Self::PostingsEnum, _flags: i32) -> Result<bool> {
+    Ok(false)
+  }
+
   type ImpactsEnum: ImpactsEnum;
   /// Return an [`ImpactsEnum`].
   ///
@@ -1806,6 +1814,19 @@ macro_rules! define_terms_enum_enum {
                             _ => Ok($postings_enum::$V(t.postings_with_flags(None, flags)?)),
                         },
                     )+
+                }
+            }
+
+            fn try_reuse_postings(
+                &mut self,
+                reuse: &mut Self::PostingsEnum,
+                flags: i32,
+            ) -> Result<bool> {
+                match (self, reuse) {
+                    $((Self::$V(terms), $postings_enum::$V(cursor)) => {
+                        terms.try_reuse_postings(cursor, flags)
+                    },)+
+                    _ => Ok(false),
                 }
             }
 

@@ -94,6 +94,23 @@ pub trait PostingsReaderBase: Display + CloseableRef {
     S: TryInto<Self::TermStateRef<'a>, Error = E>,
     E: Display;
 
+  /// Resets compatible postings in their existing storage when supported.
+  #[doc(hidden)]
+  fn try_reuse_postings<'a, S, E>(
+    &self,
+    _field_info: &FieldInfo,
+    _state: S,
+    _reuse: &mut Self::PostingsEnum,
+    _flags: i32,
+  ) -> Result<bool>
+  where
+    Self::TermState: 'a,
+    S: TryInto<Self::TermStateRef<'a>, Error = E>,
+    E: Display,
+  {
+    Ok(false)
+  }
+
   type ImpactsEnum: ImpactsEnum;
   /// Return an [`ImpactsEnum`] that computes impacts
   /// with `scorer`.
