@@ -711,6 +711,18 @@ where
     Ok(v)
   }
 
+  fn try_reuse_postings(&mut self, reuse: &mut Self::PostingsEnum, flags: i32) -> Result<bool> {
+    IntersectTermsEnumFrame::decode_meta_data(self, self.current_frame)?;
+    let current_frame = &self.stack[self.current_frame];
+    self
+      .fr
+      .parent
+      .as_ref()
+      .ok_or_else(|| LuceneError::illegal_state("terms reader is missing"))?
+      .postings_reader
+      .try_reuse_postings(&self.fr.field_info, &current_frame.term_state, reuse, flags)
+  }
+
   type ImpactsEnum = PR::ImpactsEnum;
 
   fn impacts(&mut self, flags: i32) -> Result<Self::ImpactsEnum> {

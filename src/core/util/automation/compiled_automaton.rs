@@ -841,6 +841,15 @@ where
     }
   }
 
+  fn try_reuse_postings(&mut self, reuse: &mut Self::PostingsEnum, flags: i32) -> Result<bool> {
+    match self {
+      Self::Empty(t) => t.try_reuse_postings(reuse, flags),
+      Self::TE(t) => t.try_reuse_postings(reuse, flags),
+      Self::Single(t) => t.try_reuse_postings(reuse, flags),
+      Self::Intersect(t) => t.try_reuse_postings(reuse, flags),
+    }
+  }
+
   type ImpactsEnum = ImpactsEnumEnum2<
     <TermsTE<T> as TermsEnum>::ImpactsEnum,
     <TermsIntersect<T> as TermsEnum>::ImpactsEnum,

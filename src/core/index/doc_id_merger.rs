@@ -88,7 +88,8 @@ impl<S> SequentialDocIDMerger<S> {
 
 pub(crate) struct SortedDocIDMerger<S> {
   current: Option<usize>,
-  queue: PriorityQueue<usize, SubCompare<S>>,
+  queue: PriorityQueue<QueuedSub, SubCompare>,
+  subs: Vec<Sub<S>>,
   queue_min_doc_id: i32,
 }
 impl<S> SortedDocIDMerger<S> {
@@ -99,11 +100,11 @@ impl<S> SortedDocIDMerger<S> {
     if max_count <= 1 {
       return Err(LuceneError::illegal_argument(""));
     }
-    let sub_compare = SubCompare::new(subs);
-    let queue = PriorityQueue::new(max_count - 1, sub_compare)?;
+    let queue = PriorityQueue::new(max_count - 1, SubCompare)?;
     let mut merger = Self {
       current: None,
       queue,
+      subs,
       queue_min_doc_id: 0,
     };
     merger.reset_with(context)?;
@@ -111,12 +112,11 @@ impl<S> SortedDocIDMerger<S> {
   }
   fn set_queue_min_doc_id(&mut self) -> Result<()> {
     if self.queue.size() > 0 {
-      let idx = self
+      let top = self
         .queue
         .top()
         .ok_or_else(|| LuceneError::illegal_state("no top available"))?;
-      let v = self.queue.compare.subs[*idx].mapped_doc_id;
-      self.queue_min_doc_id = v;
+      self.queue_min_doc_id = top.mapped_doc_id;
     } else {
       self.queue_min_doc_id = NO_MORE_DOCS;
     }
@@ -130,18 +130,20 @@ impl<S> SortedDocIDMerger<S> {
     // caller may not have fully consumed the queue:
     self.queue.clear();
     self.current = None;
-    if !self.queue.compare.subs.is_empty() {
+    if !self.subs.is_empty() {
       // by setting mappedDocID = -1, this entry is guaranteed to be
       // the top of the queue so the first call to
       // next() will advance it
-      self.queue.compare.subs[0].mapped_doc_id = -1;
+      self.subs[0].mapped_doc_id = -1;
       self.current = Some(0);
     }
-    // Keep the queue empty until every sub has advanced successfully.
-    for i in 1..self.queue.compare.subs.len() {
-      self.queue.compare.subs[i].next_mapped_doc(context)?;
-      if self.queue.compare.subs[i].mapped_doc_id != NO_MORE_DOCS {
-        self.queue.add(i)?;
+    for (index, sub) in self.subs.iter_mut().enumerate().skip(1) {
+      let mapped_doc_id = sub.next_mapped_doc(context)?;
+      if mapped_doc_id != NO_MORE_DOCS {
+        self.queue.add(QueuedSub {
+          index,
+          mapped_doc_id,
+        })?;
       }
     }
 
@@ -154,10 +156,7 @@ impl<S> SortedDocIDMerger<S> {
     S: DocIDMergerSub<C>,
   {
     let (next_doc, current) = match self.current {
-      Some(current) => (
-        self.queue.compare.subs[current].next_mapped_doc(context)?,
-        current,
-      ),
+      Some(current) => (self.subs[current].next_mapped_doc(context)?, current),
       None => {
         return Err(LuceneError::illegal_state("current is None"))?;
       },
@@ -174,27 +173,26 @@ impl<S> SortedDocIDMerger<S> {
       if self.queue.size() == 0 {
         self.current = None;
       } else {
-        self.current = self.queue.pop()?;
+        self.current = self.queue.pop()?.map(|sub| sub.index);
       }
     } else if self.queue.size() > 0 {
-      debug_assert!(match self.queue.top().as_ref() {
-        Some(top_idx) => {
-          let top = self.queue.compare.subs[**top_idx].mapped_doc_id;
-          self.queue_min_doc_id == top
-        },
-        None => false,
-      });
+      debug_assert!(self.queue.top().is_some_and(|top| {
+        self.queue_min_doc_id == top.mapped_doc_id
+          && top.mapped_doc_id == self.subs[top.index].mapped_doc_id
+      }));
       debug_assert!(next_doc > self.queue_min_doc_id);
-      let new_current_idx = *self
+      let new_current_idx = self
         .queue
         .top()
-        .ok_or_else(|| LuceneError::illegal_state("no top available"))?;
-      self.queue.update_top_with_new_top(
-        self
+        .ok_or_else(|| LuceneError::illegal_state("no top available"))?
+        .index;
+      self.queue.update_top_with_new_top(QueuedSub {
+        index: self
           .current
           .take()
           .ok_or_else(|| LuceneError::illegal_state("current merge sub is missing"))?,
-      )?;
+        mapped_doc_id: next_doc,
+      })?;
       self.current = Some(new_current_idx);
     }
 
@@ -213,19 +211,19 @@ impl<S> DocIDMergerEnum<S> {
   pub(crate) fn get_subs_mut(&mut self) -> &mut [Sub<S>] {
     match self {
       DocIDMergerEnum::Sequential(merger) => &mut merger.subs,
-      DocIDMergerEnum::Sorted(merger) => &mut merger.queue.compare.subs,
+      DocIDMergerEnum::Sorted(merger) => &mut merger.subs,
     }
   }
   pub(crate) fn get_subs_vec(&mut self) -> &mut Vec<Sub<S>> {
     match self {
       DocIDMergerEnum::Sequential(merger) => &mut merger.subs,
-      DocIDMergerEnum::Sorted(merger) => &mut merger.queue.compare.subs,
+      DocIDMergerEnum::Sorted(merger) => &mut merger.subs,
     }
   }
   pub(crate) fn get_subs(&self) -> &[Sub<S>] {
     match self {
       DocIDMergerEnum::Sequential(merger) => &merger.subs,
-      DocIDMergerEnum::Sorted(merger) => &merger.queue.compare.subs,
+      DocIDMergerEnum::Sorted(merger) => &merger.subs,
     }
   }
   pub(crate) fn reset_with<C: ?Sized>(&mut self, context: &mut C) -> Result<()>
@@ -323,18 +321,16 @@ impl<S: SubBase> DocIDMergerSub<()> for S {
   }
 }
 
-struct SubCompare<S> {
-  subs: Vec<Sub<S>>,
+// Only the current sub advances. The mapped ID of a queued sub stays fixed.
+struct QueuedSub {
+  index: usize,
+  mapped_doc_id: i32,
 }
-impl<S> SubCompare<S> {
-  fn new(subs: Vec<Sub<S>>) -> Self {
-    Self { subs }
-  }
-}
-impl<S> Compare<usize> for SubCompare<S> {
-  fn less_than(&self, a: &usize, b: &usize) -> Result<bool> {
-    debug_assert!(self.subs[*a].mapped_doc_id != self.subs[*b].mapped_doc_id);
-    Ok(self.subs[*a].mapped_doc_id < self.subs[*b].mapped_doc_id)
+struct SubCompare;
+impl Compare<QueuedSub> for SubCompare {
+  fn less_than(&self, a: &QueuedSub, b: &QueuedSub) -> Result<bool> {
+    debug_assert_ne!(a.mapped_doc_id, b.mapped_doc_id);
+    Ok(a.mapped_doc_id < b.mapped_doc_id)
   }
 }
 

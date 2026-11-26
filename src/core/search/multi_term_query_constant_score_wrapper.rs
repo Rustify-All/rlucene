@@ -40,7 +40,7 @@ use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::term_query::TermQuery;
 use crate::core::util::HasIdentity;
 use crate::core::util::doc_id_set_builder::{DocIdSetBuilder, OwnedDocIdSetBuilderIterator};
-use crate::core::util::error::lucene_error::Result;
+use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt::{Debug, Formatter};
 use std::hash::Hash;
 use std::sync::Arc;
@@ -211,22 +211,39 @@ impl RewritingWeightBase for StandardRewritingWeight {
     let max_doc = context.reader().max_doc()?;
     let mut builder = DocIdSetBuilder::from_terms(max_doc, terms)?;
 
-    let mut docs = None;
+    let mut docs: Option<TermsPosting<T>> = None;
 
     // Handle the already-collected terms:
     if !collected_terms.is_empty() {
       let mut terms_enum2 = terms.iterator()?;
       for t in collected_terms.iter() {
         terms_enum2.seek_exact_with_state(&t.term, &t.state)?;
-        let mut pe = terms_enum2.postings_with_flags(docs, NONE as i32)?;
-        builder.add_disi(&mut pe)?;
-        docs = Some(pe);
+        let reused = if let Some(cursor) = docs.as_mut() {
+          terms_enum2.try_reuse_postings(cursor, NONE as i32)?
+        } else {
+          false
+        };
+        if !reused {
+          docs = Some(terms_enum2.postings_with_flags(docs.take(), NONE as i32)?);
+        }
+        builder.add_disi(
+          docs
+            .as_mut()
+            .ok_or_else(|| LuceneError::illegal_state("missing postings cursor"))?,
+        )?;
       }
     }
 
     // Then keep filling the bit set with remaining terms:
     loop {
-      let mut pe = terms_enum.postings_with_flags(docs, NONE as i32)?;
+      let reused = if let Some(cursor) = docs.as_mut() {
+        terms_enum.try_reuse_postings(cursor, NONE as i32)?
+      } else {
+        false
+      };
+      if !reused {
+        docs = Some(terms_enum.postings_with_flags(docs.take(), NONE as i32)?);
+      }
       // If a term contains all docs with a value for the specified field, we can discard the
       // other terms and just use the dense term's postings:
       let doc_freq = terms_enum.doc_freq()?;
@@ -249,8 +266,11 @@ impl RewritingWeightBase for StandardRewritingWeight {
         return Ok(WeightOrDocIdSetIterator::from_weight(weight));
       }
 
-      builder.add_disi(&mut pe)?;
-      docs = Some(pe);
+      builder.add_disi(
+        docs
+          .as_mut()
+          .ok_or_else(|| LuceneError::illegal_state("missing postings cursor"))?,
+      )?;
 
       if terms_enum.next()?.is_none() {
         break;

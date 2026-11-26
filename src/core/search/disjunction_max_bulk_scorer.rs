@@ -32,7 +32,7 @@ const WINDOW_SIZE: usize = 4096;
 /// Bulk scorer for DisjunctionMaxQuery when the tie-break multiplier is zero.
 pub struct DisjunctionMaxBulkScorer<BS> {
   window_matches: FixedBitSet,
-  window_scores: [f32; WINDOW_SIZE],
+  window_scores: Box<[f32; WINDOW_SIZE]>,
   scorers: PriorityQueue<usize, BulkScorerAndNextCmp<BS>>,
   top_level_scorable: SimpleScorable,
 }
@@ -61,7 +61,7 @@ where
 
     Ok(Self {
       window_matches: FixedBitSet::new(WINDOW_SIZE + 1),
-      window_scores: [0.0; WINDOW_SIZE],
+      window_scores: Box::new([0.0; WINDOW_SIZE]),
       scorers: queue,
       top_level_scorable: SimpleScorable::default(),
     })
