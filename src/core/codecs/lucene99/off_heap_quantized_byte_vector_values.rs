@@ -131,15 +131,14 @@ where
       if inner.binary_value.is_empty() {
         inner.binary_value = std::iter::repeat_n(0u8, self.dimension).collect();
       }
-      inner
-        .slice
-        .read_bytes(Arc::make_mut(&mut inner.binary_value), 0, self.num_bytes)?;
+      let binary_value = Arc::make_mut(&mut inner.binary_value);
+      inner.slice.read_bytes(binary_value, 0, self.num_bytes)?;
       let mut score_correction_constant = [0.0];
       inner
         .slice
         .read_floats(&mut score_correction_constant, 0, 1)?;
       inner.score_correction_constant = score_correction_constant;
-      decompress_bytes(Arc::make_mut(&mut inner.binary_value), self.num_bytes)?;
+      decompress_bytes(binary_value, self.num_bytes)?;
       inner.last_ord = Some(target_ord);
     }
     let value = Arc::clone(&inner.binary_value);

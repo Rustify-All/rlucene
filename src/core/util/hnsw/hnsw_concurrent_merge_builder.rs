@@ -86,6 +86,7 @@ where
         Arc::clone(&work_progress),
         DEFAULT_BATCH_SIZE,
         Arc::clone(&info_stream),
+        num_workers == 1,
       )?);
     }
 
@@ -218,12 +219,19 @@ where
     work_progress: Arc<AtomicUsize>,
     batch_size: usize,
     info_stream: InfoStreamMT,
+    single_worker: bool,
   ) -> Result<Self> {
     let graph_size = hnsw.max_node_id().map_or(0, |node| node + 1);
+    // After initialization a single worker is the only graph owner.
+    let search_hook = if single_worker {
+      HnswGraphSearcherHook::Default
+    } else {
+      HnswGraphSearcherHook::Merge(MergeSearcher::new(hnsw_lock.clone()))
+    };
     let graph_searcher = HnswGraphSearcher::with_hook(
       NeighborQueue::<true>::new(beam_width)?,
       FixedBitSet::new(graph_size),
-      HnswGraphSearcherHook::Merge(MergeSearcher::new(hnsw_lock.clone())),
+      search_hook,
     );
     let hook = ConcurrentMergeWorkerHook { initialized_nodes };
     let mut builder = HnswGraphBuilder::new(

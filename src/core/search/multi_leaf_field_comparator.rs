@@ -35,6 +35,7 @@ impl<LR> MultiLeafFieldComparator<LR>
 where
   LR: LeafReader,
 {
+  #[inline]
   pub(crate) fn new(
     comparators: &mut [FieldComparatorEnum],
     reverse_mul: &[i32],

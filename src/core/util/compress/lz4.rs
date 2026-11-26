@@ -152,6 +152,20 @@ impl LZ4 {
     let end = d_off as usize;
     let fast_len = fast_len as usize;
 
+    // Capture the source before writing because rounding can make the ranges overlap.
+    if fast_len == 8
+      && let Some(source) = dest
+        .get(start..)
+        .and_then(|slice| slice.first_chunk::<8>())
+        .copied()
+      && let Some(target) = dest
+        .get_mut(end..)
+        .and_then(|slice| slice.first_chunk_mut::<8>())
+    {
+      *target = source;
+      return;
+    }
+
     // match_dec >= match_len does not rule out overlap after rounding to fast_len.
     // Use the fixed-size copy only for disjoint, valid 16-byte ranges.
     if fast_len == 16

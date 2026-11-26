@@ -290,6 +290,8 @@ where
     // A bound that holds the minimum similarity to the query vector that a
     // candidate vector must have to be considered.
     let mut min_accepted_similarity = results.min_competitive_similarity()?;
+    let borrow_neighbors = T::HAS_BORROWED_NEIGHBORS
+      && (DEFAULT_HOOK || matches!(self.hook, HnswGraphSearcherHook::Default));
     while self.candidates.size() > 0 && !results.early_terminated() {
       let top_candidate_similarity = self.candidates.top_score();
       if top_candidate_similarity < min_accepted_similarity {
@@ -298,14 +300,14 @@ where
 
       let top_node = self.candidates.pop()?;
       self.graph_seek(&mut graph, level, top_node)?;
-      let (mut neighbors, mut fallback_graph) = if DEFAULT_HOOK && T::HAS_BORROWED_NEIGHBORS {
+      let (mut neighbors, mut fallback_graph) = if borrow_neighbors {
         (Some(graph.borrow_neighbors()?), None)
       } else {
         (None, Some(&mut graph))
       };
       let mut friend_ord;
       while {
-        friend_ord = if DEFAULT_HOOK && T::HAS_BORROWED_NEIGHBORS {
+        friend_ord = if borrow_neighbors {
           let Some((neighbors, upto)) = neighbors.as_mut() else {
             return Err(LuceneError::illegal_state(
               "exclusive neighbors not prepared",

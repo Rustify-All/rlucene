@@ -211,10 +211,11 @@ where
       if self.te.seek_exact(&term.as_bytes_ref())? {
         let mut postings = self.te.postings_with_flags(reuse, OFFSETS as i32)?;
         if postings.advance(self.doc)? == self.doc {
+          // Only real disjunctions use the heap. Keep their postings stable as it reorders.
           if let Some(first) = first.take() {
-            matches.push(first);
+            matches.push(Box::new(first));
           }
-          matches.push(TermMatchesIterator::new(postings, self.query.clone())?);
+          matches.push(Box::new(TermMatchesIterator::new(postings, self.query.clone())?));
           reuse = None;
         } else {
           reuse = Some(postings);
@@ -369,7 +370,7 @@ where
 
 type TermDisjunction<TE> = MatchesIteratorEnum2<
   TermMatchesIterator<<TE as TermsEnum>::PostingsEnum>,
-  DisjunctionMatchesIterator<TermMatchesIterator<<TE as TermsEnum>::PostingsEnum>>,
+  DisjunctionMatchesIterator<Box<TermMatchesIterator<<TE as TermsEnum>::PostingsEnum>>>,
 >;
 pub fn from_sub_iterators<'a, LR: LeafReader, SIM>(
   mut mis: Vec<QueryWeightMatchesIterator<'a, LR, SIM>>,

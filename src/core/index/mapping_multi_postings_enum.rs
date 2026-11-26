@@ -20,7 +20,7 @@ use crate::core::index::merge_state::DocMap;
 use crate::core::index::merge_state::SharedDocMap;
 use crate::core::index::multi_postings_enum::MultiPostingsEnum;
 use crate::core::index::postings_enum::PostingsEnum;
-use crate::core::index::{DocIDMerger, DocIDMergerEnum, Sub, SubBase, of_with_max_count};
+use crate::core::index::{DocIDMergerEnum, DocIDMergerSub, Sub, of_with_max_count};
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
@@ -29,46 +29,50 @@ use std::sync::Arc;
 
 /// Exposes flex API, merged from flex API of sub-segments, remapping docIDs (this is used for segment merging).
 pub struct MappingMultiPostingsEnum<PE, DM> {
-  // for easy taken
+  // Owns each segment's postings across terms. The merger stores slot indices.
   multi_docs_and_positions_enum: Option<MultiPostingsEnum<PE>>,
   pub(crate) field: Arc<str>,
-  doc_id_merger: DocIDMergerEnum<MappingPostingsSub<PE, DM>>,
+  doc_id_merger: DocIDMergerEnum<MappingPostingsSub<DM>>,
   current: Option<usize>,
   doc_maps: Vec<SharedDocMap<DM>>,
-  idxs: Vec<(usize, usize)>,
 }
 impl<PE, DM> MappingMultiPostingsEnum<PE, DM>
 where
   PE: PostingsEnum,
   DM: DocMap,
 {
-  fn current_postings_mut(&mut self) -> Result<&mut PE> {
+  fn current_postings_index(&self) -> Result<usize> {
     let idx = self
       .current
       .ok_or_else(|| LuceneError::illegal_state("No current sub PostingsEnum"))?;
+    Ok(
+      self
+        .doc_id_merger
+        .get_subs()
+        .get(idx)
+        .ok_or_else(|| LuceneError::illegal_state("Current postings sub is missing"))?
+        .sub
+        .postings_enum_idx,
+    )
+  }
+
+  fn current_postings_mut(&mut self) -> Result<&mut PE> {
+    let idx = self.current_postings_index()?;
     self
-      .doc_id_merger
-      .get_subs_mut()
-      .get_mut(idx)
-      .ok_or_else(|| LuceneError::illegal_state("Current postings sub is missing"))?
-      .sub
-      .postings
+      .multi_docs_and_positions_enum
       .as_mut()
+      .and_then(|postings| postings.postings_enums_mut().get_mut(idx))
+      .and_then(Option::as_mut)
       .ok_or_else(|| LuceneError::illegal_state("Current sub PostingsEnum is not set"))
   }
 
   fn current_postings_ref(&self) -> Result<&PE> {
-    let idx = self
-      .current
-      .ok_or_else(|| LuceneError::illegal_state("No current sub PostingsEnum"))?;
+    let idx = self.current_postings_index()?;
     self
-      .doc_id_merger
-      .get_subs()
-      .get(idx)
-      .ok_or_else(|| LuceneError::illegal_state("Current postings sub is missing"))?
-      .sub
-      .postings
+      .multi_docs_and_positions_enum
       .as_ref()
+      .and_then(|postings| postings.sub_postings_enums.get(idx))
+      .and_then(Option::as_ref)
       .ok_or_else(|| LuceneError::illegal_state("Current sub PostingsEnum is not set"))
   }
 
@@ -82,7 +86,9 @@ where
       .map(|index| SharedDocMap::new(doc_maps.clone(), index))
       .collect();
 
-    let doc_id_merger = of_with_max_count(Vec::new(), fields_producers_len, needs_index_sort)?;
+    let postings: &mut [Option<PE>] = &mut [];
+    let doc_id_merger =
+      of_with_max_count(Vec::new(), fields_producers_len, needs_index_sort, postings)?;
 
     Ok(Self {
       multi_docs_and_positions_enum: None,
@@ -90,43 +96,27 @@ where
       doc_id_merger,
       current: None,
       doc_maps: maps,
-      idxs: Vec::new(),
     })
   }
-  pub(crate) fn reset(&mut self, mut postings_enum: MultiPostingsEnum<PE>) -> Result<&mut Self> {
+  pub(crate) fn reset(&mut self, postings_enum: MultiPostingsEnum<PE>) -> Result<&mut Self> {
     let count = postings_enum.get_num_subs();
-    self.idxs.clear();
-    self.idxs.reserve(count);
-    for sub in postings_enum.get_subs().iter().take(count) {
-      self
-        .idxs
-        .push((sub.slice.get_reader_index(), sub.postings_enum_idx));
-    }
-
-    self.doc_id_merger.clear_subs();
     let subs = self.doc_id_merger.get_subs_vec();
-    for (reader_index, postings_enum_idx) in &mut self.idxs {
-      let doc_map = self.doc_maps[*reader_index].clone();
-      let postings = postings_enum.postings_enums_mut()[*postings_enum_idx].take();
-      *reader_index = subs.len();
-      subs.push(Sub::new(MappingPostingsSub::new(doc_map, postings)));
+    subs.clear();
+    subs.reserve(count);
+    for sub in postings_enum.get_subs().iter().take(count) {
+      subs.push(Sub::new(MappingPostingsSub {
+        postings_enum_idx: sub.postings_enum_idx,
+        doc_map: self.doc_maps[sub.slice.get_reader_index()].clone(),
+      }));
     }
-    self.multi_docs_and_positions_enum = Some(postings_enum);
-    self.doc_id_merger.reset()?;
+    let postings = self.multi_docs_and_positions_enum.insert(postings_enum);
+    self
+      .doc_id_merger
+      .reset_with(postings.postings_enums_mut())?;
     Ok(self)
   }
   pub(crate) fn take_multi_docs_and_positions_enum(&mut self) -> Option<MultiPostingsEnum<PE>> {
-    let mut postings_enum = self.multi_docs_and_positions_enum.take()?;
-
-    debug_assert!(self.idxs.len() == postings_enum.get_num_subs());
-
-    let subs = self.doc_id_merger.get_subs_mut();
-    for (idx, enum_with_slice_postings_enum_idx) in &self.idxs {
-      let v = subs[*idx].sub.postings.take();
-      postings_enum.postings_enums_mut()[*enum_with_slice_postings_enum_idx] = v;
-    }
-
-    Some(postings_enum)
+    self.multi_docs_and_positions_enum.take()
   }
 }
 
@@ -158,7 +148,13 @@ where
   }
 
   fn next_doc(&mut self) -> Result<i32> {
-    self.current = self.doc_id_merger.next()?;
+    let postings = self
+      .multi_docs_and_positions_enum
+      .as_mut()
+      .ok_or_else(|| LuceneError::illegal_state("current is None"))?;
+    self.current = self
+      .doc_id_merger
+      .next_with(postings.postings_enums_mut())?;
     match self.current {
       None => Ok(NO_MORE_DOCS),
       Some(idx) => Ok(self.doc_id_merger.get_subs()[idx].mapped_doc_id),
@@ -170,9 +166,12 @@ where
   }
 
   fn cost(&self) -> Result<i64> {
+    let Some(postings_enum) = &self.multi_docs_and_positions_enum else {
+      return Ok(0);
+    };
     let mut cost = 0;
     for sub in self.doc_id_merger.get_subs() {
-      if let Some(postings) = &sub.sub.postings {
+      if let Some(postings) = &postings_enum.sub_postings_enums[sub.sub.postings_enum_idx] {
         cost += postings.cost()?;
       }
     }
@@ -223,30 +222,25 @@ where
     self.current_postings_ref()?.get_payload()
   }
 }
-pub(crate) struct MappingPostingsSub<PE, DM> {
-  postings: Option<PE>,
+struct MappingPostingsSub<DM> {
+  postings_enum_idx: usize,
   doc_map: SharedDocMap<DM>,
 }
-impl<PE, DM> MappingPostingsSub<PE, DM> {
-  fn new(doc_map: SharedDocMap<DM>, postings: Option<PE>) -> Self {
-    Self { postings, doc_map }
-  }
-}
-impl<PE, DM> SubBase for MappingPostingsSub<PE, DM>
+impl<PE, DM> DocIDMergerSub<[Option<PE>]> for MappingPostingsSub<DM>
 where
   PE: PostingsEnum,
   DM: DocMap,
 {
-  fn next_doc(&mut self) -> Result<i32> {
-    match self.postings {
-      Some(ref mut postings_enum) => postings_enum.next_doc(),
+  fn next_doc_with(&mut self, postings: &mut [Option<PE>]) -> Result<i32> {
+    match &mut postings[self.postings_enum_idx] {
+      Some(postings_enum) => postings_enum.next_doc(),
       None => Err(LuceneError::illegal_state("PostingsEnum is not set")),
     }
   }
 
   type DocMap = DM;
 
-  fn get_doc_map(&self) -> Result<&Self::DocMap> {
+  fn doc_map(&self) -> Result<&Self::DocMap> {
     Ok(&self.doc_map)
   }
 }

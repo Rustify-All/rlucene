@@ -300,7 +300,9 @@ impl OrdinalMap {
       top_idx = *queue
         .top()
         .ok_or_else(|| LuceneError::illegal_state("ordinal merge queue is empty"))?;
-      top_state.copy_from(&queue.compare.terms_enum_indices[top_idx])?;
+      // This cursor advances before the queue compares its term again. Give
+      // it the previous snapshot buffer to use for its next term.
+      top_state.swap_with(&mut queue.compare.terms_enum_indices[top_idx])?;
 
       let mut first_segment_index = i32::MAX;
       let mut global_ord_delta = i64::MAX;

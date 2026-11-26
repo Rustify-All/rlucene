@@ -632,11 +632,22 @@ where
       segment_write_state,
       |scorer, input, count| {
         let dimension = field_info.get_vector_dimension() as usize;
+        let byte_size = dimension * VectorEncoding::FLOAT32(4).byte_size();
+        let vector_input = if Sim::SUPPORTS_MAPPED_FLOAT_INPUT {
+          // The temporary file ends with a footer outside the vector rows.
+          byte_size
+            .checked_mul(count)
+            .and_then(|length| input.slice("temporary float vectors", 0, length).ok())
+            .filter(|slice| slice.mapped_float_vectors(dimension, count).is_some())
+            .unwrap_or(input)
+        } else {
+          input
+        };
         let values = off_heap_float_vector_values::DenseOffHeapVectorValues::new(
           dimension,
           count,
-          input,
-          dimension * VectorEncoding::FLOAT32(4).byte_size(),
+          vector_input,
+          byte_size,
           scorer.clone(),
           *field_info.get_vector_similarity_function(),
         )?;

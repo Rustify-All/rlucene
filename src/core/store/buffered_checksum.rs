@@ -70,10 +70,20 @@ impl<T: Checksum> BufferedChecksum<T> {
 
   pub(crate) fn update_longs(&mut self, values: &[i64], mut offset: usize, mut len: usize) {
     // Validate the same source slice before changing the checksum buffer.
-    let _ = &values[offset..offset + len];
+    let longs = &values[offset..offset + len];
+    #[cfg(target_endian = "little")]
+    if self.buffer_size >= size_of::<i64>()
+      && len >= self.buffer_size.div_ceil(size_of::<i64>())
+    {
+      // The checksum consumes little-endian bytes. A full buffer's worth
+      // can bypass staging after any pending prefix has been flushed.
+      let bytes = wide::bytemuck::cast_slice(longs);
+      self.update_bytes(bytes, 0, bytes.len());
+      return;
+    }
     // Preserve the existing direct-update path for buffers smaller than a long.
     if self.buffer_size < size_of::<i64>() {
-      for value in &values[offset..offset + len] {
+      for value in longs {
         self.update_long(*value);
       }
       return;

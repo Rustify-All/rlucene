@@ -788,37 +788,42 @@ where
         length,
       ))
     } else {
-      let mut bytes = BytesRef::new();
       self.fields_stream.seek(self.start_pointer)?;
 
       if self.sliced {
+        self.spare.bytes.clear();
+        self.spare.offset = 0;
+        self.spare.length = 0;
         self.decompressor.decompress(
           &mut self.fields_stream,
           self.chunk_size,
           offset,
           min(length as i32, self.chunk_size - offset),
-          &mut bytes,
+          &mut self.spare,
         )?;
         DataInputEnum3::B(DataInputImpl::new(
           &mut self.decompressor,
           self.chunk_size,
           &mut self.fields_stream,
-          bytes,
+          &mut self.spare,
           length as i32,
         ))
       } else {
+        self.spare.bytes.clear();
+        self.spare.offset = 0;
+        self.spare.length = 0;
         self.decompressor.decompress(
           &mut self.fields_stream,
           total_length,
           offset,
           length as i32,
-          &mut bytes,
+          &mut self.spare,
         )?;
-        debug_assert_eq!(bytes.length, length);
-        DataInputEnum3::A(ByteArrayDataInput::with_range(
-          std::mem::take(&mut bytes.bytes),
-          bytes.offset,
-          bytes.length,
+        debug_assert_eq!(self.spare.length, length);
+        DataInputEnum3::C(ByteArrayDataInput::with_range(
+          self.spare.bytes.as_slice(),
+          self.spare.offset,
+          self.spare.length,
         ))
       }
     };
@@ -862,14 +867,14 @@ pub struct DataInputImpl<'a, I> {
   decompressor: &'a mut DecompressorEnum,
   chunk_size: i32,
   fields_stream: &'a mut I,
-  bytes: BytesRef<Vec<u8>>,
+  bytes: &'a mut BytesRef<Vec<u8>>,
 }
 impl<'a, I> DataInputImpl<'a, I> {
   fn new(
     decompressor: &'a mut DecompressorEnum,
     chunk_size: i32,
     fields_stream: &'a mut I,
-    bytes: BytesRef<Vec<u8>>,
+    bytes: &'a mut BytesRef<Vec<u8>>,
     length: i32,
   ) -> Self {
     let decompressed = bytes.length as i32;
@@ -901,7 +906,7 @@ where
       to_decompress,
       0,
       to_decompress,
-      &mut self.bytes,
+      self.bytes,
     )?;
     self.decompressed += to_decompress;
     Ok(())

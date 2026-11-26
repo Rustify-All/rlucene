@@ -18,6 +18,7 @@ use crate::core::index::terms_enum::{SeekStatus, TermsEnum};
 use crate::core::index::{BytesRef, BytesRefBuilder, BytesRefValue};
 use crate::core::util::ToInt;
 use crate::core::util::access::ByteSource;
+use crate::core::util::array_util::ArrayUtil;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 /// Wrapper around a [`TermsEnum`] and an integer that identifies it.
@@ -177,18 +178,24 @@ impl TermState {
       term_prefix8: 0,
     }
   }
-  pub(crate) fn copy_from<TE>(&mut self, tei: &TermsEnumIndex<TE>) -> Result<()>
+  pub(crate) fn swap_with<TE>(&mut self, tei: &mut TermsEnumIndex<TE>) -> Result<()>
   where
     TE: TermsEnum,
   {
-    match tei.term() {
-      Some(t) => {
-        self.term.copy_bytes_from_ref(t)?;
-        self.term_prefix8 = tei.current_term_prefix8;
-        Ok(())
-      },
-      None => Err(LuceneError::illegal_state("term in TermsEnumIndex is None")),
+    let term = tei
+      .current_term
+      .as_mut()
+      .ok_or_else(|| LuceneError::illegal_state("term in TermsEnumIndex is None"))?;
+
+    if term.length > ArrayUtil::MAX_ARRAY_LENGTH {
+      // Retain the builder's length check for an oversized custom TermsEnum term.
+      self.term.copy_bytes_from_ref(term)?;
+      self.term_prefix8 = tei.current_term_prefix8;
+    } else {
+      std::mem::swap(self.term.get_bytes_mut_ref(), term);
+      std::mem::swap(&mut self.term_prefix8, &mut tei.current_term_prefix8);
     }
+    Ok(())
   }
 }
 /// Copy the first 8 bytes of the given term as a comparable unsigned long.

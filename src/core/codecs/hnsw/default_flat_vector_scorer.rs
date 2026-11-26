@@ -294,6 +294,7 @@ where
   vectors1: Option<<FV as FloatVectorValues>::FloatVectorValues>,
   vectors2: Option<<FV as FloatVectorValues>::FloatVectorValues>,
   similarity_function: Sim,
+  mapped_vectors: Option<(MappedFloatVectors, MappedFloatVectors)>,
 }
 impl<FV, Sim: VectorSimilarity> FloatScoringSupplier<FV, Sim>
 where
@@ -302,11 +303,24 @@ where
   pub(crate) fn new(vectors: FV, similarity_function: Sim) -> Result<Self> {
     let vectors1 = FloatVectorValues::float_copy(&vectors)?;
     let vectors2 = FloatVectorValues::float_copy(&vectors)?;
+    let mapped_vectors = if Sim::SUPPORTS_MAPPED_FLOAT_INPUT {
+      vectors1
+        .as_ref()
+        .and_then(FloatVectorValues::mapped_float_vectors)
+        .zip(
+          vectors2
+            .as_ref()
+            .and_then(FloatVectorValues::mapped_float_vectors),
+        )
+    } else {
+      None
+    };
     Ok(Self {
       vectors,
       vectors1,
       vectors2,
       similarity_function,
+      mapped_vectors,
     })
   }
 }
@@ -323,12 +337,25 @@ where
   type RandomVectorScorerSupplier = Self;
 
   fn scorer(&self, ord: usize) -> Result<Self::Scorer<'_>> {
+    let mapped_rows = self
+      .mapped_vectors
+      .as_ref()
+      .and_then(|(targets, candidates)| {
+        let dimension = targets.dimension();
+        if dimension == 0 || dimension != candidates.dimension() {
+          return None;
+        }
+        let target = targets.as_slice()?.chunks_exact(dimension).nth(ord)?;
+        let rows = candidates.as_slice()?.chunks_exact(dimension);
+        Some((target, rows))
+      });
     Ok(RandomVectorScorerF32Impl::new(
       &self.vectors,
       &self.vectors1,
       &self.vectors2,
       self.similarity_function,
       ord,
+      mapped_rows,
     ))
   }
 
@@ -356,6 +383,7 @@ where
   vectors2: &'a Option<<FV as FloatVectorValues>::FloatVectorValues>,
   similarity_function: Sim,
   ord: usize,
+  mapped_rows: Option<(&'a [f32], std::slice::ChunksExact<'a, f32>)>,
 }
 impl<'a, FV, Sim: VectorSimilarity> RandomVectorScorerF32Impl<'a, FV, Sim>
 where
@@ -367,6 +395,7 @@ where
     vectors2: &'a Option<<FV as FloatVectorValues>::FloatVectorValues>,
     similarity_function: Sim,
     ord: usize,
+    mapped_rows: Option<(&'a [f32], std::slice::ChunksExact<'a, f32>)>,
   ) -> Self {
     Self {
       vectors,
@@ -374,6 +403,7 @@ where
       vectors2,
       similarity_function,
       ord,
+      mapped_rows,
     }
   }
 }
@@ -393,7 +423,15 @@ where
     debug_assert_eq!(self.vectors1.is_some(), self.vectors2.is_some());
 
     match (self.vectors1.as_ref(), self.vectors2.as_ref()) {
-      (Some(v1), Some(v2)) => score_float_vectors(v1, v2, self.similarity_function, self.ord, node),
+      (Some(v1), Some(v2)) => {
+        if let Some((target, rows)) = &self.mapped_rows
+          && let Some(candidate) = rows.clone().nth(node)
+          && let Some(score) = v2.compare_mapped_float(target, candidate, self.similarity_function)
+        {
+          return score;
+        }
+        score_float_vectors(v1, v2, self.similarity_function, self.ord, node)
+      },
       (None, None) => score_float_vectors(
         self.vectors,
         self.vectors,

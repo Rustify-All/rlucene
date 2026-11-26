@@ -37,26 +37,18 @@ pub(crate) struct SequentialDocIDMerger<S> {
   current: Option<usize>,
   next_index: usize,
 }
-impl<S> SequentialDocIDMerger<S>
-where
-  S: SubBase,
-{
-  pub fn new(subs: Vec<Sub<S>>) -> Result<Self> {
+impl<S> SequentialDocIDMerger<S> {
+  fn new(subs: Vec<Sub<S>>) -> Self {
     let mut doc_id_merger = Self {
       subs,
       current: None,
       next_index: 0,
     };
-    doc_id_merger.reset()?;
-    Ok(doc_id_merger)
+    doc_id_merger.reset();
+    doc_id_merger
   }
-}
 
-impl<S> DocIDMerger<S> for SequentialDocIDMerger<S>
-where
-  S: SubBase,
-{
-  fn reset(&mut self) -> Result<()> {
+  fn reset(&mut self) {
     if !self.subs.is_empty() {
       self.current = Some(0);
       self.next_index = 1;
@@ -64,16 +56,18 @@ where
       self.current = None;
       self.next_index = 0;
     }
-    Ok(())
   }
 
-  fn next(&mut self) -> Result<Option<usize>> {
+  fn next_with<C: ?Sized>(&mut self, context: &mut C) -> Result<Option<usize>>
+  where
+    S: DocIDMergerSub<C>,
+  {
     loop {
       match self.current {
         Some(current) => {
           let next_mapped_doc = {
             let current = &mut self.subs[current];
-            current.next_mapped_doc()?
+            current.next_mapped_doc(context)?
           };
           if next_mapped_doc != NO_MORE_DOCS {
             return Ok(Some(current));
@@ -97,11 +91,11 @@ pub(crate) struct SortedDocIDMerger<S> {
   queue: PriorityQueue<usize, SubCompare<S>>,
   queue_min_doc_id: i32,
 }
-impl<S> SortedDocIDMerger<S>
-where
-  S: SubBase,
-{
-  fn new(subs: Vec<Sub<S>>, max_count: usize) -> Result<Self> {
+impl<S> SortedDocIDMerger<S> {
+  fn new<C: ?Sized>(subs: Vec<Sub<S>>, max_count: usize, context: &mut C) -> Result<Self>
+  where
+    S: DocIDMergerSub<C>,
+  {
     if max_count <= 1 {
       return Err(LuceneError::illegal_argument(""));
     }
@@ -112,7 +106,7 @@ where
       queue,
       queue_min_doc_id: 0,
     };
-    merger.reset()?;
+    merger.reset_with(context)?;
     Ok(merger)
   }
   fn set_queue_min_doc_id(&mut self) -> Result<()> {
@@ -128,12 +122,11 @@ where
     }
     Ok(())
   }
-}
-impl<S> DocIDMerger<S> for SortedDocIDMerger<S>
-where
-  S: SubBase,
-{
-  fn reset(&mut self) -> Result<()> {
+
+  fn reset_with<C: ?Sized>(&mut self, context: &mut C) -> Result<()>
+  where
+    S: DocIDMergerSub<C>,
+  {
     // caller may not have fully consumed the queue:
     self.queue.clear();
     self.current = None;
@@ -146,7 +139,7 @@ where
     }
     // Keep the queue empty until every sub has advanced successfully.
     for i in 1..self.queue.compare.subs.len() {
-      self.queue.compare.subs[i].next_mapped_doc()?;
+      self.queue.compare.subs[i].next_mapped_doc(context)?;
       if self.queue.compare.subs[i].mapped_doc_id != NO_MORE_DOCS {
         self.queue.add(i)?;
       }
@@ -156,9 +149,15 @@ where
     Ok(())
   }
 
-  fn next(&mut self) -> Result<Option<usize>> {
+  fn next_with<C: ?Sized>(&mut self, context: &mut C) -> Result<Option<usize>>
+  where
+    S: DocIDMergerSub<C>,
+  {
     let (next_doc, current) = match self.current {
-      Some(current) => (self.queue.compare.subs[current].next_mapped_doc()?, current),
+      Some(current) => (
+        self.queue.compare.subs[current].next_mapped_doc(context)?,
+        current,
+      ),
       None => {
         return Err(LuceneError::illegal_state("current is None"))?;
       },
@@ -210,10 +209,7 @@ pub(crate) enum DocIDMergerEnum<S> {
   Sequential(SequentialDocIDMerger<S>),
   Sorted(SortedDocIDMerger<S>),
 }
-impl<S> DocIDMergerEnum<S>
-where
-  S: SubBase,
-{
+impl<S> DocIDMergerEnum<S> {
   pub(crate) fn get_subs_mut(&mut self) -> &mut [Sub<S>] {
     match self {
       DocIDMergerEnum::Sequential(merger) => &mut merger.subs,
@@ -226,37 +222,43 @@ where
       DocIDMergerEnum::Sorted(merger) => &mut merger.queue.compare.subs,
     }
   }
-  pub(crate) fn clear_subs(&mut self) {
-    match self {
-      DocIDMergerEnum::Sequential(merger) => merger.subs.clear(),
-      DocIDMergerEnum::Sorted(merger) => merger.queue.compare.subs.clear(),
-    }
-  }
-
   pub(crate) fn get_subs(&self) -> &[Sub<S>] {
     match self {
       DocIDMergerEnum::Sequential(merger) => &merger.subs,
       DocIDMergerEnum::Sorted(merger) => &merger.queue.compare.subs,
     }
   }
-}
-
-impl<S> DocIDMerger<S> for DocIDMergerEnum<S>
-where
-  S: SubBase,
-{
-  fn reset(&mut self) -> Result<()> {
+  pub(crate) fn reset_with<C: ?Sized>(&mut self, context: &mut C) -> Result<()>
+  where
+    S: DocIDMergerSub<C>,
+  {
     match self {
-      DocIDMergerEnum::Sequential(merger) => merger.reset(),
-      DocIDMergerEnum::Sorted(merger) => merger.reset(),
+      DocIDMergerEnum::Sequential(merger) => {
+        merger.reset();
+        Ok(())
+      },
+      DocIDMergerEnum::Sorted(merger) => merger.reset_with(context),
     }
   }
 
-  fn next(&mut self) -> Result<Option<usize>> {
+  pub(crate) fn next_with<C: ?Sized>(&mut self, context: &mut C) -> Result<Option<usize>>
+  where
+    S: DocIDMergerSub<C>,
+  {
     match self {
-      DocIDMergerEnum::Sequential(merger) => merger.next(),
-      DocIDMergerEnum::Sorted(merger) => merger.next(),
+      DocIDMergerEnum::Sequential(merger) => merger.next_with(context),
+      DocIDMergerEnum::Sorted(merger) => merger.next_with(context),
     }
+  }
+}
+
+impl<S: SubBase> DocIDMerger<S> for DocIDMergerEnum<S> {
+  fn reset(&mut self) -> Result<()> {
+    self.reset_with(&mut ())
+  }
+
+  fn next(&mut self) -> Result<Option<usize>> {
+    self.next_with(&mut ())
   }
 }
 
@@ -273,23 +275,20 @@ impl<S> Sub<S> {
       mapped_doc_id: 0,
     }
   }
-}
-
-impl<S> Sub<S>
-where
-  S: SubBase,
-{
   /// Like `next_doc()` but skips over unmapped docs and returns the next
   /// mapped doc ID, or [`NO_MORE_DOCS`](crate::core::search::doc_id_set_iterator::NO_MORE_DOCS) when exhausted.
   /// This method sets `mapped_doc_id` as a side effect.
-  fn next_mapped_doc(&mut self) -> Result<i32> {
+  fn next_mapped_doc<C: ?Sized>(&mut self, context: &mut C) -> Result<i32>
+  where
+    S: DocIDMergerSub<C>,
+  {
     loop {
-      let doc = self.sub.next_doc()?;
+      let doc = self.sub.next_doc_with(context)?;
       if doc == NO_MORE_DOCS {
         self.mapped_doc_id = NO_MORE_DOCS;
         return Ok(NO_MORE_DOCS);
       }
-      let mapped_doc = self.sub.get_doc_map()?.get(doc)?;
+      let mapped_doc = self.sub.doc_map()?.get(doc)?;
       if mapped_doc != -1 {
         self.mapped_doc_id = mapped_doc;
         return Ok(mapped_doc);
@@ -305,6 +304,25 @@ pub trait SubBase {
   fn get_doc_map(&self) -> Result<&Self::DocMap>;
 }
 
+/// Advances a sub with state borrowed for this call. Owned subs use an empty context.
+pub(crate) trait DocIDMergerSub<C: ?Sized> {
+  type DocMap: DocMap;
+  fn next_doc_with(&mut self, context: &mut C) -> Result<i32>;
+  fn doc_map(&self) -> Result<&Self::DocMap>;
+}
+
+impl<S: SubBase> DocIDMergerSub<()> for S {
+  type DocMap = S::DocMap;
+
+  fn next_doc_with(&mut self, _context: &mut ()) -> Result<i32> {
+    self.next_doc()
+  }
+
+  fn doc_map(&self) -> Result<&Self::DocMap> {
+    self.get_doc_map()
+  }
+}
+
 struct SubCompare<S> {
   subs: Vec<Sub<S>>,
 }
@@ -313,10 +331,7 @@ impl<S> SubCompare<S> {
     Self { subs }
   }
 }
-impl<S> Compare<usize> for SubCompare<S>
-where
-  S: SubBase,
-{
+impl<S> Compare<usize> for SubCompare<S> {
   fn less_than(&self, a: &usize, b: &usize) -> Result<bool> {
     debug_assert!(self.subs[*a].mapped_doc_id != self.subs[*b].mapped_doc_id);
     Ok(self.subs[*a].mapped_doc_id < self.subs[*b].mapped_doc_id)
@@ -324,22 +339,23 @@ where
 }
 
 /// Construct this from the provided subs, specifying the maximum sub count.
-pub(crate) fn of_with_max_count<S>(
+pub(crate) fn of_with_max_count<S, C: ?Sized>(
   subs: Vec<Sub<S>>,
   max_count: usize,
   index_is_sorted: bool,
+  context: &mut C,
 ) -> Result<DocIDMergerEnum<S>>
 where
-  S: SubBase,
+  S: DocIDMergerSub<C>,
 {
   if index_is_sorted && max_count > 1 {
     Ok(DocIDMergerEnum::Sorted(SortedDocIDMerger::new(
-      subs, max_count,
+      subs, max_count, context,
     )?))
   } else {
     Ok(DocIDMergerEnum::Sequential(SequentialDocIDMerger::new(
       subs,
-    )?))
+    )))
   }
 }
 /// Construct this from the provided subs.
@@ -348,5 +364,5 @@ where
   S: SubBase,
 {
   let max_count = subs.len();
-  of_with_max_count(subs, max_count, index_is_sorted)
+  of_with_max_count(subs, max_count, index_is_sorted, &mut ())
 }

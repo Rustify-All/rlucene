@@ -1028,64 +1028,38 @@ where
 
     debug_assert_eq!(sum(&field_lengths), doc_len);
 
+    let required = prefix_lengths
+      .into_iter()
+      .zip(suffix_lengths)
+      .zip(field_term_freqs)
+      .zip(position_index)
+      .take(num_fields);
+    let mut term_data = smallvec::SmallVec::with_capacity(required.size_hint().0);
+    let mut positions = positions.into_iter();
+    let mut start_offsets = start_offsets.into_iter();
+    let mut lengths = lengths.into_iter();
+    let mut payload_index = payload_index.into_iter();
+    for (((prefix_lengths, suffix_lengths), term_freqs), position_index) in required {
+      term_data.push(Rc::new(TVTermData {
+        prefix_lengths: prefix_lengths.into_boxed_slice(),
+        suffix_lengths: suffix_lengths.into_boxed_slice(),
+        term_freqs: term_freqs.into_boxed_slice(),
+        position_index: position_index.into_boxed_slice(),
+        positions: positions.next().unwrap_or_default().into_boxed_slice(),
+        start_offsets: start_offsets.next().unwrap_or_default().into_boxed_slice(),
+        lengths: lengths.next().unwrap_or_default().into_boxed_slice(),
+        payload_index: PayloadIndex::Compact(
+          payload_index.next().unwrap_or_default().into_boxed_slice(),
+        ),
+      }));
+    }
+
     Ok(Some(TVFields::new(
       field_nums,
       field_flags,
       field_num_offs,
       field_lengths,
-      prefix_lengths
-        .into_iter()
-        .zip(suffix_lengths)
-        .zip(field_term_freqs)
-        .zip(position_index)
-        .zip(
-          positions
-            .into_iter()
-            .chain(std::iter::repeat_with(Vec::new))
-            .take(num_fields),
-        )
-        .zip(
-          start_offsets
-            .into_iter()
-            .chain(std::iter::repeat_with(Vec::new))
-            .take(num_fields),
-        )
-        .zip(
-          lengths
-            .into_iter()
-            .chain(std::iter::repeat_with(Vec::new))
-            .take(num_fields),
-        )
-        .zip(
-          payload_index
-            .into_iter()
-            .chain(std::iter::repeat_with(Vec::new))
-            .take(num_fields),
-        )
-        .map(
-          |(
-            (
-              (
-                ((((prefix_lengths, suffix_lengths), term_freqs), position_index), positions),
-                start_offsets,
-              ),
-              lengths,
-            ),
-            payload_index,
-          )| {
-            Rc::new(TVTermData {
-              prefix_lengths: prefix_lengths.into_boxed_slice(),
-              suffix_lengths: suffix_lengths.into_boxed_slice(),
-              term_freqs: term_freqs.into_boxed_slice(),
-              position_index: position_index.into_boxed_slice(),
-              positions: positions.into_boxed_slice(),
-              start_offsets: start_offsets.into_boxed_slice(),
-              lengths: lengths.into_boxed_slice(),
-              payload_index: PayloadIndex::Compact(payload_index.into_boxed_slice()),
-            })
-          },
-        )
-        .collect(),
+      term_data,
       payload_offset,
       payload_len,
       suffix_bytes,

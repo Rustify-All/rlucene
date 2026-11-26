@@ -117,6 +117,30 @@ impl<const N: usize> HeapPointWriter<N> {
     let bytes_per_doc = self.config.bytes_per_doc();
     let index_i = bytes_per_doc * i;
     let index_j = bytes_per_doc * j;
+
+    macro_rules! swap_records {
+      ($width:literal) => {
+        if let Ok(scratch) = <&mut [u8; $width]>::try_from(self.scratch.as_mut_slice())
+          && let Ok([left, right]) = heap_value
+            .value
+            .as_chunks_mut::<$width>()
+            .0
+            .get_disjoint_mut([i, j])
+        {
+          let previous = *left;
+          *scratch = previous;
+          *left = *right;
+          *right = previous;
+          return Ok(());
+        }
+      };
+    }
+
+    match bytes_per_doc {
+      8 => swap_records!(8),
+      16 => swap_records!(16),
+      _ => {},
+    }
     let copy_source = &heap_value.value[index_i..index_i + bytes_per_doc];
     self.scratch[..copy_source.len()].copy_from_slice(copy_source);
     // Keep the existing scratch update when swapping a point with itself.
