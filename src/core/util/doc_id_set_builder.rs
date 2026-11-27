@@ -161,6 +161,7 @@ impl DocIdSetBuilder {
   }
   pub fn build(&mut self) -> Result<DocIdSetBuilderEnum> {
     self.build_with(
+      false,
       |bits, cost| {
         Ok(DocIdSetBuilderEnum::BitDoc(BitDocIdSet::with_cost(
           Some(bits),
@@ -178,6 +179,7 @@ impl DocIdSetBuilder {
   /// Moves the completed doc IDs into a single independent iterator.
   pub fn build_iterator(&mut self) -> Result<OwnedDocIdSetBuilderIterator> {
     self.build_with(
+      true,
       |bits, cost| {
         Ok(DocIdSetBuilderIterator::BitSet(BitSetIterator::new(
           bits, cost,
@@ -191,7 +193,12 @@ impl DocIdSetBuilder {
     )
   }
 
-  fn build_with<T, FB, FA>(&mut self, bit_set: FB, int_array: FA) -> Result<T>
+  fn build_with<T, FB, FA>(
+    &mut self,
+    allow_sparse_bit_set: bool,
+    bit_set: FB,
+    int_array: FA,
+  ) -> Result<T>
   where
     FB: FnOnce(FixedBitSet, i64) -> Result<T>,
     FA: FnOnce(Vec<i32>, usize) -> Result<T>,
@@ -208,6 +215,9 @@ impl DocIdSetBuilder {
         bit_set(bits, cost as i64)
       } else {
         let len = self.buffer.len();
+        if allow_sparse_bit_set && let Some(bits) = self.try_sparse_bit_set()? {
+          return bit_set(bits, len as i64);
+        }
         if len >= INSERTION_SORT_THRESHOLD {
           // The radix sorter orders unsigned values. Retain signed order for
           // inputs outside the document-ID domain.
@@ -234,6 +244,22 @@ impl DocIdSetBuilder {
     self.buffer.clear();
     self.bit_set = None;
     unwrap_caught_result!(result)
+  }
+  fn try_sparse_bit_set(&self) -> Result<Option<FixedBitSet>> {
+    let len = self.buffer.len();
+    // Favor random access for an owned iterator when the bitmap costs at
+    // most about 32 bytes per match. Keep small and multi-valued sets sparse.
+    if self.multi_valued || len < INSERTION_SORT_THRESHOLD || len <= self.threshold / 2 {
+      return Ok(None);
+    }
+    let mut bits = FixedBitSet::new(self.max_doc as usize);
+    for &doc in &self.buffer {
+      if !(0..self.max_doc).contains(&doc) || bits.get_and_set(doc as usize)? {
+        // Leave the buffer intact for the ordinary signed sort and duplicate checks.
+        return Ok(None);
+      }
+    }
+    Ok(Some(bits))
   }
   fn no_dups(&self) -> bool {
     for i in 1..self.buffer.len() {
