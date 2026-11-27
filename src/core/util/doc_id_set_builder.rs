@@ -27,6 +27,7 @@ use crate::core::util::bit_set_iterator::BitSetIterator;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::fixed_bit_set::FixedBitSet;
 use crate::core::util::int_array_doc_id_set::{IntArrayDocIdSet, IntArrayDocIdSetIterator};
+use crate::core::util::lsb_radix_sorter::{INSERTION_SORT_THRESHOLD, LSBRadixSorter};
 use std::borrow::Borrow;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -206,7 +207,20 @@ impl DocIdSetBuilder {
         })?;
         bit_set(bits, cost as i64)
       } else {
-        self.buffer.sort_unstable();
+        let len = self.buffer.len();
+        if len >= INSERTION_SORT_THRESHOLD {
+          // The radix sorter orders unsigned values. Retain signed order for
+          // inputs outside the document-ID domain.
+          let used_bits = self.buffer.iter().fold(0, |bits, &doc| bits | doc);
+          if used_bits >= 0 {
+            let num_bits = (i32::BITS - used_bits.leading_zeros()) as usize;
+            LSBRadixSorter::new().sort(num_bits, &mut self.buffer, len)?;
+          } else {
+            self.buffer.sort_unstable();
+          }
+        } else {
+          self.buffer.sort_unstable();
+        }
         if self.multi_valued {
           self.buffer.dedup();
         } else {

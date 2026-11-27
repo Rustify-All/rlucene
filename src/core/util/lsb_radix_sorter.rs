@@ -140,5 +140,5 @@ impl LSBRadixSorter {
   }
 }
 
-const INSERTION_SORT_THRESHOLD: usize = 30;
+pub(super) const INSERTION_SORT_THRESHOLD: usize = 30;
 const HISTOGRAM_SIZE: usize = 256;
