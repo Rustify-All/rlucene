@@ -43,10 +43,8 @@ impl LSBRadixSorter {
     }
   }
   #[inline(never)]
-  fn sum_histogram<H: AsMut<[usize]> + ?Sized>(histogram: &mut H) {
+  fn sum_histogram(histogram: &mut [usize; 256]) {
     use wide::u64x4;
-
-    let histogram = histogram.as_mut();
 
     let mut accum = 0u64;
     for chunk in histogram.as_chunks_mut::<4>().0 {
@@ -69,17 +67,15 @@ impl LSBRadixSorter {
       accum += lanes[3];
     }
   }
-  fn reorder<H: AsMut<[usize]> + ?Sized>(
+  fn reorder(
     array: &[i32],
     len: usize,
-    histogram: &mut H,
+    histogram: &mut [usize; 256],
     shift: usize,
     dest: &mut [i32],
   ) {
-    let histogram = histogram.as_mut();
-    let mask = histogram.len() - 1;
     for &v in &array[..len] {
-      let b = ((v as u32) >> shift) as usize & mask;
+      let b = (((v as u32) >> shift) & 0xFF) as usize;
       let idx = histogram[b];
       dest[idx] = v;
       histogram[b] += 1;
@@ -126,53 +122,6 @@ impl LSBRadixSorter {
     }
 
     ArrayUtil::grow_no_copy(&mut self.buffer, len, || 0)?;
-    // Use wider histograms only when they reduce the number of scatters.
-    // Constant digits need no scatter in either layout.
-    if (17..=2 * WIDE_DIGIT_BITS).contains(&num_bits) && len >= WIDE_HISTOGRAM_SIZE && {
-      let (set_bits, common_bits) = array[..len]
-        .iter()
-        .fold((0, u32::MAX), |(set_bits, common_bits), &value| {
-          (set_bits | value as u32, common_bits & value as u32)
-        });
-      let varying = set_bits ^ common_bits;
-      let narrow_scatters = [0xFF, 0xFF00, 0xFF0000]
-        .into_iter()
-        .filter(|mask| varying & mask != 0)
-        .count();
-      let digit_mask = WIDE_HISTOGRAM_SIZE as u32 - 1;
-      let wide_scatters = [digit_mask, digit_mask << WIDE_DIGIT_BITS]
-        .into_iter()
-        .filter(|mask| varying & mask != 0)
-        .count();
-      // Fall back to the same byte semantics for an understated bit count.
-      set_bits < (1 << num_bits) && wide_scatters < narrow_scatters
-    } {
-      let upper_size = 1 << (num_bits - WIDE_DIGIT_BITS);
-      let mut counts = vec![0; WIDE_HISTOGRAM_SIZE + upper_size];
-      let (lower, upper) = counts.split_at_mut(WIDE_HISTOGRAM_SIZE);
-      for &value in &array[..len] {
-        lower[value as usize & (WIDE_HISTOGRAM_SIZE - 1)] += 1;
-        upper[(value as u32 >> WIDE_DIGIT_BITS) as usize] += 1;
-      }
-
-      let mut input = &mut array[..len];
-      let mut output = &mut self.buffer[..len];
-      let mut swapped = false;
-      for (histogram, shift) in [(lower, 0), (upper, WIDE_DIGIT_BITS)] {
-        let first_digit = ((input[0] as u32 >> shift) as usize) & (histogram.len() - 1);
-        if histogram[first_digit] != len {
-          Self::sum_histogram(histogram);
-          Self::reorder(input, len, histogram, shift, output);
-          std::mem::swap(&mut input, &mut output);
-          swapped = !swapped;
-        }
-      }
-      if swapped {
-        output.copy_from_slice(input);
-      }
-      return Ok(());
-    }
-
     let mut swapped = false;
     let mut arr: &mut [i32] = array;
     let mut buf: &mut [i32] = &mut self.buffer;
@@ -193,6 +142,3 @@ impl LSBRadixSorter {
 
 pub(super) const INSERTION_SORT_THRESHOLD: usize = 30;
 const HISTOGRAM_SIZE: usize = 256;
-
-const WIDE_DIGIT_BITS: usize = 11;
-const WIDE_HISTOGRAM_SIZE: usize = 1 << WIDE_DIGIT_BITS;
