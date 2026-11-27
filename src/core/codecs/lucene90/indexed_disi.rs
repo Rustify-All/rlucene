@@ -239,7 +239,9 @@ where
       jump_table_entry_count,
       dense_rank_power,
       dense_rank_words: if dense_rank_power == -1 {
-        0
+        // The current word can start at -1, so the furthest in-block
+        // advance spans DENSE_BLOCK_LONGS words.
+        DENSE_BLOCK_LONGS as i32 + 1
       } else {
         1 << (dense_rank_power - 6)
       },
@@ -585,7 +587,7 @@ impl MethodBehavior for DenseMethod {
     // If possible, skip ahead using the rank cache
     // If the distance between the current position and the target is <
     // rank-longs there is no sense in using rank
-    if disi.dense_rank_power != -1 && target_word_index - disi.word_index >= disi.dense_rank_words {
+    if target_word_index - disi.word_index >= disi.dense_rank_words {
       rank_skip(disi, target_in_block)?;
     }
 
@@ -631,13 +633,15 @@ impl MethodBehavior for DenseMethod {
     // If possible, skip ahead using the rank cache
     // If the distance between the current position and the target is <
     // rank-longs there is no sense in using rank
-    if disi.dense_rank_power != -1 && target_word_index - disi.word_index >= disi.dense_rank_words {
+    if target_word_index - disi.word_index >= disi.dense_rank_words {
       rank_skip(disi, target_in_block)?;
     }
 
-    for _ in (disi.word_index + 1)..=target_word_index {
+    let mut word_index = disi.word_index;
+    while word_index < target_word_index {
       disi.word = disi.slice.read_long()?;
       disi.number_of_ones += disi.word.count_ones() as i32;
+      word_index += 1;
     }
 
     disi.word_index = target_word_index;

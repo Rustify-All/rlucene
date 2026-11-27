@@ -573,10 +573,34 @@ impl DocIdsWriter {
   {
     let mut i = 0;
     let count_usize = count;
+    // Each complete group is three little-endian words. If it would cross
+    // EOF, keep the original per-word reads and their cursor progression.
+    let borrow_groups = count >= 8
+      && input
+        .get_file_pointer()
+        .ok()
+        .zip(input.length().ok())
+        .is_some_and(|(position, length)| length.saturating_sub(position) / 24 >= count / 8);
     while i < count_usize.saturating_sub(7) {
-      let l1 = input.read_long()? as u64;
-      let l2 = input.read_long()? as u64;
-      let l3 = input.read_long()? as u64;
+      let [l1, l2, l3] = if borrow_groups {
+        let bytes = input.get_bytes(24)?;
+        let ([first, second, third], []) = bytes.as_chunks::<8>() else {
+          return Err(LuceneError::illegal_state(
+            "Expected three longs in a 24-bit doc ID group",
+          ));
+        };
+        [
+          u64::from_le_bytes(*first),
+          u64::from_le_bytes(*second),
+          u64::from_le_bytes(*third),
+        ]
+      } else {
+        [
+          input.read_long()? as u64,
+          input.read_long()? as u64,
+          input.read_long()? as u64,
+        ]
+      };
       visitor.visit((l1 >> 40) as i32)?;
       visitor.visit(((l1 >> 16) & 0xffffff) as i32)?;
       visitor.visit((((l1 & 0xffff) << 8) | ((l2 >> 56) & 0xff)) as i32)?;

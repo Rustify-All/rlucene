@@ -940,6 +940,7 @@ impl DataInput for MemorySegmentIndexInput {
     super::data_input::read_vint_by_byte(self)
   }
 
+  #[inline]
   fn get_bytes<'a>(&'a mut self, len: usize) -> Result<Cow<'a, [u8]>> {
     let position = *self.position.get_mut();
     let state = self.state.get_mut();
