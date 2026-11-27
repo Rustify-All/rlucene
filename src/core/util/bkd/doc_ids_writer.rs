@@ -28,6 +28,7 @@ use crate::core::util::longs_ref::LongsRef;
 
 pub struct DocIdsWriter {
   scratch_longs: LongsRef,
+  scratch_continuous_words: Vec<i64>,
   /// IntsRef to be used to iterate over the scratch buffer. A single
   /// instance owns the scratch buffer; only its length is reset for each visit.
   ///
@@ -59,6 +60,7 @@ impl DocIdsWriter {
   pub fn new(max_points_in_leaf: usize) -> Self {
     Self {
       scratch_longs: LongsRef::new(),
+      scratch_continuous_words: Vec::new(),
       scratch_ints_ref: IntsRef::from_slice(Vec::new(), 0, 0),
       max_points_in_leaf,
     }
@@ -286,6 +288,7 @@ impl DocIdsWriter {
       ))),
     }
   }
+  #[inline(always)]
   fn read_bit_set_iterator<II>(
     &mut self,
     input: &mut II,
@@ -479,7 +482,7 @@ impl DocIdsWriter {
   {
     let bpv = input.read_byte()? as i8;
     match bpv {
-      DocIdsWriter::CONTINUOUS_IDS => Self::read_continuous_ids_with_visitor(input, count, visitor),
+      DocIdsWriter::CONTINUOUS_IDS => self.read_continuous_ids_with_visitor(input, count, visitor),
       DocIdsWriter::BITSET_IDS => self.read_bit_set_with_visitor(input, count, visitor),
       DocIdsWriter::DELTA_BPV_16 => self.read_delta16_with_visitor(input, count, visitor),
       DocIdsWriter::BPV_24 => Self::read_ints24_with_visitor(input, count, visitor),
@@ -509,6 +512,7 @@ impl DocIdsWriter {
     result
   }
   fn read_continuous_ids_with_visitor<II, V>(
+    &mut self,
     input: &mut II,
     count: usize,
     visitor: &mut V,
@@ -521,11 +525,14 @@ impl DocIdsWriter {
     let extra = start & 63;
     let offset = start - extra;
     let num_bits = count + extra;
-    let mut bit_set = FixedBitSet::with_set_prefix(num_bits, num_bits);
+    // Reuse the storage while creating a new bitmap and iterator for this block.
+    let words = std::mem::take(&mut self.scratch_continuous_words);
+    let mut bit_set = FixedBitSet::with_set_prefix_in(num_bits, num_bits, words);
     bit_set.clear_range(0, extra)?;
     let mut disi = DocBaseBitSetIterator::new(bit_set, count as i64, offset)?;
-    visitor.visit_with_iterator(&mut disi)?;
-    Ok(())
+    let result = visitor.visit_with_iterator(&mut disi);
+    self.scratch_continuous_words = disi.bits.bits;
+    result
   }
   fn read_legacy_delta_vints_with_visitor<II, V>(
     input: &mut II,

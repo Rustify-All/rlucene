@@ -735,65 +735,78 @@ where
   }
 
   fn read_node_data(&mut self, is_left: bool) -> Result<()> {
-    self.levels[self.level].leaf_block_fp = self.levels[self.level - 1].leaf_block_fp;
+    let level = self.level;
+    let is_leaf = self.is_leaf_node();
+    let history_depth = self.levels.len() - 1;
+    let (parents, children) = self.levels.split_at_mut(level);
+    let parent = &parents[level - 1];
+    let current = &mut children[0];
+    let inner_nodes = &mut self.inner_nodes;
+
+    current.leaf_block_fp = parent.leaf_block_fp;
     if !is_left {
       // Read leaf block FP delta
-      let v: usize = self.inner_nodes.read_vlong()?.try_convert()?;
-      self.levels[self.level].leaf_block_fp += v;
+      let v: usize = inner_nodes.read_vlong()?.try_convert()?;
+      current.leaf_block_fp += v;
     }
 
-    if !self.is_leaf_node() {
-      let parent = self.level - 1;
-      let parent_dimension = self.levels[parent].dimension / self.config.bytes_per_dim;
+    if !is_leaf {
+      let bytes_per_dim = self.config.bytes_per_dim;
+      let num_index_dims = self.config.num_index_dims;
+      let single_index_dim = num_index_dims == 1;
+      let parent_dimension = if single_index_dim {
+        0
+      } else {
+        parent.dimension / bytes_per_dim
+      };
       let mask = 1u8 << parent_dimension;
-      let negative_deltas = &mut self.negative_deltas[..self.levels.len() - 1];
-      let signs = (negative_deltas[parent] & !mask) | if is_left { mask } else { 0 };
-      negative_deltas[self.level] = signs;
+      let negative_deltas = &mut self.negative_deltas[..history_depth];
+      let signs = (negative_deltas[level - 1] & !mask) | if is_left { mask } else { 0 };
+      negative_deltas[level] = signs;
 
       // Clone or copy the previous level's split values
-      if self.levels[self.level].split_values.is_empty() {
-        self.levels[self.level].split_values = self.levels[self.level - 1].split_values.clone();
+      if current.split_values.is_empty() {
+        current.split_values = parent.split_values.clone();
       } else {
-        let (before, after) = self.levels.split_at_mut(self.level);
-        let source =
-          &before[self.level - 1].split_values[..self.config.packed_index_bytes_length()];
-        after[0].split_values[..source.len()].copy_from_slice(source);
+        let source = &parent.split_values[..self.config.packed_index_bytes_length()];
+        current.split_values[..source.len()].copy_from_slice(source);
       }
 
       // Read split dim, prefix, and firstDiffByteDelta encoded as an int
-      let mut code: usize = self.inner_nodes.read_vint()?.try_convert()?;
-      let split_dim = code % self.config.num_index_dims;
-      self.levels[self.level].dimension = split_dim * self.config.bytes_per_dim;
-      code /= self.config.num_index_dims;
-      let prefix = code % (1 + self.config.bytes_per_dim);
-      let suffix = self.config.bytes_per_dim - prefix;
+      let code: usize = inner_nodes.read_vint()?.try_convert()?;
+      let (split_dim, code) = if single_index_dim {
+        (0, code)
+      } else {
+        (code % num_index_dims, code / num_index_dims)
+      };
+      let dimension = split_dim * bytes_per_dim;
+      current.dimension = dimension;
+      let prefix = code % (1 + bytes_per_dim);
+      let suffix = bytes_per_dim - prefix;
 
       if suffix > 0 {
-        let mut first_diff_byte_delta = (code / (1 + self.config.bytes_per_dim)) as i32;
+        let mut first_diff_byte_delta = (code / (1 + bytes_per_dim)) as i32;
         if signs & (1u8 << split_dim) != 0 {
           first_diff_byte_delta = -first_diff_byte_delta;
         }
-        let start_pos = self.levels[self.level].dimension + prefix;
-        let old_byte = self.levels[self.level].split_values[start_pos] as i32;
-        self.levels[self.level].split_values[start_pos] = (old_byte + first_diff_byte_delta) as u8;
+        let start_pos = dimension + prefix;
+        let old_byte = current.split_values[start_pos] as i32;
+        current.split_values[start_pos] = (old_byte + first_diff_byte_delta) as u8;
         DataInput::read_bytes(
-          &mut self.inner_nodes,
-          &mut self.levels[self.level].split_values,
+          inner_nodes,
+          &mut current.split_values,
           start_pos + 1,
           suffix - 1,
         )?;
-      } else {
-        // Our split value is == last split value in this dim, which can
-        // happen when there are many duplicate values.
       }
 
       let left_num_bytes = if self.node_id * 2 < self.leaf_node_offset {
-        self.inner_nodes.read_vint()?.try_convert()?
+        inner_nodes.read_vint()?.try_convert()?
       } else {
         0
       };
-      self.levels[self.level].right_node = self.inner_nodes.get_file_pointer()? + left_num_bytes;
-      self.levels[self.level].read_node_data = self.inner_nodes.get_file_pointer()?;
+      current.right_node = inner_nodes.get_file_pointer()? + left_num_bytes;
+      current.read_node_data = inner_nodes.get_file_pointer()?;
     }
     Ok(())
   }

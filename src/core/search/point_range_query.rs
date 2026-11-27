@@ -728,8 +728,7 @@ where
       // If all docs have exactly one value and the cost is greater
       // than half the leaf size then maybe we can make things faster
       // by computing the set of documents that do NOT match the range
-      let mut result = FixedBitSet::new(max_doc_usize);
-      result.set_with_range(0, max_doc_usize);
+      let mut result = FixedBitSet::with_set_prefix(max_doc_usize, max_doc_usize);
       let mut visitor = get_inverse_intersect_visitor(
         &mut result,
         max_doc as i64,

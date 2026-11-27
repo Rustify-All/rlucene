@@ -27,7 +27,6 @@ use crate::core::util::accountable::Accountable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use parking_lot::{Mutex, ReentrantMutex};
 use std::fmt::Display;
-use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Weak};
@@ -742,40 +741,54 @@ where
     (**self).index_base()
   }
 }
-/// A lightweight identity marker used to distinguish instances by identity,
-/// not by value.
+/// A stable instance identity.
 ///
-/// This type itself carries no semantic data. Its sole purpose is to provide
-/// a stable allocation whose address can be used as an identity token.
-#[derive(Debug)]
-struct IdentityTag;
-/// An identity wrapper whose equality and hashing are based on pointer identity.
-///
-/// Two [`Identity`] values are considered equal **if and
-/// only if** they point to
-/// the same underlying allocation (i.e. they represent the same instance),
-/// regardless of any external semantics.
-///
-/// This is commonly used to model Lucene-style *instance identity*:
-/// - whether two objects originate from the same underlying reader
-/// - whether two wrappers refer to the same logical component
-/// - whether two enum variants wrap the same inner instance
-#[derive(Debug, Clone)]
-pub struct Identity(Arc<IdentityTag>);
+/// Cloning this token preserves identity. Independently constructed tokens
+/// are distinct even when a token outlives its originating object.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Identity(u64);
 
 impl Identity {
   pub fn new() -> Self {
-    Identity(Arc::new(IdentityTag))
-  }
-  /// Returns the raw pointer to the underlying identity allocation.
-  ///
-  /// This pointer is used exclusively for identity comparison and hashing.
-  /// Its value must never be dereferenced.
-  #[inline]
-  fn ptr(&self) -> *const IdentityTag {
-    Arc::as_ptr(&self.0)
+    use std::cell::Cell;
+    use std::sync::atomic::AtomicU64;
+
+    const IDS_PER_RESERVATION: u64 = 1024;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    // Each thread owns its reserved interval. Publishing or cloning an
+    // identity never accesses the allocator for that interval.
+    std::thread_local! {
+      static REMAINING: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+    }
+
+    let reserve = |amount| {
+      NEXT
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| next.checked_add(amount))
+        .expect("instance identity space exhausted")
+    };
+    let value = REMAINING
+      .try_with(|range| {
+        let (next, end) = range.get();
+        let (next, end) = if next == end {
+          let start = reserve(IDS_PER_RESERVATION);
+          (start, start + IDS_PER_RESERVATION)
+        } else {
+          (next, end)
+        };
+        range.set((next + 1, end));
+        next
+      })
+      .unwrap_or_else(|_| reserve(1));
+    Self(value)
   }
 }
+
+impl std::fmt::Debug for Identity {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("Identity(IdentityTag)")
+  }
+}
+
 impl Default for Identity {
   fn default() -> Self {
     Self::new()
@@ -784,22 +797,6 @@ impl Default for Identity {
 
 impl Accountable for Identity {
   fn ram_bytes_used(&self) -> Result<i64> {
-    Ok(std::mem::size_of_val(self.0.as_ref()) as i64)
-  }
-}
-
-impl PartialEq for Identity {
-  fn eq(&self, other: &Self) -> bool {
-    std::ptr::eq(self.ptr(), other.ptr())
-  }
-}
-impl Eq for Identity {}
-
-impl Hash for Identity {
-  fn hash<H>(&self, state: &mut H)
-  where
-    H: Hasher,
-  {
-    (self.ptr() as usize).hash(state);
+    Ok(0)
   }
 }

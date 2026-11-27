@@ -150,10 +150,15 @@ impl FixedBitSet {
     Self::from_validated_parts(bits, num_bits, exact_size)
   }
   pub(crate) fn with_set_prefix(num_bits: usize, prefix: usize) -> Self {
+    Self::with_set_prefix_in(num_bits, prefix, Vec::new())
+  }
+
+  pub(super) fn with_set_prefix_in(num_bits: usize, prefix: usize, mut bits: Vec<i64>) -> Self {
     assert!(prefix <= num_bits);
     let num_words = Self::bits2words(num_bits);
     let full_words = prefix / 64;
-    let mut bits = Vec::with_capacity(num_words);
+    bits.clear();
+    bits.reserve_exact(num_words);
     bits.resize(full_words, -1);
     let remaining = prefix % 64;
     if remaining != 0 {

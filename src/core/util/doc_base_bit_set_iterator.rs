@@ -37,6 +37,7 @@ pub struct DocBaseBitSetIterator {
 }
 
 impl DocBaseBitSetIterator {
+  #[inline(always)]
   pub fn new(bits: FixedBitSet, cost: i64, doc_base: usize) -> Result<DocBaseBitSetIterator> {
     if cost < 0 {
       return Err(LuceneError::illegal_argument(format!(
