@@ -74,6 +74,20 @@ fn read_medium_string_set<DI: DataInput + ?Sized>(
   Ok(set)
 }
 
+#[inline]
+pub(super) fn read_vint_by_byte<I: DataInput + ?Sized>(input: &mut I) -> Result<i32> {
+  let mut b = input.read_byte()? as i32;
+  let mut i = b & 0x7F;
+  let mut shift = 7;
+
+  while (b & 0x80) != 0 {
+    b = input.read_byte()? as i32;
+    i |= (b & 0x7F).wrapping_shl(shift);
+    shift += 7;
+  }
+  Ok(i)
+}
+
 /// Base trait for performing read operations on Lucene's low-level data types.
 ///
 /// # Note
@@ -169,16 +183,7 @@ pub trait DataInput: Display + DataInputExt {
   /// [`DataOutput::write_vint`](crate::core::store::data_output::DataOutput::write_vint)
   #[inline]
   fn read_vint(&mut self) -> Result<i32> {
-    let mut b = self.read_byte()? as i32;
-    let mut i = b & 0x7F;
-    let mut shift = 7;
-
-    while (b & 0x80) != 0 {
-      b = self.read_byte()? as i32;
-      i |= (b & 0x7F).wrapping_shl(shift);
-      shift += 7;
-    }
-    Ok(i)
+    read_vint_by_byte(self)
   }
   /// Reads a [`zig-zag`](BitUtil::zig_zag_decode_i32)-encoded
   /// [`read_vint`](Self::read_vint) variable-length integer.

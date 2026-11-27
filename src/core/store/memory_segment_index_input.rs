@@ -916,6 +916,30 @@ impl MemorySegmentIndexInput {
 }
 
 impl DataInput for MemorySegmentIndexInput {
+  #[inline]
+  fn read_vint(&mut self) -> Result<i32> {
+    let position = self.position.get_mut();
+    let state = self.state.get_mut();
+    if let Some(bytes) = state.current.get(*position..).and_then(|bytes| bytes.first_chunk::<4>()) {
+      let packed = u32::from_le_bytes(*bytes);
+      let first = packed & 0x7f;
+      if packed & 0x80 == 0 {
+        *position += 1;
+        return Ok(first as i32);
+      }
+      let second = first | ((packed & 0x7f00) >> 1);
+      if packed & 0x8000 == 0 {
+        *position += 2;
+        return Ok(second as i32);
+      }
+      if packed & 0x800000 == 0 {
+        *position += 3;
+        return Ok((second | ((packed & 0x7f0000) >> 2)) as i32);
+      }
+    }
+    super::data_input::read_vint_by_byte(self)
+  }
+
   fn get_bytes<'a>(&'a mut self, len: usize) -> Result<Cow<'a, [u8]>> {
     let position = *self.position.get_mut();
     let state = self.state.get_mut();
