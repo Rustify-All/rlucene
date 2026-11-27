@@ -762,9 +762,12 @@ impl Identity {
     }
 
     let reserve = |amount| {
-      NEXT
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| next.checked_add(amount))
-        .expect("instance identity space exhausted")
+      expect_invariant!(
+        NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+          next.checked_add(amount)
+        }),
+        "process-local reader identities must fit in the u64 allocation space"
+      )
     };
     let value = REMAINING
       .try_with(|range| {

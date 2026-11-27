@@ -816,8 +816,10 @@ struct PostingsDocAndOrd {
 impl PostingsDocAndOrd {
   fn new(doc: i32, ord: i32) -> Self {
     Self {
-      ord_plus_one: NonZeroU32::new((ord + 1) as u32)
-        .expect("postings ordinal must be non-negative"),
+      ord_plus_one: expect_invariant!(
+        NonZeroU32::new((ord + 1) as u32),
+        "postings ordinals are drawn from a non-negative competitive range"
+      ),
       doc,
     }
   }
