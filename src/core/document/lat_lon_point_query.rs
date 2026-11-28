@@ -33,7 +33,7 @@ use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::numeric_utils::NumericUtils;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 /// Finds all previously indexed geo points that comply the given [`QueryRelation`] with the
 /// specified array of [`LatLonGeometry`].
 ///
@@ -104,8 +104,6 @@ impl SpatialQueryBase for LatLonPointSpatial {
     SpatialVisitorImpl<Arc<LatLonGeometryType<<LatLonGeometryEnum as Geometry>::Component2D>>>;
 
   fn get_spatial_visitor(&self) -> Result<Self::SpatialVisitor> {
-    let component2d_predicate =
-      GeoEncodingUtils::create_component_predicate(self.query_component2d.clone())?;
     // bounding box over all geometries, this can speed up tree intersection/cheaply improve
     // approximation for complex multi-geometries
     let min_lat = GeoEncodingUtils::encode_latitude(self.query_component2d.get_min_y())?;
@@ -113,18 +111,31 @@ impl SpatialQueryBase for LatLonPointSpatial {
     let min_lon = GeoEncodingUtils::encode_longitude(self.query_component2d.get_min_x())?;
     let max_lon = GeoEncodingUtils::encode_longitude(self.query_component2d.get_max_x())?;
 
-    Ok(SpatialVisitorImpl::from_predicate(
-      component2d_predicate,
+    Ok(SpatialVisitorImpl {
+      query_component2d: self.query_component2d.clone(),
+      component2d_predicate: ComponentPredicate::Deferred {
+        value: OnceLock::new(),
+        build: |geometry| GeoEncodingUtils::create_component_predicate(geometry.clone()),
+      },
       min_lat,
       max_lat,
       min_lon,
       max_lon,
-    ))
+    })
   }
 }
+
+enum ComponentPredicate<C> {
+  Ready(Component2DPredicate<C>),
+  Deferred {
+    value: OnceLock<Result<Component2DPredicate<C>>>,
+    build: fn(&C) -> Result<Component2DPredicate<C>>,
+  },
+}
+
 pub struct SpatialVisitorImpl<C> {
-  query_component2d: Option<C>,
-  component2d_predicate: Component2DPredicate<C>,
+  query_component2d: C,
+  component2d_predicate: ComponentPredicate<C>,
   min_lat: i32,
   max_lat: i32,
   min_lon: i32,
@@ -140,39 +151,16 @@ impl<C> SpatialVisitorImpl<C> {
     max_lon: i32,
   ) -> SpatialVisitorImpl<C> {
     SpatialVisitorImpl {
-      query_component2d: Some(query_component2d),
-      component2d_predicate,
+      query_component2d,
+      component2d_predicate: ComponentPredicate::Ready(component2d_predicate),
       min_lat,
       max_lat,
       min_lon,
       max_lon,
     }
-  }
-
-  fn from_predicate(
-    component2d_predicate: Component2DPredicate<C>,
-    min_lat: i32,
-    max_lat: i32,
-    min_lon: i32,
-    max_lon: i32,
-  ) -> Self {
-    Self {
-      query_component2d: None,
-      component2d_predicate,
-      min_lat,
-      max_lat,
-      min_lon,
-      max_lon,
-    }
-  }
-
-  fn query_component2d(&self) -> &C {
-    self
-      .query_component2d
-      .as_ref()
-      .unwrap_or_else(|| self.component2d_predicate.component2d())
   }
 }
+
 impl<C> SpatialVisitor for SpatialVisitorImpl<C>
 where
   C: Component2D,
@@ -196,26 +184,31 @@ where
     let cell_max_lon = GeoEncodingUtils::decode_longitude(lon_upper_bound);
 
     self
-      .query_component2d()
+      .query_component2d
       .relate(cell_min_lon, cell_max_lon, cell_min_lat, cell_max_lat)
   }
 
   fn intersects(&self, packed_value: &[u8]) -> Result<bool> {
-    Ok(self.component2d_predicate.test(
+    // The Weight shares this visitor across leaves, including the multi-valued precheck.
+    let predicate = match &self.component2d_predicate {
+      ComponentPredicate::Ready(predicate) => predicate,
+      ComponentPredicate::Deferred { value, build } => value
+        .get_or_init(|| build(&self.query_component2d))
+        .as_ref()
+        .map_err(Clone::clone)?,
+    };
+    Ok(predicate.test(
       NumericUtils::sortable_bytes_to_int(packed_value, 0),
       NumericUtils::sortable_bytes_to_int(packed_value, BitUtil::INT_BYTES),
     ))
   }
 
   fn within(&self, packed_value: &[u8]) -> Result<bool> {
-    Ok(self.component2d_predicate.test(
-      NumericUtils::sortable_bytes_to_int(packed_value, 0),
-      NumericUtils::sortable_bytes_to_int(packed_value, BitUtil::INT_BYTES),
-    ))
+    self.intersects(packed_value)
   }
 
   fn contains(&self, packed_value: &[u8]) -> Result<WithinRelation> {
-    self.query_component2d().within_point(
+    self.query_component2d.within_point(
       GeoEncodingUtils::decode_longitude(NumericUtils::sortable_bytes_to_int(
         packed_value,
         BitUtil::INT_BYTES,

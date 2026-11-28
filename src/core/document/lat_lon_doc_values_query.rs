@@ -47,7 +47,7 @@ use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt::{Debug, Formatter, Write};
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Finds all previously indexed geo points that comply the given [`QueryRelation`] with the
 /// specified array of [`LatLonGeometryEnum`].
@@ -181,7 +181,7 @@ impl QueryBase for LatLonDocValuesQuery {
     Self: Sized,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    LatLonDocValuesQueryWeight::new(self, *score_mode, boost)
+    Ok(LatLonDocValuesQueryWeight::new(self, *score_mode, boost))
   }
 
   fn visit<QV>(&self, visitor: &mut QV) -> Result<()>
@@ -196,32 +196,44 @@ impl QueryBase for LatLonDocValuesQuery {
   }
 }
 
-#[allow(clippy::type_complexity)]
+type LatLonComponent = LatLonGeometryType<LatLonGeometryEnumComponent2D>;
+
+struct LazyComponentPredicate<C> {
+  component2d: Arc<C>,
+  predicate: OnceLock<Result<Component2DPredicate<Arc<C>>>>,
+}
+
+impl<C: Component2D> LazyComponentPredicate<C> {
+  fn get(&self) -> Result<&Component2DPredicate<Arc<C>>> {
+    self
+      .predicate
+      .get_or_init(|| GeoEncodingUtils::create_component_predicate(self.component2d.clone()))
+      .as_ref()
+      .map_err(Clone::clone)
+  }
+}
+
 pub struct LatLonDocValuesQueryWeight {
   query: LatLonDocValuesQuery,
   base: ConstantScoreWeight,
   score_mode: ScoreMode,
   boost: f32,
-  component2d_predicate:
-    Option<Arc<Component2DPredicate<Arc<LatLonGeometryType<LatLonGeometryEnumComponent2D>>>>>,
+  component2d_predicate: Arc<LazyComponentPredicate<LatLonComponent>>,
 }
 
 impl LatLonDocValuesQueryWeight {
-  fn new(query: LatLonDocValuesQuery, score_mode: ScoreMode, boost: f32) -> Result<Self> {
-    let component2d_predicate = if query.query_relation == QueryRelation::Contains {
-      None
-    } else {
-      Some(Arc::new(GeoEncodingUtils::create_component_predicate(
-        query.data.component2d.clone(),
-      )?))
-    };
-    Ok(Self {
+  fn new(query: LatLonDocValuesQuery, score_mode: ScoreMode, boost: f32) -> Self {
+    let component2d_predicate = Arc::new(LazyComponentPredicate {
+      component2d: query.data.component2d.clone(),
+      predicate: OnceLock::new(),
+    });
+    Self {
       query,
       base: ConstantScoreWeight::new(boost),
       score_mode,
       boost,
       component2d_predicate,
-    })
+    }
   }
 }
 
@@ -261,7 +273,7 @@ where
     ConstantScoreTwoPhaseScorer<
       LatLonDocValuesTwoPhaseIterator<
         <IRCLeafReader<IRC> as LeafReader>::SortedNumericDocValues,
-        Arc<LatLonGeometryType<LatLonGeometryEnumComponent2D>>,
+        LatLonComponent,
       >,
     >,
   >;
@@ -274,52 +286,43 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let component2d_predicate = self.component2d_predicate.as_ref();
-    match context
+    let Some(values) = context
       .reader()
       .get_sorted_numeric_doc_values(&self.query.data.field)?
-    {
-      Some(values) => {
-        let iterator = match self.query.query_relation {
-          QueryRelation::Intersects => {
-            LatLonDocValuesTwoPhaseIterator::Intersects(IntersectsTPI::new(
-              values,
-              component2d_predicate.cloned().ok_or_else(|| {
-                LuceneError::illegal_state("intersects query has no component predicate")
-              })?,
-            ))
-          },
-          QueryRelation::Within => LatLonDocValuesTwoPhaseIterator::Within(WithinTPI::new(
-            values,
-            component2d_predicate.cloned().ok_or_else(|| {
-              LuceneError::illegal_state("within query has no component predicate")
-            })?,
-          )),
-          QueryRelation::Disjoint => LatLonDocValuesTwoPhaseIterator::Disjoint(DisjointTPI::new(
-            values,
-            component2d_predicate.cloned().ok_or_else(|| {
-              LuceneError::illegal_state("disjoint query has no component predicate")
-            })?,
-          )),
-          QueryRelation::Contains => LatLonDocValuesTwoPhaseIterator::Contains(ContainsTPI::new(
-            values,
-            self.query.data.geometries.as_ref(),
-          )?),
-        };
-        let scorer = ConstantScoreScorer::from_tpi(self.boost, self.score_mode, iterator);
-        Ok(Some(DefaultScorerSupplier::new(scorer)))
-      },
-      None => Ok(None),
-    }
+    else {
+      return Ok(None);
+    };
+    // The scorer can expose the DocValues approximation before exact matching
+    // initializes the predicate shared by this Weight's scorers.
+    let iterator = match self.query.query_relation {
+      QueryRelation::Intersects => LatLonDocValuesTwoPhaseIterator::Intersects(IntersectsTPI::new(
+        values,
+        self.component2d_predicate.clone(),
+      )),
+      QueryRelation::Within => LatLonDocValuesTwoPhaseIterator::Within(WithinTPI::new(
+        values,
+        self.component2d_predicate.clone(),
+      )),
+      QueryRelation::Disjoint => LatLonDocValuesTwoPhaseIterator::Disjoint(DisjointTPI::new(
+        values,
+        self.component2d_predicate.clone(),
+      )),
+      QueryRelation::Contains => LatLonDocValuesTwoPhaseIterator::Contains(ContainsTPI::new(
+        values,
+        self.query.data.geometries.as_ref(),
+      )?),
+    };
+    let scorer = ConstantScoreScorer::from_tpi(self.boost, self.score_mode, iterator);
+    Ok(Some(DefaultScorerSupplier::new(scorer)))
   }
 }
 
 pub struct IntersectsTPI<S, C> {
   values: S,
-  component2d_predicate: Arc<Component2DPredicate<C>>,
+  component2d_predicate: Arc<LazyComponentPredicate<C>>,
 }
 impl<S, C> IntersectsTPI<S, C> {
-  fn new(values: S, component2d_predicate: Arc<Component2DPredicate<C>>) -> Self {
+  fn new(values: S, component2d_predicate: Arc<LazyComponentPredicate<C>>) -> Self {
     Self {
       values,
       component2d_predicate,
@@ -380,11 +383,12 @@ where
 {
   fn matches(&mut self) -> Result<bool> {
     let count = self.values.doc_value_count()?;
+    let predicate = self.component2d_predicate.get()?;
     for _ in 0..count {
       let value = self.values.next_value()? as u64;
       let lat = (value >> 32) as i32;
       let lon = value as u32 as i32;
-      if self.component2d_predicate.test(lat, lon) {
+      if predicate.test(lat, lon) {
         return Ok(true);
       }
     }
@@ -398,10 +402,10 @@ where
 
 pub struct WithinTPI<S, C> {
   values: S,
-  component2d_predicate: Arc<Component2DPredicate<C>>,
+  component2d_predicate: Arc<LazyComponentPredicate<C>>,
 }
 impl<S, C> WithinTPI<S, C> {
-  fn new(values: S, component2d_predicate: Arc<Component2DPredicate<C>>) -> Self {
+  fn new(values: S, component2d_predicate: Arc<LazyComponentPredicate<C>>) -> Self {
     Self {
       values,
       component2d_predicate,
@@ -462,11 +466,12 @@ where
 {
   fn matches(&mut self) -> Result<bool> {
     let count = self.values.doc_value_count()?;
+    let predicate = self.component2d_predicate.get()?;
     for _ in 0..count {
       let value = self.values.next_value()? as u64;
       let lat = (value >> 32) as i32;
       let lon = value as u32 as i32;
-      if !self.component2d_predicate.test(lat, lon) {
+      if !predicate.test(lat, lon) {
         return Ok(false);
       }
     }
@@ -480,10 +485,10 @@ where
 
 pub struct DisjointTPI<S, C> {
   values: S,
-  component2d_predicate: Arc<Component2DPredicate<C>>,
+  component2d_predicate: Arc<LazyComponentPredicate<C>>,
 }
 impl<S, C> DisjointTPI<S, C> {
-  fn new(values: S, component2d_predicate: Arc<Component2DPredicate<C>>) -> Self {
+  fn new(values: S, component2d_predicate: Arc<LazyComponentPredicate<C>>) -> Self {
     Self {
       values,
       component2d_predicate,
@@ -544,11 +549,12 @@ where
 {
   fn matches(&mut self) -> Result<bool> {
     let count = self.values.doc_value_count()?;
+    let predicate = self.component2d_predicate.get()?;
     for _ in 0..count {
       let value = self.values.next_value()? as u64;
       let lat = (value >> 32) as i32;
       let lon = value as u32 as i32;
-      if self.component2d_predicate.test(lat, lon) {
+      if predicate.test(lat, lon) {
         return Ok(false);
       }
     }

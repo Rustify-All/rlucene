@@ -46,7 +46,7 @@ use crate::core::util::fixed_bit_set::FixedBitSet;
 use crate::core::util::numeric_utils::NumericUtils;
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Distance query for [`LatLonPoint`].
 #[derive(Debug, Clone)]
@@ -170,7 +170,7 @@ pub struct LatLonPointDistanceWeight {
   min_lon2: i32,
   sort_key: f64,
   axis_lat: f64,
-  distance_predicate: Arc<DistancePredicate>,
+  distance_predicate: Arc<OnceLock<Result<DistancePredicate>>>,
 }
 
 impl LatLonPointDistanceWeight {
@@ -194,11 +194,6 @@ impl LatLonPointDistanceWeight {
     };
     let sort_key = GeoUtils::distance_query_sort_key(query.radius_meters);
     let axis_lat = Rectangle::axis_lat(query.latitude, query.radius_meters);
-    let distance_predicate = GeoEncodingUtils::create_distance_predicate(
-      query.latitude,
-      query.longitude,
-      query.radius_meters,
-    )?;
     Ok(Self {
       base: ConstantScoreWeight::new(boost),
       query,
@@ -210,7 +205,7 @@ impl LatLonPointDistanceWeight {
       min_lon2,
       sort_key,
       axis_lat,
-      distance_predicate: Arc::new(distance_predicate),
+      distance_predicate: Arc::default(),
     })
   }
 
@@ -222,6 +217,7 @@ impl LatLonPointDistanceWeight {
     LatLonDistanceContext {
       latitude: self.query.latitude,
       longitude: self.query.longitude,
+      radius_meters: self.query.radius_meters,
       min_lat: self.min_lat,
       max_lat: self.max_lat,
       min_lon: self.min_lon,
@@ -301,6 +297,7 @@ where
 struct LatLonDistanceContext {
   latitude: f64,
   longitude: f64,
+  radius_meters: f64,
   min_lat: i32,
   max_lat: i32,
   min_lon: i32,
@@ -308,20 +305,32 @@ struct LatLonDistanceContext {
   min_lon2: i32,
   sort_key: f64,
   axis_lat: f64,
-  distance_predicate: Arc<DistancePredicate>,
+  distance_predicate: Arc<OnceLock<Result<DistancePredicate>>>,
 }
 
 impl LatLonDistanceContext {
-  fn matches(&self, packed_value: &[u8]) -> bool {
+  fn matches(&self, packed_value: &[u8]) -> Result<bool> {
     let lat = NumericUtils::sortable_bytes_to_int(packed_value, 0);
     if lat > self.max_lat || lat < self.min_lat {
-      return false;
+      return Ok(false);
     }
     let lon = NumericUtils::sortable_bytes_to_int(packed_value, LatLonPoint::BYTES);
     if (lon > self.max_lon || lon < self.min_lon) && lon < self.min_lon2 {
-      return false;
+      return Ok(false);
     }
-    self.distance_predicate.test(lat, lon)
+    // Cost estimation only calls compare. Build the table for the first exact point test.
+    let predicate = self
+      .distance_predicate
+      .get_or_init(|| {
+        GeoEncodingUtils::create_distance_predicate(
+          self.latitude,
+          self.longitude,
+          self.radius_meters,
+        )
+      })
+      .as_ref()
+      .map_err(Clone::clone)?;
+    Ok(predicate.test(lat, lon))
   }
   // algorithm: we create a bounding box (two bounding boxes if we cross the dateline).
   // 1. check our bounding box(es) first. if the subtree is entirely outside of those, bail.
@@ -489,7 +498,7 @@ impl IntersectVisitor for LatLonDistanceIntersectVisitor {
   }
 
   fn visit_with_packed_value(&mut self, doc_id: i32, packed_value: &[u8]) -> Result<()> {
-    if self.ctx.matches(packed_value) {
+    if self.ctx.matches(packed_value)? {
       self.visit(doc_id)?;
     }
     Ok(())
@@ -503,7 +512,7 @@ impl IntersectVisitor for LatLonDistanceIntersectVisitor {
   where
     I: DocIdSetIterator,
   {
-    if self.ctx.matches(packed_value) {
+    if self.ctx.matches(packed_value)? {
       self.result.add_disi(iterator)?;
     }
     Ok(())
@@ -543,7 +552,7 @@ impl IntersectVisitor for LatLonDistanceInverseIntersectVisitor<'_> {
   }
 
   fn visit_with_packed_value(&mut self, doc_id: i32, packed_value: &[u8]) -> Result<()> {
-    if !self.ctx.matches(packed_value) {
+    if !self.ctx.matches(packed_value)? {
       self.visit(doc_id)?;
     }
     Ok(())
@@ -557,7 +566,7 @@ impl IntersectVisitor for LatLonDistanceInverseIntersectVisitor<'_> {
   where
     I: DocIdSetIterator,
   {
-    if !self.ctx.matches(packed_value) {
+    if !self.ctx.matches(packed_value)? {
       self.visit_with_iterator(iterator)?;
     }
     Ok(())
