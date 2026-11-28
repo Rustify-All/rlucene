@@ -21,7 +21,9 @@ use crate::core::index::doc_values::{DocValues, SortedNumeric};
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::index::numeric_doc_values::NumericDocValues;
 use crate::core::index::sorted_numeric_doc_values::SortedNumericDocValues;
+use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::dummy::dummy_disi::DummyDISI;
 use crate::core::search::field_comparator::FieldComparator;
 use crate::core::search::leaf_field_comparator::LeafFieldComparator;
@@ -135,52 +137,80 @@ impl FieldComparator for LatLonPointDistanceComparator {
       LatLonDocValuesField::check_compatible(info.as_ref())?;
     }
 
-    let current_docs = DocValues::get_sorted_numeric(reader, &self.field)?;
+    let mut values = DocValues::get_sorted_numeric(reader, &self.field)?;
+    let current_docs = if values.is_single_valued() {
+      DistanceDocValues::Single(DocValues::unwrap_singleton_numeric(&mut values)?)
+    } else {
+      DistanceDocValues::Multi(values)
+    };
     self.values_doc_id = -1;
     Ok(LatLonPointDistanceLeafComparator { current_docs })
   }
 }
 
-pub struct LatLonPointDistanceLeafComparator<DVS> {
-  current_docs: DVS,
+enum DistanceDocValues<DVS: SortedNumericDocValues> {
+  Single(DVS::NumericDocValues),
+  Multi(DVS),
 }
 
-impl<DVS> LatLonPointDistanceLeafComparator<DVS>
-where
-  DVS: SortedNumericDocValues,
-{
-  fn set_values(
-    &mut self,
-    comparator: &mut <LatLonPointDistanceLeafComparator<DVS> as LeafFieldComparator>::FieldComparator,
-  ) -> Result<()> {
-    if comparator.values_doc_id != self.current_docs.doc_id() {
-      debug_assert!(
-        comparator.values_doc_id < self.current_docs.doc_id(),
-        " valuesDocID={} vs {}",
-        comparator.values_doc_id,
-        self.current_docs.doc_id()
-      );
+pub struct LatLonPointDistanceLeafComparator<DVS: SortedNumericDocValues> {
+  current_docs: DistanceDocValues<DVS>,
+}
 
-      comparator.values_doc_id = self.current_docs.doc_id();
-      let count = self.current_docs.doc_value_count()? as usize;
-      let values = &mut comparator.current_values;
-      if count > values.len() {
-        let capacity = ArrayUtil::oversize(count, std::mem::size_of::<i64>())?;
-        if count > values.capacity() {
-          let mut replacement = smallvec::SmallVec::with_capacity(capacity);
-          replacement.resize(count, 0);
-          *values = replacement;
-        } else {
-          values.resize(count, 0);
-        }
-      }
-
-      for i in 0..count {
-        comparator.current_values[i] = self.current_docs.next_value()?;
-      }
+impl<DVS: SortedNumericDocValues> LatLonPointDistanceLeafComparator<DVS> {
+  fn advance_to(values: &mut impl DocIdSetIterator, doc: i32) -> Result<bool> {
+    let current_doc = values.doc_id();
+    if doc > current_doc {
+      Ok(values.advance(doc)? == doc)
+    } else {
+      Ok(current_doc == doc)
     }
+  }
 
-    Ok(())
+  fn values_for_doc(
+    &mut self,
+    doc: i32,
+    comparator: &mut LatLonPointDistanceComparator,
+  ) -> Result<Option<usize>> {
+    match &mut self.current_docs {
+      DistanceDocValues::Single(values) => {
+        if !Self::advance_to(values, doc)? {
+          return Ok(None);
+        }
+        if comparator.values_doc_id != doc {
+          debug_assert!(comparator.values_doc_id < doc);
+          comparator.values_doc_id = doc;
+          comparator.current_values[0] = values.long_value()?;
+        }
+        Ok(Some(1))
+      },
+      DistanceDocValues::Multi(values) => {
+        if !Self::advance_to(values, doc)? {
+          return Ok(None);
+        }
+        if comparator.values_doc_id != doc {
+          debug_assert!(comparator.values_doc_id < doc);
+          comparator.values_doc_id = doc;
+          let count = values.doc_value_count()? as usize;
+          let cache = &mut comparator.current_values;
+          if count > cache.len() {
+            let capacity = ArrayUtil::oversize(count, std::mem::size_of::<i64>())?;
+            if count > cache.capacity() {
+              let mut replacement = smallvec::SmallVec::with_capacity(capacity);
+              replacement.resize(count, 0);
+              *cache = replacement;
+            } else {
+              cache.resize(count, 0);
+            }
+          }
+
+          for item in &mut cache[..count] {
+            *item = values.next_value()?;
+          }
+        }
+        Ok(Some(values.doc_value_count()? as usize))
+      },
+    }
   }
 
   fn sort_key(
@@ -188,15 +218,8 @@ where
     doc: i32,
     comparator: &mut <LatLonPointDistanceLeafComparator<DVS> as LeafFieldComparator>::FieldComparator,
   ) -> Result<f64> {
-    if doc > self.current_docs.doc_id() {
-      self.current_docs.advance(doc)?;
-    }
-
     let mut min_value = f64::INFINITY;
-    if doc == self.current_docs.doc_id() {
-      self.set_values(comparator)?;
-
-      let num_values = self.current_docs.doc_value_count()? as usize;
+    if let Some(num_values) = self.values_for_doc(doc, comparator)? {
       for i in 0..num_values {
         let encoded = comparator.current_values[i];
         let doc_latitude = GeoEncodingUtils::decode_latitude((encoded >> 32) as i32);
@@ -267,16 +290,9 @@ where
   where
     S: Scorable + ?Sized,
   {
-    if doc > self.current_docs.doc_id() {
-      self.current_docs.advance(doc)?;
-    }
-    if doc < self.current_docs.doc_id() {
+    let Some(num_values) = self.values_for_doc(doc, comparator)? else {
       return Ok(CoreHelper::compare_f64(comparator.bottom, f64::INFINITY).to_int());
-    }
-
-    self.set_values(comparator)?;
-
-    let num_values = self.current_docs.doc_value_count()? as usize;
+    };
 
     let mut cmp = -1;
     for i in 0..num_values {
