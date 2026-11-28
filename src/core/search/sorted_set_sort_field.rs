@@ -352,17 +352,23 @@ impl FieldComparator for SortedDocValuesTermOrdValComparator {
     };
 
     macro_rules! selected {
-      ($values:ident, $variant:ident) => {
-        TermOrdValLeafComparator::new(context, $values, docs_with_field, &mut self.base)
-          .map(LeafFieldComparatorEnum::$variant)
+      ($values:ident, $variant:ident, $single_valued:expr) => {
+        TermOrdValLeafComparator::new(
+          context,
+          $values,
+          docs_with_field,
+          &mut self.base,
+          $single_valued,
+        )
+        .map(LeafFieldComparatorEnum::$variant)
       };
     }
     match get_values(context, &self.base.field)? {
-      SortedDocValuesWrap::Singleton(values) => selected!(values, TermOrdSetSingleton),
-      SortedDocValuesWrap::Min(values) => selected!(values, TermOrdSetMin),
-      SortedDocValuesWrap::Max(values) => selected!(values, TermOrdSetMax),
-      SortedDocValuesWrap::MiddleMin(values) => selected!(values, TermOrdSetMiddleMin),
-      SortedDocValuesWrap::MiddleMax(values) => selected!(values, TermOrdSetMiddleMax),
+      SortedDocValuesWrap::Singleton(values) => selected!(values, TermOrdSetSingleton, true),
+      SortedDocValuesWrap::Min(values) => selected!(values, TermOrdSetMin, false),
+      SortedDocValuesWrap::Max(values) => selected!(values, TermOrdSetMax, false),
+      SortedDocValuesWrap::MiddleMin(values) => selected!(values, TermOrdSetMiddleMin, false),
+      SortedDocValuesWrap::MiddleMax(values) => selected!(values, TermOrdSetMiddleMax, false),
     }
   }
 

@@ -522,7 +522,7 @@ where
             "all optional suppliers were checked to be terms",
           ));
         };
-        // Preserve get's Term/Empty result without the global scorer conversion.
+        // Keep the concrete postings or constant-score scorer.
         let scorer = match term.get(i64::MAX, context, searcher)? {
           crate::core::search::scorer::ScorerEnum4::A(scorer) => {
             crate::core::search::scorer::ScorerEnum2::A(scorer)

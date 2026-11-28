@@ -57,7 +57,7 @@ where
   current_transition: usize,
   term: BytesRef<Vec<u8>>,
   fst_reader: ReverseRandomAccessReader<I::RandomAccessSlice>,
-  pub(crate) fr: FieldReader<I, PR>,
+  pub(crate) fr: std::sync::Arc<FieldReader<I, PR>>,
   saved_start_term: Option<BytesRef<Vec<u8>>>,
   pub(crate) output_accumulator: OutputAccumulator,
 }
@@ -67,7 +67,7 @@ where
   PR: PostingsReaderBase,
 {
   pub(crate) fn new(
-    fr: FieldReader<I, PR>,
+    fr: std::sync::Arc<FieldReader<I, PR>>,
     mut automaton: AutomatonEnum,
     common_suffix: Option<std::sync::Arc<BytesRef<Vec<u8>>>>,
     start_term: Option<&BytesRef<Vec<u8>>>,

@@ -20,7 +20,7 @@ use crate::core::index::doc_values::{DocValues, Sorted, SortedSet};
 use crate::core::index::doc_values_iterator::DocValuesIterator;
 use crate::core::index::index_options::IndexOptions;
 use crate::core::index::index_reader_context::IndexReaderContext;
-use crate::core::index::leaf_reader::{LRPosting, LRTermsEnum, LeafReader};
+use crate::core::index::leaf_reader::{LRPosting, LeafReader};
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::postings_enum::NONE;
 use crate::core::index::sorted_doc_values::SortedDocValues;
@@ -167,6 +167,7 @@ impl FieldComparator for TermOrdValComparator {
       terms_index,
       |context, field| get_sorted_doc_values(context, field).map(TermOrdValDocValues::B),
       self,
+      true,
     )
   }
 
@@ -211,6 +212,7 @@ where
   pub(crate) missing_ord: i32,
   competitive_iterator: Option<TermOrdValCompetitiveIterator<LR>>,
   dense: bool,
+  single_valued: bool,
 }
 impl<LR, D> TermOrdValLeafComparator<LR, D>
 where
@@ -222,6 +224,7 @@ where
     mut terms_index: D,
     doc_value_producer: F,
     comparator: &mut TermOrdValComparator,
+    single_valued: bool,
   ) -> Result<Self>
   where
     F: Fn(&LeafReaderContext<LR>, &str) -> Result<TermOrdValDocValues<LR>>,
@@ -252,15 +255,15 @@ where
       missing_ord,
       competitive_iterator: None,
       dense: false,
+      single_valued,
     };
 
     if let Some(bottom_slot) = comparator.bottom_slot {
       leaf.set_bottom(bottom_slot, comparator)?;
     }
 
-    let enable_skipping = if !comparator.can_skip_documents {
-      leaf.dense = false;
-      false
+    let terms = if !comparator.can_skip_documents {
+      None
     } else {
       let field_infos = context.reader().get_field_infos()?;
       let field_info = field_infos.field_info_by_name(&comparator.field)?;
@@ -272,52 +275,47 @@ where
               comparator.field
             )));
           }
-          leaf.dense = false;
-          true
+          context.reader().terms(&comparator.field)?
         },
 
         Some(info) if *info.get_index_options() == IndexOptions::None => {
           // No terms index
-          leaf.dense = false;
-          false
+          None
         },
 
         Some(_) => {
           let terms = context.reader().terms(&comparator.field)?;
-          leaf.dense = match terms {
+          leaf.dense = match &terms {
             None => false,
-            Some(ref t) => t.get_sum_doc_freq()? == context.reader().max_doc()? as i64,
+            Some(t) => t.get_sum_doc_freq()? == context.reader().max_doc()? as i64,
           };
 
-          if leaf.dense || comparator.top_value.is_some() {
-            true
-          } else if comparator.reverse == comparator.sort_missing_last {
-            // Missing values are always competitive, we can never skip
-            false
+          if leaf.dense
+            || comparator.top_value.is_some()
+            || comparator.reverse != comparator.sort_missing_last
+          {
+            terms
           } else {
-            true
+            // Missing values are always competitive, we can never skip.
+            None
           }
         },
       }
     };
 
-    if enable_skipping {
-      let terms = context.reader().terms(&comparator.field)?;
-      if let Some(terms) = terms {
-        let t = terms.iterator()?;
-        let docs_with_field = if leaf.dense {
-          None
-        } else {
-          Some(doc_value_producer(context, &comparator.field)?)
-        };
+    if let Some(terms) = terms {
+      let docs_with_field = if leaf.dense {
+        None
+      } else {
+        Some(doc_value_producer(context, &comparator.field)?)
+      };
 
-        leaf.competitive_iterator = Some(TermOrdValCompetitiveIterator::new(
-          context,
-          leaf.dense,
-          docs_with_field,
-          t,
-        )?);
-      }
+      leaf.competitive_iterator = Some(TermOrdValCompetitiveIterator::new(
+        context,
+        leaf.dense,
+        docs_with_field,
+        terms,
+      )?);
     }
     leaf.update_competitive_iterator(comparator)?;
 
@@ -418,6 +416,13 @@ where
     Ok(())
   }
   fn get_ord_for_doc(&mut self, doc: i32) -> Result<i32> {
+    if self.single_valued
+      && let Some(iterator) = self.competitive_iterator.as_ref()
+      && iterator.doc == doc
+      && iterator.postings_ord >= 0
+    {
+      return Ok(iterator.postings_ord);
+    }
     if self.terms_index.advance_exact(doc)? {
       self.terms_index.ord_value()
     } else {
@@ -606,11 +611,14 @@ where
   max_doc: i32,
   dense: bool,
   doc: i32,
+  // Only valid after advancing to a document in the competitive postings.
+  postings_ord: i32,
   postings: VecDeque<LRPosting<LR>>,
   first_postings_ord: i32,
   postings_init: bool,
-  terms: LRTermsEnum<LR>,
-  docs_with_field: Option<TermOrdValDocValues<LR>>,
+  terms: LR::Terms,
+  // The sparse fallback is not part of the active postings cursor.
+  docs_with_field: Option<Box<TermOrdValDocValues<LR>>>,
   // if docs_with_field is active, dense must be false
   using_skip: bool,
   disjunction: Option<PriorityQueue<PostingsDocAndOrd, PostingsDocAndOrdCmp>>,
@@ -623,7 +631,7 @@ where
     reader: &LeafReaderContext<LR>,
     dense: bool,
     docs_with_field: Option<TermOrdValDocValues<LR>>,
-    terms_enum: LRTermsEnum<LR>,
+    terms: LR::Terms,
   ) -> Result<Self> {
     let max_doc = reader.reader().max_doc()?;
     debug_assert!(
@@ -634,11 +642,12 @@ where
       max_doc,
       dense,
       doc: -1,
+      postings_ord: -1,
       postings: VecDeque::new(),
       first_postings_ord: 0,
       postings_init: false,
-      terms: terms_enum,
-      docs_with_field,
+      terms,
+      docs_with_field: docs_with_field.map(Box::new),
       using_skip: false,
       disjunction: None,
     })
@@ -698,19 +707,21 @@ where
     debug_assert!(self.disjunction.is_none());
     if size > 0 {
       let min_term = doc_values.lookup_ord(min_ord)?.into_value().into_cow();
-      if !self.terms.seek_exact(&min_term)? {
+      // An empty competitive range never needs an inverted terms iterator.
+      let mut terms = self.terms.iterator()?;
+      if !terms.seek_exact(&min_term)? {
         return Err(LuceneError::illegal_state(format!(
           "Term {} exists in doc values but not in the terms index",
           min_term
         )));
       }
 
-      let postings = self.terms.postings_with_flags(None, NONE as i32)?;
+      let postings = terms.postings_with_flags(None, NONE as i32)?;
       self.postings.push_back(postings);
 
       for ord in (min_ord + 1)..=max_ord {
         {
-          let Some(next) = self.terms.next()? else {
+          let Some(next) = terms.next()? else {
             return Err(LuceneError::illegal_state(format!(
               "Terms have more than {ord} unique terms while doc values have exactly {ord} terms"
             )));
@@ -720,7 +731,7 @@ where
             "docValuesTerms not aligned with terms index"
           );
         }
-        let postings = self.terms.postings_with_flags(None, NONE as i32)?;
+        let postings = terms.postings_with_flags(None, NONE as i32)?;
         self.postings.push_back(postings);
       }
     }
@@ -801,6 +812,7 @@ where
     }
 
     self.doc = top.doc;
+    self.postings_ord = top.ord();
     Ok(self.doc)
   }
 

@@ -38,7 +38,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
 
-/// BlockTree's implementation of [`Terms`].
+/// A field's shared BlockTree dictionary. Its owning `Arc` implements [`Terms`].
 #[allow(clippy::type_complexity)]
 pub struct FieldReader<I, PR>
 where
@@ -101,9 +101,7 @@ where
       sum_total_term_freq,
       sum_doc_freq,
       doc_count,
-      // init with padding value
       root_block_fp: 0,
-      // init with padding value
       root_code: BytesRef::new(),
       min_term,
       max_term,
@@ -168,7 +166,7 @@ where
     Ok(())
   }
 
-  pub(crate) fn read_vlong_output<DI>(&self, input: &mut DI) -> Result<i64>
+  pub(super) fn read_vlong_output<DI>(&self, input: &mut DI) -> Result<i64>
   where
     DI: DataInput,
   {
@@ -183,18 +181,13 @@ where
       input.read_vlong()
     }
   }
-}
-impl<I, PR> FieldReader<I, PR>
-where
-  I: IndexInput,
-  PR: PostingsReaderBase,
-{
-  pub(crate) fn get_stats_object(&self) -> Result<Stats> {
+
+  pub(crate) fn get_stats_object(self: &Arc<Self>) -> Result<Stats> {
     SegmentTermsEnum::new(self.try_clone()?)?.compute_block_stats()
   }
 }
 
-impl<I, PR> Terms for FieldReader<I, PR>
+impl<I, PR> Terms for Arc<FieldReader<I, PR>>
 where
   I: IndexInput,
   PR: PostingsReaderBase,
@@ -300,31 +293,19 @@ where
     )
   }
 }
-impl<I, PR> TryClone for FieldReader<I, PR>
+impl<I, PR> TryClone for Arc<FieldReader<I, PR>>
 where
   I: IndexInput,
   PR: PostingsReaderBase,
 {
   // used to init SegmentTermsEnum
   fn try_clone(&self) -> Result<Self> {
-    let index = self
-      .index
-      .as_ref()
-      .ok_or_else(|| LuceneError::illegal_state("block-tree field reader has no terms index"))?;
-    Ok(Self {
-      num_terms: self.num_terms,
-      field_info: self.field_info.clone(),
-      sum_total_term_freq: self.sum_total_term_freq,
-      sum_doc_freq: self.sum_doc_freq,
-      doc_count: self.doc_count,
-      root_block_fp: self.root_block_fp,
-      root_code: self.root_code.clone(),
-      min_term: self.min_term.clone(),
-      max_term: self.max_term.clone(),
-      parent: self.parent.clone(),
-      index: Some(Arc::clone(index)),
-      tmp_data: None,
-    })
+    if self.index.is_none() {
+      return Err(LuceneError::illegal_state(
+        "block-tree field reader has no terms index",
+      ));
+    }
+    Ok(Arc::clone(self))
   }
 }
 

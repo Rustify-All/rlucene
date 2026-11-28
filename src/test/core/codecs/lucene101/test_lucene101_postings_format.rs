@@ -53,7 +53,7 @@ use parking_lot::Mutex;
 use rand::prelude::StdRng;
 use rand::{Rng, RngExt};
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 #[allow(dead_code)] // for quick search
 struct TestLucene101PostingsFormat;
@@ -62,7 +62,7 @@ trait BlockTreeStats {
   fn block_stats(&self) -> Result<Stats>;
 }
 
-impl<I, PR> BlockTreeStats for FieldReader<I, PR>
+impl<I, PR> BlockTreeStats for Arc<FieldReader<I, PR>>
 where
   I: IndexInput,
   PR: PostingsReaderBase,

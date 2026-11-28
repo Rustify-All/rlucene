@@ -59,7 +59,7 @@ where
   pub(crate) static_frame: Box<SegmentTermsEnumFrame>,
   pub(crate) current_frame_idx: usize,
   pub(crate) term_exists: bool,
-  pub(crate) fr: FieldReader<I, PR>,
+  pub(crate) fr: std::sync::Arc<FieldReader<I, PR>>,
   target_before_current_length: i32,
   output_accumulator: OutputAccumulator,
   valid_index_prefix: usize,
@@ -74,7 +74,7 @@ where
   I: IndexInput,
   PR: PostingsReaderBase,
 {
-  pub fn new(fr: FieldReader<I, PR>) -> Result<Self> {
+  pub fn new(fr: std::sync::Arc<FieldReader<I, PR>>) -> Result<Self> {
     // Construct SegmentTerms first
     let fst_reader = match &fr.index {
       Some(index) => Some(index.get_bytes_reader()?),

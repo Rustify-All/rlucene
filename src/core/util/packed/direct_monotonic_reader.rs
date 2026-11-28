@@ -32,44 +32,20 @@ use crate::core::util::ram_usage_estimator::size_of_slice;
 pub struct DirectMonotonicReader<R> {
   block_shift: i32,
   block_mask: usize,
+  blocks: MonotonicBlocks<R>,
+}
+
+enum MonotonicBlocks<R> {
+  // A single block with no residuals is fully represented by its prediction.
+  Linear { min: i64, avg: f32 },
+  Packed(Box<PackedMonotonicBlocks<R>>),
+}
+
+struct PackedMonotonicBlocks<R> {
   readers: Box<[DirectPackedEnum<R>]>,
   has_merge_reader: bool,
   metadata: Box<[(i64, f32, u8)]>,
   slice: R,
-}
-
-impl<R> DirectMonotonicReader<R> {
-  pub(crate) fn new(
-    block_shift: i32,
-    readers: Vec<DirectPackedEnum<R>>,
-    meta: &Meta,
-    slice: R,
-  ) -> Result<Self> {
-    let readers_len = readers.len();
-    if readers_len != meta.storage_len() {
-      return Err(LuceneError::illegal_argument(String::from(
-        "Mismatched array lengths",
-      )));
-    }
-    let block_mask = (1 << block_shift) - 1;
-    let has_merge_reader = readers
-      .iter()
-      .any(|reader| matches!(reader, DirectPackedEnum::Merge(_)));
-    Ok(DirectMonotonicReader {
-      block_shift,
-      block_mask,
-      readers: readers.into_boxed_slice(),
-      has_merge_reader,
-      metadata: (0..readers_len)
-        .map(|index| {
-          let block =
-            expect_invariant!(meta.block(index), "reader and metadata block counts match");
-          (block.min, block.avg, block.bits_per_value)
-        })
-        .collect(),
-      slice,
-    })
-  }
 }
 
 impl<R> DirectMonotonicReader<R>
@@ -81,13 +57,15 @@ where
   fn get_bounds(&self, index: usize) -> Result<[i64; 2]> {
     let block = index >> self.block_shift;
     let block_index = index & self.block_mask;
-    let lower_bound = self.metadata[block]
-      .0
-      .wrapping_add((self.metadata[block].1 * (block_index as f32)) as i64);
+    let (min, avg, bits_per_value) = match &self.blocks {
+      MonotonicBlocks::Linear { min, avg } => [(*min, *avg, 0)][block],
+      MonotonicBlocks::Packed(packed) => packed.metadata[block],
+    };
+    let lower_bound = min.wrapping_add((avg * (block_index as f32)) as i64);
     let upper_bound = lower_bound
-      .wrapping_add(1i64.wrapping_shl(self.metadata[block].2 as u32))
+      .wrapping_add(1i64.wrapping_shl(bits_per_value as u32))
       .wrapping_sub(1);
-    if self.metadata[block].2 == 64 || upper_bound < lower_bound {
+    if bits_per_value == 64 || upper_bound < lower_bound {
       Ok([i64::MIN, i64::MAX])
     } else {
       Ok([lower_bound, upper_bound])
@@ -100,7 +78,7 @@ where
         "fromIndex={from_index}, toIndex={to_index}"
       )));
     }
-    if self.has_merge_reader {
+    if matches!(&self.blocks, MonotonicBlocks::Packed(packed) if packed.has_merge_reader) {
       return Err(LuceneError::unsupported_operation(
         "binary_search requires a non-merge reader",
       ));
@@ -137,6 +115,18 @@ where
 
   /// Retrieves an instance from the specified slice.
   pub fn get_instance_with_merging(meta: &Meta, data: R, merging: bool) -> Result<Self> {
+    if let (1, MetaStorage::Single(block)) = (meta.num_blocks, &meta.storage)
+      && block.bits_per_value == 0
+    {
+      return Ok(Self {
+        block_shift: meta.block_shift,
+        block_mask: (1 << meta.block_shift) - 1,
+        blocks: MonotonicBlocks::Linear {
+          min: block.min,
+          avg: block.avg,
+        },
+      });
+    }
     let mut readers = Vec::with_capacity(meta.num_blocks);
     for i in 0..meta.num_blocks {
       let block = meta
@@ -163,7 +153,28 @@ where
         )?);
       }
     }
-    DirectMonotonicReader::new(meta.block_shift, readers, meta, data)
+    if readers.len() != meta.storage_len() {
+      return Err(LuceneError::illegal_argument("Mismatched array lengths"));
+    }
+    let has_merge_reader = readers
+      .iter()
+      .any(|reader| matches!(reader, DirectPackedEnum::Merge(_)));
+    let metadata = (0..readers.len())
+      .map(|index| {
+        let block = expect_invariant!(meta.block(index), "reader and metadata block counts match");
+        (block.min, block.avg, block.bits_per_value)
+      })
+      .collect();
+    Ok(Self {
+      block_shift: meta.block_shift,
+      block_mask: (1 << meta.block_shift) - 1,
+      blocks: MonotonicBlocks::Packed(Box::new(PackedMonotonicBlocks {
+        readers: readers.into_boxed_slice(),
+        has_merge_reader,
+        metadata,
+        slice: data,
+      })),
+    })
   }
 }
 impl<R> LongValues for DirectMonotonicReader<R>
@@ -173,11 +184,17 @@ where
   fn get_mut(&mut self, index: usize) -> Result<i64> {
     let block = index >> self.block_shift;
     let block_index = index & self.block_mask;
-    let (min, avg, bits_per_value) = self.metadata[block];
-    let delta = if bits_per_value == 0 {
-      0
-    } else {
-      self.readers[block].read_from_slice(block_index, Some(&self.slice))?
+    let (min, avg, delta) = match &mut self.blocks {
+      MonotonicBlocks::Linear { min, avg } => [(*min, *avg, 0)][block],
+      MonotonicBlocks::Packed(packed) => {
+        let (min, avg, bits_per_value) = packed.metadata[block];
+        let delta = if bits_per_value == 0 {
+          0
+        } else {
+          packed.readers[block].read_from_slice(block_index, Some(&packed.slice))?
+        };
+        (min, avg, delta)
+      },
     };
     Ok(
       min
@@ -190,11 +207,17 @@ where
     // Merge blocks require get_mut to update their cache.
     let block = index >> self.block_shift;
     let block_index = index & self.block_mask;
-    let (min, avg, bits_per_value) = self.metadata[block];
-    let delta = if bits_per_value == 0 {
-      0
-    } else {
-      self.readers[block].read_from_slice_shared(block_index, Some(&self.slice))?
+    let (min, avg, delta) = match &self.blocks {
+      MonotonicBlocks::Linear { min, avg } => [(*min, *avg, 0)][block],
+      MonotonicBlocks::Packed(packed) => {
+        let (min, avg, bits_per_value) = packed.metadata[block];
+        let delta = if bits_per_value == 0 {
+          0
+        } else {
+          packed.readers[block].read_from_slice_shared(block_index, Some(&packed.slice))?
+        };
+        (min, avg, delta)
+      },
     };
     Ok(
       min

@@ -156,8 +156,8 @@ where
 {
   pub(crate) doc_values: N,
   point_values: Option<PV>,
-  // lazily constructed to avoid performance overhead when this is not used
-  point_tree: Option<PV::PointTree>,
+  // Only competitive-range rebuilds need this cursor.
+  point_tree: Option<Box<PV::PointTree>>,
   // if skipping functionality should be enabled on this segment
   enable_skipping: bool,
   max_doc: i32,
@@ -328,7 +328,7 @@ where
 
     if self.point_tree.is_none() {
       if let Some(ref mut pv) = self.point_values {
-        self.point_tree = Some(pv.get_point_tree()?);
+        self.point_tree = Some(Box::new(pv.get_point_tree()?));
       } else {
         return Err(LuceneError::illegal_state(
           "point_values is None but get_point_tree() was called",
@@ -347,7 +347,7 @@ where
     if self.point_values.is_some() {
       let point_tree = self
         .point_tree
-        .as_mut()
+        .as_deref_mut()
         .ok_or_else(|| LuceneError::illegal_state("point tree is not initialized"))?;
       if is_estimated_point_count_greater_than_or_equal_to(&visitor, point_tree, threshold)? {
         // the new range is not selective enough to be worth materializing, it doesn't reduce number

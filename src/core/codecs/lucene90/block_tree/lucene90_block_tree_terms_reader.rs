@@ -66,7 +66,7 @@ where
   // Open input to the terms index file (_X.tip)
   index_in: Arc<I>,
   // The readers use the same field-name order as field_list.
-  field_readers: RwLock<Box<[FieldReader<I, PR>]>>,
+  field_readers: RwLock<Box<[Arc<FieldReader<I, PR>>]>>,
   field_list: Vec<Arc<FieldInfo>>,
   field_infos: Arc<FieldInfos>,
 }
@@ -238,7 +238,7 @@ where
             }
 
             let index_start_fp = meta_in.read_vlong()?;
-            let field_reader = FieldReader::new(
+            let field_reader = Arc::new(FieldReader::new(
               field_info.clone(),
               num_terms,
               root_code,
@@ -249,7 +249,7 @@ where
               &mut meta_in,
               min_term,
               max_term,
-            )?;
+            )?);
 
             if field_indices
               .insert(field_info.get_field_number(), field_readers.len())
@@ -306,7 +306,10 @@ where
           LuceneError::illegal_state("terms index input is missing")
         })?));
       for index in field_indices.into_values() {
-        let field_reader = &mut field_readers[index];
+        let field_reader = expect_invariant!(
+          Arc::get_mut(&mut field_readers[index]),
+          "field is not yet shared"
+        );
         field_reader.parent = terms_reader.as_ref().map(Arc::clone);
         FieldReader::init_field_reader(
           shared_index_in
@@ -367,7 +370,7 @@ where
     Ok(BlockTreeFieldNames(self.field_list.iter()))
   }
 
-  type Terms = FieldReader<I, PR>;
+  type Terms = Arc<FieldReader<I, PR>>;
 
   fn terms(&self, field: &str) -> Result<Option<Self::Terms>> {
     let Ok(index) = self

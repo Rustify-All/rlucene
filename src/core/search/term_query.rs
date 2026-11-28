@@ -29,7 +29,7 @@ use crate::core::index::terms::Terms;
 use crate::core::index::terms_enum::TermsEnum;
 use crate::core::search::constant_score_scorer::ConstantScoreDisiScorer;
 use crate::core::search::constant_score_scorer::ConstantScoreScorer;
-use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, EmptyDISI};
+use crate::core::search::doc_id_set_iterator::{AllDISI, DocIdSetIterator};
 use crate::core::search::explanation::Explanation;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::matches_utils::for_field;
@@ -500,7 +500,7 @@ where
         let v = ScorerEnum4::D(ConstantScoreScorer::from_disi(
           0.0,
           score_mode,
-          EmptyDISI::default(),
+          AllDISI::new(0),
         ));
         Ok(v)
       },
@@ -547,7 +547,10 @@ where
     }
   }
 
-  pub(crate) fn get_terms_enum(&mut self, context: &LeafReaderContext<LR>) -> Result<Option<()>> {
+  fn get_terms_enum(
+    &mut self,
+    context: &LeafReaderContext<LR>,
+  ) -> Result<Option<&mut LRTermsEnum<LR>>> {
     if self.terms_enum.is_none() {
       let state_opt = self.term_states.resolve(&mut self.prepare_state)?;
       match state_opt {
@@ -567,7 +570,7 @@ where
         },
       };
     }
-    Ok(Some(()))
+    Ok(self.terms_enum.as_mut())
   }
 }
 impl<IRC, SIM> ScorerSupplier<IRC, SIM> for TermScorerSupplier<IRCLeafReader<IRC>, SIM>
@@ -589,6 +592,20 @@ where
     IndexSearcher<IRC, SIM>: Sync,
   {
     self.get_terms_enum(context)?;
+    if !self.score_mode.needs_scores()
+      && let Some(terms) = self.terms_enum.as_mut()
+    {
+      let max_doc = context.reader().max_doc()?;
+      // Postings include deleted document IDs. Covering the entire ID range
+      // preserves the result after the searcher applies live docs.
+      if terms.doc_freq()? == max_doc {
+        return Ok(ScorerEnum4::D(ConstantScoreScorer::from_disi(
+          0.0,
+          self.score_mode,
+          AllDISI::new(max_doc),
+        )));
+      }
+    }
     let scorer = TermWeight::<SIM>::build_term_scorer(
       context,
       self.terms_enum.as_mut(),
@@ -630,16 +647,10 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let result: Result<i32> = (|| match self.get_terms_enum(context)? {
+    let result = self.get_terms_enum(context).and_then(|terms| match terms {
+      Some(terms) => terms.doc_freq(),
       None => Ok(0),
-      Some(_) => Ok(
-        self
-          .terms_enum
-          .as_mut()
-          .ok_or_else(|| LuceneError::illegal_state("term enum is missing"))?
-          .doc_freq()?,
-      ),
-    })();
+    });
     match result {
       Ok(v) => Ok(v as i64),
       Err(e) => {
@@ -678,7 +689,7 @@ type TermScorerWithSimilarity<LR, SS> = ScorerEnum4<
     crate::core::search::impacts_disi::SourceImpactsDISI<ScoringImpacts<LR>, SS>,
     LRNormNumericDocValues<LR>,
   >,
-  ConstantScoreDisiScorer<EmptyDISI>,
+  ConstantScoreDisiScorer<AllDISI>,
 >;
 
 impl crate::core::util::accountable::Accountable for TermQuery {
