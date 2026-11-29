@@ -275,7 +275,11 @@ where
               comparator.field
             )));
           }
-          context.reader().terms(&comparator.field)?
+          // An absent field can still have an empty competitive ordinal range.
+          leaf.competitive_iterator = Some(TermOrdValCompetitiveIterator::with_terms(
+            context, false, None, None,
+          )?);
+          None
         },
 
         Some(info) if *info.get_index_options() == IndexOptions::None => {
@@ -616,7 +620,7 @@ where
   postings: VecDeque<LRPosting<LR>>,
   first_postings_ord: i32,
   postings_init: bool,
-  terms: LR::Terms,
+  terms: Option<LR::Terms>,
   // The sparse fallback is not part of the active postings cursor.
   docs_with_field: Option<Box<TermOrdValDocValues<LR>>>,
   // if docs_with_field is active, dense must be false
@@ -632,6 +636,15 @@ where
     dense: bool,
     docs_with_field: Option<TermOrdValDocValues<LR>>,
     terms: LR::Terms,
+  ) -> Result<Self> {
+    Self::with_terms(reader, dense, docs_with_field, Some(terms))
+  }
+
+  fn with_terms(
+    reader: &LeafReaderContext<LR>,
+    dense: bool,
+    docs_with_field: Option<TermOrdValDocValues<LR>>,
+    terms: Option<LR::Terms>,
   ) -> Result<Self> {
     let max_doc = reader.reader().max_doc()?;
     debug_assert!(
@@ -708,7 +721,13 @@ where
     if size > 0 {
       let min_term = doc_values.lookup_ord(min_ord)?.into_value().into_cow();
       // An empty competitive range never needs an inverted terms iterator.
-      let mut terms = self.terms.iterator()?;
+      let mut terms = self
+        .terms
+        .as_ref()
+        .ok_or_else(|| {
+          LuceneError::illegal_state("competitive ordinal range requires indexed terms")
+        })?
+        .iterator()?;
       if !terms.seek_exact(&min_term)? {
         return Err(LuceneError::illegal_state(format!(
           "Term {} exists in doc values but not in the terms index",
