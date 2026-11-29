@@ -449,6 +449,7 @@ impl<'a, LR> TopFieldLeafCollector<'a, LR>
 where
   LR: LeafReader,
 {
+  #[inline(always)]
   pub fn new(
     base: &'a mut TopFieldCollector,
     sort: &Sort,

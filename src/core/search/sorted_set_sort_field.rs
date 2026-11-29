@@ -332,6 +332,7 @@ impl FieldComparator for SortedDocValuesTermOrdValComparator {
   where
     LR: LeafReader;
 
+  #[inline]
   fn get_leaf_comparator<LR>(
     &mut self,
     context: &LeafReaderContext<LR>,
@@ -341,29 +342,32 @@ impl FieldComparator for SortedDocValuesTermOrdValComparator {
   {
     self.base.current_reader_gen += 1;
     let selector = self.selector;
-    let get_values = |context: &LeafReaderContext<LR>, field: &str| {
+    let docs_with_field = |context: &LeafReaderContext<LR>, field: &str| {
       SortedSetSelector::wrap(
         DocValues::get_sorted_set(context.reader(), field)?,
         selector,
       )
-    };
-    let docs_with_field = |context: &LeafReaderContext<LR>, field: &str| {
-      get_values(context, field).map(TermOrdValDocValues::A)
+      .map(TermOrdValDocValues::A)
     };
 
     macro_rules! selected {
       ($values:ident, $variant:ident, $single_valued:expr) => {
-        TermOrdValLeafComparator::new(
-          context,
-          $values,
-          docs_with_field,
-          &mut self.base,
-          $single_valued,
-        )
-        .map(LeafFieldComparatorEnum::$variant)
+        Ok(LeafFieldComparatorEnum::$variant(
+          TermOrdValLeafComparator::new(
+            context,
+            $values,
+            docs_with_field,
+            &mut self.base,
+            $single_valued,
+          )?,
+        ))
       };
     }
-    match get_values(context, &self.base.field)? {
+    let values = SortedSetSelector::wrap(
+      DocValues::get_sorted_set(context.reader(), &self.base.field)?,
+      selector,
+    )?;
+    match values {
       SortedDocValuesWrap::Singleton(values) => selected!(values, TermOrdSetSingleton, true),
       SortedDocValuesWrap::Min(values) => selected!(values, TermOrdSetMin, false),
       SortedDocValuesWrap::Max(values) => selected!(values, TermOrdSetMax, false),

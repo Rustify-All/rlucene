@@ -49,17 +49,20 @@ where
       )));
     }
 
-    let mut leaf = Self {
-      first_comparator: comparators[0].get_leaf_comparator(context)?,
-      first_reverse_mul: reverse_mul[0],
-      comparators: Vec::with_capacity(comparators.len() - 1),
-    };
+    // Declare the remaining comparators first so that an error still drops
+    // the first comparator before any of the remaining ones.
+    let mut remaining;
+    let first_comparator = comparators[0].get_leaf_comparator(context)?;
+    let first_reverse_mul = reverse_mul[0];
+    remaining = Vec::with_capacity(comparators.len() - 1);
     for (comparator, &direction) in comparators[1..].iter_mut().zip(&reverse_mul[1..]) {
-      leaf
-        .comparators
-        .push((comparator.get_leaf_comparator(context)?, direction));
+      remaining.push((comparator.get_leaf_comparator(context)?, direction));
     }
-    Ok(leaf)
+    Ok(Self {
+      first_comparator,
+      first_reverse_mul,
+      comparators: remaining,
+    })
   }
   pub(crate) fn set_bottom(
     &mut self,
