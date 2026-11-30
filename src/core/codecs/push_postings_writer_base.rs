@@ -133,10 +133,16 @@ where
       postings_enum,
       docs_seen: self.docs_seen,
     };
-    if !self.options.write_payloads && !self.options.write_offsets {
-      visitor.visit_with_position_mode::<D, true>(self.norm_values)
+    if !self.options.write_freqs
+      && !self.options.write_positions
+      && !self.options.write_payloads
+      && !self.options.write_offsets
+    {
+      visitor.visit_with_position_mode::<D, true, true>(self.norm_values)
+    } else if !self.options.write_payloads && !self.options.write_offsets {
+      visitor.visit_with_position_mode::<D, true, false>(self.norm_values)
     } else {
-      visitor.visit_with_position_mode::<D, false>(self.norm_values)
+      visitor.visit_with_position_mode::<D, false, false>(self.norm_values)
     }
   }
 }
@@ -146,7 +152,11 @@ where
   S: PushPostingsWriterBaseAbstract,
   PE: PostingsEnum,
 {
-  fn visit_with_position_mode<D: NumericDocValues, const SIMPLE_POSITIONS: bool>(
+  fn visit_with_position_mode<
+    D: NumericDocValues,
+    const SIMPLE_POSITIONS: bool,
+    const DOCS_ONLY: bool,
+  >(
     self,
     mut norm_values: Option<&mut D>,
   ) -> Result<(i32, i64)> {
@@ -160,7 +170,7 @@ where
       doc_freq += 1;
       self.docs_seen.set(doc_id as usize)?;
 
-      let freq = if self.options.write_freqs {
+      let freq = if !DOCS_ONLY && self.options.write_freqs {
         let f = self.postings_enum.freq()?;
         total_term_freq += f as i64;
         f
@@ -172,7 +182,7 @@ where
         .sub
         .start_doc(norm_values.as_deref_mut(), doc_id, freq, self.options)?;
 
-      if self.options.write_positions {
+      if !DOCS_ONLY && self.options.write_positions {
         for _ in 0..freq {
           let pos = self.postings_enum.next_position()?;
           let payload = if !SIMPLE_POSITIONS && self.options.write_payloads {

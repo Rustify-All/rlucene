@@ -328,6 +328,15 @@ impl<D: Borrow<Vec<i16>>> DocIdSetIterator for ShortArrayDISI<D> {
   fn advance(&mut self, target: i32) -> Result<i32> {
     let mut lo = self.i.map_or(0, |i| i + 1);
     let mut hi = <D as Borrow<Vec<i16>>>::borrow(&self.doc_ids).len();
+    if lo < hi {
+      let next = self.doc_id_index(lo);
+      if next >= target {
+        self.i = Some(lo);
+        self.doc = next;
+        return Ok(next);
+      }
+      lo += 1;
+    }
     while lo < hi {
       // Preserve the inclusive-range midpoint with an exclusive upper bound.
       let mid = lo + ((hi - lo - 1) >> 1);

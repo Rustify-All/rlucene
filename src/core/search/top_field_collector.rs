@@ -820,6 +820,7 @@ where
   LR: LeafReader,
 {
   base: TopFieldLeafCollector<'a, LR>,
+  compare_only: bool,
 }
 impl<'a, LR> SimpleFieldLeafCollector<'a, LR>
 where
@@ -831,7 +832,9 @@ where
     context: &LeafReaderContext<LR>,
   ) -> Result<Self> {
     let base = TopFieldLeafCollector::new(base, sort, context)?;
-    Ok(Self { base })
+    let compare_only = base.base.score_mode == ScoreMode::CompleteNoScores
+      && base.base.search_sort_part_of_index_sort == Some(false);
+    Ok(Self { base, compare_only })
   }
 
   #[inline(always)]
@@ -876,11 +879,8 @@ where
 
   #[inline(always)]
   fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, scorer: &mut SC) -> Result<()> {
-    let base = &mut *self.base.base;
-    if base.score_mode == ScoreMode::CompleteNoScores
-      && base.search_sort_part_of_index_sort == Some(false)
-    {
-      let total_hits = base.increment_total_hits();
+    if self.compare_only {
+      let total_hits = self.base.base.increment_total_hits();
       return self.collect_hit::<true, _>(doc, scorer, total_hits);
     }
     self.base.count_hit(scorer, doc)?;

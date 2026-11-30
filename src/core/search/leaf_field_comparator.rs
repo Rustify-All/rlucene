@@ -16,7 +16,9 @@
  */
 use crate::core::document::lat_lon_point_distance_comparator::LatLonPointDistanceLeafComparator;
 use crate::core::document::xy_point_distance_comparator::XYPointDistanceLeafComparator;
-use crate::core::index::doc_values::{Binary, EmptyNumeric, Sorted, SortedNumeric, SortedSet};
+use crate::core::index::doc_values::{
+  Binary, EmptyNumeric, EmptySorted, Sorted, SortedNumeric, SortedSet,
+};
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::sorted_numeric_doc_values::SortedNumericDocValues;
 use crate::core::index::sorted_set_doc_values::SortedSetDocValues;
@@ -290,6 +292,7 @@ where
   TermOrdSetMiddleMin(TermOrdValLeafComparator<LR, MiddleMinValue<SortedSet<LR>>>),
   TermOrdSetMiddleMax(TermOrdValLeafComparator<LR, MiddleMaxValue<SortedSet<LR>>>),
   XYPointDistance(XYPointDistanceLeafComparator<SortedNumeric<LR>>),
+  TermOrdSetEmpty(TermOrdValLeafComparator<LR, EmptySorted>),
 }
 
 impl<LR> LeafFieldComparator for LeafFieldComparatorEnum<LR>
@@ -391,6 +394,9 @@ where
         Self::TermOrdSetSingleton(comparator),
         FieldComparatorEnum::SortedDocValuesTermOrdVal(c),
       ) => comparator.set_bottom(slot, &mut c.base),
+      (Self::TermOrdSetEmpty(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
+        comparator.set_bottom(slot, &mut c.base)
+      },
       (Self::TermOrdSetMin(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
         comparator.set_bottom(slot, &mut c.base)
       },
@@ -527,6 +533,9 @@ where
         Self::TermOrdSetSingleton(comparator),
         FieldComparatorEnum::SortedDocValuesTermOrdVal(c),
       ) => comparator.compare_bottom(doc, scorer, &mut c.base)?,
+      (Self::TermOrdSetEmpty(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
+        comparator.compare_bottom(doc, scorer, &mut c.base)?
+      },
       (Self::TermOrdSetMin(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
         comparator.compare_bottom(doc, scorer, &mut c.base)?
       },
@@ -662,6 +671,9 @@ where
         Self::TermOrdSetSingleton(comparator),
         FieldComparatorEnum::SortedDocValuesTermOrdVal(c),
       ) => comparator.compare_top(doc, scorer, &mut c.base),
+      (Self::TermOrdSetEmpty(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
+        comparator.compare_top(doc, scorer, &mut c.base)
+      },
       (Self::TermOrdSetMin(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
         comparator.compare_top(doc, scorer, &mut c.base)
       },
@@ -794,6 +806,9 @@ where
         Self::TermOrdSetSingleton(comparator),
         FieldComparatorEnum::SortedDocValuesTermOrdVal(c),
       ) => comparator.copy(slot, doc, scorer, &mut c.base),
+      (Self::TermOrdSetEmpty(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
+        comparator.copy(slot, doc, scorer, &mut c.base)
+      },
       (Self::TermOrdSetMin(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
         comparator.copy(slot, doc, scorer, &mut c.base)
       },
@@ -915,6 +930,9 @@ where
         Self::TermOrdSetSingleton(comparator),
         FieldComparatorEnum::SortedDocValuesTermOrdVal(c),
       ) => comparator.set_scorer(scorer, &mut c.base),
+      (Self::TermOrdSetEmpty(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
+        comparator.set_scorer(scorer, &mut c.base)
+      },
       (Self::TermOrdSetMin(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
         comparator.set_scorer(scorer, &mut c.base)
       },
@@ -1076,6 +1094,11 @@ where
       ) => comparator
         .competitive_iterator(&mut c.base)
         .map(|opt| opt.map(DocIdSetIteratorEnum3::C)),
+      (Self::TermOrdSetEmpty(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
+        comparator
+          .competitive_iterator(&mut c.base)
+          .map(|opt| opt.map(DocIdSetIteratorEnum3::C))
+      },
       (Self::TermOrdSetMin(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
         comparator
           .competitive_iterator(&mut c.base)
@@ -1209,6 +1232,9 @@ where
         Self::TermOrdSetSingleton(comparator),
         FieldComparatorEnum::SortedDocValuesTermOrdVal(c),
       ) => comparator.set_hits_threshold_reached(&mut c.base),
+      (Self::TermOrdSetEmpty(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
+        comparator.set_hits_threshold_reached(&mut c.base)
+      },
       (Self::TermOrdSetMin(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
         comparator.set_hits_threshold_reached(&mut c.base)
       },

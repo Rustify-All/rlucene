@@ -1509,7 +1509,7 @@ impl RandomAccessInput for MemorySegmentRandomAccessInput {
   fn read_byte(&self, pos: usize) -> Result<u8> {
     RandomAccessInput::read_byte(&self.input, pos)
   }
-  #[inline]
+  #[inline(always)]
   fn read_short(&self, pos: usize) -> Result<i16> {
     RandomAccessInput::read_short(&self.input, pos)
   }

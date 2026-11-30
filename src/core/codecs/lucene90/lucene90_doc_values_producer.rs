@@ -2524,9 +2524,7 @@ where
   R: RandomAccessInput,
 {
   fn advance_exact(&mut self, target: i32) -> Result<bool> {
-    let target_index = target as usize;
-    self.curr = self.addresses.get(target_index)?;
-    let end = self.addresses.get(target_index + 1)?;
+    let end = self.addresses.get_adjacent(target as usize, &mut self.curr)?;
     self.count = (end - self.curr) as i32;
     self.doc = target;
     Ok(true)
@@ -2563,9 +2561,7 @@ where
       self.doc = NO_MORE_DOCS;
       return Ok(NO_MORE_DOCS);
     }
-    let target_u = target as usize;
-    self.curr = self.addresses.get(target_u)?;
-    let end = self.addresses.get((target_u) + 1)?;
+    let end = self.addresses.get_adjacent(target as usize, &mut self.curr)?;
     self.count = (end - self.curr) as i32;
     self.doc = target;
 
@@ -2641,8 +2637,7 @@ where
   fn set(&mut self) -> Result<()> {
     if !self.set {
       let index = self.disi.index_u();
-      self.curr = self.addresses.get(index)?;
-      let end = self.addresses.get(index + 1)?;
+      let end = self.addresses.get_adjacent(index, &mut self.curr)?;
       self.count = (end - self.curr) as i32;
       self.set = true;
     }

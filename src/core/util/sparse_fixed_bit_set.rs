@@ -299,6 +299,29 @@ impl SparseFixedBitSet {
       self.non_zero_long_count += non_zero_long_count;
       return;
     }
+    if current_index == index {
+      // Identical masks store the same words in the same order.
+      let dest = &mut self.bits[i4096][..non_zero_long_count];
+      for (dest, &source) in dest.iter_mut().zip(&bits[..non_zero_long_count]) {
+        *dest |= source;
+      }
+      return;
+    }
+    if index & !current_index == 0 {
+      // The source only changes words already present in the destination.
+      let dest = &mut self.bits[i4096];
+      let mut remaining = index;
+      for source in (0..non_zero_long_count).rev() {
+        let bit = (1_u64 << 63) >> remaining.leading_zeros();
+        let target = (current_index & (bit - 1)).count_ones() as usize;
+        let left_word = dest[target];
+        let right_word = bits[source];
+        dest[target] = left_word | right_word;
+        remaining ^= bit;
+      }
+      debug_assert_eq!(remaining, 0);
+      return;
+    }
     let new_index = current_index | index;
     let required_capacity = new_index.count_ones() as usize;
     let new_bits = &mut self.bits[i4096];
@@ -312,26 +335,33 @@ impl SparseFixedBitSet {
         .saturating_sub(current_bytes)
         .saturating_add(block_heap_bytes(new_bits));
     }
-    // we iterate backwards in order to not override data we might need on
-    // the next iteration if the array is reused
-    let mut i = new_index.leading_zeros() as usize;
-    let mut new_o = required_capacity;
-    while i < 64 {
-      new_o -= 1;
-      // bitIndex is the index of a bit which is set in newIndex and newO
-      // is the number of 1 bits on its right
-      let bit_index = 63 - i;
-      debug_assert_eq!(
-        new_o as u32,
-        (new_index & (1_u64.wrapping_shl(bit_index as u32).wrapping_sub(1))).count_ones()
-      );
-      let merged_bits =
-        long_bits(current_index, new_bits, bit_index) | long_bits(index, bits, bit_index);
-      new_bits[new_o] = merged_bits;
-      i += 1 + new_index.wrapping_shl((i + 1) as u32).leading_zeros() as usize;
+    // Walk the union from its highest occupied word. The two cursors track
+    // the original packed words still unread, independently of spare capacity.
+    // Write backwards so the unread words in the destination stay intact.
+    let old_count = current_index.count_ones() as usize;
+    let mut left = old_count;
+    let mut right = non_zero_long_count;
+    let mut remaining = new_index;
+    for output in (0..required_capacity).rev() {
+      let bit = (1_u64 << 63) >> remaining.leading_zeros();
+      let left_word = if current_index & bit != 0 {
+        left -= 1;
+        new_bits[left]
+      } else {
+        0
+      };
+      let right_word = if index & bit != 0 {
+        right -= 1;
+        bits[right]
+      } else {
+        0
+      };
+      new_bits[output] = left_word | right_word;
+      remaining ^= bit;
     }
+    debug_assert_eq!((remaining, left, right), (0, 0, 0));
     self.indices[i4096] = new_index;
-    self.non_zero_long_count += non_zero_long_count - (current_index & index).count_ones() as usize;
+    self.non_zero_long_count += required_capacity - old_count;
   }
   /// [`or`](Self::or) implementation that works best when `it` is dense.
   fn or_dense<I>(&mut self, mut it: I) -> Result<()>
@@ -412,14 +442,6 @@ fn oversize(s: usize) -> usize {
     new_size = 64
   }
   new_size
-}
-
-fn long_bits(index: u64, bits: &[u64], i64: usize) -> u64 {
-  if (index & (1_u64 << (i64 % 64))) == 0 {
-    0
-  } else {
-    bits[(index & ((1_u64 << (i64 % 64)) - 1)).count_ones() as usize]
-  }
 }
 
 impl HasIdentity for SparseFixedBitSet {

@@ -592,6 +592,7 @@ impl MethodBehavior for SparseMethod {
 }
 struct DenseMethod;
 impl MethodBehavior for DenseMethod {
+  #[inline(always)]
   fn advance_within_block<I, R>(
     &self,
     disi: &mut IndexedDISIImpl<I, R>,

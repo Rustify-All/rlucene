@@ -52,6 +52,41 @@ impl<R> DirectMonotonicReader<R>
 where
   R: RandomAccessInput,
 {
+  /// Reads two adjacent values while sharing their block metadata and packed reader.
+  /// A successful first read updates `first` before the second read.
+  pub(crate) fn get_adjacent(&self, index: usize, first: &mut i64) -> Result<i64> {
+    let block_index = index & self.block_mask;
+    if block_index == self.block_mask {
+      *first = self.get(index)?;
+      return self.get(index + 1);
+    }
+
+    let block = index >> self.block_shift;
+    let (min, avg, residual) = match &self.blocks {
+      MonotonicBlocks::Linear { min, avg } => {
+        let (min, avg) = [(*min, *avg)][block];
+        (min, avg, None)
+      },
+      MonotonicBlocks::Packed(packed) => {
+        let (min, avg, bits_per_value) = packed.metadata[block];
+        let residual = (bits_per_value != 0).then(|| (&packed.readers[block], &packed.slice));
+        (min, avg, residual)
+      },
+    };
+    let predict = |i| min.wrapping_add((avg * (i as f32)) as i64);
+    let next_index = block_index + 1;
+    if let Some((reader, slice)) = residual {
+      *first = predict(block_index)
+        .wrapping_add(reader.read_from_slice_shared(block_index, Some(slice))?);
+      Ok(
+        predict(next_index).wrapping_add(reader.read_from_slice_shared(next_index, Some(slice))?),
+      )
+    } else {
+      *first = predict(block_index);
+      Ok(predict(next_index))
+    }
+  }
+
   /// Get lower/upper bounds for the value at a given index without hitting
   /// the direct reader.
   fn get_bounds(&self, index: usize) -> Result<[i64; 2]> {

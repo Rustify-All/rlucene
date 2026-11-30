@@ -25,6 +25,7 @@ use crate::core::index::terms_enum::{SeekStatus, TermsEnum};
 use crate::core::store::IndexInput;
 use crate::core::util::access::ByteSource;
 use crate::core::util::array_util::ArrayUtil;
+use crate::core::util::automation::byte_runnable::ByteRunnable;
 use crate::core::util::automation::compiled_automaton::AutomatonEnum;
 use crate::core::util::bytes_ref_iterator::BytesRefIterator;
 use crate::core::util::dummy::dummy_attribute_source::DummyAttributeSource;
@@ -540,14 +541,26 @@ where
         let suffix_bytes = frame.suffixes_reader.bytes.as_slice();
         let end = frame.start_byte_pos + frame.suffix;
         let mut idx = frame.start_byte_pos + 1;
-        while idx < end {
-          last_state = state;
-          state = self.automaton.step(state, suffix_bytes[idx] as i32)?;
-          if state == -1 {
-            is_sub_block = self.pop_push_next()?;
-            continue 'next_term;
-          }
-          idx += 1;
+        macro_rules! scan_suffix {
+          ($step:expr) => {
+            while idx < end {
+              last_state = state;
+              state = $step;
+              if state == -1 {
+                is_sub_block = self.pop_push_next()?;
+                continue 'next_term;
+              }
+              idx += 1;
+            }
+          };
+        }
+        match &mut self.automaton {
+          AutomatonEnum::Byte(automaton) => {
+            scan_suffix!(automaton.base.step(state, suffix_bytes[idx] as i32));
+          },
+          AutomatonEnum::NFA(automaton) => {
+            scan_suffix!(automaton.step(state, suffix_bytes[idx] as i32)?);
+          },
         }
       } else {
         let frame = &self.stack[self.current_frame];

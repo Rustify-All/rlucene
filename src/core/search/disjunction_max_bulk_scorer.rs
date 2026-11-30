@@ -124,16 +124,18 @@ where
 
       collector.set_scorer(&mut self.top_level_scorable)?;
 
+      let mut score_end = 0;
       let mut window_doc = self.window_matches.next_set_bit(0);
       while window_doc != NO_MORE_DOCS as usize {
         let doc = window_min + window_doc as i32;
         self.top_level_scorable.score = self.window_scores[window_doc];
         collector.collect(doc, &mut self.top_level_scorable)?;
-        window_doc = self.window_matches.next_set_bit(window_doc + 1);
+        score_end = window_doc + 1;
+        window_doc = self.window_matches.next_set_bit(score_end);
       }
 
       self.window_matches.clear()?;
-      self.window_scores.fill(0.0);
+      self.window_scores[..score_end].fill(0.0);
     }
 
     let top = self

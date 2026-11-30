@@ -219,14 +219,22 @@ impl DocIdSetBuilder {
           return bit_set(bits, len as i64);
         }
         if len >= INSERTION_SORT_THRESHOLD {
-          // The radix sorter orders unsigned values. Retain signed order for
-          // inputs outside the document-ID domain.
-          let used_bits = self.buffer.iter().fold(0, |bits, &doc| bits | doc);
-          if used_bits >= 0 {
-            let num_bits = (i32::BITS - used_bits.leading_zeros()) as usize;
-            LSBRadixSorter::new().sort(num_bits, &mut self.buffer, len)?;
-          } else {
-            self.buffer.sort_unstable();
+          // A normal sparse buffer that is already ordered needs only the
+          // existing deduplication and sentinel below.
+          let ordered_in_domain = len <= self.threshold
+            && matches!(self.buffer.as_slice(), [first, .., last]
+              if *first >= 0 && *last < self.max_doc)
+            && self.buffer.is_sorted();
+          if !ordered_in_domain {
+            // The radix sorter orders unsigned values. Retain signed order
+            // for inputs outside the document-ID domain.
+            let used_bits = self.buffer.iter().fold(0, |bits, &doc| bits | doc);
+            if used_bits >= 0 {
+              let num_bits = (i32::BITS - used_bits.leading_zeros()) as usize;
+              LSBRadixSorter::new().sort(num_bits, &mut self.buffer, len)?;
+            } else {
+              self.buffer.sort_unstable();
+            }
           }
         } else {
           self.buffer.sort_unstable();
