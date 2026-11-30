@@ -61,6 +61,7 @@ impl<I> DocValuesIterator for BaseSortedDocValuesEnum<I>
 where
   I: IndexInput,
 {
+  #[inline(always)]
   fn advance_exact(&mut self, target: i32) -> Result<bool> {
     match self {
       Self::Dense(sub) => sub.advance_exact(target),
@@ -95,6 +96,7 @@ where
     }
   }
 
+  #[inline(always)]
   fn next_doc(&mut self) -> Result<i32> {
     match self {
       Self::Dense(sub) => sub.next_doc(),
@@ -137,6 +139,7 @@ where
   where
     Self: 'a;
 
+  #[inline(never)]
   fn ord_value(&mut self) -> Result<i32> {
     match self {
       Self::Dense(sub) => sub.ord_value(),

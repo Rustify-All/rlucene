@@ -354,8 +354,17 @@ where
     }
     Ok(())
   }
+  #[inline(always)]
   pub fn advance_exact(&mut self, target: i32) -> Result<bool> {
     let target_block = ((target as u32) & 0xFFFF_0000) as i32;
+    if self.method == Method::Dense
+      && self.word == -1
+      && (target & !63) == (self.block | self.word_index << 6)
+    {
+      self.index = self.number_of_ones - 64 + (target & 63);
+      self.doc = target;
+      return Ok(true);
+    }
 
     if self.block < target_block {
       self.advance_block(target_block)?;
@@ -403,10 +412,20 @@ where
     self.doc
   }
 
+  #[inline(always)]
   fn next_doc(&mut self) -> Result<i32> {
-    self.advance(self.doc + 1)
+    let target = self.doc + 1;
+    if self.method == Method::Dense && self.word == -1
+      && (target & !63) == (self.block | self.word_index << 6)
+    {
+      self.doc = target;
+      self.index = self.number_of_ones - 64 + (target & 63);
+      return Ok(target);
+    }
+    self.advance(target)
   }
 
+  #[inline(never)]
   fn advance(&mut self, target: i32) -> Result<i32> {
     let target_block = ((target as u32) & 0xFFFF_0000) as i32;
 
@@ -584,6 +603,13 @@ impl MethodBehavior for DenseMethod {
   {
     let target_in_block = target & 0xFFFF;
     let target_word_index = (target_in_block as u32 >> 6) as i32;
+
+    if target_word_index == disi.word_index && disi.word == -1 {
+      disi.doc = target;
+      disi.index = disi.number_of_ones - 64 + (target_in_block & 63);
+      return Ok(true);
+    }
+
     // If possible, skip ahead using the rank cache
     // If the distance between the current position and the target is <
     // rank-longs there is no sense in using rank
@@ -619,6 +645,7 @@ impl MethodBehavior for DenseMethod {
     Ok(false)
   }
 
+  #[inline(never)]
   fn advance_exact_within_block<I, R>(
     &self,
     disi: &mut IndexedDISIImpl<I, R>,
@@ -630,6 +657,7 @@ impl MethodBehavior for DenseMethod {
   {
     let target_in_block = target & 0xFFFF;
     let target_word_index = ((target_in_block as u32) >> 6) as i32;
+
     // If possible, skip ahead using the rank cache
     // If the distance between the current position and the target is <
     // rank-longs there is no sense in using rank

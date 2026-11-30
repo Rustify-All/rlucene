@@ -379,6 +379,7 @@ impl<R> FromSliceShared<R> for DirectPackedReader4<R>
 where
   R: RandomAccessInput,
 {
+  #[inline(always)]
   fn read_from_slice_shared(&self, index: usize, slice: Option<&R>) -> Result<i64> {
     let shift = (index & 1) << 2;
     let slice = match slice {

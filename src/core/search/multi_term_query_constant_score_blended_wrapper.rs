@@ -230,21 +230,37 @@ impl RewritingWeightBase for BlendedRewritingWeight {
       let mut terms_enum2 = terms.iterator()?;
       for t in collected_terms.iter() {
         terms_enum2.seek_exact_with_state(&t.term, &t.state)?;
-        let mut pe = terms_enum2.postings_with_flags(reuse, NONE as i32)?;
-        if t.doc_freq <= POSTINGS_PRE_PROCESS_THRESHOLD {
-          other_terms.add_disi(&mut pe)?;
-          reuse = Some(pe);
+        let reused = if let Some(cursor) = reuse.as_mut() {
+          terms_enum2.try_reuse_postings(cursor, NONE as i32)?
         } else {
-          high_frequency_terms.compare.postings_enum.push(Some(pe));
+          false
+        };
+        if !reused {
+          reuse = Some(terms_enum2.postings_with_flags(reuse.take(), NONE as i32)?);
+        }
+        if t.doc_freq <= POSTINGS_PRE_PROCESS_THRESHOLD {
+          other_terms.add_disi(
+            reuse
+              .as_mut()
+              .ok_or_else(|| LuceneError::illegal_state("missing postings cursor"))?,
+          )?;
+        } else {
+          high_frequency_terms.compare.postings_enum.push(reuse.take());
           let idx = high_frequency_terms.compare.postings_enum.len() - 1;
           high_frequency_terms.add(idx)?;
-          reuse = None;
         }
       }
     }
     // Then collect remaining terms:
     loop {
-      let mut pe = terms_enum.postings_with_flags(reuse, NONE as i32)?;
+      let reused = if let Some(cursor) = reuse.as_mut() {
+        terms_enum.try_reuse_postings(cursor, NONE as i32)?
+      } else {
+        false
+      };
+      if !reused {
+        reuse = Some(terms_enum.postings_with_flags(reuse.take(), NONE as i32)?);
+      }
       let doc_freq = terms_enum.doc_freq()?;
 
       if field_doc_count == doc_freq {
@@ -267,10 +283,13 @@ impl RewritingWeightBase for BlendedRewritingWeight {
       }
 
       if doc_freq <= POSTINGS_PRE_PROCESS_THRESHOLD {
-        other_terms.add_disi(&mut pe)?;
-        reuse = Some(pe);
+        other_terms.add_disi(
+          reuse
+            .as_mut()
+            .ok_or_else(|| LuceneError::illegal_state("missing postings cursor"))?,
+        )?;
       } else {
-        high_frequency_terms.compare.postings_enum.push(Some(pe));
+        high_frequency_terms.compare.postings_enum.push(reuse.take());
         let idx = high_frequency_terms.compare.postings_enum.len() - 1;
         let dropped = high_frequency_terms.insert_with_overflow(idx)?;
 
@@ -287,8 +306,6 @@ impl RewritingWeightBase for BlendedRewritingWeight {
           // if nothing is evicted, meaning we will _not_ reuse any postings (which is intentional
           // since we can't reuse postings that are in the PQ).
           reuse = Some(dropped_pe);
-        } else {
-          reuse = None;
         }
       }
 

@@ -68,7 +68,9 @@ use crate::core::util::error::lucene_error::Result;
 use crate::core::util::long_values::{LongValues, Zeroes};
 use crate::core::util::packed::direct_monotonic_reader::Meta;
 use crate::core::util::packed::direct_monotonic_reader::{DirectMonotonicReader, load_meta};
-use crate::core::util::packed::direct_reader::{DirectPackedEnum, DirectReader, FromSlice};
+use crate::core::util::packed::direct_reader::{
+  DirectPackedEnum, DirectPackedReader4, DirectReader, FromSlice,
+};
 use crate::core::util::{ToInt, TryIntoInt};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, hash_map::Entry};
@@ -2193,6 +2195,7 @@ impl<I> DocValuesIterator for SparseBaseSortedDocValues<I>
 where
   I: IndexInput,
 {
+  #[inline(always)]
   fn advance_exact(&mut self, target: i32) -> Result<bool> {
     self.disi.advance_exact(target)
   }
@@ -2219,6 +2222,7 @@ where
     self.disi.doc_id()
   }
 
+  #[inline(always)]
   fn next_doc(&mut self) -> Result<i32> {
     self.disi.next_doc()
   }
@@ -2341,9 +2345,20 @@ where
   I: IndexInput,
 {
   terms_enum: TermsDict<I>,
-  sub: BaseSortedDocValuesEnum<I>,
+  sub: BaseSortedDocValuesState<I>,
   data: Arc<I>,
   merging: bool,
+}
+
+enum BaseSortedDocValuesState<I>
+where
+  I: IndexInput,
+{
+  Sparse4 {
+    disi: IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>,
+    values: DirectPackedReader4<I::RandomAccessSlice>,
+  },
+  General(BaseSortedDocValuesEnum<I>),
 }
 
 impl<I> BaseSortedDocValues<I>
@@ -2357,6 +2372,13 @@ where
     merging: bool,
   ) -> Result<Self> {
     let terms_enum = TermsDict::new(entry.terms_dict_entry.clone(), data.as_ref(), merging)?;
+    let sub = match sub {
+      BaseSortedDocValuesEnum::Sparse(SparseBaseSortedDocValues {
+        disi,
+        value: DirectPackedEnum::Direct4(values),
+      }) => BaseSortedDocValuesState::Sparse4 { disi, values },
+      sub => BaseSortedDocValuesState::General(sub),
+    };
     Ok(Self {
       terms_enum,
       sub,
@@ -2370,8 +2392,12 @@ impl<I> DocValuesIterator for BaseSortedDocValues<I>
 where
   I: IndexInput,
 {
+  #[inline(always)]
   fn advance_exact(&mut self, target: i32) -> Result<bool> {
-    self.sub.advance_exact(target)
+    match &mut self.sub {
+      BaseSortedDocValuesState::Sparse4 { disi, .. } => disi.advance_exact(target),
+      BaseSortedDocValuesState::General(sub) => sub.advance_exact(target),
+    }
   }
 }
 
@@ -2391,19 +2417,32 @@ where
   I: IndexInput,
 {
   fn doc_id(&self) -> i32 {
-    self.sub.doc_id()
+    match &self.sub {
+      BaseSortedDocValuesState::Sparse4 { disi, .. } => disi.doc_id(),
+      BaseSortedDocValuesState::General(sub) => sub.doc_id(),
+    }
   }
 
+  #[inline(always)]
   fn next_doc(&mut self) -> Result<i32> {
-    self.sub.next_doc()
+    match &mut self.sub {
+      BaseSortedDocValuesState::Sparse4 { disi, .. } => disi.next_doc(),
+      BaseSortedDocValuesState::General(sub) => sub.next_doc(),
+    }
   }
 
   fn advance(&mut self, target: i32) -> Result<i32> {
-    self.sub.advance(target)
+    match &mut self.sub {
+      BaseSortedDocValuesState::Sparse4 { disi, .. } => disi.advance(target),
+      BaseSortedDocValuesState::General(sub) => sub.advance(target),
+    }
   }
 
   fn cost(&self) -> Result<i64> {
-    self.sub.cost()
+    match &self.sub {
+      BaseSortedDocValuesState::Sparse4 { disi, .. } => disi.cost(),
+      BaseSortedDocValuesState::General(sub) => sub.cost(),
+    }
   }
 }
 
@@ -2416,8 +2455,12 @@ where
   where
     Self: 'a;
 
+  #[inline(always)]
   fn ord_value(&mut self) -> Result<i32> {
-    self.sub.ord_value()
+    match &mut self.sub {
+      BaseSortedDocValuesState::Sparse4 { disi, values } => Ok(values.get(disi.index_u())? as i32),
+      BaseSortedDocValuesState::General(sub) => sub.ord_value(),
+    }
   }
 
   fn lookup_ord(&mut self, ord: i32) -> Result<Self::OrdValue<'_>> {

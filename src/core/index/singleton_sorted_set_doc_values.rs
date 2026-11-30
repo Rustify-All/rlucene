@@ -101,18 +101,21 @@ where
     self.inner.as_ref().map_or(-1, |inner| inner.doc_id())
   }
 
+  #[inline(always)]
   fn next_doc(&mut self) -> Result<i32> {
-    let doc_id = self.inner_mut()?.next_doc()?;
+    let inner = self.inner_mut()?;
+    let doc_id = inner.next_doc()?;
     if doc_id != NO_MORE_DOCS {
-      self.ord = self.inner_mut()?.ord_value()? as i64;
+      self.ord = inner.ord_value()? as i64;
     }
     Ok(doc_id)
   }
 
   fn advance(&mut self, target: i32) -> Result<i32> {
-    let doc_id = self.inner_mut()?.advance(target)?;
+    let inner = self.inner_mut()?;
+    let doc_id = inner.advance(target)?;
     if doc_id != NO_MORE_DOCS {
-      self.ord = self.inner_mut()?.ord_value()? as i64;
+      self.ord = inner.ord_value()? as i64;
     }
     Ok(doc_id)
   }
@@ -127,8 +130,9 @@ where
   S: SortedDocValues,
 {
   fn advance_exact(&mut self, target: i32) -> Result<bool> {
-    if self.inner_mut()?.advance_exact(target)? {
-      self.ord = self.inner_mut()?.ord_value()? as i64;
+    let inner = self.inner_mut()?;
+    if inner.advance_exact(target)? {
+      self.ord = inner.ord_value()? as i64;
       Ok(true)
     } else {
       Ok(false)

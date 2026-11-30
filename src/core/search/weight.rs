@@ -419,7 +419,7 @@ where
       && min == 0
       && max == NO_MORE_DOCS
     {
-      score_all(collector, accept_docs, scorer, has_two_phase)?;
+      score_all(collector, scorer, has_two_phase)?;
       Ok(NO_MORE_DOCS)
     } else {
       score_range(
@@ -512,9 +512,8 @@ where
 }
 /// Specialized method to bulk-score all hits;
 /// we separate this from scoreRange to help out hotspot. See [`LUCENE-5487`](https://issues.apache.org/jira/browse/LUCENE-5487">LUCENE-5487)
-fn score_all<S, CLC: LeafCollector + ?Sized, AB: Bits + ?Sized>(
+fn score_all<S, CLC: LeafCollector + ?Sized>(
   collector: &mut CLC,
-  accept_docs: Option<&AB>,
   scorer: &mut S,
   has_two_phase: bool,
 ) -> Result<()>
@@ -527,31 +526,16 @@ where
       if doc == NO_MORE_DOCS {
         break;
       }
-      let is_accept = match accept_docs {
-        None => true,
-        Some(a) => a.get(doc as usize)?,
-      };
-      if is_accept {
-        collector.collect(doc, scorer)?;
-      }
+      collector.collect(doc, scorer)?;
     }
   } else {
-    // The scorer has an approximation, so run the approximation first, then check acceptDocs,
-    // then confirm
     loop {
       let doc = scorer.approx_next_doc()?;
       if doc == NO_MORE_DOCS {
         break;
       }
-      let is_accept = match accept_docs {
-        None => true,
-        Some(a) => a.get(doc as usize)?,
-      };
-      if is_accept {
-        let matches = scorer.matches()?;
-        if matches {
-          collector.collect(doc, scorer)?;
-        }
+      if scorer.matches()? {
+        collector.collect(doc, scorer)?;
       }
     }
   }

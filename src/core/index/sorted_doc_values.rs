@@ -172,6 +172,7 @@ macro_rules! either_sorted_docvalues {
             $( $T: DocValuesIterator ),+
         {
 
+            #[inline(always)]
             fn advance_exact(&mut self, target: i32) -> Result<bool> {
                 match self {
                     $( Self::$Variant(inner) => inner.advance_exact(target), )+
@@ -222,6 +223,7 @@ macro_rules! either_sorted_docvalues {
         {
             type OrdValue<'a> = BytesRefValueEnum<'a> where Self: 'a;
 
+            #[inline(always)]
             fn ord_value(&mut self) -> Result<i32> {
                 match self { $( Self::$Variant(inner) => inner.ord_value(), )+ }
             }

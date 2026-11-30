@@ -419,8 +419,10 @@ where
 
     Ok(())
   }
-  fn get_ord_for_doc(&mut self, doc: i32) -> Result<i32> {
-    if self.single_valued
+  #[inline(always)]
+  fn get_ord_for_doc(&mut self, doc: i32, use_postings: bool) -> Result<i32> {
+    if use_postings
+      && self.single_valued
       && let Some(iterator) = self.competitive_iterator.as_ref()
       && iterator.doc == doc
       && iterator.postings_ord >= 0
@@ -488,6 +490,7 @@ where
     Ok(())
   }
 
+  #[inline]
   fn compare_bottom<S>(
     &mut self,
     doc: i32,
@@ -499,7 +502,7 @@ where
   {
     debug_assert!(comparator.bottom_slot.is_some());
 
-    let mut doc_ord = self.get_ord_for_doc(doc)?;
+    let mut doc_ord = self.get_ord_for_doc(doc, comparator.hits_threshold_reached)?;
     if doc_ord == -1 {
       doc_ord = self.missing_ord;
     }
@@ -520,12 +523,12 @@ where
     &mut self,
     doc: i32,
     _scorer: &mut S,
-    _comparator: &mut Self::FieldComparator,
+    comparator: &mut Self::FieldComparator,
   ) -> Result<i32>
   where
     S: Scorable + ?Sized,
   {
-    let mut ord = self.get_ord_for_doc(doc)?;
+    let mut ord = self.get_ord_for_doc(doc, comparator.hits_threshold_reached)?;
     if ord == -1 {
       ord = self.missing_ord;
     }
@@ -552,7 +555,7 @@ where
   where
     S: Scorable + ?Sized,
   {
-    let mut ord = self.get_ord_for_doc(doc)?;
+    let mut ord = self.get_ord_for_doc(doc, comparator.hits_threshold_reached)?;
     if ord == -1 {
       ord = self.missing_ord;
       comparator.values[slot] = None;
