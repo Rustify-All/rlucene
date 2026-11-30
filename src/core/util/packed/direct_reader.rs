@@ -991,6 +991,7 @@ impl<R> FromSlice<R> for DirectPackedEnum<R>
 where
   R: RandomAccessInput,
 {
+  #[inline(always)]
   fn read_from_slice(&mut self, index: usize, slice: Option<&R>) -> Result<i64> {
     match self {
       DirectPackedEnum::Direct1(reader) => reader.read_from_slice(index, slice),

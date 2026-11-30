@@ -221,6 +221,7 @@ impl<'a, const CHECK_AFTER: bool> TopScoreDocLeafCollector<'a, CHECK_AFTER> {
     }
     Ok(())
   }
+  #[inline(never)]
   fn collect_competitive_hit<S>(&mut self, scorer: &mut S, doc: i32, score: f32) -> Result<()>
   where
     S: Scorable + ?Sized,

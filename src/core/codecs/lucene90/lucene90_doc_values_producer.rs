@@ -3626,7 +3626,7 @@ impl<I> DocValuesIterator for Lucene90NumericDocValuesEnum<I>
 where
   I: IndexInput,
 {
-  #[inline]
+  #[inline(always)]
   fn advance_exact(&mut self, target: i32) -> Result<bool> {
     match self {
       Self::A(values) => values.advance_exact(target),

@@ -1184,6 +1184,7 @@ where
     self.skip_level0_to(target)?;
     Ok(())
   }
+  #[inline(never)]
   fn skip_positions(&mut self, freq: i32) -> Result<()> {
     let mut to_skip = (self.pos_pending_count - freq) as usize;
     let left_in_block = ForUtil::BLOCK_SIZE - self.pos_buffer_upto;
