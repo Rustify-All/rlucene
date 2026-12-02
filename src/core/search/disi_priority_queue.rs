@@ -298,6 +298,7 @@ impl DisiPriorityQueue {
 
     self.heap[i] = node_index;
   }
+  #[inline(always)]
   pub fn down_heap<S>(&mut self, size: usize, wrappers: &[DisiWrapper<S>])
   where
     S: Scorer,

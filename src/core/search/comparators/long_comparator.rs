@@ -171,6 +171,7 @@ where
   D: NumericDocValues,
 {
   type FieldComparator = LongComparator;
+  #[inline(always)]
   fn set_bottom(&mut self, slot: usize, comparator: &mut Self::FieldComparator) -> Result<()> {
     comparator.bottom = comparator.values[slot];
     self.base.set_bottom(

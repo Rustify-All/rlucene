@@ -288,6 +288,7 @@ impl<R> FromSliceShared<R> for DirectPackedReader1<R>
 where
   R: RandomAccessInput,
 {
+  #[inline(always)]
   fn read_from_slice_shared(&self, index: usize, slice: Option<&R>) -> Result<i64> {
     let shift = index & 7;
     let slice = match slice {
@@ -563,6 +564,7 @@ impl<R> FromSliceShared<R> for DirectPackedReader20<R>
 where
   R: RandomAccessInput,
 {
+  #[inline(always)]
   fn read_from_slice_shared(&self, index: usize, slice: Option<&R>) -> Result<i64> {
     let off = (index * 20) >> 3;
     let shift = (index & 1) << 2;

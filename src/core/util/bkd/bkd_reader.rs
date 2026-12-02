@@ -304,8 +304,9 @@ struct BKDLevelState {
   read_node_data: usize,
   right_node: usize,
   dimension: usize,
-  split_values: Box<[u8]>,
-  saved_bound: Box<[u8]>,
+  // Keep bounds for narrow dimensions in the level itself.
+  split_values: smallvec::SmallVec<[u8; 16]>,
+  saved_bound: smallvec::SmallVec<[u8; 16]>,
 }
 
 pub struct BKDPointTree<I: IndexInput> {
@@ -386,7 +387,7 @@ where
       vec![0; num_dims],
       is_tree_balanced,
     )?;
-    tree.levels[0].split_values = vec![0; packed_index_bytes_len].into_boxed_slice();
+    tree.levels[0].split_values = smallvec::smallvec![0; packed_index_bytes_len];
     tree.read_node_data(false)?;
     Ok(tree)
   }
@@ -459,7 +460,7 @@ where
     let bound = &self.packed_bounds[start..start + bytes_per_dim];
     let saved = &mut self.levels[level].saved_bound;
     if saved.is_empty() {
-      *saved = Box::from(bound);
+      *saved = smallvec::SmallVec::from_slice(bound);
     } else {
       saved.copy_from_slice(bound);
     }

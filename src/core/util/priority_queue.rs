@@ -29,22 +29,24 @@ pub(crate) fn down_heap_by<T>(
   while position * 2 <= size {
     let left = position * 2;
     let right = left + 1;
+    let (parents, children) = heap.split_at_mut(left);
     let (child_position, child) = if right <= size {
-      let right_child = heap[right].as_ref().ok_or_else(missing_node)?;
-      let left_child = heap[left].as_ref().ok_or_else(missing_node)?;
+      let (left_slot, right_slots) = children.split_at_mut(1);
+      let right_child = right_slots[0].as_mut().ok_or_else(missing_node)?;
+      let left_child = left_slot[0].as_mut().ok_or_else(missing_node)?;
       if compare(right_child, left_child)? {
         (right, right_child)
       } else {
         (left, left_child)
       }
     } else {
-      (left, heap[left].as_ref().ok_or_else(missing_node)?)
+      (left, children[0].as_mut().ok_or_else(missing_node)?)
     };
-    let node = heap[position].as_ref().ok_or_else(missing_node)?;
+    let node = parents[position].as_mut().ok_or_else(missing_node)?;
     if !compare(child, node)? {
       break;
     }
-    heap.swap(position, child_position);
+    std::mem::swap(node, child);
     position = child_position;
   }
   Ok(())

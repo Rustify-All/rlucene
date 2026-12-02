@@ -171,6 +171,7 @@ impl TopFieldCollector {
     }
   }
 
+  #[inline(always)]
   pub(crate) fn update_min_competitive_score<S>(&mut self, scorer: &mut S) -> Result<()>
   where
     S: Scorable + ?Sized,
@@ -209,15 +210,15 @@ impl TopFieldCollector {
     self.queue_full = slot == self.num_hits - 1;
     Ok(())
   }
+  #[inline(always)]
   pub(crate) fn update_bottom(&mut self) -> Result<usize> {
     let pq = self.pq_mut();
     let size = pq.size();
     if let CompareEnum2::A(one) = &pq.compare
       && let [comparator] = one.one_comparator.as_ref()
       && let [reverse] = one.one_reverse_mul.as_ref()
-      && size < pq.heap.len()
+      && let Some(active) = pq.heap.get_mut(..=size)
     {
-      let active = &mut pq.heap[..=size];
       macro_rules! sift {
         ($comparator:expr, $direction:expr) => {
           down_heap_by(active, size, 1, |a: &Entry, b: &Entry| {
@@ -235,10 +236,7 @@ impl TopFieldCollector {
         ($comparator:expr) => {
           match *reverse {
             1 => sift!($comparator, 1),
-            -1 => {
-              let direction = -1;
-              sift!($comparator, direction);
-            },
+            -1 => sift!($comparator, -1),
             direction => sift!($comparator, direction),
           }
         };
@@ -266,7 +264,7 @@ impl TopFieldCollector {
     }
     Ok(self.bottom()?.slot)
   }
-  #[inline]
+  #[inline(always)]
   fn bottom(&self) -> Result<&Entry> {
     self
       .base
@@ -576,9 +574,10 @@ where
   where
     S: Scorable + ?Sized,
   {
-    {
+    let singleton = {
       let doc_base = self.base.doc_base;
       let pq = self.base.pq_mut();
+      let singleton = pq.size() == 1;
       let bottom = pq.heap[1]
         .as_mut()
         .ok_or_else(|| LuceneError::illegal_state("priority queue bottom missing"))?;
@@ -586,15 +585,21 @@ where
         CompareEnum2::A(one) => one.one_comparator.as_mut(),
         CompareEnum2::B(multi) => multi.comparators.as_mut(),
       };
+      let bottom_slot = bottom.slot;
+      self.comparator.copy(bottom_slot, doc, scorer, comparators)?;
+      bottom.base.doc = doc + doc_base;
+      if singleton {
+        // Without children to compare, the same slot and comparators are still valid.
+        self.comparator.set_bottom(bottom_slot, comparators)?;
+      }
+      singleton
+    };
+    if !singleton {
+      let bottom_slot = self.base.update_bottom()?;
       self
         .comparator
-        .copy(bottom.slot, doc, scorer, comparators)?;
-      bottom.base.doc = doc + doc_base;
+        .set_bottom(bottom_slot, self.base.comparators_mut())?;
     }
-    let bottom_slot = self.base.update_bottom()?;
-    self
-      .comparator
-      .set_bottom(bottom_slot, self.base.comparators_mut())?;
     self.base.update_min_competitive_score(scorer)?;
 
     Ok(())
