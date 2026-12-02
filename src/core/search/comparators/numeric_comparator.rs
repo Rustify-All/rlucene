@@ -164,7 +164,7 @@ where
   leaf_top_set: bool,
   min_value_as_long: i64,
   max_value_as_long: i64,
-  competitive_iterator: Option<CompetitiveIterator<CompetitiveIteratorType<C>>>,
+  competitive_iterator: Option<CompetitiveIterator<CompetitiveIteratorType<Box<C>>>>,
   iterator_cost: i64,
   max_doc_visited: i32,
   update_counter: i32,
@@ -359,9 +359,11 @@ where
           .as_ref()
           .ok_or_else(|| LuceneError::illegal_state("point values are not initialized"))?;
         if (pv.get_doc_count()? as i64) < self.iterator_cost {
+          // Keep the candidate in its existing box when it becomes competitive.
+          // The all-docs iterator does not need space for a DocValues cursor.
           let skip_doc_values = match self.skip_doc_values.take() {
-            Some(doc_values) => *doc_values,
-            None => open_doc_values(comparator)?,
+            Some(doc_values) => doc_values,
+            None => Box::new(open_doc_values(comparator)?),
           };
           self.competitive_iterator = Some(CompetitiveIterator::new(CompetitiveIteratorType::B(
             skip_doc_values,
@@ -535,7 +537,7 @@ where
 
   pub(crate) fn competitive_iterator(
     &mut self,
-  ) -> Option<&mut CompetitiveIterator<CompetitiveIteratorType<C>>> {
+  ) -> Option<&mut CompetitiveIterator<CompetitiveIteratorType<Box<C>>>> {
     self.competitive_iterator.as_mut()
   }
 
@@ -761,4 +763,4 @@ where
   }
 }
 pub type NumericCompetitiveIterator<LR> =
-  CompetitiveIterator<CompetitiveIteratorType<NumericLeafComparatorDocValues<LR>>>;
+  CompetitiveIterator<CompetitiveIteratorType<Box<NumericLeafComparatorDocValues<LR>>>>;

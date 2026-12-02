@@ -69,7 +69,7 @@ use crate::core::util::long_values::{LongValues, Zeroes};
 use crate::core::util::packed::direct_monotonic_reader::Meta;
 use crate::core::util::packed::direct_monotonic_reader::{DirectMonotonicReader, load_meta};
 use crate::core::util::packed::direct_reader::{
-  DirectPackedEnum, DirectPackedReader4, DirectReader, FromSlice,
+  DirectPackedEnum, DirectPackedReader4, DirectPackedReader12, DirectReader, FromSlice,
 };
 use crate::core::util::{ToInt, TryIntoInt};
 use std::borrow::Cow;
@@ -596,9 +596,8 @@ where
           slice.prefetch(0, 1)?
         }
         if entry.block_shift >= 0 {
-          let vbpv_reader = VaryingBPVReader::new(entry, slice, self.data.as_ref(), self.merging)?;
           DenseNumericDocValuesSubEnum::Dense1(DenseNumericDocValuesBaseImpl1 {
-            vbpv_reader: Box::new(vbpv_reader),
+            vbpv_reader: VaryingBPVReader::new(entry, slice, self.data.as_ref(), self.merging)?,
           })
         } else {
           let values = get_direct_reader_instance(
@@ -657,12 +656,7 @@ where
         }
         if entry.block_shift >= 0 {
           SparseNumericDocValuesSubEnum::Sparse1(SparseNumericDocValuesBaseImpl1 {
-            vbpv_reader: Box::new(VaryingBPVReader::new(
-              entry,
-              slice,
-              self.data.as_ref(),
-              self.merging,
-            )?),
+            vbpv_reader: VaryingBPVReader::new(entry, slice, self.data.as_ref(), self.merging)?,
           })
         } else {
           let values = get_direct_reader_instance(
@@ -718,12 +712,7 @@ where
       }
       if entry.block_shift >= 0 {
         LongValuesEnums::Block(LongValuesImpl1 {
-          vbpv_reader: Box::new(VaryingBPVReader::new(
-            entry,
-            slice,
-            self.data.as_ref(),
-            self.merging,
-          )?),
+          vbpv_reader: VaryingBPVReader::new(entry, slice, self.data.as_ref(), self.merging)?,
         })
       } else {
         let values = get_direct_reader_instance(
@@ -1309,7 +1298,7 @@ where
   I: IndexInput,
 {
   sub: SparseNumericDocValuesSubEnum<I::RandomAccessSlice>,
-  disi: IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>,
+  disi: Box<IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>>,
 }
 
 impl<I> SparseNumericDocValues<I>
@@ -1320,7 +1309,10 @@ where
     sub: SparseNumericDocValuesSubEnum<I::RandomAccessSlice>,
     disi: IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>,
   ) -> Self {
-    Self { sub, disi }
+    Self {
+      sub,
+      disi: Box::new(disi),
+    }
   }
 }
 
@@ -1568,7 +1560,7 @@ where
     slice: I::RandomAccessSlice,
     data: &I,
     merging: bool,
-  ) -> Result<Self>
+  ) -> Result<Box<Self>>
   where
     I: IndexInput<RandomAccessSlice = R>,
   {
@@ -1587,7 +1579,7 @@ where
     let mul = entry.gcd;
     let mask = (1 << shift) - 1;
 
-    Ok(Self {
+    Ok(Box::new(Self {
       slice,
       rank_slice,
       values_offset: entry.values_offset,
@@ -1601,7 +1593,7 @@ where
       block_end_offset: 0,
       merging,
       values: None,
-    })
+    }))
   }
 
   fn get_long_value(&mut self, index: usize) -> Result<i64> {
@@ -2358,6 +2350,11 @@ where
     disi: IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>,
     values: DirectPackedReader4<I::RandomAccessSlice>,
   },
+  Dense12 {
+    doc: i32,
+    max_doc: i32,
+    values: DirectPackedReader12<I::RandomAccessSlice>,
+  },
   General(BaseSortedDocValuesEnum<I>),
 }
 
@@ -2377,6 +2374,11 @@ where
         disi,
         value: DirectPackedEnum::Direct4(values),
       }) => BaseSortedDocValuesState::Sparse4 { disi, values },
+      BaseSortedDocValuesEnum::Dense(DenseBaseSortedDocValues {
+        doc,
+        max_doc,
+        value: DirectPackedEnum::Direct12(values),
+      }) => BaseSortedDocValuesState::Dense12 { doc, max_doc, values },
       sub => BaseSortedDocValuesState::General(sub),
     };
     Ok(Self {
@@ -2396,6 +2398,10 @@ where
   fn advance_exact(&mut self, target: i32) -> Result<bool> {
     match &mut self.sub {
       BaseSortedDocValuesState::Sparse4 { disi, .. } => disi.advance_exact(target),
+      BaseSortedDocValuesState::Dense12 { doc, .. } => {
+        *doc = target;
+        Ok(true)
+      },
       BaseSortedDocValuesState::General(sub) => sub.advance_exact(target),
     }
   }
@@ -2419,6 +2425,7 @@ where
   fn doc_id(&self) -> i32 {
     match &self.sub {
       BaseSortedDocValuesState::Sparse4 { disi, .. } => disi.doc_id(),
+      BaseSortedDocValuesState::Dense12 { doc, .. } => *doc,
       BaseSortedDocValuesState::General(sub) => sub.doc_id(),
     }
   }
@@ -2427,6 +2434,10 @@ where
   fn next_doc(&mut self) -> Result<i32> {
     match &mut self.sub {
       BaseSortedDocValuesState::Sparse4 { disi, .. } => disi.next_doc(),
+      BaseSortedDocValuesState::Dense12 { doc, .. } => {
+        let target = *doc + 1;
+        self.advance(target)
+      },
       BaseSortedDocValuesState::General(sub) => sub.next_doc(),
     }
   }
@@ -2434,6 +2445,10 @@ where
   fn advance(&mut self, target: i32) -> Result<i32> {
     match &mut self.sub {
       BaseSortedDocValuesState::Sparse4 { disi, .. } => disi.advance(target),
+      BaseSortedDocValuesState::Dense12 { doc, max_doc, .. } => {
+        *doc = if target >= *max_doc { NO_MORE_DOCS } else { target };
+        Ok(*doc)
+      },
       BaseSortedDocValuesState::General(sub) => sub.advance(target),
     }
   }
@@ -2441,6 +2456,7 @@ where
   fn cost(&self) -> Result<i64> {
     match &self.sub {
       BaseSortedDocValuesState::Sparse4 { disi, .. } => disi.cost(),
+      BaseSortedDocValuesState::Dense12 { max_doc, .. } => Ok(*max_doc as i64),
       BaseSortedDocValuesState::General(sub) => sub.cost(),
     }
   }
@@ -2459,6 +2475,7 @@ where
   fn ord_value(&mut self) -> Result<i32> {
     match &mut self.sub {
       BaseSortedDocValuesState::Sparse4 { disi, values } => Ok(values.get(disi.index_u())? as i32),
+      BaseSortedDocValuesState::Dense12 { doc, values, .. } => Ok(values.get(*doc as usize)? as i32),
       BaseSortedDocValuesState::General(sub) => sub.ord_value(),
     }
   }
@@ -3504,7 +3521,7 @@ pub struct SpareSortedNumericDocValues<I>
 where
   I: IndexInput,
 {
-  disi: IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>,
+  disi: Box<IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>>,
   values: LongValuesEnums<I::RandomAccessSlice>,
   addresses: DirectMonotonicReader<I::RandomAccessSlice>,
   set: bool,
@@ -3522,7 +3539,7 @@ where
     addresses: DirectMonotonicReader<I::RandomAccessSlice>,
   ) -> Self {
     Self {
-      disi,
+      disi: Box::new(disi),
       values,
       addresses,
       set: false,

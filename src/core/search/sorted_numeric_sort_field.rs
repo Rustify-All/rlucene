@@ -28,6 +28,7 @@ use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::ordinal_map::OrdinalMap;
 use crate::core::index::sort_field_provider::SortFieldProvider;
+use crate::core::index::sorted_numeric_doc_values::SortedNumericDocValues;
 use crate::core::search::comparators::double_comparator::{DoubleComparator, DoubleLeafComparator};
 use crate::core::search::comparators::float_comparator::{FloatComparator, FloatLeafComparator};
 use crate::core::search::comparators::int_comparator::{IntComparator, IntLeafComparator};
@@ -590,35 +591,52 @@ macro_rules! impl_sorted_numeric_comparator {
   ) => {
     impl_sorted_numeric_comparator!(
       @leaf $name, $base, LR, LeafFieldComparatorEnum<LR>, |parent, context| {
-        let (values, candidate, context_reader) =
-          prepare_numeric_doc_values!(parent.base.base, context, None, None);
+        let Some((selector, SortFieldType::Int | SortFieldType::Long)) = parent.base.base.selector else {
+          let (values, candidate, context_reader) =
+            prepare_numeric_doc_values!(parent.base.base, context, None, None);
+          return $leaf::new(&mut parent.base, context, values, candidate, context_reader)
+            .map(LeafFieldComparatorEnum::$other);
+        };
+        let mut values = DocValues::get_sorted_numeric(context.reader(), &parent.base.base.field)?;
         macro_rules! selected {
-          ($values:expr, $kind:ident) => {
-            $leaf::new(&mut parent.base, context, $values, candidate, context_reader)
+          ($values:expr, $kind:ident) => {{
+            let selected_values = $values;
+            let context_reader = context.clone_reader();
+            let candidate = if context_reader.is_none() {
+              Some(parent.base.base.get_numeric_doc_values(Some(context.reader()))?)
+            } else {
+              None
+            };
+            $leaf::new(&mut parent.base, context, selected_values, candidate, context_reader)
               .map(LeafFieldComparatorEnum::$kind)
+          }};
+        }
+
+        // Integral selectors keep the original numeric value, so the leaf can
+        // consume the selected cursor without building the floating-point wrapper.
+        if values.is_single_valued() {
+          let single = DocValues::unwrap_singleton_numeric(&mut values)?;
+          drop(values);
+          return match single {
+            NumericDocValuesEnum3WithEmpty::A(values) => selected!(values, $single),
+            NumericDocValuesEnum3WithEmpty::B(values) => selected!(values, $numeric),
+            NumericDocValuesEnum3WithEmpty::C(values) => selected!(values, $empty),
           };
         }
 
-        let values = match values {
-          NumericLeafComparatorDocValues::A(SortedNumericSelectorWrap::Raw(view)) => match view {
-            SelectedNumericDocValues::Single(NumericDocValuesEnum3WithEmpty::A(values)) =>
-              return selected!(values, $single),
-            SelectedNumericDocValues::Single(NumericDocValuesEnum3WithEmpty::B(values)) =>
-              return selected!(values, $numeric),
-            SelectedNumericDocValues::Single(NumericDocValuesEnum3WithEmpty::C(values)) =>
-              return selected!(values, $empty),
-            // The selector has just constructed these wrappers. Numeric and empty cursors use Single.
-            SelectedNumericDocValues::Min(MinValue {
-              inner: SortedNumericDocValuesEnum3WithEmpty::A(values), ..
-            }) => return selected!(MinValue::new(values), $min),
-            SelectedNumericDocValues::Max(MaxValue {
-              inner: SortedNumericDocValuesEnum3WithEmpty::A(values), ..
-            }) => return selected!(MaxValue::new(values), $max),
-            view => NumericLeafComparatorDocValues::A(SortedNumericSelectorWrap::Raw(view)),
+        match (selector, values) {
+          (SortedNumericSelectorType::Min, SortedNumericDocValuesEnum3WithEmpty::A(values)) =>
+            selected!(MinValue::new(values), $min),
+          (SortedNumericSelectorType::Max, SortedNumericDocValuesEnum3WithEmpty::A(values)) =>
+            selected!(MaxValue::new(values), $max),
+          (selector, values) => {
+            let view = match selector {
+              SortedNumericSelectorType::Min => SelectedNumericDocValues::Min(MinValue::new(values)),
+              SortedNumericSelectorType::Max => SelectedNumericDocValues::Max(MaxValue::new(values)),
+            };
+            selected!(NumericLeafComparatorDocValues::A(SortedNumericSelectorWrap::Raw(view)), $other)
           },
-          values => values,
-        };
-        selected!(values, $other)
+        }
       }
     );
   };

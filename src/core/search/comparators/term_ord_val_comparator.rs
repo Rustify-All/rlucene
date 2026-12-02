@@ -201,7 +201,7 @@ where
   D: SortedDocValues,
 {
   /// Current reader's doc ord/values.
-  pub(crate) terms_index: D,
+  terms_index: Box<D>,
   /// True if current bottom slot matches the current reader.
   pub(crate) bottom_same_reader: bool,
   /// Bottom ord (same as ords[bottomSlot] once bottomSlot is set).  Cached for faster compares.
@@ -247,7 +247,7 @@ where
     };
 
     let mut leaf = TermOrdValLeafComparator {
-      terms_index,
+      terms_index: Box::new(terms_index),
       bottom_same_reader: false,
       bottom_ord: -1,
       top_same_reader,
@@ -415,7 +415,7 @@ where
       .competitive_iterator
       .as_mut()
       .ok_or_else(|| LuceneError::illegal_state("competitive iterator is not initialized"))?;
-    competitive_iterator.update(&mut self.terms_index, min_ord, max_ord)?;
+    competitive_iterator.update(self.terms_index.as_mut(), min_ord, max_ord)?;
 
     Ok(())
   }

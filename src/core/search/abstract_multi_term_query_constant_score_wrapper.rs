@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::core::index::index_reader::IndexReader;
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
@@ -52,6 +53,7 @@ use crate::core::search::segment_cacheable::SegmentCacheable;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::term_query::TermQuery;
 use crate::core::search::weight::{DefaultBulkScorer, Weight};
+use crate::core::util::bytes_ref_iterator::BytesRefIterator;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::impl_from_for_enum;
 use std::rc::Rc;
@@ -236,6 +238,29 @@ SIM: Similarity,
       self.sub.clone(),
     );
     Ok(Some(v))
+  }
+
+  fn default_count(&self, context: &LeafReaderContext<IRCLeafReader<IRC>>) -> Result<i32> {
+    let reader = context.reader();
+    if reader.has_deletions()? {
+      return Ok(-1);
+    }
+    let Some(terms) = reader.terms(self.q.get_field())? else {
+      return Ok(0);
+    };
+    let doc_count = terms.get_doc_count()?;
+    if doc_count < 0 || terms.get_sum_doc_freq()? != i64::from(doc_count) {
+      return Ok(-1);
+    }
+
+    // Each document with the field contributes to exactly one term's doc frequency.
+    // Summing matching frequencies therefore counts the union without reading postings.
+    let mut terms_enum = self.q.get_terms_enum(Rc::new(terms))?;
+    let mut count = 0;
+    while terms_enum.next()?.is_some() {
+      count += terms_enum.doc_freq()?;
+    }
+    Ok(count)
   }
 }
 fn rewrite_as_boolean_query<IRC, SIM>(
