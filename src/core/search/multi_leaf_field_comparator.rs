@@ -64,6 +64,13 @@ where
       comparators: remaining,
     })
   }
+  pub(crate) fn single_comparator(&mut self) -> Option<(&mut LeafFieldComparatorEnum<LR>, i32)> {
+    self
+      .comparators
+      .is_empty()
+      .then_some((&mut self.first_comparator, self.first_reverse_mul))
+  }
+
   pub(crate) fn set_bottom(
     &mut self,
     slot: usize,
@@ -78,6 +85,18 @@ where
     self
       .first_comparator
       .set_bottom(slot, &mut comparators[0])?;
+    if self.comparators.is_empty() {
+      return Ok(());
+    }
+    self.set_remaining_bottom(slot, comparators)
+  }
+
+  #[inline(never)]
+  fn set_remaining_bottom(
+    &mut self,
+    slot: usize,
+    comparators: &mut [FieldComparatorEnum],
+  ) -> Result<()> {
     for ((comp, _), c) in self
       .comparators
       .iter_mut()
@@ -108,9 +127,23 @@ where
       * self
         .first_comparator
         .compare_bottom(doc, scorer, &mut comparators[0])?;
-    if cmp != 0 {
+    if cmp != 0 || self.comparators.is_empty() {
       return Ok(cmp);
     }
+    self.compare_remaining_bottom(doc, scorer, comparators)
+  }
+
+  // Keep the secondary comparator dispatch out of the first comparison.
+  #[inline(never)]
+  fn compare_remaining_bottom<S>(
+    &mut self,
+    doc: i32,
+    scorer: &mut S,
+    comparators: &mut [FieldComparatorEnum],
+  ) -> Result<i32>
+  where
+    S: Scorable + ?Sized,
+  {
     for ((comp_self, reverse), comp_arg) in self
       .comparators
       .iter_mut()
@@ -181,6 +214,23 @@ where
     self
       .first_comparator
       .copy(slot, doc, scorer, &mut comparators[0])?;
+    if self.comparators.is_empty() {
+      return Ok(());
+    }
+    self.copy_remaining(slot, doc, scorer, comparators)
+  }
+
+  #[inline(never)]
+  fn copy_remaining<S>(
+    &mut self,
+    slot: usize,
+    doc: i32,
+    scorer: &mut S,
+    comparators: &mut [FieldComparatorEnum],
+  ) -> Result<()>
+  where
+    S: Scorable + ?Sized,
+  {
     for ((comp_self, _), comp_arg) in self
       .comparators
       .iter_mut()

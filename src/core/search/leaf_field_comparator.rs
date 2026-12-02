@@ -35,6 +35,7 @@ use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, DocIdSetIterato
 use crate::core::search::field_comparator::{
   FieldComparator, FieldComparatorEnum, RelevanceLeafComparator, TermValLeafComparator,
 };
+use crate::core::search::field_value_hit_queue::Entry;
 use crate::core::search::scorable::Scorable;
 use crate::core::search::sorted_numeric_selector::{
   FilterNumericDocValuesImpl1, FilterNumericDocValuesImpl2, MaxValue as NumericMax,
@@ -295,6 +296,94 @@ where
   TermOrdSetEmpty(TermOrdValLeafComparator<LR, EmptySorted>),
 }
 
+// Wrapped parents expose the same concrete comparator through their `base` field.
+macro_rules! dispatch_comparator_pair {
+  ($leaf:expr, $field:expr, |$leaf_cmp:ident, $field_cmp:ident| $body:expr) => {
+    dispatch_comparator_pair! {
+      @pairs ($leaf, $field, $leaf_cmp, $field_cmp, $body);
+      Relevance => Relevance,
+      Doc => Doc,
+      Double => Double,
+      Double => SortedNumericDouble.base,
+      DoubleSelectedSingle => SortedNumericDouble.base,
+      DoubleSelectedMin => SortedNumericDouble.base,
+      DoubleSelectedMax => SortedNumericDouble.base,
+      Float => Float,
+      Float => SortedNumericFloat.base,
+      FloatSelectedSingle => SortedNumericFloat.base,
+      FloatSelectedNumeric => SortedNumericFloat.base,
+      FloatSelectedEmpty => SortedNumericFloat.base,
+      FloatSelectedMin => SortedNumericFloat.base,
+      FloatSelectedMax => SortedNumericFloat.base,
+      Int => Int,
+      Int => SortedNumericInt.base,
+      IntSelectedSingleton => SortedNumericInt.base,
+      IntSelectedNumeric => SortedNumericInt.base,
+      IntSelectedEmpty => SortedNumericInt.base,
+      IntSelectedMin => SortedNumericInt.base,
+      IntSelectedMax => SortedNumericInt.base,
+      Long => Long,
+      Long => SortedNumericLong.base,
+      LongSelectedSingleton => SortedNumericLong.base,
+      LongSelectedNumeric => SortedNumericLong.base,
+      LongSelectedEmpty => SortedNumericLong.base,
+      LongSelectedMin => SortedNumericLong.base,
+      LongSelectedMax => SortedNumericLong.base,
+      TermVal => TermVal,
+      TermOrdVal => TermOrdValue,
+      TermOrdSorted => TermOrdValue,
+      TermOrdVal => SortedDocValuesTermOrdVal.base,
+      TermOrdSetSingleton => SortedDocValuesTermOrdVal.base,
+      TermOrdSetEmpty => SortedDocValuesTermOrdVal.base,
+      TermOrdSetMin => SortedDocValuesTermOrdVal.base,
+      TermOrdSetMax => SortedDocValuesTermOrdVal.base,
+      TermOrdSetMiddleMin => SortedDocValuesTermOrdVal.base,
+      TermOrdSetMiddleMax => SortedDocValuesTermOrdVal.base,
+      LatLonPointDistance => LatLonPointDistance,
+      XYPointDistance => XYPointDistance,
+    }
+  };
+  (@pairs ($leaf:expr, $field:expr, $leaf_cmp:ident, $field_cmp:ident, $body:expr);
+   $($leaf_variant:ident => $field_variant:ident $(.$base:ident)?),+ $(,)?) => {
+    match ($leaf, $field) {
+      $(
+        (LeafFieldComparatorEnum::$leaf_variant($leaf_cmp), FieldComparatorEnum::$field_variant(field)) => {
+          let $field_cmp = dispatch_comparator_pair!(@parent field $(.$base)?);
+          $body
+        },
+      )+
+      _ => Err(LuceneError::illegal_state("Mismatched comparator types")),
+    }
+  };
+  (@parent $field:ident .$base:ident) => { &mut $field.$base };
+  (@parent $field:ident) => { $field };
+}
+
+impl<LR> LeafFieldComparatorEnum<LR>
+where
+  LR: LeafReader,
+{
+  pub(crate) fn collect_single_entry<S: Scorable + ?Sized>(
+    &mut self,
+    field: &mut FieldComparatorEnum,
+    entry: &mut Entry,
+    doc: i32,
+    doc_base: i32,
+    reverse: i32,
+    scorer: &mut S,
+  ) -> Result<()> {
+    dispatch_comparator_pair!(self, field, |leaf, field| {
+      if reverse * leaf.compare_bottom(doc, scorer, field)? > 0 {
+        let slot = entry.slot;
+        leaf.copy(slot, doc, scorer, field)?;
+        entry.base.doc = doc + doc_base;
+        leaf.set_bottom(slot, field)?;
+      }
+      Ok(())
+    })
+  }
+}
+
 impl<LR> LeafFieldComparator for LeafFieldComparatorEnum<LR>
 where
   LR: LeafReader,
@@ -302,123 +391,9 @@ where
   type FieldComparator = FieldComparatorEnum;
 
   fn set_bottom(&mut self, slot: usize, comparator: &mut Self::FieldComparator) -> Result<()> {
-    match (self, comparator) {
-      (Self::Relevance(comparator), FieldComparatorEnum::Relevance(c)) => {
-        comparator.set_bottom(slot, c)
-      },
-      (Self::Doc(comparator), FieldComparatorEnum::Doc(c)) => comparator.set_bottom(slot, c),
-      (Self::Double(comparator), FieldComparatorEnum::Double(c)) => comparator.set_bottom(slot, c),
-      (Self::Double(comparator), FieldComparatorEnum::SortedNumericDouble(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::DoubleSelectedSingle(comparator), FieldComparatorEnum::SortedNumericDouble(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::DoubleSelectedMin(comparator), FieldComparatorEnum::SortedNumericDouble(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::DoubleSelectedMax(comparator), FieldComparatorEnum::SortedNumericDouble(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::Float(comparator), FieldComparatorEnum::Float(c)) => comparator.set_bottom(slot, c),
-      (Self::Float(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::FloatSelectedSingle(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::FloatSelectedNumeric(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::FloatSelectedEmpty(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::FloatSelectedMin(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::FloatSelectedMax(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::Int(comparator), FieldComparatorEnum::Int(c)) => comparator.set_bottom(slot, c),
-      (Self::Int(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::IntSelectedSingleton(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::IntSelectedNumeric(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::IntSelectedEmpty(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::IntSelectedMin(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::IntSelectedMax(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::Long(comparator), FieldComparatorEnum::Long(c)) => comparator.set_bottom(slot, c),
-      (Self::Long(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::LongSelectedSingleton(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::LongSelectedNumeric(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::LongSelectedEmpty(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::LongSelectedMin(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::LongSelectedMax(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::TermVal(comparator), FieldComparatorEnum::TermVal(c)) => {
-        comparator.set_bottom(slot, c)
-      },
-      (Self::TermOrdVal(comparator), FieldComparatorEnum::TermOrdValue(c)) => {
-        comparator.set_bottom(slot, c)
-      },
-      (Self::TermOrdSorted(comparator), FieldComparatorEnum::TermOrdValue(c)) => {
-        comparator.set_bottom(slot, c)
-      },
-
-      (Self::TermOrdVal(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (
-        Self::TermOrdSetSingleton(comparator),
-        FieldComparatorEnum::SortedDocValuesTermOrdVal(c),
-      ) => comparator.set_bottom(slot, &mut c.base),
-      (Self::TermOrdSetEmpty(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::TermOrdSetMin(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (Self::TermOrdSetMax(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
-        comparator.set_bottom(slot, &mut c.base)
-      },
-      (
-        Self::TermOrdSetMiddleMin(comparator),
-        FieldComparatorEnum::SortedDocValuesTermOrdVal(c),
-      ) => comparator.set_bottom(slot, &mut c.base),
-      (
-        Self::TermOrdSetMiddleMax(comparator),
-        FieldComparatorEnum::SortedDocValuesTermOrdVal(c),
-      ) => comparator.set_bottom(slot, &mut c.base),
-      (Self::LatLonPointDistance(comparator), FieldComparatorEnum::LatLonPointDistance(c)) => {
-        comparator.set_bottom(slot, c)
-      },
-      (Self::XYPointDistance(comparator), FieldComparatorEnum::XYPointDistance(c)) => {
-        comparator.set_bottom(slot, c)
-      },
-      _ => Err(LuceneError::illegal_state("Mismatched comparator types")),
-    }
+    dispatch_comparator_pair!(self, comparator, |leaf, field| {
+      leaf.set_bottom(slot, field)
+    })
   }
 
   #[inline(always)]
@@ -431,132 +406,8 @@ where
   where
     S: Scorable + ?Sized,
   {
-    Ok(match (self, comparator) {
-      (Self::Relevance(comparator), FieldComparatorEnum::Relevance(c)) => {
-        comparator.compare_bottom(doc, scorer, c)?
-      },
-      (Self::Doc(comparator), FieldComparatorEnum::Doc(c)) => {
-        comparator.compare_bottom(doc, scorer, c)?
-      },
-      (Self::Double(comparator), FieldComparatorEnum::Double(c)) => {
-        comparator.compare_bottom(doc, scorer, c)?
-      },
-      (Self::Double(comparator), FieldComparatorEnum::SortedNumericDouble(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::DoubleSelectedSingle(comparator), FieldComparatorEnum::SortedNumericDouble(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::DoubleSelectedMin(comparator), FieldComparatorEnum::SortedNumericDouble(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::DoubleSelectedMax(comparator), FieldComparatorEnum::SortedNumericDouble(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::Float(comparator), FieldComparatorEnum::Float(c)) => {
-        comparator.compare_bottom(doc, scorer, c)?
-      },
-      (Self::Float(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::FloatSelectedSingle(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::FloatSelectedNumeric(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::FloatSelectedEmpty(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::FloatSelectedMin(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::FloatSelectedMax(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::Int(comparator), FieldComparatorEnum::Int(c)) => {
-        comparator.compare_bottom(doc, scorer, c)?
-      },
-      (Self::Int(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::IntSelectedSingleton(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::IntSelectedNumeric(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::IntSelectedEmpty(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::IntSelectedMin(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::IntSelectedMax(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::Long(comparator), FieldComparatorEnum::Long(c)) => {
-        comparator.compare_bottom(doc, scorer, c)?
-      },
-      (Self::Long(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::LongSelectedSingleton(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::LongSelectedNumeric(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::LongSelectedEmpty(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::LongSelectedMin(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::LongSelectedMax(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::TermVal(comparator), FieldComparatorEnum::TermVal(c)) => {
-        comparator.compare_bottom(doc, scorer, c)?
-      },
-      (Self::TermOrdVal(comparator), FieldComparatorEnum::TermOrdValue(c)) => {
-        comparator.compare_bottom(doc, scorer, c)?
-      },
-      (Self::TermOrdSorted(comparator), FieldComparatorEnum::TermOrdValue(c)) => {
-        comparator.compare_bottom(doc, scorer, c)?
-      },
-
-      (Self::TermOrdVal(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (
-        Self::TermOrdSetSingleton(comparator),
-        FieldComparatorEnum::SortedDocValuesTermOrdVal(c),
-      ) => comparator.compare_bottom(doc, scorer, &mut c.base)?,
-      (Self::TermOrdSetEmpty(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::TermOrdSetMin(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (Self::TermOrdSetMax(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
-        comparator.compare_bottom(doc, scorer, &mut c.base)?
-      },
-      (
-        Self::TermOrdSetMiddleMin(comparator),
-        FieldComparatorEnum::SortedDocValuesTermOrdVal(c),
-      ) => comparator.compare_bottom(doc, scorer, &mut c.base)?,
-      (
-        Self::TermOrdSetMiddleMax(comparator),
-        FieldComparatorEnum::SortedDocValuesTermOrdVal(c),
-      ) => comparator.compare_bottom(doc, scorer, &mut c.base)?,
-      (Self::LatLonPointDistance(comparator), FieldComparatorEnum::LatLonPointDistance(c)) => {
-        comparator.compare_bottom(doc, scorer, c)?
-      },
-      (Self::XYPointDistance(comparator), FieldComparatorEnum::XYPointDistance(c)) => {
-        comparator.compare_bottom(doc, scorer, c)?
-      },
-      _ => return Err(LuceneError::illegal_state("Mismatched comparator types")),
+    dispatch_comparator_pair!(self, comparator, |leaf, field| {
+      leaf.compare_bottom(doc, scorer, field)
     })
   }
 
@@ -708,129 +559,9 @@ where
   where
     S: Scorable + ?Sized,
   {
-    match (self, comparator) {
-      (Self::Relevance(comparator), FieldComparatorEnum::Relevance(c)) => {
-        comparator.copy(slot, doc, scorer, c)
-      },
-      (Self::Doc(comparator), FieldComparatorEnum::Doc(c)) => comparator.copy(slot, doc, scorer, c),
-      (Self::Double(comparator), FieldComparatorEnum::Double(c)) => {
-        comparator.copy(slot, doc, scorer, c)
-      },
-      (Self::Double(comparator), FieldComparatorEnum::SortedNumericDouble(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::DoubleSelectedSingle(comparator), FieldComparatorEnum::SortedNumericDouble(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::DoubleSelectedMin(comparator), FieldComparatorEnum::SortedNumericDouble(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::DoubleSelectedMax(comparator), FieldComparatorEnum::SortedNumericDouble(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::Float(comparator), FieldComparatorEnum::Float(c)) => {
-        comparator.copy(slot, doc, scorer, c)
-      },
-      (Self::Float(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::FloatSelectedSingle(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::FloatSelectedNumeric(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::FloatSelectedEmpty(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::FloatSelectedMin(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::FloatSelectedMax(comparator), FieldComparatorEnum::SortedNumericFloat(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::Int(comparator), FieldComparatorEnum::Int(c)) => comparator.copy(slot, doc, scorer, c),
-      (Self::Int(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::IntSelectedSingleton(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::IntSelectedNumeric(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::IntSelectedEmpty(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::IntSelectedMin(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::IntSelectedMax(comparator), FieldComparatorEnum::SortedNumericInt(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::Long(comparator), FieldComparatorEnum::Long(c)) => {
-        comparator.copy(slot, doc, scorer, c)
-      },
-      (Self::Long(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::LongSelectedSingleton(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::LongSelectedNumeric(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::LongSelectedEmpty(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::LongSelectedMin(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::LongSelectedMax(comparator), FieldComparatorEnum::SortedNumericLong(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::TermVal(comparator), FieldComparatorEnum::TermVal(c)) => {
-        comparator.copy(slot, doc, scorer, c)
-      },
-      (Self::TermOrdVal(comparator), FieldComparatorEnum::TermOrdValue(c)) => {
-        comparator.copy(slot, doc, scorer, c)
-      },
-      (Self::TermOrdSorted(comparator), FieldComparatorEnum::TermOrdValue(c)) => {
-        comparator.copy(slot, doc, scorer, c)
-      },
-
-      (Self::TermOrdVal(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (
-        Self::TermOrdSetSingleton(comparator),
-        FieldComparatorEnum::SortedDocValuesTermOrdVal(c),
-      ) => comparator.copy(slot, doc, scorer, &mut c.base),
-      (Self::TermOrdSetEmpty(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::TermOrdSetMin(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (Self::TermOrdSetMax(comparator), FieldComparatorEnum::SortedDocValuesTermOrdVal(c)) => {
-        comparator.copy(slot, doc, scorer, &mut c.base)
-      },
-      (
-        Self::TermOrdSetMiddleMin(comparator),
-        FieldComparatorEnum::SortedDocValuesTermOrdVal(c),
-      ) => comparator.copy(slot, doc, scorer, &mut c.base),
-      (
-        Self::TermOrdSetMiddleMax(comparator),
-        FieldComparatorEnum::SortedDocValuesTermOrdVal(c),
-      ) => comparator.copy(slot, doc, scorer, &mut c.base),
-      (Self::LatLonPointDistance(comparator), FieldComparatorEnum::LatLonPointDistance(c)) => {
-        comparator.copy(slot, doc, scorer, c)
-      },
-      (Self::XYPointDistance(comparator), FieldComparatorEnum::XYPointDistance(c)) => {
-        comparator.copy(slot, doc, scorer, c)
-      },
-      _ => Err(LuceneError::illegal_state("Mismatched comparator types")),
-    }
+    dispatch_comparator_pair!(self, comparator, |leaf, field| {
+      leaf.copy(slot, doc, scorer, field)
+    })
   }
 
   fn set_scorer<S>(&mut self, scorer: &mut S, comparator: &mut Self::FieldComparator) -> Result<()>

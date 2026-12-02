@@ -843,13 +843,13 @@ where
   }
 
   #[inline(always)]
-  fn collect_hit<const COMPARE_ONLY: bool, S: Scorable + ?Sized>(
+  fn collect_hit<const COMPARE_ONLY: bool, const QUEUE_FULL: bool, S: Scorable + ?Sized>(
     &mut self,
     doc: i32,
     scorer: &mut S,
     total_hits: usize,
   ) -> Result<()> {
-    if self.base.is_queue_full() {
+    if QUEUE_FULL || self.base.is_queue_full() {
       if !self.base.threshold_check::<COMPARE_ONLY, _>(doc, scorer)? {
         self.base.collect_competitive_hit(doc, scorer)?;
       }
@@ -857,6 +857,61 @@ where
       self.base.collect_any_hit(doc, total_hits, scorer)?;
     }
     Ok(())
+  }
+
+  // Once full, a single-entry queue keeps the same slot throughout the stream.
+  fn collect_full_single_entry_stream<DS, SC>(
+    &mut self,
+    stream: &mut DS,
+    scorer: &mut SC,
+  ) -> Option<Result<()>>
+  where
+    DS: DocIdStream + ?Sized,
+    SC: Scorable + ?Sized,
+  {
+    let base = &mut self.base.base;
+    let pq = &mut base.base.pq;
+    if pq.size() != 1 {
+      return None;
+    }
+    let (leaf, reverse) = self.base.comparator.single_comparator()?;
+    let fields = match &mut pq.compare {
+      CompareEnum2::A(one) => one.one_comparator.as_mut(),
+      CompareEnum2::B(multi) => multi.comparators.as_mut(),
+    };
+    let [field] = fields else {
+      return None;
+    };
+    let entry = pq.heap.get_mut(1)?.as_mut()?;
+    let doc_base = base.doc_base;
+    let mut total_hits = base.base.total_hits;
+    let result = collect_doc_stream(stream, scorer, |doc, scorer| {
+      total_hits += 1;
+      debug_assert!(total_hits <= i32::MAX as usize);
+      leaf.collect_single_entry(field, entry, doc, doc_base, reverse, scorer)
+    });
+    base.base.total_hits = total_hits;
+    Some(result)
+  }
+
+  fn collect_exact_stream<const QUEUE_FULL: bool, DS, SC>(
+    &mut self,
+    stream: &mut DS,
+    scorer: &mut SC,
+  ) -> Result<()>
+  where
+    DS: DocIdStream + ?Sized,
+    SC: Scorable + ?Sized,
+  {
+    let mut total_hits = self.base.total_hits();
+    let result = collect_doc_stream(stream, scorer, |doc, scorer| {
+      total_hits += 1;
+      debug_assert!(total_hits <= i32::MAX as usize);
+      self.collect_hit::<true, QUEUE_FULL, _>(doc, scorer, total_hits)
+    });
+    // The caller can still use the hits collected before early termination or a timeout.
+    self.base.base.base.total_hits = total_hits;
+    result
   }
 }
 
@@ -886,10 +941,10 @@ where
   fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, scorer: &mut SC) -> Result<()> {
     if self.compare_only {
       let total_hits = self.base.base.increment_total_hits();
-      return self.collect_hit::<true, _>(doc, scorer, total_hits);
+      return self.collect_hit::<true, false, _>(doc, scorer, total_hits);
     }
     self.base.count_hit(scorer, doc)?;
-    self.collect_hit::<false, _>(doc, scorer, self.base.total_hits())
+    self.collect_hit::<false, false, _>(doc, scorer, self.base.total_hits())
   }
 
   fn collect_stream<DS: DocIdStream + ?Sized, SC: Scorable + ?Sized>(
@@ -905,15 +960,15 @@ where
       return self.default_collect_stream(stream, scorer);
     }
 
-    let mut total_hits = self.base.total_hits();
-    let result = collect_doc_stream(stream, scorer, |doc, scorer| {
-      total_hits += 1;
-      debug_assert!(total_hits <= i32::MAX as usize);
-      self.collect_hit::<true, _>(doc, scorer, total_hits)
-    });
-    // The caller can still use the hits collected before early termination or a timeout.
-    self.base.base.base.total_hits = total_hits;
-    result
+    // Once full, replacing the queue bottom preserves its size.
+    if self.base.is_queue_full() {
+      if let Some(result) = self.collect_full_single_entry_stream(stream, scorer) {
+        return result;
+      }
+      self.collect_exact_stream::<true, _, _>(stream, scorer)
+    } else {
+      self.collect_exact_stream::<false, _, _>(stream, scorer)
+    }
   }
 
   fn competitive_iterator(&mut self) -> Result<Option<Self::CompetitiveIterator<'_>>> {
