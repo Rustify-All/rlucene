@@ -35,7 +35,6 @@ use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, DocIdSetIterato
 use crate::core::search::field_comparator::{
   FieldComparator, FieldComparatorEnum, RelevanceLeafComparator, TermValLeafComparator,
 };
-use crate::core::search::field_value_hit_queue::Entry;
 use crate::core::search::scorable::Scorable;
 use crate::core::search::sorted_numeric_selector::{
   FilterNumericDocValuesImpl1, FilterNumericDocValuesImpl2, MaxValue as NumericMax,
@@ -299,8 +298,16 @@ where
 // Wrapped parents expose the same concrete comparator through their `base` field.
 macro_rules! dispatch_comparator_pair {
   ($leaf:expr, $field:expr, |$leaf_cmp:ident, $field_cmp:ident| $body:expr) => {
+    dispatch_comparator_pair!(
+      $leaf,
+      $field,
+      |$leaf_cmp, $field_cmp| $body,
+      Err(LuceneError::illegal_state("Mismatched comparator types"))
+    )
+  };
+  ($leaf:expr, $field:expr, |$leaf_cmp:ident, $field_cmp:ident| $body:expr, $mismatch:expr) => {
     dispatch_comparator_pair! {
-      @pairs ($leaf, $field, $leaf_cmp, $field_cmp, $body);
+      @pairs ($leaf, $field, $leaf_cmp, $field_cmp, $body, $mismatch);
       Relevance => Relevance,
       Doc => Doc,
       Double => Double,
@@ -343,7 +350,7 @@ macro_rules! dispatch_comparator_pair {
       XYPointDistance => XYPointDistance,
     }
   };
-  (@pairs ($leaf:expr, $field:expr, $leaf_cmp:ident, $field_cmp:ident, $body:expr);
+  (@pairs ($leaf:expr, $field:expr, $leaf_cmp:ident, $field_cmp:ident, $body:expr, $mismatch:expr);
    $($leaf_variant:ident => $field_variant:ident $(.$base:ident)?),+ $(,)?) => {
     match ($leaf, $field) {
       $(
@@ -352,37 +359,14 @@ macro_rules! dispatch_comparator_pair {
           $body
         },
       )+
-      _ => Err(LuceneError::illegal_state("Mismatched comparator types")),
+      _ => $mismatch,
     }
   };
   (@parent $field:ident .$base:ident) => { &mut $field.$base };
   (@parent $field:ident) => { $field };
 }
 
-impl<LR> LeafFieldComparatorEnum<LR>
-where
-  LR: LeafReader,
-{
-  pub(crate) fn collect_single_entry<S: Scorable + ?Sized>(
-    &mut self,
-    field: &mut FieldComparatorEnum,
-    entry: &mut Entry,
-    doc: i32,
-    doc_base: i32,
-    reverse: i32,
-    scorer: &mut S,
-  ) -> Result<()> {
-    dispatch_comparator_pair!(self, field, |leaf, field| {
-      if reverse * leaf.compare_bottom(doc, scorer, field)? > 0 {
-        let slot = entry.slot;
-        leaf.copy(slot, doc, scorer, field)?;
-        entry.base.doc = doc + doc_base;
-        leaf.set_bottom(slot, field)?;
-      }
-      Ok(())
-    })
-  }
-}
+pub(crate) use dispatch_comparator_pair;
 
 impl<LR> LeafFieldComparator for LeafFieldComparatorEnum<LR>
 where

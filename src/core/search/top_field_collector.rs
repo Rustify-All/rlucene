@@ -32,7 +32,10 @@ use crate::core::search::field_value_hit_queue::{
 };
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::leaf_collector::{LeafCollector, LeafCollectorEnum2, collect_doc_stream};
-use crate::core::search::leaf_field_comparator::LeafFieldComparatorDocIdSetIteratorRef;
+use crate::core::search::leaf_field_comparator::{
+  LeafFieldComparator, LeafFieldComparatorDocIdSetIteratorRef, LeafFieldComparatorEnum,
+  dispatch_comparator_pair,
+};
 use crate::core::search::max_score_accumulator::MaxScoreAccumulator;
 use crate::core::search::multi_leaf_field_comparator::MultiLeafFieldComparator;
 use crate::core::search::query::IntoQuery;
@@ -49,7 +52,7 @@ use crate::core::search::top_field_docs::TopFieldDocs;
 use crate::core::search::total_hits::{Relation, TotalHits};
 use crate::core::search::weight::Weight;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-use crate::core::util::priority_queue::{CompareEnum2, PriorityQueue, down_heap_by};
+use crate::core::util::priority_queue::{CompareEnum2, PriorityQueue, add_by, down_heap_by};
 use crate::core::util::{CoreHelper, TryIntoInt};
 use smallvec::SmallVec;
 use std::fmt::{Display, Formatter};
@@ -466,7 +469,7 @@ where
       }
     }
 
-    let (comparators, reverse_mul) = base.pq_mut().get_comparators_and_reverse_mul();
+    let (comparators, reverse_mul) = base.pq_mut().compare.get_comparators_and_reverse_mul();
     let comparator = MultiLeafFieldComparator::new(comparators, reverse_mul, context)?;
 
     Ok(Self {
@@ -586,7 +589,9 @@ where
         CompareEnum2::B(multi) => multi.comparators.as_mut(),
       };
       let bottom_slot = bottom.slot;
-      self.comparator.copy(bottom_slot, doc, scorer, comparators)?;
+      self
+        .comparator
+        .copy(bottom_slot, doc, scorer, comparators)?;
       bottom.base.doc = doc + doc_base;
       if singleton {
         // Without children to compare, the same slot and comparators are still valid.
@@ -859,8 +864,7 @@ where
     Ok(())
   }
 
-  // Once full, a single-entry queue keeps the same slot throughout the stream.
-  fn collect_full_single_entry_stream<DS, SC>(
+  fn collect_primary_stream<const QUEUE_FULL: bool, DS, SC>(
     &mut self,
     stream: &mut DS,
     scorer: &mut SC,
@@ -870,28 +874,47 @@ where
     SC: Scorable + ?Sized,
   {
     let base = &mut self.base.base;
-    let pq = &mut base.base.pq;
-    if pq.size() != 1 {
+    let (heap, size, max_size, comparator) = base.base.pq.split_mut();
+    let single = matches!(comparator, CompareEnum2::A(_));
+    let (fields, directions) = comparator.get_comparators_and_reverse_mul();
+    let (field, remaining_fields) = fields.split_first_mut()?;
+    let (&heap_direction, remaining_directions) = directions.split_first()?;
+    let (leaf, direction, remaining_leaves) = self.base.comparator.split_first_mut();
+    if remaining_fields.len() != remaining_leaves.len()
+      || remaining_fields.len() != remaining_directions.len()
+      || single != remaining_fields.is_empty()
+      || *size >= heap.len()
+      || (QUEUE_FULL && *size == 0)
+    {
       return None;
     }
-    let (leaf, reverse) = self.base.comparator.single_comparator()?;
-    let fields = match &mut pq.compare {
-      CompareEnum2::A(one) => one.one_comparator.as_mut(),
-      CompareEnum2::B(multi) => multi.comparators.as_mut(),
-    };
-    let [field] = fields else {
-      return None;
-    };
-    let entry = pq.heap.get_mut(1)?.as_mut()?;
-    let doc_base = base.doc_base;
+
     let mut total_hits = base.base.total_hits;
-    let result = collect_doc_stream(stream, scorer, |doc, scorer| {
-      total_hits += 1;
-      debug_assert!(total_hits <= i32::MAX as usize);
-      leaf.collect_single_entry(field, entry, doc, doc_base, reverse, scorer)
-    });
+    let state = ExactSortStream {
+      heap,
+      size,
+      max_size,
+      num_hits: base.num_hits,
+      queue_full: &mut base.queue_full,
+      doc_base: base.doc_base,
+      total_hits: &mut total_hits,
+      direction,
+      heap_direction,
+      remaining_leaves,
+      remaining_fields,
+      remaining_directions,
+    };
+    let result = dispatch_comparator_pair!(
+      leaf,
+      field,
+      |leaf, field| Some(collect_typed_exact_stream::<QUEUE_FULL, _, _, _, _>(
+        leaf, field, state, stream, scorer,
+      )),
+      // Let the original collector handle a mismatch at the first affected hit.
+      None
+    );
     base.base.total_hits = total_hits;
-    Some(result)
+    result
   }
 
   fn collect_exact_stream<const QUEUE_FULL: bool, DS, SC>(
@@ -913,6 +936,143 @@ where
     self.base.base.base.total_hits = total_hits;
     result
   }
+}
+
+struct ExactSortStream<'a, LR: LeafReader> {
+  heap: &'a mut [Option<Entry>],
+  size: &'a mut usize,
+  max_size: usize,
+  num_hits: usize,
+  queue_full: &'a mut bool,
+  doc_base: i32,
+  total_hits: &'a mut usize,
+  direction: i32,
+  heap_direction: i32,
+  remaining_leaves: &'a mut [(LeafFieldComparatorEnum<LR>, i32)],
+  remaining_fields: &'a mut [FieldComparatorEnum],
+  remaining_directions: &'a [i32],
+}
+
+fn collect_typed_exact_stream<const QUEUE_FULL: bool, LR, L, DS, SC>(
+  leaf: &mut L,
+  field: &mut L::FieldComparator,
+  state: ExactSortStream<'_, LR>,
+  stream: &mut DS,
+  scorer: &mut SC,
+) -> Result<()>
+where
+  LR: LeafReader,
+  L: LeafFieldComparator,
+  DS: DocIdStream + ?Sized,
+  SC: Scorable + ?Sized,
+{
+  let ExactSortStream {
+    heap,
+    size,
+    max_size,
+    num_hits,
+    queue_full,
+    doc_base,
+    total_hits,
+    direction,
+    heap_direction,
+    remaining_leaves,
+    remaining_fields,
+    remaining_directions,
+  } = state;
+  let multi = !remaining_fields.is_empty();
+  collect_doc_stream(stream, scorer, |doc, scorer| {
+    *total_hits += 1;
+    debug_assert!(*total_hits <= i32::MAX as usize);
+
+    let bottom = if QUEUE_FULL || *queue_full {
+      let mut cmp = direction * leaf.compare_bottom(doc, scorer, field)?;
+      if cmp == 0 && multi {
+        cmp = MultiLeafFieldComparator::compare_remaining_bottom(
+          remaining_leaves,
+          doc,
+          scorer,
+          remaining_fields,
+        )?;
+      }
+      if cmp <= 0 {
+        return Ok(());
+      }
+      Some(
+        heap[1]
+          .as_mut()
+          .ok_or_else(|| LuceneError::illegal_state("priority queue bottom missing"))?,
+      )
+    } else {
+      None
+    };
+
+    let slot = match &bottom {
+      Some(bottom) => bottom.slot,
+      None => *total_hits - 1,
+    };
+    leaf.copy(slot, doc, scorer, field)?;
+    if multi {
+      MultiLeafFieldComparator::copy_remaining(
+        remaining_leaves,
+        slot,
+        doc,
+        scorer,
+        remaining_fields,
+      )?;
+    }
+
+    let less_than = |a: &Entry, b: &Entry| {
+      debug_assert_ne!(a.slot, b.slot);
+      let cmp = heap_direction * field.compare(a.slot, b.slot);
+      if cmp != 0 {
+        return Ok(cmp > 0);
+      }
+      for (field, &direction) in remaining_fields.iter().zip(remaining_directions) {
+        let cmp = direction * field.compare(a.slot, b.slot);
+        if cmp != 0 {
+          return Ok(cmp > 0);
+        }
+      }
+      Ok(a.base.doc > b.base.doc)
+    };
+
+    let bottom_slot = if let Some(bottom) = bottom {
+      bottom.base.doc = doc + doc_base;
+      if *size == 1 {
+        slot
+      } else {
+        down_heap_by(&mut heap[..=*size], *size, 1, less_than)?;
+        heap[1]
+          .as_ref()
+          .ok_or_else(|| LuceneError::illegal_state("priority queue bottom missing"))?
+          .slot
+      }
+    } else {
+      let bottom = add_by(
+        heap,
+        size,
+        max_size,
+        Entry::new(slot, doc + doc_base),
+        less_than,
+      )?;
+      debug_assert!(slot < num_hits);
+      *queue_full = slot == num_hits - 1;
+      if !*queue_full {
+        return Ok(());
+      }
+      bottom.slot
+    };
+    leaf.set_bottom(bottom_slot, field)?;
+    if multi {
+      MultiLeafFieldComparator::set_remaining_bottom(
+        remaining_leaves,
+        bottom_slot,
+        remaining_fields,
+      )?;
+    }
+    Ok(())
+  })
 }
 
 impl<LR> Display for SimpleFieldLeafCollector<'_, LR>
@@ -960,14 +1120,15 @@ where
       return self.default_collect_stream(stream, scorer);
     }
 
-    // Once full, replacing the queue bottom preserves its size.
+    // A full queue stays full throughout the stream.
     if self.base.is_queue_full() {
-      if let Some(result) = self.collect_full_single_entry_stream(stream, scorer) {
-        return result;
-      }
-      self.collect_exact_stream::<true, _, _>(stream, scorer)
+      self
+        .collect_primary_stream::<true, _, _>(stream, scorer)
+        .unwrap_or_else(|| self.collect_exact_stream::<true, _, _>(stream, scorer))
     } else {
-      self.collect_exact_stream::<false, _, _>(stream, scorer)
+      self
+        .collect_primary_stream::<false, _, _>(stream, scorer)
+        .unwrap_or_else(|| self.collect_exact_stream::<false, _, _>(stream, scorer))
     }
   }
 

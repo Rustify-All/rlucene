@@ -201,6 +201,15 @@ impl Compare<Entry> for MultiComparatorsComparator {
 pub type FieldValueHitQueueComparator =
   CompareEnum2<OneComparatorComparator, MultiComparatorsComparator>;
 
+impl FieldValueHitQueueComparator {
+  pub(crate) fn get_comparators_and_reverse_mul(&mut self) -> (&mut [FieldComparatorEnum], &[i32]) {
+    match self {
+      Self::A(one) => (&mut one.one_comparator, &one.one_reverse_mul),
+      Self::B(multi) => (&mut multi.comparators, &multi.reverse_mul),
+    }
+  }
+}
+
 impl PriorityQueue<Entry, FieldValueHitQueueComparator> {
   pub fn get_leaf_comparator<LR>(
     &mut self,
@@ -240,12 +249,6 @@ impl PriorityQueue<Entry, FieldValueHitQueueComparator> {
     match &mut self.compare {
       CompareEnum2::A(one_comp) => &mut one_comp.one_comparator,
       CompareEnum2::B(multi_comp) => &mut multi_comp.comparators,
-    }
-  }
-  pub(crate) fn get_comparators_and_reverse_mul(&mut self) -> (&mut [FieldComparatorEnum], &[i32]) {
-    match &mut self.compare {
-      CompareEnum2::A(one_comp) => (&mut one_comp.one_comparator, &one_comp.one_reverse_mul),
-      CompareEnum2::B(multi_comp) => (&mut multi_comp.comparators, &multi_comp.reverse_mul),
     }
   }
   /// Given a queue [`Entry`], creates a corresponding [`FieldDoc`] that contains the values used to sort the

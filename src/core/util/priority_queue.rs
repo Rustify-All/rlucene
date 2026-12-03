@@ -52,6 +52,49 @@ pub(crate) fn down_heap_by<T>(
   Ok(())
 }
 
+pub(crate) fn add_by<'a, T, F>(
+  heap: &'a mut [Option<T>],
+  size: &mut usize,
+  max_size: usize,
+  element: T,
+  compare: F,
+) -> Result<&'a T>
+where
+  F: Fn(&T, &T) -> Result<bool>,
+{
+  let index = *size + 1;
+  if index >= heap.len() {
+    return Err(LuceneError::array_index_out_of_bounds(format!(
+      "Cannot add an element to a queue with remaining capacity: {}",
+      max_size.saturating_sub(*size)
+    )));
+  }
+  heap[index] = Some(element);
+  *size = index;
+  up_heap_by(heap, index, compare)?;
+  heap_value(heap, 1)
+}
+
+fn up_heap_by<T, F>(heap: &mut [Option<T>], orig_pos: usize, compare: F) -> Result<bool>
+where
+  F: Fn(&T, &T) -> Result<bool>,
+{
+  let mut i = orig_pos;
+  let mut j = i >> 1;
+  while j > 0 && compare(heap_value(heap, i)?, heap_value(heap, j)?)? {
+    heap.swap(i, j);
+    i = j;
+    j = i >> 1;
+  }
+  Ok(i != orig_pos)
+}
+
+fn heap_value<T>(heap: &[Option<T>], index: usize) -> Result<&T> {
+  heap[index]
+    .as_ref()
+    .ok_or_else(|| LuceneError::illegal_state("priority queue element should exist"))
+}
+
 /// A priority queue maintains a partial ordering of its elements such that the
 /// least element can always be found in constant time. `put()` and `pop()`
 /// operations require `O(log(size))` time, but the `remove()` operation is
@@ -105,6 +148,15 @@ where
 }
 
 impl<T, C> PriorityQueue<T, C> {
+  pub(crate) fn split_mut(&mut self) -> (&mut [Option<T>], &mut usize, usize, &mut C) {
+    (
+      &mut self.heap,
+      &mut self.size,
+      self.max_size,
+      &mut self.compare,
+    )
+  }
+
   pub fn heap(&self) -> &Vec<Option<T>> {
     &self.heap
   }
@@ -290,17 +342,13 @@ where
   /// # Returns
   /// The new 'top' element in the queue.
   pub fn add(&mut self, element: T) -> Result<&T> {
-    let index = self.size + 1;
-    if index >= self.heap.len() {
-      return Err(LuceneError::array_index_out_of_bounds(format!(
-        "Cannot add an element to a queue with remaining capacity: {}",
-        self.max_size.saturating_sub(self.size)
-      )));
-    }
-    self.heap[index] = Some(element);
-    self.size = index;
-    self.up_heap(index)?;
-    self.heap_value(1)
+    add_by(
+      &mut self.heap,
+      &mut self.size,
+      self.max_size,
+      element,
+      |a, b| self.compare.less_than(a, b),
+    )
   }
 
   /// Adds an object to a priority queue in `O(log(size))` time. It returns
@@ -382,18 +430,9 @@ where
   }
 
   pub fn up_heap(&mut self, orig_pos: usize) -> Result<bool> {
-    let mut i = orig_pos;
-    let mut j = i >> 1;
-    while j > 0
-      && self
-        .compare
-        .less_than(self.heap_value(i)?, self.heap_value(j)?)?
-    {
-      self.heap.swap(i, j);
-      i = j;
-      j = i >> 1;
-    }
-    Ok(i != orig_pos)
+    up_heap_by(&mut self.heap, orig_pos, |a, b| {
+      self.compare.less_than(a, b)
+    })
   }
 
   pub fn down_heap(&mut self, i: usize) -> Result<()> {
@@ -419,11 +458,6 @@ where
     taken
   }
 
-  fn heap_value(&self, index: usize) -> Result<&T> {
-    self.heap[index]
-      .as_ref()
-      .ok_or_else(|| LuceneError::illegal_state("priority queue element should exist"))
-  }
   fn heap_value_mut(&mut self, index: usize) -> Result<&mut T> {
     self.heap[index]
       .as_mut()
