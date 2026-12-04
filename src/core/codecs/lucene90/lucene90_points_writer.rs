@@ -28,6 +28,8 @@ use crate::core::index::segment_info::SegmentInfo;
 use crate::core::index::segment_write_state::SegmentWriteState;
 use crate::core::store::IndexOutput;
 use crate::core::store::directory::Directory;
+#[cfg(test)]
+use crate::core::util::bkd::bkd_bytes::RUNTIME_BKD_WIDTH;
 use crate::core::util::bkd::bkd_config::BKDConfig;
 use crate::core::util::bkd::bkd_writer::{BKDWriter, DEFAULT_MAX_MB_SORT_IN_HEAP};
 use crate::core::util::close::Closeable;
@@ -300,6 +302,20 @@ where
     )?;
     let max_doc = segment_info.max_doc()?;
     let total = values.size()?.try_convert()?;
+    #[cfg(test)]
+    {
+      // Select the same fixed-width comparator inside one test writer.
+      self.write_field_with_bytes::<_, _, _, RUNTIME_BKD_WIDTH>(
+        values,
+        config,
+        max_doc,
+        total,
+        dir,
+        segment_info,
+        field_info,
+      )
+    }
+    #[cfg(not(test))]
     match config.bytes_per_dim {
       4 => self.write_field_with_bytes::<_, _, _, 4>(
         values,
@@ -397,6 +413,15 @@ where
         field_info.get_point_num_bytes(),
         self.max_points_in_leaf_node,
       )?;
+      #[cfg(test)]
+      self.merge_with_bytes::<_, _, _, RUNTIME_BKD_WIDTH>(
+        merge_state,
+        dir,
+        field_info,
+        config,
+        total_max_size,
+      )?;
+      #[cfg(not(test))]
       match config.bytes_per_dim {
         4 => self.merge_with_bytes::<_, _, _, 4>(
           merge_state,

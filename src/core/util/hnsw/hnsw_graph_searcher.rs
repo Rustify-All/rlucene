@@ -652,6 +652,11 @@ where
   T: HnswGraph,
   T2: Bits,
 {
+  #[cfg(test)]
+  let (knn_collector, accept_ords) = (
+    knn_collector as &mut dyn KnnCollector,
+    accept_ords.map(|bits| bits as &dyn Bits),
+  );
   if let Some(vectors) = scorer.mapped_float_vectors()
     && let Some(values) = vectors.as_slice()
   {
@@ -666,21 +671,25 @@ where
   }
 }
 
-fn search_with_searcher_impl<S, B, V, T, T2, const DEFAULT_HOOK: bool>(
-  scorer: &S,
-  knn_collector: &mut V,
+fn search_with_searcher_impl<
+  #[cfg(not(test))] S: RandomVectorScorer,
+  B: BitSet,
+  #[cfg(not(test))] V: KnnCollector,
+  T: HnswGraph,
+  #[cfg(not(test))] T2: Bits,
+  const DEFAULT_HOOK: bool,
+>(
+  #[cfg(not(test))] scorer: &S,
+  #[cfg(test)] scorer: &dyn test_scorer::TraversalScorer,
+  #[cfg(not(test))] knn_collector: &mut V,
+  #[cfg(test)] knn_collector: &mut dyn KnnCollector,
   mut graph: T,
   graph_searcher: &mut HnswGraphSearcher<B, DEFAULT_HOOK>,
-  accept_ords: Option<&T2>,
-) -> Result<()>
-where
-  B: BitSet,
-  S: RandomVectorScorer,
-  V: KnnCollector,
-  T: HnswGraph,
-  T2: Bits,
-{
+  #[cfg(not(test))] accept_ords: Option<&T2>,
+  #[cfg(test)] accept_ords: Option<&dyn Bits>,
+) -> Result<()> {
   if let Some(ep) = graph_searcher.find_best_entry_point(scorer, &mut graph, knn_collector)? {
+    #[cfg(not(test))]
     graph_searcher.search_level_with_collector(
       knn_collector,
       scorer,
@@ -689,6 +698,8 @@ where
       graph,
       &accept_ords,
     )?;
+    #[cfg(test)]
+    graph_searcher.search_level_impl(knn_collector, scorer, 0, &[ep], graph, accept_ords)?;
   }
   Ok(())
 }

@@ -18,8 +18,8 @@
 use crate::core::store::data_input::DataInput;
 use crate::core::store::data_input_ext::DataInputExt;
 use crate::core::store::directory::Directory;
-use crate::core::store::index_input::IndexInput;
-use crate::core::store::random_access_input::RandomAccessInput;
+use crate::core::store::index_input::{ErasedIndexInput, IndexInput, IndexInputEnum};
+use crate::core::store::random_access_input::{BoxRandomAccessInput, RandomAccessInput};
 use crate::core::store::read_advice::ReadAdvice;
 use crate::core::util::clone::TryClone;
 use crate::core::util::close::CloseableRef;
@@ -212,8 +212,7 @@ where
 
 impl<D> DataInput for MockIndexInputWrapper<D>
 where
-  D: Directory,
-  D::IndexInput: IndexInput<IndexInput = D::IndexInput>,
+  D: Directory<IndexInput: IndexInput<RandomAccessSlice: 'static> + 'static> + 'static,
 {
   fn read_byte(&mut self) -> Result<u8> {
     self.ensure_open()?;
@@ -338,18 +337,16 @@ where
 
 impl<D> DataInputExt for MockIndexInputWrapper<D>
 where
-  D: Directory,
-  D::IndexInput: IndexInput<IndexInput = D::IndexInput>,
+  D: Directory<IndexInput: IndexInput<RandomAccessSlice: 'static> + 'static> + 'static,
 {
   crate::core::store::data_input_ext::impl_index_input_ext!();
 }
 
 impl<D> IndexInput for MockIndexInputWrapper<D>
 where
-  D: Directory,
-  D::IndexInput: IndexInput<IndexInput = D::IndexInput>,
+  D: Directory<IndexInput: IndexInput<RandomAccessSlice: 'static> + 'static> + 'static,
 {
-  type IndexInput = MockIndexInputWrapper<D>;
+  type IndexInput = IndexInputEnum;
 
   fn get_file_pointer(&self) -> Result<usize> {
     self.ensure_open()?;
@@ -389,7 +386,7 @@ where
       .state
       .input_clone_count
       .fetch_add(1, Ordering::SeqCst);
-    Ok(MockIndexInputWrapper::new(
+    Ok(IndexInputEnum::custom(Self::new(
       self.dir.clone(),
       slice_description,
       self.in_.slice(slice_description, offset, length)?,
@@ -397,7 +394,7 @@ where
       *self.read_advice.lock(),
       self.confined,
       false,
-    ))
+    )))
   }
 
   fn slice_with_read_advice(
@@ -421,7 +418,7 @@ where
       .state
       .input_clone_count
       .fetch_add(1, Ordering::SeqCst);
-    Ok(MockIndexInputWrapper::new(
+    Ok(IndexInputEnum::custom(Self::new(
       self.dir.clone(),
       description,
       self.in_.slice(description, offset, length)?,
@@ -429,15 +426,15 @@ where
       *read_advice,
       self.confined,
       false,
-    ))
+    )))
   }
 
-  type RandomAccessSlice = <D::IndexInput as IndexInput>::RandomAccessSlice;
+  type RandomAccessSlice = BoxRandomAccessInput;
 
   fn random_access_slice(&self, offset: usize, length: usize) -> Result<Self::RandomAccessSlice> {
     self.ensure_open()?;
     self.ensure_accessible()?;
-    self.in_.random_access_slice(offset, length)
+    Ok(Box::new(self.in_.random_access_slice(offset, length)?))
   }
 
   fn prefetch(&self, pos: usize, len: usize) -> Result<()> {
@@ -457,6 +454,15 @@ where
     self.ensure_open()?;
     self.ensure_accessible()?;
     IndexInput::is_loaded(&self.in_)
+  }
+}
+
+impl<D> ErasedIndexInput for MockIndexInputWrapper<D>
+where
+  D: Directory<IndexInput: IndexInput<RandomAccessSlice: 'static> + 'static> + 'static,
+{
+  fn try_clone_index_input(&self) -> Result<IndexInputEnum> {
+    Ok(IndexInputEnum::custom(self.try_clone()?))
   }
 }
 
@@ -513,5 +519,3 @@ where
     RandomAccessInput::is_loaded(&self.in_)
   }
 }
-
-pub(crate) type MockDirectoryIndexInput<D> = MockIndexInputWrapper<D>;

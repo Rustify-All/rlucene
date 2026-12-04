@@ -19,18 +19,17 @@ use crate::core::index::segment_infos::SegmentInfos;
 use crate::core::index::{CODEC_FILE_PATTERN, IndexFileNames, directory_reader};
 use crate::core::store::buffered_checksum_index_input::BufferedChecksumIndexInput;
 use crate::core::store::directory::Directory;
-use crate::core::store::index_input::IndexInput;
+use crate::core::store::index_input::{IndexInput, IndexInputEnum};
 use crate::core::store::{
-  Context, DataInput, DataOutput, IOContext, IndexOutput, IndexOutputEnum2, ReadAdvice,
+  Context, DataInput, DataOutput, IOContext, IndexOutput, IndexOutputEnum, IndexOutputEnum2,
+  ReadAdvice,
 };
 use crate::core::util::HasIdentity;
 use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::io_utils::IOUtils;
 use crate::test_framework::core::store::base_directory_wrapper::BaseDirectoryWrapper;
-use crate::test_framework::core::store::mock_index_input_wrapper::{
-  MockDirectoryIndexInput, MockIndexInputWrapper,
-};
+use crate::test_framework::core::store::mock_index_input_wrapper::MockIndexInputWrapper;
 use crate::test_framework::core::store::mock_index_output_wrapper::{
   MockIndexOutputHandle, MockIndexOutputWrapper,
 };
@@ -311,6 +310,8 @@ where
   D: Directory,
 {
   pub state: Arc<MockDirectoryWrapperState<D>>,
+  erase_input: fn(MockIndexInputWrapper<D>) -> IndexInputEnum,
+  erase_output: fn(MockDirectoryIndexOutput<D>) -> IndexOutputEnum,
 }
 
 impl<D> Clone for MockDirectoryWrapper<D>
@@ -320,6 +321,8 @@ where
   fn clone(&self) -> Self {
     Self {
       state: Arc::clone(&self.state),
+      erase_input: self.erase_input,
+      erase_output: self.erase_output,
     }
   }
 }
@@ -331,6 +334,9 @@ where
   pub fn new<R>(random: &mut R, delegate: D) -> Self
   where
     R: Rng + ?Sized,
+    D: 'static,
+    D::IndexInput: IndexInput<RandomAccessSlice: 'static> + 'static,
+    D::IndexOutput: 'static,
   {
     // must make a private random since our methods are
     // called from different threads; else test failures may
@@ -375,6 +381,8 @@ where
         assert_no_unreferenced_files_on_close: AtomicBool::new(false),
         failures: Mutex::new(Vec::new()),
       }),
+      erase_input: IndexInputEnum::custom,
+      erase_output: IndexOutputEnum::custom,
     }
   }
 
@@ -1197,7 +1205,6 @@ where
 impl<D> Directory for MockDirectoryWrapper<D>
 where
   D: Directory,
-  D::IndexInput: IndexInput<IndexInput = D::IndexInput>,
 {
   fn sync(&self, names: &[String]) -> Result<()> {
     self.maybe_yield();
@@ -1312,7 +1319,7 @@ where
     Ok(())
   }
 
-  type IndexOutput = MockDirectoryIndexOutput<D>;
+  type IndexOutput = IndexOutputEnum;
 
   fn create_output(&self, name: &str, context: &IOContext) -> Result<Self::IndexOutput> {
     self.maybe_throw_deterministic_exception(FailurePoint::CreateOutput)?;
@@ -1370,7 +1377,7 @@ where
       .open_files_for_write
       .lock()
       .insert(name.to_string());
-    Ok(self.maybe_throttle(name, io))
+    Ok((self.erase_output)(self.maybe_throttle(name, io)))
   }
 
   fn create_temp_output(
@@ -1417,10 +1424,10 @@ where
     self.add_file_handle(handle_id, &name, Handle::Output);
     self.state.open_files_for_write.lock().insert(name.clone());
 
-    Ok(self.maybe_throttle(&name, io))
+    Ok((self.erase_output)(self.maybe_throttle(&name, io)))
   }
 
-  type IndexInput = MockDirectoryIndexInput<D>;
+  type IndexInput = IndexInputEnum;
 
   fn open_input(&self, name: &str, context: &IOContext) -> Result<Self::IndexInput> {
     self.maybe_throw_deterministic_exception(FailurePoint::OpenInput)?;
@@ -1512,7 +1519,8 @@ where
       }
     };
     self.add_file_handle(ii.handle_id, name, Handle::Input);
-    Ok(ii)
+    // The mock owns and checks the real handle before the codec sees a common cursor type.
+    Ok((self.erase_input)(ii))
   }
 
   fn open_checksum_input(

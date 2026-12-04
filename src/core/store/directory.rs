@@ -33,6 +33,8 @@ use crate::core::store::data_input_ext::DataInputExt;
 use crate::core::store::data_output::DataOutput;
 #[cfg(test)]
 use crate::core::store::file_switch_directory::FileSwitchDirectory;
+#[cfg(test)]
+use crate::core::store::index_input::ErasedIndexInput;
 use crate::core::store::index_input::IndexInput;
 use crate::core::store::lock::{Lock, LockEnum, LockEnum2, LockEnum3};
 #[cfg(test)]
@@ -43,7 +45,7 @@ use crate::core::store::nio_fs_directory::NIOFSDirectory;
 #[cfg(test)]
 use crate::core::store::nrt_caching_directory::NRTCachingDirectory;
 #[cfg(test)]
-use crate::core::store::random_access_input::{RandomAccessInput, RandomAccessInputEnum2};
+use crate::core::store::random_access_input::BoxRandomAccessInput;
 use crate::core::store::{
   FSDirectory, IOContext, IndexInputEnum, IndexInputEnum2, IndexInputEnum3, IndexOutput,
   IndexOutputEnum, IndexOutputEnum2, IndexOutputEnum3, NativeFSLockFactory,
@@ -1243,12 +1245,10 @@ impl Directory for MockDirWrapper {
     self.0.file_length(name)
   }
 
-  type IndexOutput = DirIndexOutput;
+  type IndexOutput = IndexOutputEnum;
 
   fn create_output(&self, name: &str, context: &IOContext) -> Result<Self::IndexOutput> {
-    Ok(DirIndexOutput(IndexOutputEnum2::B(
-      self.0.create_output(name, context)?,
-    )))
+    self.0.create_output(name, context)
   }
 
   fn create_temp_output(
@@ -1257,9 +1257,7 @@ impl Directory for MockDirWrapper {
     suffix: &str,
     context: &IOContext,
   ) -> Result<Self::IndexOutput> {
-    Ok(DirIndexOutput(IndexOutputEnum2::B(
-      self.0.create_temp_output(prefix, suffix, context)?,
-    )))
+    self.0.create_temp_output(prefix, suffix, context)
   }
 
   fn sync(&self, names: &[String]) -> Result<()> {
@@ -1274,12 +1272,10 @@ impl Directory for MockDirWrapper {
     self.0.rename(source, dest)
   }
 
-  type IndexInput = DirIndexInput;
+  type IndexInput = IndexInputEnum;
 
   fn open_input(&self, name: &str, context: &IOContext) -> Result<Self::IndexInput> {
-    Ok(DirIndexInput(IndexInputEnum2::B(
-      self.0.open_input(name, context)?,
-    )))
+    self.0.open_input(name, context)
   }
 
   fn open_checksum_input(
@@ -1326,150 +1322,31 @@ impl CloseableRef for MockDirWrapper {
 }
 
 #[cfg(test)]
-type DirIndexOutputInner = IndexOutputEnum2<
-  <RawDirWrapper as Directory>::IndexOutput,
-  <MockDirWrapperInner as Directory>::IndexOutput,
->;
+struct RawTestIndexInput(<RawDirWrapper as Directory>::IndexInput);
 
 #[cfg(test)]
-pub(crate) struct DirIndexOutput(DirIndexOutputInner);
-
-#[cfg(test)]
-impl DataOutput for DirIndexOutput {
-  fn write_byte(&mut self, b: u8) -> Result<()> {
-    self.0.write_byte(b)
-  }
-
-  fn write_bytes_with_len(&mut self, b: &[u8], len: usize) -> Result<()> {
-    self.0.write_bytes_with_len(b, len)
-  }
-
-  fn write_bytes_range(&mut self, b: &[u8], offset: usize, length: usize) -> Result<()> {
-    self.0.write_bytes_range(b, offset, length)
-  }
-
-  fn write_int(&mut self, i: i32) -> Result<()> {
-    self.0.write_int(i)
-  }
-
-  fn write_short(&mut self, i: i16) -> Result<()> {
-    self.0.write_short(i)
-  }
-
-  fn write_vint(&mut self, i: i32) -> Result<()> {
-    self.0.write_vint(i)
-  }
-
-  fn write_zint(&mut self, i: i32) -> Result<()> {
-    self.0.write_zint(i)
-  }
-
-  fn write_long(&mut self, i: i64) -> Result<()> {
-    self.0.write_long(i)
-  }
-
-  fn write_vlong(&mut self, i: i64) -> Result<()> {
-    self.0.write_vlong(i)
-  }
-
-  fn write_signed_vlong(&mut self, i: i64) -> Result<()> {
-    self.0.write_signed_vlong(i)
-  }
-
-  fn write_zlong(&mut self, i: i64) -> Result<()> {
-    self.0.write_zlong(i)
-  }
-
-  fn write_string(&mut self, s: &str) -> Result<()> {
-    self.0.write_string(s)
-  }
-
-  fn copy_bytes<I>(&mut self, input: &mut I, num_bytes: usize) -> Result<()>
-  where
-    I: DataInput + ?Sized,
-  {
-    self.0.copy_bytes(input, num_bytes)
-  }
-
-  fn write_map_of_strings(&mut self, map: &HashMap<String, String>) -> Result<()> {
-    self.0.write_map_of_strings(map)
-  }
-
-  fn write_set_of_strings(&mut self, set: &HashSet<String>) -> Result<()> {
-    self.0.write_set_of_strings(set)
-  }
-}
-
-#[cfg(test)]
-impl Display for DirIndexOutput {
+impl Display for RawTestIndexInput {
   fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
     self.0.fmt(f)
   }
 }
 
 #[cfg(test)]
-impl Closeable for DirIndexOutput {
-  fn close(&mut self) -> Result<()> {
-    self.0.close()
-  }
-}
-
-#[cfg(test)]
-impl IndexOutput for DirIndexOutput {
-  fn get_file_pointer(&self) -> Result<usize> {
-    self.0.get_file_pointer()
-  }
-
-  fn get_checksum(&mut self) -> Result<u64> {
-    self.0.get_checksum()
-  }
-
-  fn get_name(&self) -> &str {
-    self.0.get_name()
-  }
-
-  fn align_file_pointer(&mut self, alignment_bytes: usize) -> Result<usize> {
-    self.0.align_file_pointer(alignment_bytes)
-  }
-}
-
-#[cfg(test)]
-type DirIndexInputInner = IndexInputEnum2<
-  <RawDirWrapper as Directory>::IndexInput,
-  <MockDirWrapperInner as Directory>::IndexInput,
->;
-#[cfg(test)]
-type DirRandomAccessInputInner = RandomAccessInputEnum2<
-  <<RawDirWrapper as Directory>::IndexInput as IndexInput>::RandomAccessSlice,
-  <<MockDirWrapperInner as Directory>::IndexInput as IndexInput>::RandomAccessSlice,
->;
-
-#[cfg(test)]
-pub(crate) struct DirIndexInput(DirIndexInputInner);
-
-#[cfg(test)]
-impl Display for DirIndexInput {
-  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-    self.0.fmt(f)
-  }
-}
-
-#[cfg(test)]
-impl CloseableRef for DirIndexInput {
+impl CloseableRef for RawTestIndexInput {
   fn close(&self) -> Result<()> {
     self.0.close()
   }
 }
 
 #[cfg(test)]
-impl TryClone for DirIndexInput {
+impl TryClone for RawTestIndexInput {
   fn try_clone(&self) -> Result<Self> {
     Ok(Self(self.0.try_clone()?))
   }
 }
 
 #[cfg(test)]
-impl DataInput for DirIndexInput {
+impl DataInput for RawTestIndexInput {
   fn read_byte(&mut self) -> Result<u8> {
     DataInput::read_byte(&mut self.0)
   }
@@ -1554,51 +1431,13 @@ impl DataInput for DirIndexInput {
 }
 
 #[cfg(test)]
-impl DataInputExt for DirIndexInput {
+impl DataInputExt for RawTestIndexInput {
   crate::core::store::data_input_ext::impl_index_input_ext!();
 }
 
 #[cfg(test)]
-pub(crate) struct DirRandomAccessInput(DirRandomAccessInputInner);
-
-#[cfg(test)]
-impl RandomAccessInput for DirRandomAccessInput {
-  fn length(&self) -> Result<usize> {
-    self.0.length()
-  }
-
-  fn read_byte(&self, pos: usize) -> Result<u8> {
-    self.0.read_byte(pos)
-  }
-
-  fn read_bytes(&self, pos: usize, len: usize) -> Result<std::borrow::Cow<'_, [u8]>> {
-    self.0.read_bytes(pos, len)
-  }
-
-  fn read_short(&self, pos: usize) -> Result<i16> {
-    self.0.read_short(pos)
-  }
-
-  fn read_int(&self, pos: usize) -> Result<i32> {
-    self.0.read_int(pos)
-  }
-
-  fn read_long(&self, pos: usize) -> Result<i64> {
-    self.0.read_long(pos)
-  }
-
-  fn prefetch(&self, pos: usize, len: usize) -> Result<()> {
-    RandomAccessInput::prefetch(&self.0, pos, len)
-  }
-
-  fn is_loaded(&self) -> Result<Option<bool>> {
-    self.0.is_loaded()
-  }
-}
-
-#[cfg(test)]
-impl IndexInput for DirIndexInput {
-  type IndexInput = Self;
+impl IndexInput for RawTestIndexInput {
+  type IndexInput = IndexInputEnum;
 
   fn get_file_pointer(&self) -> Result<usize> {
     self.0.get_file_pointer()
@@ -1622,7 +1461,11 @@ impl IndexInput for DirIndexInput {
     offset: usize,
     length: usize,
   ) -> Result<Self::IndexInput> {
-    Ok(Self(self.0.slice(slice_description, offset, length)?))
+    Ok(IndexInputEnum::custom(Self(self.0.slice(
+      slice_description,
+      offset,
+      length,
+    )?)))
   }
 
   fn slice_with_read_advice(
@@ -1632,20 +1475,17 @@ impl IndexInput for DirIndexInput {
     length: usize,
     read_advice: &ReadAdvice,
   ) -> Result<Self::IndexInput> {
-    Ok(Self(self.0.slice_with_read_advice(
-      description,
-      offset,
-      length,
-      read_advice,
-    )?))
+    Ok(IndexInputEnum::custom(Self(
+      self
+        .0
+        .slice_with_read_advice(description, offset, length, read_advice)?,
+    )))
   }
 
-  type RandomAccessSlice = DirRandomAccessInput;
+  type RandomAccessSlice = BoxRandomAccessInput;
 
   fn random_access_slice(&self, offset: usize, length: usize) -> Result<Self::RandomAccessSlice> {
-    Ok(DirRandomAccessInput(
-      self.0.random_access_slice(offset, length)?,
-    ))
+    Ok(Box::new(self.0.random_access_slice(offset, length)?))
   }
 
   fn prefetch(&self, pos: usize, len: usize) -> Result<()> {
@@ -1658,6 +1498,13 @@ impl IndexInput for DirIndexInput {
 
   fn is_loaded(&self) -> Result<Option<bool>> {
     IndexInput::is_loaded(&self.0)
+  }
+}
+
+#[cfg(test)]
+impl ErasedIndexInput for RawTestIndexInput {
+  fn try_clone_index_input(&self) -> Result<IndexInputEnum> {
+    Ok(IndexInputEnum::custom(self.try_clone()?))
   }
 }
 
@@ -1710,13 +1557,13 @@ impl Directory for DirEnum {
     }
   }
 
-  type IndexOutput = DirIndexOutput;
+  type IndexOutput = IndexOutputEnum;
 
   fn create_output(&self, name: &str, context: &IOContext) -> Result<Self::IndexOutput> {
     match self {
-      Self::A(directory) => Ok(DirIndexOutput(IndexOutputEnum2::A(
+      Self::A(directory) => Ok(IndexOutputEnum::custom(
         directory.create_output(name, context)?,
-      ))),
+      )),
       Self::B(directory) => directory.create_output(name, context),
     }
   }
@@ -1728,9 +1575,9 @@ impl Directory for DirEnum {
     context: &IOContext,
   ) -> Result<Self::IndexOutput> {
     match self {
-      Self::A(directory) => Ok(DirIndexOutput(IndexOutputEnum2::A(
+      Self::A(directory) => Ok(IndexOutputEnum::custom(
         directory.create_temp_output(prefix, suffix, context)?,
-      ))),
+      )),
       Self::B(directory) => directory.create_temp_output(prefix, suffix, context),
     }
   }
@@ -1756,11 +1603,11 @@ impl Directory for DirEnum {
     }
   }
 
-  type IndexInput = DirIndexInput;
+  type IndexInput = IndexInputEnum;
 
   fn open_input(&self, name: &str, context: &IOContext) -> Result<Self::IndexInput> {
     match self {
-      Self::A(directory) => Ok(DirIndexInput(IndexInputEnum2::A(
+      Self::A(directory) => Ok(IndexInputEnum::custom(RawTestIndexInput(
         directory.open_input(name, context)?,
       ))),
       Self::B(directory) => directory.open_input(name, context),

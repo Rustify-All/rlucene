@@ -21,6 +21,9 @@ use crate::core::util::array_util::{
 };
 use crate::core::util::bkd::bkd_util::{BKDUtil, ByteArrayPredicate};
 
+#[cfg(test)]
+pub(crate) const RUNTIME_BKD_WIDTH: usize = usize::MAX;
+
 /// `N` is 4 or 8 for the fixed-width paths, and 0 for other widths.
 #[derive(Clone, Copy)]
 pub(crate) struct BKDBytes<const N: usize> {
@@ -31,13 +34,26 @@ impl<const N: usize> BKDBytes<N> {
   pub(crate) fn new(num_bytes: usize) -> Self {
     Self { num_bytes }
   }
+
+  #[cfg(test)]
+  #[inline]
+  fn fixed_width(&self) -> usize {
+    if N == RUNTIME_BKD_WIDTH {
+      return self.num_bytes;
+    }
+    N
+  }
 }
 
 impl<const N: usize> ByteArrayComparator for BKDBytes<N> {
   fn compare(&self, a: &[u8], a_i: usize, b: &[u8], b_i: usize) -> i32 {
-    if N == 8 {
+    #[cfg(not(test))]
+    let width = N;
+    #[cfg(test)]
+    let width = self.fixed_width();
+    if width == 8 {
       U64byteArrayComparator.compare(a, a_i, b, b_i)
-    } else if N == 4 {
+    } else if width == 4 {
       U32byteArrayComparator.compare(a, a_i, b, b_i)
     } else {
       a[a_i..a_i + self.num_bytes]
@@ -51,9 +67,13 @@ pub(crate) struct BKDPrefix<const N: usize>(pub(crate) BKDBytes<N>);
 
 impl<const N: usize> ByteArrayComparator for BKDPrefix<N> {
   fn compare(&self, a: &[u8], a_i: usize, b: &[u8], b_i: usize) -> i32 {
-    if N == 8 {
+    #[cfg(not(test))]
+    let width = N;
+    #[cfg(test)]
+    let width = self.0.fixed_width();
+    if width == 8 {
       BKDUtil::common_prefix_length8(a, a_i, b, b_i)
-    } else if N == 4 {
+    } else if width == 4 {
       BKDUtil::common_prefix_length4(a, a_i, b, b_i)
     } else {
       BKDUtil::common_prefix_length_n(a, a_i, b, b_i, self.0.num_bytes)
@@ -65,9 +85,13 @@ pub(crate) struct BKDEquals<const N: usize>(pub(crate) BKDBytes<N>);
 
 impl<const N: usize> ByteArrayPredicate for BKDEquals<N> {
   fn test(&self, a: &[u8], a_i: usize, b: &[u8], b_i: usize) -> bool {
-    if N == 8 {
+    #[cfg(not(test))]
+    let width = N;
+    #[cfg(test)]
+    let width = self.0.fixed_width();
+    if width == 8 {
       BKDUtil::equals8(a, a_i, b, b_i)
-    } else if N == 4 {
+    } else if width == 4 {
       BKDUtil::equals4(a, a_i, b, b_i)
     } else {
       a[a_i..a_i + self.0.num_bytes] == b[b_i..b_i + self.0.num_bytes]

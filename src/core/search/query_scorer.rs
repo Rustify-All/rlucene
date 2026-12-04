@@ -132,7 +132,7 @@ trait ScorerDispatch<ST: ScorerTypes>: DocIdSetIterator {
 }
 
 macro_rules! scorer_dispatch {
-  ($ty:ty, $variant:ident, $owner:ident, $bulk:expr) => {
+  ($ty:ty, $owner:ident, $bulk:expr) => {
     impl<ST: ScorerTypes> ScorerDispatch<ST> for $ty {
       fn score(&mut self) -> Result<f32> {
         Scorable::score(self)
@@ -211,7 +211,7 @@ macro_rules! scorer_dispatch {
       }
       fn into_default_bulk(self: Box<Self>) -> DefaultQueryBulkScorer<ST> {
         let $owner = self;
-        DefaultQueryBulkScorer::$variant($bulk)
+        $bulk
       }
       #[cfg(test)]
       fn kind(&self) -> crate::core::search::scorer::ScorerKind {
@@ -221,19 +221,52 @@ macro_rules! scorer_dispatch {
   };
 }
 
+macro_rules! boxed_query_bulk {
+  ($variant:ident, $owner:ident) => {
+    DefaultQueryBulkScorer::$variant(crate::core::search::weight::DefaultBulkScorer::new($owner))
+  };
+  ($variant:ident, $owner:ident, test) => {{
+    #[cfg(not(test))]
+    {
+      boxed_query_bulk!($variant, $owner)
+    }
+    #[cfg(test)]
+    {
+      DefaultQueryBulkScorer::from_test_scorer($owner)
+    }
+  }};
+}
+
+// The `=> test` entries share the test-only bulk scorer while keeping their concrete query scorers.
 macro_rules! scorer_nodes {
-  (boxed { $( $(#[$attrs:meta])* $variant:ident: $ty:ty, )+ }
-   inline { $( $inline:ident: $inline_ty:ty, )+ }) => {
+  (boxed { $( $(#[$attrs:meta])* $variant:ident: $ty:ty $(=> $erase_in:ident)?, )+ }
+   inline_constant_score { $( $inline:ident: $inline_ty:ty, )+ }) => {
     pub(crate) enum DefaultQueryBulkScorer<ST: ScorerTypes> {
       #[cfg(test)] Fixture(crate::core::search::weight::DefaultBulkScorer<Box<dyn crate::test_framework::core::search::test_scorer::TestScorer>>),
-      $( $(#[$attrs])* $variant(crate::core::search::weight::DefaultBulkScorer<Box<$ty>>), )+
-      $( $inline(crate::core::search::weight::DefaultBulkScorer<$inline_ty>), )+
+      $( $(#[$attrs])* $(#[cfg(not($erase_in))])? $variant(crate::core::search::weight::DefaultBulkScorer<Box<$ty>>), )+
+      $( #[cfg(not(test))] $inline(crate::core::search::weight::DefaultBulkScorer<$inline_ty>), )+
+    }
+    #[cfg(test)]
+    impl<ST: ScorerTypes> DefaultQueryBulkScorer<ST> {
+      fn from_test_scorer(scorer: Box<dyn crate::test_framework::core::search::test_scorer::TestScorer>) -> Self {
+        Self::Fixture(crate::core::search::weight::DefaultBulkScorer::new(scorer))
+      }
     }
     impl<ST: ScorerTypes> crate::core::search::bulk_scorer::BulkScorer for DefaultQueryBulkScorer<ST> {
       fn score<CLC: crate::core::search::leaf_collector::LeafCollector, AB: crate::core::util::bits::Bits + ?Sized>(&mut self, collector: &mut CLC, accept_docs: Option<&AB>, min: i32, max: i32) -> Result<i32> {
-        match self { $( $(#[$attrs])* Self::$variant(scorer) => scorer.score(collector, accept_docs, min, max), )+ $( Self::$inline(scorer) => scorer.score(collector, accept_docs, min, max), )+ #[cfg(test)] Self::Fixture(scorer) => scorer.score(collector, accept_docs, min, max), }
+        match self {
+          $( $(#[$attrs])* $(#[cfg(not($erase_in))])? Self::$variant(scorer) => scorer.score(collector, accept_docs, min, max), )+
+          $( #[cfg(not(test))] Self::$inline(scorer) => scorer.score(collector, accept_docs, min, max), )+
+          #[cfg(test)] Self::Fixture(scorer) => scorer.score(collector, accept_docs, min, max),
+        }
       }
-      fn cost(&mut self) -> Result<i64> { match self { $( $(#[$attrs])* Self::$variant(scorer) => scorer.cost(), )+ $( Self::$inline(scorer) => scorer.cost(), )+ #[cfg(test)] Self::Fixture(scorer) => scorer.cost(), } }
+      fn cost(&mut self) -> Result<i64> {
+        match self {
+          $( $(#[$attrs])* $(#[cfg(not($erase_in))])? Self::$variant(scorer) => scorer.cost(), )+
+          $( #[cfg(not(test))] Self::$inline(scorer) => scorer.cost(), )+
+          #[cfg(test)] Self::Fixture(scorer) => scorer.cost(),
+        }
+      }
       #[cfg(test)]
       fn kind(&self) -> crate::core::search::bulk_scorer::BulkScorerKind { crate::core::search::bulk_scorer::BulkScorerKind::Default }
     }
@@ -242,10 +275,19 @@ macro_rules! scorer_nodes {
         self.inner.into_default_bulk()
       }
     }
-    $( $(#[$attrs])* scorer_dispatch!($ty, $variant, owner, crate::core::search::weight::DefaultBulkScorer::new(owner)); )+
-    $( scorer_dispatch!($inline_ty, $inline, owner, crate::core::search::weight::DefaultBulkScorer::new(*owner)); )+
+    $( $(#[$attrs])* scorer_dispatch!($ty, owner, boxed_query_bulk!($variant, owner $(, $erase_in)?)); )+
+    $( scorer_dispatch!($inline_ty, owner, {
+      #[cfg(not(test))]
+      {
+        DefaultQueryBulkScorer::$inline(crate::core::search::weight::DefaultBulkScorer::new(*owner))
+      }
+      #[cfg(test)]
+      {
+        DefaultQueryBulkScorer::from_test_scorer(owner)
+      }
+    }); )+
     #[cfg(test)]
-    scorer_dispatch!(Box<dyn crate::test_framework::core::search::test_scorer::TestScorer>, Fixture, owner, crate::core::search::weight::DefaultBulkScorer::new(*owner));
+    scorer_dispatch!(Box<dyn crate::test_framework::core::search::test_scorer::TestScorer>, owner, DefaultQueryBulkScorer::from_test_scorer(*owner));
 
     $( $(#[$attrs])* impl<ST: ScorerTypes> IntoQueryScorer<ST> for $ty {
       fn into_query_scorer(self) -> BuiltinQueryScorer<ST> {
@@ -320,8 +362,8 @@ type BlendedIterator<ST> = DisjunctionDISIApproximation<
 
 scorer_nodes! {
   boxed {
-    #[cfg(test)] SharedBitSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<BitSetIterator<Arc<FixedBitSet>>>>,
-    #[cfg(test)] SharedBitSetTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<BitSetIterator<Arc<FixedBitSet>>>>,
+    #[cfg(test)] SharedBitSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<BitSetIterator<Arc<FixedBitSet>>>> => test,
+    #[cfg(test)] SharedBitSetTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<BitSetIterator<Arc<FixedBitSet>>>> => test,
     #[cfg(test)] BlockScore: crate::test_framework::core::search::block_score_query_wrapper::BlockScoreScorer,
     #[cfg(test)] RandomApproximation: crate::test_framework::core::search::random_approximation_query::RandomApproximationScorer<BuiltinQueryScorer<ST>>,
     #[cfg(test)] MaxScoreWrapper: crate::test_framework::core::search::query::MaxScoreWrapperScorer<BuiltinQueryScorer<ST>>,
@@ -329,50 +371,50 @@ scorer_nodes! {
     SynonymTerm: crate::core::search::synonym_query::SynonymTermScorer<ST, ST::Similarity>,
     BoostedSynonymTerm: crate::core::search::synonym_query::FreqBoostTermScorer<ST, ST::Similarity>,
 
-    PhraseExact: PhraseScorer<ExactPhraseMatcher<ImpactsEnumEnum2<ST::Impacts, SlowImpactsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>>, ST::Norm, false>,
-    PhraseSloppy: PhraseScorer<SloppyPhraseMatcher<ImpactsEnumEnum2<ST::Impacts, SlowImpactsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>>, ST::Norm, false>,
-    PhraseTopExact: PhraseScorer<ExactPhraseMatcher<ImpactsEnumEnum2<ST::Impacts, SlowImpactsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>, true>, ST::Norm, true>,
-    PhraseTopSloppy: PhraseScorer<SloppyPhraseMatcher<ImpactsEnumEnum2<ST::Impacts, SlowImpactsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>>, ST::Norm, true>,
-    MultiPhraseExact: PhraseScorer<ExactPhraseMatcher<SlowImpactsEnum<MultiPhrasePostingsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>>, ST::Norm, false>,
-    MultiPhraseSloppy: PhraseScorer<SloppyPhraseMatcher<SlowImpactsEnum<MultiPhrasePostingsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>>, ST::Norm, false>,
-    MultiPhraseTopExact: PhraseScorer<ExactPhraseMatcher<SlowImpactsEnum<MultiPhrasePostingsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>, true>, ST::Norm, true>,
-    MultiPhraseTopSloppy: PhraseScorer<SloppyPhraseMatcher<SlowImpactsEnum<MultiPhrasePostingsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>>, ST::Norm, true>,
-    SpatialSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<DocIdSetIteratorEnum2<EmptyDISI, BitSetIterator<FixedBitSet>>>>,
-    SpatialSetTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<DocIdSetIteratorEnum2<EmptyDISI, BitSetIterator<FixedBitSet>>>>,
-    CachedSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<lru_query_cache::CacheAndCountDISI>>,
-    CachedSetTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<lru_query_cache::CacheAndCountDISI>>,
-    CachedSetOrEmpty: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<lru_query_cache::DISI>>,
-    CachedSetOrEmptyTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<lru_query_cache::DISI>>,
-    SortedRangeIterator: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<sorted_numeric_doc_values_range_query::DISI>>,
-    SortedRangeIteratorTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<sorted_numeric_doc_values_range_query::DISI>>,
-    IndexSortedIterator: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<index_sort_sorted_numeric_doc_values_range_query::IteratorAndCountDisi<SingletonNumeric<ST>>>>,
-    IndexSortedIteratorTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<index_sort_sorted_numeric_doc_values_range_query::IteratorAndCountDisi<SingletonNumeric<ST>>>>,
-    FieldExists: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<FieldExistsIterator<ST>>>,
-    FieldExistsTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<FieldExistsIterator<ST>>>,
-    BlendedTerms: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<BlendedIterator<ST>>>,
-    BlendedTermsTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<BlendedIterator<ST>>>,
-    BinaryRange: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<binary_range_field_range_query::BinaryRangeFieldRangeTPI<BinaryDocValuesWithEmpty<ST::Binary>>>>,
-    BinaryRangeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<binary_range_field_range_query::BinaryRangeFieldRangeTPI<BinaryDocValuesWithEmpty<ST::Binary>>>>,
-    LatLonBox: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<lat_lon_doc_values_box_query::LatLonDocValuesBoxTwoPhaseIterator<ST::SortedNumeric>>>,
-    LatLonBoxTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<lat_lon_doc_values_box_query::LatLonDocValuesBoxTwoPhaseIterator<ST::SortedNumeric>>>,
-    LatLonShape: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<lat_lon_doc_values_query::LatLonDocValuesTwoPhaseIterator<ST::SortedNumeric, Arc<LatLonGeometryType<LatLonGeometryEnumComponent2D>>>>>,
-    LatLonShapeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<lat_lon_doc_values_query::LatLonDocValuesTwoPhaseIterator<ST::SortedNumeric, Arc<LatLonGeometryType<LatLonGeometryEnumComponent2D>>>>>,
-    XYShape: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<xy_doc_values_point_in_geometry_query::XYDocValuesPointInGeometryTPI<ST::SortedNumeric, Arc<XYGeometryType<<XYGeometryEnum as Geometry>::Component2D>>>>>,
-    XYShapeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<xy_doc_values_point_in_geometry_query::XYDocValuesPointInGeometryTPI<ST::SortedNumeric, Arc<XYGeometryType<<XYGeometryEnum as Geometry>::Component2D>>>>>,
-    NumericRange: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<NumericRangeTwoPhase<ST>>>,
-    NumericRangeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<NumericRangeTwoPhase<ST>>>,
-    NumericRangeWithSkip: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<DocValuesRangeIterator<NumericRangeTwoPhase<ST>, ST::Skipper>>>,
-    NumericRangeWithSkipTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<DocValuesRangeIterator<NumericRangeTwoPhase<ST>, ST::Skipper>>>,
-    NumericSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<NumericSetTwoPhase<ST>>>,
-    NumericSetTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<NumericSetTwoPhase<ST>>>,
-    SortedRange: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<SortedRangeTwoPhase<ST>>>,
-    SortedRangeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<SortedRangeTwoPhase<ST>>>,
-    SortedRangeWithSkip: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<DocValuesRangeIterator<SortedRangeTwoPhase<ST>, ST::Skipper>>>,
-    SortedRangeWithSkipTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<DocValuesRangeIterator<SortedRangeTwoPhase<ST>, ST::Skipper>>>,
-    SortedTerms: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<SortedTermSetTwoPhase<ST>>>,
-    SortedTermsTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<SortedTermSetTwoPhase<ST>>>,
-    SortedTermsWithSkip: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<DocValuesRangeIterator<SortedTermSetTwoPhase<ST>, ST::Skipper>>>,
-    SortedTermsWithSkipTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<DocValuesRangeIterator<SortedTermSetTwoPhase<ST>, ST::Skipper>>>,
+    PhraseExact: PhraseScorer<ExactPhraseMatcher<ImpactsEnumEnum2<ST::Impacts, SlowImpactsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>>, ST::Norm, false> => test,
+    PhraseSloppy: PhraseScorer<SloppyPhraseMatcher<ImpactsEnumEnum2<ST::Impacts, SlowImpactsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>>, ST::Norm, false> => test,
+    PhraseTopExact: PhraseScorer<ExactPhraseMatcher<ImpactsEnumEnum2<ST::Impacts, SlowImpactsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>, true>, ST::Norm, true> => test,
+    PhraseTopSloppy: PhraseScorer<SloppyPhraseMatcher<ImpactsEnumEnum2<ST::Impacts, SlowImpactsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>>, ST::Norm, true> => test,
+    MultiPhraseExact: PhraseScorer<ExactPhraseMatcher<SlowImpactsEnum<MultiPhrasePostingsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>>, ST::Norm, false> => test,
+    MultiPhraseSloppy: PhraseScorer<SloppyPhraseMatcher<SlowImpactsEnum<MultiPhrasePostingsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>>, ST::Norm, false> => test,
+    MultiPhraseTopExact: PhraseScorer<ExactPhraseMatcher<SlowImpactsEnum<MultiPhrasePostingsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>, true>, ST::Norm, true> => test,
+    MultiPhraseTopSloppy: PhraseScorer<SloppyPhraseMatcher<SlowImpactsEnum<MultiPhrasePostingsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>>, ST::Norm, true> => test,
+    SpatialSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<DocIdSetIteratorEnum2<EmptyDISI, BitSetIterator<FixedBitSet>>>> => test,
+    SpatialSetTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<DocIdSetIteratorEnum2<EmptyDISI, BitSetIterator<FixedBitSet>>>> => test,
+    CachedSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<lru_query_cache::CacheAndCountDISI>> => test,
+    CachedSetTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<lru_query_cache::CacheAndCountDISI>> => test,
+    CachedSetOrEmpty: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<lru_query_cache::DISI>> => test,
+    CachedSetOrEmptyTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<lru_query_cache::DISI>> => test,
+    SortedRangeIterator: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<sorted_numeric_doc_values_range_query::DISI>> => test,
+    SortedRangeIteratorTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<sorted_numeric_doc_values_range_query::DISI>> => test,
+    IndexSortedIterator: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<index_sort_sorted_numeric_doc_values_range_query::IteratorAndCountDisi<SingletonNumeric<ST>>>> => test,
+    IndexSortedIteratorTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<index_sort_sorted_numeric_doc_values_range_query::IteratorAndCountDisi<SingletonNumeric<ST>>>> => test,
+    FieldExists: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<FieldExistsIterator<ST>>> => test,
+    FieldExistsTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<FieldExistsIterator<ST>>> => test,
+    BlendedTerms: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<BlendedIterator<ST>>> => test,
+    BlendedTermsTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<BlendedIterator<ST>>> => test,
+    BinaryRange: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<binary_range_field_range_query::BinaryRangeFieldRangeTPI<BinaryDocValuesWithEmpty<ST::Binary>>>> => test,
+    BinaryRangeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<binary_range_field_range_query::BinaryRangeFieldRangeTPI<BinaryDocValuesWithEmpty<ST::Binary>>>> => test,
+    LatLonBox: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<lat_lon_doc_values_box_query::LatLonDocValuesBoxTwoPhaseIterator<ST::SortedNumeric>>> => test,
+    LatLonBoxTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<lat_lon_doc_values_box_query::LatLonDocValuesBoxTwoPhaseIterator<ST::SortedNumeric>>> => test,
+    LatLonShape: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<lat_lon_doc_values_query::LatLonDocValuesTwoPhaseIterator<ST::SortedNumeric, Arc<LatLonGeometryType<LatLonGeometryEnumComponent2D>>>>> => test,
+    LatLonShapeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<lat_lon_doc_values_query::LatLonDocValuesTwoPhaseIterator<ST::SortedNumeric, Arc<LatLonGeometryType<LatLonGeometryEnumComponent2D>>>>> => test,
+    XYShape: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<xy_doc_values_point_in_geometry_query::XYDocValuesPointInGeometryTPI<ST::SortedNumeric, Arc<XYGeometryType<<XYGeometryEnum as Geometry>::Component2D>>>>> => test,
+    XYShapeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<xy_doc_values_point_in_geometry_query::XYDocValuesPointInGeometryTPI<ST::SortedNumeric, Arc<XYGeometryType<<XYGeometryEnum as Geometry>::Component2D>>>>> => test,
+    NumericRange: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<NumericRangeTwoPhase<ST>>> => test,
+    NumericRangeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<NumericRangeTwoPhase<ST>>> => test,
+    NumericRangeWithSkip: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<DocValuesRangeIterator<NumericRangeTwoPhase<ST>, ST::Skipper>>> => test,
+    NumericRangeWithSkipTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<DocValuesRangeIterator<NumericRangeTwoPhase<ST>, ST::Skipper>>> => test,
+    NumericSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<NumericSetTwoPhase<ST>>> => test,
+    NumericSetTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<NumericSetTwoPhase<ST>>> => test,
+    SortedRange: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<SortedRangeTwoPhase<ST>>> => test,
+    SortedRangeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<SortedRangeTwoPhase<ST>>> => test,
+    SortedRangeWithSkip: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<DocValuesRangeIterator<SortedRangeTwoPhase<ST>, ST::Skipper>>> => test,
+    SortedRangeWithSkipTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<DocValuesRangeIterator<SortedRangeTwoPhase<ST>, ST::Skipper>>> => test,
+    SortedTerms: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<SortedTermSetTwoPhase<ST>>> => test,
+    SortedTermsTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<SortedTermSetTwoPhase<ST>>> => test,
+    SortedTermsWithSkip: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<DocValuesRangeIterator<SortedTermSetTwoPhase<ST>, ST::Skipper>>> => test,
+    SortedTermsWithSkipTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<DocValuesRangeIterator<SortedTermSetTwoPhase<ST>, ST::Skipper>>> => test,
     DistanceFeature: lat_lon_point_distance_feature_query::DistanceScorer<ST::PointValues, DistanceValues<ST>>,
     VectorMatches: abstract_knn_vector_query::ScorerImpl,
     FilteredVectors: abstract_vector_similarity_query::ScorerImpl<abstract_vector_similarity_query::FilteredDocIdSetIteratorImpl1<crate::core::search::vector_scorer::VectorScorerEnum2<ST::ByteScorer, ST::FloatScorer>, crate::core::util::bit_set::SparseFixedBitSetBitSet>>,
@@ -381,14 +423,14 @@ scorer_nodes! {
     TermPostings: TermScorer<PostingsTermState<ST::Posting, Arc<TermQuerySimScorer<ST::Similarity>>>, ST::Norm>,
     TermImpacts: TermScorer<ImpactsTermState<ST::Impacts, Arc<TermQuerySimScorer<ST::Similarity>>>, ST::Norm>,
     TermCompetitive: TermScorer<crate::core::search::impacts_disi::SourceImpactsDISI<ST::Impacts, Arc<TermQuerySimScorer<ST::Similarity>>>, ST::Norm>,
-    BuiltSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<OwnedDocIdSetBuilderIterator>>,
-    BuiltSetTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<OwnedDocIdSetBuilderIterator>>,
-    BitSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<BitSetIterator<FixedBitSet>>>,
-    BitSetTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<BitSetIterator<FixedBitSet>>>,
-    ConstantIterator: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<BuiltinQueryScorer<ST>>>,
-    ConstantIteratorTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<BuiltinQueryScorer<ST>>>,
-    ConstantTwoPhase: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<BuiltinQueryScorer<ST>>>,
-    ConstantTwoPhaseTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<BuiltinQueryScorer<ST>>>,
+    BuiltSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<OwnedDocIdSetBuilderIterator>> => test,
+    BuiltSetTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<OwnedDocIdSetBuilderIterator>> => test,
+    BitSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<BitSetIterator<FixedBitSet>>> => test,
+    BitSetTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<BitSetIterator<FixedBitSet>>> => test,
+    ConstantIterator: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<BuiltinQueryScorer<ST>>> => test,
+    ConstantIteratorTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<BuiltinQueryScorer<ST>>> => test,
+    ConstantTwoPhase: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<BuiltinQueryScorer<ST>>> => test,
+    ConstantTwoPhaseTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<BuiltinQueryScorer<ST>>> => test,
     Conjunction: ConjunctionScorer<crate::core::search::conjunction_disi::ConjunctionDISI<crate::core::search::conjunction_disi::ScorerDisi<BuiltinQueryScorer<ST>>>>,
     BitSetConjunction: ConjunctionScorer<crate::core::search::conjunction_disi::BitSetConjunctionDISI<crate::core::search::conjunction_disi::ScorerDisi<BuiltinQueryScorer<ST>>>>,
     ConjunctionTwoPhase: ConjunctionScorer<TwoPhaseIteratorAsDocIdSetIterator<crate::core::search::conjunction_disi::ConjunctionTwoPhaseIterator<crate::core::search::conjunction_disi::ConjunctionDISI<crate::core::search::conjunction_disi::ScorerDisi<BuiltinQueryScorer<ST>>>>>>,
@@ -407,7 +449,7 @@ scorer_nodes! {
     RequiredExcludedLast: ReqExclScorer<crate::core::search::req_excl_scorer::TwoPhaseIteratorImpl2<BuiltinQueryScorer<ST>, BuiltinQueryScorer<ST>>>,
     Filter: FilterScorerImpl<BuiltinQueryScorer<ST>>,
   }
-  inline {
+  inline_constant_score {
     MatchAll: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<AllDISI>>,
     MatchAllTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<AllDISI>>,
     Empty: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<EmptyDISI>>,

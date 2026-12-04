@@ -944,13 +944,25 @@ where
           for field in $fields {
             let field: &mut Fields = field.borrow_mut();
             let per_field_idx = self.doc_fields[doc_field_idx] as usize;
-            if dispatch_fields!(field, |field| self.process_field(
+            // Keep one indexing pass per writer in test builds. Fields still
+            // forwards each operation to the actual field.
+            #[cfg(not(test))]
+            let indexed = dispatch_fields!(field, |field| self.process_field(
               doc_id,
               field,
               per_field_idx,
               index_writer_config,
               aborting_exception_consumer,
-            ))? {
+            ));
+            #[cfg(test)]
+            let indexed = self.process_field(
+              doc_id,
+              field,
+              per_field_idx,
+              index_writer_config,
+              aborting_exception_consumer,
+            );
+            if indexed? {
               self.fields.push(self.doc_fields[doc_field_idx]);
               indexed_field_count += 1;
             }

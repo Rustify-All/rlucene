@@ -33,6 +33,8 @@ use crate::core::search::two_phase_iterator::TwoPhaseIterator;
 use crate::core::search::weight::DefaultBulkScorer;
 use crate::core::util::bits::Bits;
 use crate::core::util::error::lucene_error::Result;
+#[cfg(test)]
+use crate::test_framework::core::search::test_collector::TestLeafCollector;
 
 pub struct BuiltinQueryBulkScorer<ST: ScorerTypes> {
   inner: BulkNode<ST>,
@@ -75,7 +77,19 @@ macro_rules! bulk_nodes {
       }
     } )+
     impl<ST: ScorerTypes> BuiltinQueryBulkScorer<ST> {
-      fn score_internal<CLC: LeafCollector, AB: Bits + ?Sized>(&mut self, collector: &mut CLC, accept_docs: Option<&AB>, min: i32, max: i32, overlay: CollectorOverlay) -> Result<i32> {
+      fn score_internal<
+        #[cfg(not(test))] CLC: LeafCollector,
+        #[cfg(not(test))] AB: Bits + ?Sized,
+      >(
+        &mut self,
+        #[cfg(not(test))] collector: &mut CLC,
+        #[cfg(test)] collector: &mut &mut dyn TestLeafCollector,
+        #[cfg(not(test))] accept_docs: Option<&AB>,
+        #[cfg(test)] accept_docs: Option<&dyn Bits>,
+        min: i32,
+        max: i32,
+        overlay: CollectorOverlay,
+      ) -> Result<i32> {
         match &mut self.inner {
           $( $(#[$attrs])* BulkNode::$variant(scorer) => overlay.score(scorer, collector, accept_docs, min, max), )+
           $( BulkNode::$inline(scorer) => overlay.score(scorer, collector, accept_docs, min, max), )+
@@ -107,6 +121,11 @@ macro_rules! bulk_nodes {
     }
     impl<ST: ScorerTypes> BulkScorer for BuiltinQueryBulkScorer<ST> {
       fn score<CLC: LeafCollector, AB: Bits + ?Sized>(&mut self, collector: &mut CLC, accept_docs: Option<&AB>, min: i32, max: i32) -> Result<i32> {
+        // Keep recursive test scorers from specializing on the caller's collector and bits.
+        #[cfg(test)]
+        let mut erased_collector = collector as &mut dyn TestLeafCollector;
+        #[cfg(test)]
+        let (collector, accept_docs) = (&mut erased_collector, accept_docs.as_ref().map(|bits| bits as &dyn Bits));
         self.score_internal(collector, accept_docs, min, max, CollectorOverlay::default())
       }
       fn cost(&mut self) -> Result<i64> {
