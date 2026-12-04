@@ -2378,7 +2378,11 @@ where
         doc,
         max_doc,
         value: DirectPackedEnum::Direct12(values),
-      }) => BaseSortedDocValuesState::Dense12 { doc, max_doc, values },
+      }) => BaseSortedDocValuesState::Dense12 {
+        doc,
+        max_doc,
+        values,
+      },
       sub => BaseSortedDocValuesState::General(sub),
     };
     Ok(Self {
@@ -2446,7 +2450,11 @@ where
     match &mut self.sub {
       BaseSortedDocValuesState::Sparse4 { disi, .. } => disi.advance(target),
       BaseSortedDocValuesState::Dense12 { doc, max_doc, .. } => {
-        *doc = if target >= *max_doc { NO_MORE_DOCS } else { target };
+        *doc = if target >= *max_doc {
+          NO_MORE_DOCS
+        } else {
+          target
+        };
         Ok(*doc)
       },
       BaseSortedDocValuesState::General(sub) => sub.advance(target),
@@ -2475,7 +2483,9 @@ where
   fn ord_value(&mut self) -> Result<i32> {
     match &mut self.sub {
       BaseSortedDocValuesState::Sparse4 { disi, values } => Ok(values.get(disi.index_u())? as i32),
-      BaseSortedDocValuesState::Dense12 { doc, values, .. } => Ok(values.get(*doc as usize)? as i32),
+      BaseSortedDocValuesState::Dense12 { doc, values, .. } => {
+        Ok(values.get(*doc as usize)? as i32)
+      },
       BaseSortedDocValuesState::General(sub) => sub.ord_value(),
     }
   }
@@ -2541,7 +2551,9 @@ where
   R: RandomAccessInput,
 {
   fn advance_exact(&mut self, target: i32) -> Result<bool> {
-    let end = self.addresses.get_adjacent(target as usize, &mut self.curr)?;
+    let end = self
+      .addresses
+      .get_adjacent(target as usize, &mut self.curr)?;
     self.count = (end - self.curr) as i32;
     self.doc = target;
     Ok(true)
@@ -2578,7 +2590,9 @@ where
       self.doc = NO_MORE_DOCS;
       return Ok(NO_MORE_DOCS);
     }
-    let end = self.addresses.get_adjacent(target as usize, &mut self.curr)?;
+    let end = self
+      .addresses
+      .get_adjacent(target as usize, &mut self.curr)?;
     self.count = (end - self.curr) as i32;
     self.doc = target;
 

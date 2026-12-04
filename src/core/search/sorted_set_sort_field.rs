@@ -369,9 +369,9 @@ impl FieldComparator for SortedDocValuesTermOrdValComparator {
       selector,
     )?;
     match values {
-      SortedDocValuesWrap::Singleton(SortedDocValuesEnum2::B(
-        SortedDocValuesWithEmpty::B(empty),
-      )) => selected!(empty, TermOrdSetEmpty, true),
+      SortedDocValuesWrap::Singleton(SortedDocValuesEnum2::B(SortedDocValuesWithEmpty::B(
+        empty,
+      ))) => selected!(empty, TermOrdSetEmpty, true),
       SortedDocValuesWrap::Singleton(values) => selected!(values, TermOrdSetSingleton, true),
       SortedDocValuesWrap::Min(values) => selected!(values, TermOrdSetMin, false),
       SortedDocValuesWrap::Max(values) => selected!(values, TermOrdSetMax, false),

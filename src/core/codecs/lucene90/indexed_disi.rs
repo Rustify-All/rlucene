@@ -415,7 +415,8 @@ where
   #[inline(always)]
   fn next_doc(&mut self) -> Result<i32> {
     let target = self.doc + 1;
-    if self.method == Method::Dense && self.word == -1
+    if self.method == Method::Dense
+      && self.word == -1
       && (target & !63) == (self.block | self.word_index << 6)
     {
       self.doc = target;

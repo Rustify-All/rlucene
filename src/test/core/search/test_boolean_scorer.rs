@@ -358,6 +358,9 @@ fn test_filter_constant_score() -> Result<()> {
   doc.add(StringField::from_string("foo", "bat", Store::No)?);
   doc.add(StringField::from_string("foo", "baz", Store::No)?);
   w.add_document(&mut random, doc)?;
+  // Keep the filter terms from matching every document in the segment.
+  w.add_document(&mut random, Document::new())?;
+  w.force_merge(&mut random, 1)?;
 
   let reader = w.get_reader(&mut random)?;
   let mut searcher = new_searcher_with_reader(reader)?;
@@ -401,6 +404,7 @@ fn test_filter_constant_score() -> Result<()> {
   ];
 
   let leaves = searcher.get_top_reader_context().leaves()?;
+  assert_eq!(leaves.len(), 1);
   let ctx = &leaves[0];
 
   for query in queries {

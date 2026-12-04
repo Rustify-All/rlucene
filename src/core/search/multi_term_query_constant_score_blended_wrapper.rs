@@ -245,7 +245,10 @@ impl RewritingWeightBase for BlendedRewritingWeight {
               .ok_or_else(|| LuceneError::illegal_state("missing postings cursor"))?,
           )?;
         } else {
-          high_frequency_terms.compare.postings_enum.push(reuse.take());
+          high_frequency_terms
+            .compare
+            .postings_enum
+            .push(reuse.take());
           let idx = high_frequency_terms.compare.postings_enum.len() - 1;
           high_frequency_terms.add(idx)?;
         }
@@ -289,7 +292,10 @@ impl RewritingWeightBase for BlendedRewritingWeight {
             .ok_or_else(|| LuceneError::illegal_state("missing postings cursor"))?,
         )?;
       } else {
-        high_frequency_terms.compare.postings_enum.push(reuse.take());
+        high_frequency_terms
+          .compare
+          .postings_enum
+          .push(reuse.take());
         let idx = high_frequency_terms.compare.postings_enum.len() - 1;
         let dropped = high_frequency_terms.insert_with_overflow(idx)?;
 

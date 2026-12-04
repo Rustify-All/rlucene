@@ -215,7 +215,10 @@ where
           if let Some(first) = first.take() {
             matches.push(Box::new(first));
           }
-          matches.push(Box::new(TermMatchesIterator::new(postings, self.query.clone())?));
+          matches.push(Box::new(TermMatchesIterator::new(
+            postings,
+            self.query.clone(),
+          )?));
           reuse = None;
         } else {
           reuse = Some(postings);

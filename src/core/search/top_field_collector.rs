@@ -223,10 +223,11 @@ impl TopFieldCollector {
       && let Some(active) = pq.heap.get_mut(..=size)
     {
       macro_rules! sift {
-        ($comparator:expr, $direction:expr) => {
+        ($comparator:expr, |$cmp:ident| $directed:expr) => {
           down_heap_by(active, size, 1, |a: &Entry, b: &Entry| {
             debug_assert_ne!(a.slot, b.slot);
-            let comparison = $direction * $comparator.compare(a.slot, b.slot);
+            let $cmp = $comparator.compare(a.slot, b.slot);
+            let comparison = $directed;
             Ok(if comparison != 0 {
               comparison > 0
             } else {
@@ -238,9 +239,9 @@ impl TopFieldCollector {
       macro_rules! update {
         ($comparator:expr) => {
           match *reverse {
-            1 => sift!($comparator, 1),
-            -1 => sift!($comparator, -1),
-            direction => sift!($comparator, direction),
+            1 => sift!($comparator, |cmp| cmp),
+            -1 => sift!($comparator, |cmp| -cmp),
+            direction => sift!($comparator, |cmp| direction * cmp),
           }
         };
       }

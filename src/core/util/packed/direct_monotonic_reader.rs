@@ -76,11 +76,9 @@ where
     let predict = |i| min.wrapping_add((avg * (i as f32)) as i64);
     let next_index = block_index + 1;
     if let Some((reader, slice)) = residual {
-      *first = predict(block_index)
-        .wrapping_add(reader.read_from_slice_shared(block_index, Some(slice))?);
-      Ok(
-        predict(next_index).wrapping_add(reader.read_from_slice_shared(next_index, Some(slice))?),
-      )
+      *first =
+        predict(block_index).wrapping_add(reader.read_from_slice_shared(block_index, Some(slice))?);
+      Ok(predict(next_index).wrapping_add(reader.read_from_slice_shared(next_index, Some(slice))?))
     } else {
       *first = predict(block_index);
       Ok(predict(next_index))

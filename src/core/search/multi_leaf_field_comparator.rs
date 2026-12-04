@@ -23,6 +23,12 @@ use crate::core::search::leaf_field_comparator::{
 use crate::core::search::scorable::Scorable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
+type LeafComparatorParts<'a, LR> = (
+  &'a mut LeafFieldComparatorEnum<LR>,
+  i32,
+  &'a mut [(LeafFieldComparatorEnum<LR>, i32)],
+);
+
 pub struct MultiLeafFieldComparator<LR>
 where
   LR: LeafReader,
@@ -64,13 +70,7 @@ where
       comparators: remaining,
     })
   }
-  pub(crate) fn split_first_mut(
-    &mut self,
-  ) -> (
-    &mut LeafFieldComparatorEnum<LR>,
-    i32,
-    &mut [(LeafFieldComparatorEnum<LR>, i32)],
-  ) {
+  pub(crate) fn split_first_mut(&mut self) -> LeafComparatorParts<'_, LR> {
     (
       &mut self.first_comparator,
       self.first_reverse_mul,

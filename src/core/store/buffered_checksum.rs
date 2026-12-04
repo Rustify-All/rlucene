@@ -72,9 +72,7 @@ impl<T: Checksum> BufferedChecksum<T> {
     // Validate the same source slice before changing the checksum buffer.
     let longs = &values[offset..offset + len];
     #[cfg(target_endian = "little")]
-    if self.buffer_size >= size_of::<i64>()
-      && len >= self.buffer_size.div_ceil(size_of::<i64>())
-    {
+    if self.buffer_size >= size_of::<i64>() && len >= self.buffer_size.div_ceil(size_of::<i64>()) {
       // The checksum consumes little-endian bytes. A full buffer's worth
       // can bypass staging after any pending prefix has been flushed.
       let bytes = wide::bytemuck::cast_slice(longs);
