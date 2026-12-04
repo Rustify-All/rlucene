@@ -19,9 +19,11 @@ use crate::core::search::approximation_disi::ApproximationBitSetAccess;
 use crate::core::search::approximation_disi::ApproximationDISI;
 use crate::core::search::doc_id_set_iterator::BitSetIteratorAccess;
 use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, NO_MORE_DOCS};
+use crate::core::search::query_scorer::{BuiltinQueryScorer, IntoQueryScorer};
 use crate::core::search::scorable::{ChildScorable, FixedScore, Scorable};
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::scorer::{Scorer, TwoPhaseState};
+use crate::core::search::scorer_types::ScorerTypes;
 use crate::core::search::two_phase_iterator::TwoPhaseIterator;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
@@ -98,6 +100,17 @@ impl AssertingScorer {
       -1 | NO_MORE_DOCS => Ok(false),
       _ => Ok(self.state.borrow().state == IteratorState::Iterating),
     }
+  }
+}
+
+impl<ST: ScorerTypes> IntoQueryScorer<ST> for AssertingScorer {
+  fn into_query_scorer(self) -> BuiltinQueryScorer<ST> {
+    Box::new(self).into_query_scorer_from_box()
+  }
+
+  fn into_query_scorer_from_box(self: Box<Self>) -> BuiltinQueryScorer<ST> {
+    let scorer: Box<dyn TestScorer> = self;
+    scorer.into_query_scorer()
   }
 }
 

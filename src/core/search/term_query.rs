@@ -18,9 +18,7 @@ use crate::core::index::BytesRef;
 use crate::core::index::doc_values_iterator::DocValuesIterator;
 use crate::core::index::index_reader::{Identity, IndexReader};
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
-use crate::core::index::leaf_reader::{
-  LRImpactsEnum, LRNormNumericDocValues, LRPosting, LRTermsEnum, LeafReader,
-};
+use crate::core::index::leaf_reader::{LRNormNumericDocValues, LRPosting, LRTermsEnum, LeafReader};
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::numeric_doc_values::NumericDocValues;
 use crate::core::index::postings_enum::{FREQS, NONE, OFFSETS};
@@ -41,6 +39,7 @@ use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::scorer::{ScorerEnum2, ScorerEnum4};
 use crate::core::search::scorer_supplier::ScorerSupplier;
+use crate::core::search::scorer_types::ScoringImpacts;
 use crate::core::search::segment_cacheable::SegmentCacheable;
 use crate::core::search::similarities_impl::similarities::{
   SimScorer, SimScorerEnum2, Similarity, SimilaritySimScorer,
@@ -448,7 +447,11 @@ impl<SIM> TermWeight<SIM>
 where
   SIM: Similarity,
 {
-  fn build_term_scorer<LR, SS>(
+  fn build_term_scorer<
+    #[cfg(not(test))] LR: LeafReader,
+    #[cfg(test)] LR: LeafReader + 'static,
+    SS,
+  >(
     context: &LeafReaderContext<LR>,
     terms_enum: Option<&mut LRTermsEnum<LR>>,
     term: &Term,
@@ -457,7 +460,6 @@ where
     top_level_scoring_clause: bool,
   ) -> Result<TermScorerWithSimilarity<LR, SS>>
   where
-    LR: LeafReader,
     SS: SimScorer,
   {
     match terms_enum {
@@ -471,12 +473,11 @@ where
           .ok_or_else(|| LuceneError::illegal_state("TermQuery similarity scorer is missing"))?;
 
         if score_mode == ScoreMode::TopScores {
-          let v = TermScorer::from_impacts(
-            terms_enum.impacts(FREQS as i32)?,
-            sim_scorer,
-            norms,
-            top_level_scoring_clause,
-          );
+          let impacts = terms_enum.impacts(FREQS as i32)?;
+          #[cfg(test)]
+          let impacts =
+            crate::test_framework::core::search::erased_impacts::ErasedScoringImpacts::new(impacts);
+          let v = TermScorer::from_impacts(impacts, sim_scorer, norms, top_level_scoring_clause);
           Ok(match v {
             ScorerEnum2::A(scorer) => ScorerEnum4::B(scorer),
             ScorerEnum2::B(scorer) => ScorerEnum4::C(scorer),
@@ -672,9 +673,9 @@ pub type TermScorerEnum<
 
 type TermScorerWithSimilarity<LR, SS> = ScorerEnum4<
   TermScorer<PostingsTermState<LRPosting<LR>, SS>, LRNormNumericDocValues<LR>>,
-  TermScorer<ImpactsTermState<LRImpactsEnum<LR>, SS>, LRNormNumericDocValues<LR>>,
+  TermScorer<ImpactsTermState<ScoringImpacts<LR>, SS>, LRNormNumericDocValues<LR>>,
   TermScorer<
-    crate::core::search::impacts_disi::SourceImpactsDISI<LRImpactsEnum<LR>, SS>,
+    crate::core::search::impacts_disi::SourceImpactsDISI<ScoringImpacts<LR>, SS>,
     LRNormNumericDocValues<LR>,
   >,
   ConstantScoreDisiScorer<EmptyDISI>,

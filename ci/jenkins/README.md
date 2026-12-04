@@ -53,9 +53,10 @@ The workflow is restricted to the upstream repository so pushing the same
 branch to a fork does not create a duplicate Jenkins build.
 
 The Pipeline fetches the requested SHA directly, verifies the checkout, and
-runs `cargo commit`. This performs `cargo tidy`, verifies that those checks did
-not change the checkout, and then runs the fast test suite. Later main updates
-do not cancel earlier runs or change the revision being tested. Each push has
+runs `cargo tidy` followed by `cargo check-uncommitted`. It then runs
+`cargo nextest run -p rlucene --lib` once with `tests.light=true`, using one
+binary for the library unit tests. Later main updates do not cancel earlier
+runs or change the revision being tested. Each push has
 its own GitHub check and Jenkins build link. The workflow allows 40 minutes to start a build and
 35 minutes for it to finish; queue or build timeouts fail the GitHub check.
 
@@ -148,10 +149,9 @@ considers running. See the deployment README for the required plugin and
 maintenance-window rollout. Serialization prevents overlapping builds; it
 does not cap a single build's memory or its internal test parallelism.
 
-The scheduled release job sets `CARGO_BUILD_JOBS=4` to bound compiler
-parallelism on the 30 GiB CI VM. This also bounds Rust compiler backend work
-that shares Cargo's jobserver. Nextest test parallelism is configured separately
-and remains unchanged. Release optimization settings are unchanged.
+Cargo defaults to the CPU count available on the Jenkins node when choosing
+build parallelism. Nextest schedules test processes using its own profile
+settings.
 
 ## Checkout and caching
 

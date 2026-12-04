@@ -71,7 +71,7 @@ pipeline {
           }
         }
 
-        stage('cargo commit') {
+        stage('Commit checks and library tests') {
           steps {
             timeout(time: 30, unit: 'MINUTES') {
               sh '''#!/usr/bin/env bash
@@ -84,7 +84,9 @@ pipeline {
                 rm -rf -- /home/rlucene/cargo-target/rlucene-commit
                 mkdir -p "${BUILD_TMPDIR}" "${CARGO_TARGET_DIR}"
                 export TMPDIR="${BUILD_TMPDIR}"
-                cargo commit
+                cargo tidy
+                cargo check-uncommitted
+                env 'tests.light=true' cargo nextest run -p rlucene --lib
               '''
             }
           }

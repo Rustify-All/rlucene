@@ -207,45 +207,45 @@ impl TwoPhaseIterator for dyn TestTwoPhaseIterator + '_ {
   }
 }
 
-impl<'owner> ApproximationDISI for Box<dyn TestScorer + 'owner> {
+impl ApproximationDISI for dyn TestScorer + '_ {
   fn approx_doc_id(&self) -> i32 {
-    self.as_ref().erased_approximation_doc_id()
+    self.erased_approximation_doc_id()
   }
   fn approx_next_doc(&mut self) -> Result<i32> {
-    self.as_mut().erased_approximation_next_doc()
+    self.erased_approximation_next_doc()
   }
   fn approx_advance(&mut self, target: i32) -> Result<i32> {
-    self.as_mut().erased_approximation_advance(target)
+    self.erased_approximation_advance(target)
   }
   fn approx_slow_advance(&mut self, target: i32) -> Result<i32> {
-    self.as_mut().erased_approximation_slow_advance(target)
+    self.erased_approximation_slow_advance(target)
   }
   fn approx_cost(&self) -> Result<i64> {
-    self.as_ref().erased_approximation_cost()
+    self.erased_approximation_cost()
   }
 }
 
-impl<'owner> ApproximationBitSetAccess for Box<dyn TestScorer + 'owner> {
+impl ApproximationBitSetAccess for dyn TestScorer + '_ {
   fn approx_is_bit_iter(&self) -> bool {
-    self.as_ref().erased_approximation_is_bit_iter()
+    self.erased_approximation_is_bit_iter()
   }
   fn approx_get(&self, index: usize) -> Result<bool> {
-    self.as_ref().erased_approximation_get(index)
+    self.erased_approximation_get(index)
   }
   fn approx_set_doc_id(&mut self, doc: i32) -> Result<()> {
-    self.as_mut().erased_approximation_set_doc_id(doc)
+    self.erased_approximation_set_doc_id(doc)
   }
   fn approx_bit_set_length(&self) -> Result<usize> {
-    self.as_ref().erased_approximation_bit_set_length()
+    self.erased_approximation_bit_set_length()
   }
 }
 
-impl<'owner> TwoPhaseIterator for Box<dyn TestScorer + 'owner> {
+impl TwoPhaseIterator for dyn TestScorer + '_ {
   fn matches(&mut self) -> Result<bool> {
-    (**self).erased_matches()
+    self.erased_matches()
   }
   fn match_cost(&self) -> f32 {
-    (**self).erased_match_cost()
+    self.erased_match_cost()
   }
 }
 

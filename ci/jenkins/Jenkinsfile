@@ -83,8 +83,6 @@ build can arrive first."""
       environment {
         RUSTUP_HOME = '/opt/rustup'
         CARGO_HOME = '/opt/cargo'
-        // Bound compiler parallelism to fit release builds in the CI VM's memory.
-        CARGO_BUILD_JOBS = '4'
         // Keep release artifacts across builds; release compilation is expensive.
         CARGO_TARGET_DIR = "${JENKINS_HOME}/cargo-target/${JOB_NAME}"
         CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS = 'true'

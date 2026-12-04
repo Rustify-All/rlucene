@@ -1810,7 +1810,11 @@ where
           .iterator()?;
         terms_enum.seek_exact_with_state(&query.terms[i].term, state.as_ref())?;
         if self.score_mode == ScoreMode::TopScores {
-          let impacts_enum = SharedImpactsEnum::new(terms_enum.impacts(FREQS as i32)?);
+          let cursor = terms_enum.impacts(FREQS as i32)?;
+          #[cfg(test)]
+          let cursor =
+            crate::test_framework::core::search::erased_impacts::ErasedScoringImpacts::new(cursor);
+          let impacts_enum = SharedImpactsEnum::new(cursor);
           iterators.push(PostingsEnumEnum2::A(impacts_enum.clone()));
           impacts.push(ImpactsEnumEnum2::A(impacts_enum));
         } else {

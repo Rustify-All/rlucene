@@ -95,9 +95,15 @@ where
   type FloatScorer = FS;
   type PointValues = PV;
 }
+#[cfg(not(test))]
+pub type ScoringImpacts<LR> = crate::core::index::leaf_reader::LRImpactsEnum<LR>;
+
+#[cfg(test)]
+pub type ScoringImpacts<LR> = <crate::core::index::leaf_reader::LRImpactsEnum<LR> as crate::test_framework::core::search::erased_impacts::ScoringImpactsType>::Erased;
+
 pub type LeafScorerTypes<LR, SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity> = OwnedScorerTypes<
   crate::core::index::leaf_reader::LRPosting<LR>,
-  crate::core::index::leaf_reader::LRImpactsEnum<LR>,
+  ScoringImpacts<LR>,
   <LR as LeafReader>::NormNumericDocValues,
   <LR as LeafReader>::NumericDocValues,
   <LR as LeafReader>::BinaryDocValues,

@@ -25,6 +25,27 @@ use crate::core::util::hnsw::hnsw_graph_builder::GraphBuilderKnnCollector;
 use crate::core::util::hnsw::neighbor_queue::NeighborQueue;
 use crate::core::util::hnsw::random_vector_scorer::RandomVectorScorer;
 use std::convert::Infallible;
+
+#[cfg(test)]
+mod test_scorer {
+  use super::{RandomVectorScorer, Result};
+
+  pub(super) trait TraversalScorer {
+    fn prefetch(&self, node: usize);
+    fn score(&self, node: usize) -> Result<f32>;
+  }
+
+  impl<S: RandomVectorScorer> TraversalScorer for S {
+    fn prefetch(&self, node: usize) {
+      RandomVectorScorer::prefetch(self, node);
+    }
+
+    fn score(&self, node: usize) -> Result<f32> {
+      RandomVectorScorer::score(self, node)
+    }
+  }
+}
+
 /// Searches an HNSW graph to find nearest neighbors to a query vector.
 ///
 /// For more background on the search algorithm, see [`HnswGraph`].
@@ -142,16 +163,16 @@ where
   ///
   /// The best entry point. `-1` indicates the graph entry node is not set, or
   /// the visitation limit was exceeded.
-  fn find_best_entry_point<S, T, V>(
+  fn find_best_entry_point<T>(
     &mut self,
-    scorer: &S,
+    #[cfg(not(test))] scorer: &impl RandomVectorScorer,
+    #[cfg(test)] scorer: &dyn test_scorer::TraversalScorer,
     graph: &mut T,
-    collector: &mut V,
+    #[cfg(not(test))] collector: &mut impl KnnCollector,
+    #[cfg(test)] collector: &mut dyn KnnCollector,
   ) -> Result<Option<usize>>
   where
-    S: RandomVectorScorer,
     T: HnswGraph,
-    V: KnnCollector,
   {
     let Some(mut current_ep) = graph.entry_node()? else {
       return Ok(None);
@@ -218,7 +239,7 @@ where
     scorer: &S,
     level: usize,
     eps: &[usize],
-    mut graph: T,
+    graph: T,
     accept_ords: &Option<T2>,
   ) -> Result<()>
   where
@@ -227,6 +248,26 @@ where
     T: HnswGraph,
     T2: Bits,
   {
+    #[cfg(not(test))]
+    let accept_ords = accept_ords.as_ref();
+    #[cfg(test)]
+    let accept_ords = accept_ords.as_ref().map(|bits| bits as &dyn Bits);
+    self.search_level_impl(results, scorer, level, eps, graph, accept_ords)
+  }
+
+  #[cfg_attr(not(test), inline)]
+  fn search_level_impl<T: HnswGraph>(
+    &mut self,
+    #[cfg(not(test))] results: &mut impl KnnCollector,
+    #[cfg(test)] results: &mut dyn KnnCollector,
+    #[cfg(not(test))] scorer: &impl RandomVectorScorer,
+    #[cfg(test)] scorer: &dyn test_scorer::TraversalScorer,
+    level: usize,
+    eps: &[usize],
+    mut graph: T,
+    #[cfg(not(test))] accept_ords: Option<&impl Bits>,
+    #[cfg(test)] accept_ords: Option<&dyn Bits>,
+  ) -> Result<()> {
     let size = get_graph_size(&graph);
     self.prepare_scratch_state(size)?;
 
@@ -238,7 +279,7 @@ where
         let score = scorer.score(ep)?;
         results.inc_visited_count(1);
         self.candidates.add(ep, score)?;
-        if match accept_ords.as_ref() {
+        if match accept_ords {
           None => true,
           Some(bits) => bits.get(ep)?,
         } {
@@ -309,7 +350,7 @@ where
 
         if friend_similarity > min_accepted_similarity {
           self.candidates.add(friend_ord, friend_similarity)?;
-          if (match accept_ords.as_ref() {
+          if (match accept_ords {
             None => true,
             Some(bits) => bits.get(friend_ord)?,
           }) && results.collect(friend_ord, friend_similarity)?

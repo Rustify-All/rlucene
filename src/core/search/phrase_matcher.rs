@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 use crate::core::index::impacts_enum::{ImpactsEnum, ImpactsEnumEnum2};
-use crate::core::index::leaf_reader::{LRImpactsEnum, LRPosting};
+use crate::core::index::leaf_reader::LRPosting;
 use crate::core::index::slow_impacts_enum::SlowImpactsEnum;
 use crate::core::search::approximation_disi::{ApproximationBitSetAccess, ApproximationDISI};
 use crate::core::search::conjunction_disi::ConjunctionDISIEnum;
@@ -25,6 +25,7 @@ use crate::core::search::impacts_disi::{
   ImpactsDISI, ImpactsDISIMode, SeparateIteratorMode, SourceIteratorMode,
 };
 use crate::core::search::score_mode::ScoreMode::TopScores;
+use crate::core::search::scorer_types::ScoringImpacts;
 use crate::core::search::similarities_impl::similarities::SimScorer;
 use crate::core::search::sloppy_phrase_matcher::SloppyPhraseMatcher;
 use crate::core::util::error::lucene_error::Result;
@@ -187,4 +188,4 @@ where
 }
 
 pub type DefaultPhraseMatcherEnum<LR, SS> =
-  PhraseMatcherEnum<ImpactsEnumEnum2<LRImpactsEnum<LR>, SlowImpactsEnum<LRPosting<LR>>>, SS>;
+  PhraseMatcherEnum<ImpactsEnumEnum2<ScoringImpacts<LR>, SlowImpactsEnum<LRPosting<LR>>>, SS>;

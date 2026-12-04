@@ -25,7 +25,7 @@ use crate::core::util::TryIntoInt;
 use crate::core::util::bits::Bits;
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::search::asserting_leaf_collector::AssertingLeafCollector;
-use crate::test_framework::core::search::test_collector::TestBulkScorer;
+use crate::test_framework::core::search::test_collector::{TestBulkScorer, TestLeafCollector};
 use crate::test_framework::core::util::lucene_test_case::random_from_seed;
 use rand::RngExt;
 
@@ -61,13 +61,11 @@ impl AssertingBulkScorer {
   pub(crate) fn get_in(&self) -> &dyn TestBulkScorer {
     self.in_.as_ref()
   }
-}
 
-impl BulkScorer for AssertingBulkScorer {
-  fn score<CLC: crate::core::search::leaf_collector::LeafCollector, AB: Bits + ?Sized>(
+  fn score_range(
     &mut self,
-    collector: &mut CLC,
-    accept_docs: Option<&AB>,
+    collector: &mut dyn TestLeafCollector,
+    accept_docs: Option<&dyn Bits>,
     min: i32,
     max: i32,
   ) -> Result<i32> {
@@ -101,11 +99,11 @@ impl BulkScorer for AssertingBulkScorer {
         };
         (next as i64 + interval).min(max as i64).try_convert()?
       };
-      let mut interval_collector =
-        AssertingLeafCollector::new(&mut asserting_collector, next, up_to);
+      let collector: &mut dyn TestLeafCollector = &mut asserting_collector;
+      let mut interval_collector = AssertingLeafCollector::new(collector, next, up_to);
       next = self
         .in_
-        .score(&mut interval_collector, accept_docs, next, up_to)?;
+        .erased_score(&mut interval_collector, accept_docs, next, up_to)?;
     }
 
     if max >= self.max_doc || next >= self.max_doc {
@@ -114,6 +112,23 @@ impl BulkScorer for AssertingBulkScorer {
     } else {
       Ok(random.random_range(max..=next))
     }
+  }
+}
+
+impl BulkScorer for AssertingBulkScorer {
+  fn score<CLC: crate::core::search::leaf_collector::LeafCollector, AB: Bits + ?Sized>(
+    &mut self,
+    collector: &mut CLC,
+    accept_docs: Option<&AB>,
+    min: i32,
+    max: i32,
+  ) -> Result<i32> {
+    self.score_range(
+      collector,
+      accept_docs.as_ref().map(|bits| bits as &dyn Bits),
+      min,
+      max,
+    )
   }
 
   fn cost(&mut self) -> Result<i64> {

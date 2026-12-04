@@ -18,12 +18,9 @@ use crate::core::document::document::Document;
 use crate::core::document::field::Field;
 use crate::core::document::field_type::FieldType;
 use crate::core::document::fields::Fields;
-use crate::core::index::impacts_enum::ImpactsEnumEnum2;
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
 use crate::core::index::leaf_reader::LRNormNumericDocValues;
-use crate::core::index::leaf_reader::{LRImpactsEnum, LRPosting};
 use crate::core::index::leaf_reader_context::LeafReaderContext;
-use crate::core::index::slow_impacts_enum::SlowImpactsEnum;
 use crate::core::index::term::Term;
 use crate::core::search::collector::Collector;
 use crate::core::search::collector_manager::CollectorManager;
@@ -33,7 +30,7 @@ use crate::core::search::phrase_matcher::PhraseMatcher;
 use crate::core::search::phrase_query;
 use crate::core::search::phrase_query::{Builder as PhraseQueryBuilder, PhraseQuery};
 use crate::core::search::phrase_scorer::PhraseScorer;
-use crate::core::search::phrase_weight::SimScorerType;
+use crate::core::search::phrase_weight::PhraseWeightBase;
 use crate::core::search::scorable::Scorable;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::simple_collector::SimpleCollector;
@@ -53,7 +50,6 @@ use crate::test_framework::core::util::lucene_test_case::{
 use rand_chacha::rand_core::Rng;
 use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
-use std::sync::Arc;
 
 #[allow(dead_code)]
 pub struct TestSloppyPhraseQuery;
@@ -359,16 +355,15 @@ impl LeafCollector for MaxFreqCollector {
 
   fn collect<SC: Scorable + ?Sized>(&mut self, _doc: i32, scorer: &mut SC) -> Result<()> {
     self.total_hits += 1;
-    type IE = ImpactsEnumEnum2<
-      LRImpactsEnum<IRCLeafReader<DefaultIRCRC>>,
-      SlowImpactsEnum<LRPosting<IRCLeafReader<DefaultIRCRC>>>,
-    >;
+    type Base = phrase_query::PhraseQueryWeightBase;
+    type IE = <Base as PhraseWeightBase>::IE<IRCLeafReader<DefaultIRCRC>>;
+    type SS = <Base as PhraseWeightBase>::SimScorer;
     type Exact = PhraseScorer<
-      crate::core::search::exact_phrase_matcher::ExactPhraseMatcher<IE, Arc<SimScorerType>>,
+      crate::core::search::exact_phrase_matcher::ExactPhraseMatcher<IE, SS>,
       LRNormNumericDocValues<IRCLeafReader<DefaultIRCRC>>,
     >;
     type Sloppy = PhraseScorer<
-      crate::core::search::sloppy_phrase_matcher::SloppyPhraseMatcher<IE, Arc<SimScorerType>>,
+      crate::core::search::sloppy_phrase_matcher::SloppyPhraseMatcher<IE, SS>,
       LRNormNumericDocValues<IRCLeafReader<DefaultIRCRC>>,
     >;
     let scorer = scorer.as_any();

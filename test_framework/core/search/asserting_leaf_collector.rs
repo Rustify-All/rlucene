@@ -19,6 +19,7 @@ use crate::core::search::leaf_collector::LeafCollector;
 use crate::core::search::scorable::Scorable;
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::search::asserting_scorable::AssertingScorable;
+use crate::test_framework::core::search::test_collector::TestDocIdStream;
 use std::fmt::{Display, Formatter};
 
 /// Wraps another Collector and checks that order is respected.
@@ -60,11 +61,13 @@ where
   where
     Self: 'a;
 
-  fn set_scorer<SC: Scorable + ?Sized>(&mut self, scorer: &mut SC) -> Result<()> {
-    self.in_.set_scorer(&mut AssertingScorable::wrap(scorer))
+  fn set_scorer<SC: Scorable + ?Sized>(&mut self, mut scorer: &mut SC) -> Result<()> {
+    self
+      .in_
+      .set_scorer(&mut AssertingScorable::wrap(&mut scorer))
   }
 
-  fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, scorer: &mut SC) -> Result<()> {
+  fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, mut scorer: &mut SC) -> Result<()> {
     assert!(
       doc > self.last_collected,
       "Out of order : {} {}",
@@ -75,19 +78,19 @@ where
     assert!(doc < self.max, "Out of range: {} >= {}", doc, self.max);
     self
       .in_
-      .collect(doc, &mut AssertingScorable::wrap(scorer))?;
+      .collect(doc, &mut AssertingScorable::wrap(&mut scorer))?;
     self.last_collected = doc;
     Ok(())
   }
 
   fn collect_stream<DS: DocIdStream + ?Sized, SC: Scorable + ?Sized>(
     &mut self,
-    stream: &mut DS,
-    scorer: &mut SC,
+    mut stream: &mut DS,
+    mut scorer: &mut SC,
   ) -> Result<()> {
     let mut asserting_stream =
-      AssertingDocIdStream::new(stream, &mut self.last_collected, self.min, self.max);
-    let mut asserting_scorable = AssertingScorable::wrap(scorer);
+      AssertingDocIdStream::new(&mut stream, &mut self.last_collected, self.min, self.max);
+    let mut asserting_scorable = AssertingScorable::wrap(&mut scorer);
     self
       .in_
       .collect_stream(&mut asserting_stream, &mut asserting_scorable)
@@ -106,16 +109,21 @@ where
   }
 }
 
-struct AssertingDocIdStream<'a, DS: ?Sized> {
-  stream: &'a mut DS,
+struct AssertingDocIdStream<'a> {
+  stream: &'a mut dyn TestDocIdStream,
   last_collected: &'a mut i32,
   min: i32,
   max: i32,
   consumed: bool,
 }
 
-impl<'a, DS: DocIdStream + ?Sized> AssertingDocIdStream<'a, DS> {
-  fn new(stream: &'a mut DS, last_collected: &'a mut i32, min: i32, max: i32) -> Self {
+impl<'a> AssertingDocIdStream<'a> {
+  fn new(
+    stream: &'a mut dyn TestDocIdStream,
+    last_collected: &'a mut i32,
+    min: i32,
+    max: i32,
+  ) -> Self {
     Self {
       stream,
       last_collected,
@@ -126,42 +134,44 @@ impl<'a, DS: DocIdStream + ?Sized> AssertingDocIdStream<'a, DS> {
   }
 }
 
-impl<DS: DocIdStream + ?Sized> DocIdStream for AssertingDocIdStream<'_, DS> {
-  fn for_each<DC: DocIdStreamConsumer + ?Sized>(&mut self, consumer: &mut DC) -> Result<()> {
+impl DocIdStream for AssertingDocIdStream<'_> {
+  fn for_each<DC: DocIdStreamConsumer + ?Sized>(&mut self, mut consumer: &mut DC) -> Result<()> {
     assert!(
       !self.consumed,
       "A terminal operation has already been called"
     );
     let mut asserting_consumer = AssertingDocIdStreamConsumer {
-      consumer,
+      consumer: &mut consumer,
       last_collected: self.last_collected,
       min: self.min,
       max: self.max,
     };
-    self.stream.for_each(&mut asserting_consumer)?;
+    self.stream.erased_for_each(&mut asserting_consumer)?;
     self.consumed = true;
     Ok(())
   }
 
-  fn count<SC: Scorable + ?Sized>(&mut self, scorer: &mut SC) -> Result<i32> {
+  fn count<SC: Scorable + ?Sized>(&mut self, mut scorer: &mut SC) -> Result<i32> {
     assert!(
       !self.consumed,
       "A terminal operation has already been called"
     );
-    let count = self.stream.count(&mut AssertingScorable::wrap(scorer))?;
+    let count = self
+      .stream
+      .erased_count(&mut AssertingScorable::wrap(&mut scorer))?;
     self.consumed = true;
     Ok(count)
   }
 }
 
-struct AssertingDocIdStreamConsumer<'a, DC: ?Sized> {
-  consumer: &'a mut DC,
+struct AssertingDocIdStreamConsumer<'a> {
+  consumer: &'a mut dyn DocIdStreamConsumer,
   last_collected: &'a mut i32,
   min: i32,
   max: i32,
 }
 
-impl<DC: DocIdStreamConsumer + ?Sized> AssertingDocIdStreamConsumer<'_, DC> {
+impl AssertingDocIdStreamConsumer<'_> {
   fn check_doc(&self, doc: i32) {
     assert!(
       doc > *self.last_collected,
@@ -174,9 +184,7 @@ impl<DC: DocIdStreamConsumer + ?Sized> AssertingDocIdStreamConsumer<'_, DC> {
   }
 }
 
-impl<DC: DocIdStreamConsumer + ?Sized> DocIdStreamConsumer
-  for AssertingDocIdStreamConsumer<'_, DC>
-{
+impl DocIdStreamConsumer for AssertingDocIdStreamConsumer<'_> {
   fn accept(&mut self, doc: i32) -> Result<()> {
     self.check_doc(doc);
     self.consumer.accept(doc)?;

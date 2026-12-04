@@ -62,6 +62,7 @@ use crate::core::search::boolean_clause::Occur;
 use crate::core::search::boolean_query::Builder;
 use crate::core::search::boost_query::BoostQuery;
 use crate::core::search::filter_scorable::FilterScorable;
+use crate::test_framework::core::search::test_scorer::TestScorable;
 
 use crate::core::search::query::Query;
 use crate::core::search::score_mode::ScoreMode;
@@ -73,6 +74,7 @@ use crate::core::search::weight::Weight;
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::check_hits::CheckHits;
+use crate::test_framework::core::search::test_collector::ErasedLeafCollectorManager;
 use crate::test_framework::core::util::DefaultIndexSearchCR;
 use crate::test_framework::core::util::test_util::TestUtil;
 use rand::RngExt;
@@ -583,7 +585,7 @@ fn test_compute_scores_only_once() -> Result<()> {
   writer.add_document(&mut random, &mut doc)?;
 
   let reader = writer.get_reader(&mut random)?;
-  let searcher = new_searcher_with_reader(reader)?;
+  let searcher = new_searcher_with_reader(Arc::new(reader))?;
 
   let foo = BoostQuery::new(TermQuery::new(Term::from_text("text", "foo")), 2.0)?;
   let bar = TermQuery::new(Term::from_text("text", "bar"));
@@ -606,7 +608,7 @@ fn test_compute_scores_only_once() -> Result<()> {
       TestUtil::next_usize(&mut random, 1, 2),
       i32::MAX as usize,
     )?;
-    let cm = CollectorManagerImpl::new(top_field_collector_manager);
+    let cm = ErasedLeafCollectorManager(CollectorManagerImpl::new(top_field_collector_manager));
     searcher.search_with_collector_manager(query.clone(), &cm)?;
   }
 
@@ -1049,14 +1051,14 @@ where
   where
     Self: 'a;
 
-  fn set_scorer<SC: Scorable + ?Sized>(&mut self, scorer: &mut SC) -> Result<()> {
-    let mut s = FilterScorableImpl::new(scorer, self.current_doc);
+  fn set_scorer<SC: Scorable + ?Sized>(&mut self, mut scorer: &mut SC) -> Result<()> {
+    let mut s = FilterScorableImpl::new(&mut scorer, self.current_doc);
     self.in_.set_scorer(&mut s)
   }
 
-  fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, scorer: &mut SC) -> Result<()> {
+  fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, mut scorer: &mut SC) -> Result<()> {
     self.current_doc = doc;
-    let mut s = FilterScorableImpl::new(scorer, self.current_doc);
+    let mut s = FilterScorableImpl::new(&mut scorer, self.current_doc);
     self.in_.collect(doc, &mut s)?;
     Ok(())
   }
@@ -1124,19 +1126,13 @@ impl CollectorManager for CollectorManagerImpl {
     Ok(())
   }
 }
-pub struct FilterScorableImpl<'a, S>
-where
-  S: Scorable + ?Sized,
-{
+struct FilterScorableImpl<'a> {
   last_computed_doc: i32,
-  base: FilterScorable<'a, S>,
+  base: FilterScorable<'a, dyn TestScorable + 'a>,
   current_doc: i32,
 }
-impl<'a, S> FilterScorableImpl<'a, S>
-where
-  S: Scorable + ?Sized,
-{
-  pub(crate) fn new(s: &'a mut S, current_doc: i32) -> Self {
+impl<'a> FilterScorableImpl<'a> {
+  fn new(s: &'a mut dyn TestScorable, current_doc: i32) -> Self {
     let base = FilterScorable::new(s);
     Self {
       last_computed_doc: -1,
@@ -1145,12 +1141,9 @@ where
     }
   }
 }
-impl<'a, S> Scorable for FilterScorableImpl<'a, S>
-where
-  S: Scorable + ?Sized,
-{
+impl<'a> Scorable for FilterScorableImpl<'a> {
   type Child<'b>
-    = <FilterScorable<'a, S> as Scorable>::Child<'b>
+    = <FilterScorable<'a, dyn TestScorable + 'a> as Scorable>::Child<'b>
   where
     Self: 'b;
 
@@ -1182,7 +1175,4 @@ where
   }
 }
 
-impl<S> crate::core::search::scorable::FixedScore for FilterScorableImpl<'_, S> where
-  S: Scorable + ?Sized
-{
-}
+impl crate::core::search::scorable::FixedScore for FilterScorableImpl<'_> {}

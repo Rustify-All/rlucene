@@ -32,9 +32,6 @@ use crate::core::index::base_composite_reader::{
 };
 use crate::core::index::composite_reader::CompositeReader;
 use crate::core::index::directory_reader::{self, DirectoryReader, DirectoryReaderBase};
-use crate::core::index::dummy::dummy_cache_helper::DummyCacheHelper;
-use crate::core::index::dummy::dummy_point_value_base::DummyPointValues;
-use crate::core::index::dummy::dummy_terms::DummyTerms;
 use crate::core::index::field_info::FieldInfo;
 use crate::core::index::field_infos::FieldInfos;
 use crate::core::index::filter_directory_reader::{FilterDirectoryReader, SubReaderWrapper};
@@ -77,6 +74,7 @@ use crate::core::util::dummy::dummy_comparator::DummyComparator;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::check_hits::CheckHits;
+use crate::test_framework::core::search::test_collector::ErasedLeafCollectorManager;
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, at_least_usize, is_night_mode, new_directory_shared, new_index_writer_config,
   new_log_merge_policy, new_searcher_with_reader, new_searcher_with_threads,
@@ -1650,7 +1648,11 @@ where
   let num_hits = 5;
   let total_hits_threshold = 5;
 
-  let manager = TopFieldCollectorManager::new(sort, num_hits, total_hits_threshold)?;
+  let manager = ErasedLeafCollectorManager(TopFieldCollectorManager::new(
+    sort,
+    num_hits,
+    total_hits_threshold,
+  )?);
   let searcher = new_searcher_with_reader(reader)?;
   let top_docs = searcher.search_with_collector_manager(MatchAllDocsQuery::new(), &manager)?;
 
@@ -1704,13 +1706,14 @@ where
   R: Rng + ?Sized,
   <DR as CompositeReader>::LeafReader: Send + Sync,
 {
-  let searcher = new_searcher_with_reader(reader.clone())?;
+  let indexed_reader = SortTestDirectoryReader::new(reader.clone(), IndexVisibility::Visible)?;
+  let searcher = new_searcher_with_reader(indexed_reader)?;
   let query = MatchAllDocsQuery::new();
   macro_rules! search_both {
     ($manager:expr) => {{
-      let manager = $manager;
+      let manager = ErasedLeafCollectorManager($manager);
       let top_docs = searcher.search_with_collector_manager(query.clone(), &manager)?;
-      let unoptimized_reader = NoIndexDirectoryReader::new(reader)?;
+      let unoptimized_reader = SortTestDirectoryReader::new(reader, IndexVisibility::Hidden)?;
       let unoptimized_searcher =
         new_searcher_with_threads(random, unoptimized_reader, true, true, false)?;
       let unoptimized_top_docs =
@@ -1731,9 +1734,16 @@ where
   )?;
   Ok(top_docs)
 }
-#[derive(Default)]
-pub struct SubReaderWrapperImpl;
-impl<LR> SubReaderWrapper<LR> for SubReaderWrapperImpl
+/// Lets both searches use the same reader type while hiding indexed data from the reference search.
+#[derive(Clone, Copy)]
+enum IndexVisibility {
+  Visible,
+  Hidden,
+}
+
+struct SortTestSubReaderWrapper(IndexVisibility);
+
+impl<LR> SubReaderWrapper<LR> for SortTestSubReaderWrapper
 where
   LR: LeafReader + Clone,
 {
@@ -1743,32 +1753,37 @@ where
     self.default_wrap_readers(readers.to_vec())
   }
 
-  type LeafReader2 = NoIndexLeafReader<LR>;
+  type LeafReader2 = SortTestLeafReader<LR>;
 
   fn wrap(&self, reader: LR) -> Result<Self::LeafReader2> {
-    NoIndexLeafReader::new(reader)
+    SortTestLeafReader::new(reader, self.0)
   }
 }
 #[derive(Clone)]
-pub struct NoIndexLeafReader<LR>
+struct SortTestLeafReader<LR>
 where
   LR: LeafReader,
 {
   in_: LR,
   index_base: IndexReaderBase,
+  index_visibility: IndexVisibility,
 }
-impl<LR> NoIndexLeafReader<LR>
+impl<LR> SortTestLeafReader<LR>
 where
   LR: LeafReader,
 {
-  pub fn new(in_: LR) -> Result<Self> {
+  fn new(in_: LR, index_visibility: IndexVisibility) -> Result<Self> {
     let index_base = IndexReaderBase::new();
     in_.register_parent_reader(&index_base)?;
-    Ok(Self { in_, index_base })
+    Ok(Self {
+      in_,
+      index_base,
+      index_visibility,
+    })
   }
 }
 
-impl<LR> IndexReader for NoIndexLeafReader<LR>
+impl<LR> IndexReader for SortTestLeafReader<LR>
 where
   LR: LeafReader,
 {
@@ -1800,10 +1815,13 @@ where
     self.in_.close()
   }
 
-  type ReaderCacheHelper = DummyCacheHelper;
+  type ReaderCacheHelper = LR::ReaderCacheHelper;
 
   fn get_reader_cache_helper(&self) -> Result<Option<Self::ReaderCacheHelper>> {
-    Ok(None)
+    match self.index_visibility {
+      IndexVisibility::Visible => self.in_.get_reader_cache_helper(),
+      IndexVisibility::Hidden => Ok(None),
+    }
   }
 
   fn doc_freq(&self, term: &Term) -> Result<i32> {
@@ -1831,7 +1849,7 @@ where
   }
 }
 
-impl<LR> Display for NoIndexLeafReader<LR>
+impl<LR> Display for SortTestLeafReader<LR>
 where
   LR: LeafReader,
 {
@@ -1840,20 +1858,26 @@ where
   }
 }
 
-impl<LR> LeafReader for NoIndexLeafReader<LR>
+impl<LR> LeafReader for SortTestLeafReader<LR>
 where
   LR: LeafReader,
 {
-  type CacheHelper = DummyCacheHelper;
+  type CacheHelper = LR::CacheHelper;
 
   fn get_core_cache_helper(&self) -> Result<Option<Self::CacheHelper>> {
-    Ok(None)
+    match self.index_visibility {
+      IndexVisibility::Visible => self.in_.get_core_cache_helper(),
+      IndexVisibility::Hidden => Ok(None),
+    }
   }
 
-  type Terms = DummyTerms;
+  type Terms = LR::Terms;
 
-  fn terms(&self, _field: &str) -> Result<Option<Self::Terms>> {
-    Ok(None)
+  fn terms(&self, field: &str) -> Result<Option<Self::Terms>> {
+    match self.index_visibility {
+      IndexVisibility::Visible => self.in_.terms(field),
+      IndexVisibility::Hidden => Ok(None),
+    }
   }
 
   type NumericDocValues = LR::NumericDocValues;
@@ -1959,9 +1983,13 @@ where
   }
 
   fn get_field_infos(&self) -> Result<Arc<FieldInfos>> {
-    let mut new_infos = Vec::with_capacity(self.in_.get_field_infos()?.size());
+    let infos = self.in_.get_field_infos()?;
+    if matches!(self.index_visibility, IndexVisibility::Visible) {
+      return Ok(infos);
+    }
+    let mut new_infos = Vec::with_capacity(infos.size());
 
-    for fi in self.in_.get_field_infos()?.iter() {
+    for fi in infos.iter() {
       let attributes = fi.attributes().as_ref().clone();
       let no_index_fi = FieldInfo::new(
         fi.name.clone(),
@@ -1994,10 +2022,13 @@ where
     self.in_.get_live_docs()
   }
 
-  type PointValues = DummyPointValues;
+  type PointValues = LR::PointValues;
 
-  fn get_point_values(&self, _field: &str) -> Result<Option<Self::PointValues>> {
-    Ok(None)
+  fn get_point_values(&self, field: &str) -> Result<Option<Self::PointValues>> {
+    match self.index_visibility {
+      IndexVisibility::Visible => self.in_.get_point_values(field),
+      IndexVisibility::Hidden => Ok(None),
+    }
   }
 
   fn get_metadata(&self) -> Result<&LeafMetaData> {
@@ -2005,23 +2036,23 @@ where
   }
 }
 
-pub struct NoIndexDirectoryReader<DR>
+struct SortTestDirectoryReader<DR>
 where
   DR: DirectoryReader,
 {
   in_: DR,
-  base: BaseCompositeReaderBase<NoIndexLeafReader<DR::LeafReader>>,
+  base: BaseCompositeReaderBase<SortTestLeafReader<DR::LeafReader>>,
   index_base: IndexReaderBase,
 }
-impl<DR> NoIndexDirectoryReader<DR>
+impl<DR> SortTestDirectoryReader<DR>
 where
   DR: DirectoryReader,
 {
-  pub fn new(in_: DR) -> Result<Self> {
-    let wrap = SubReaderWrapperImpl;
+  fn new(in_: DR, index_visibility: IndexVisibility) -> Result<Self> {
+    let wrap = SortTestSubReaderWrapper(index_visibility);
     let wrap_readers = wrap.wrap_readers(in_.get_sequential_sub_readers())?;
     let index_base = IndexReaderBase::new();
-    let base_composite_reader_base: BaseCompositeReaderBase<NoIndexLeafReader<_>> =
+    let base_composite_reader_base: BaseCompositeReaderBase<SortTestLeafReader<_>> =
       BaseCompositeReaderBase::new::<DummyComparator>(wrap_readers, None, &index_base)?;
     Ok(Self {
       in_,
@@ -2031,7 +2062,7 @@ where
   }
 }
 
-impl<DR> DirectoryReader for NoIndexDirectoryReader<DR>
+impl<DR> DirectoryReader for SortTestDirectoryReader<DR>
 where
   DR: DirectoryReader,
 {
@@ -2085,13 +2116,13 @@ where
   }
 }
 
-impl<DR> BaseCompositeReader for NoIndexDirectoryReader<DR> where DR: DirectoryReader {}
+impl<DR> BaseCompositeReader for SortTestDirectoryReader<DR> where DR: DirectoryReader {}
 
-impl<DR> CompositeReader for NoIndexDirectoryReader<DR>
+impl<DR> CompositeReader for SortTestDirectoryReader<DR>
 where
   DR: DirectoryReader,
 {
-  type LeafReader = NoIndexLeafReader<DR::LeafReader>;
+  type LeafReader = SortTestLeafReader<DR::LeafReader>;
   type SubReader = Self::LeafReader;
 
   fn get_sequential_sub_readers(&self) -> &[Self::SubReader] {
@@ -2109,7 +2140,7 @@ where
   }
 }
 
-impl<DR> IndexReader for NoIndexDirectoryReader<DR>
+impl<DR> IndexReader for SortTestDirectoryReader<DR>
 where
   DR: DirectoryReader,
 {
@@ -2170,7 +2201,7 @@ where
   }
 }
 
-impl<DR> Display for NoIndexDirectoryReader<DR>
+impl<DR> Display for SortTestDirectoryReader<DR>
 where
   DR: DirectoryReader,
 {
@@ -2179,7 +2210,7 @@ where
   }
 }
 
-impl<DR> FilterDirectoryReader for NoIndexDirectoryReader<DR>
+impl<DR> FilterDirectoryReader for SortTestDirectoryReader<DR>
 where
   DR: DirectoryReader,
 {

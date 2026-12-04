@@ -21,8 +21,7 @@ use crate::core::index::BytesRef;
 use crate::core::index::impacts_enum::ImpactsEnumEnum2;
 use crate::core::index::index_reader::Identity;
 use crate::core::index::index_reader_context::IndexReaderContext;
-use crate::core::index::leaf_reader::LeafReader;
-use crate::core::index::leaf_reader::{LRImpactsEnum, LRPosting};
+use crate::core::index::leaf_reader::{LRPosting, LeafReader};
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::postings_enum::{OFFSETS, POSITIONS};
 use crate::core::index::slow_impacts_enum::SlowImpactsEnum;
@@ -41,6 +40,7 @@ use crate::core::search::phrase_weight::{
 use crate::core::search::query::{Query, QueryBase};
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
+use crate::core::search::scorer_types::ScoringImpacts;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::sloppy_phrase_matcher::SloppyPhraseMatcher;
 use crate::core::search::term_query::TermQuery;
@@ -559,7 +559,7 @@ impl<SIM> PhraseWeightBase<SIM> for PhraseQueryWeightBase<SIM>
 where
   SIM: Similarity,
 {
-  type IE<LR: LeafReader> = ImpactsEnumEnum2<LRImpactsEnum<LR>, SlowImpactsEnum<LRPosting<LR>>>;
+  type IE<LR: LeafReader> = ImpactsEnumEnum2<ScoringImpacts<LR>, SlowImpactsEnum<LRPosting<LR>>>;
   type SimScorer = Arc<SimScorerType<SIM>>;
 
   fn get_stats<IRC>(&mut self, searcher: &IndexSearcher<IRC, SIM>) -> Result<Self::SimScorer>
@@ -622,15 +622,16 @@ where
     Ok(Arc::new(v))
   }
 
-  fn get_phrase_matcher<LR, const TOP_SCORES: bool>(
+  fn get_phrase_matcher<
+    #[cfg(not(test))] LR: LeafReader,
+    #[cfg(test)] LR: LeafReader + 'static,
+    const TOP_SCORES: bool,
+  >(
     &self,
     context: &LeafReaderContext<LR>,
     scorer: Self::SimScorer,
     expose_offsets: bool,
-  ) -> Result<Option<PhraseMatcherEnum<Self::IE<LR>, Self::SimScorer, TOP_SCORES>>>
-  where
-    LR: LeafReader,
-  {
+  ) -> Result<Option<PhraseMatcherEnum<Self::IE<LR>, Self::SimScorer, TOP_SCORES>>> {
     debug_assert!(!self.query.terms.is_empty());
     let reader = context.reader();
 
@@ -683,6 +684,9 @@ where
         } else {
           POSITIONS as i32
         })?;
+        #[cfg(test)]
+        let impacts =
+          crate::test_framework::core::search::erased_impacts::ErasedScoringImpacts::new(impacts);
         ImpactsEnumEnum2::A(impacts)
       } else {
         let postings = te.postings_with_flags(

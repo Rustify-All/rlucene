@@ -18,7 +18,10 @@
 use crate::core::search::approximation_disi::ApproximationBitSetAccess;
 use crate::core::search::approximation_disi::ApproximationDISI;
 use crate::core::search::doc_id_set_iterator::BitSetIteratorAccess;
+use crate::core::search::query_scorer::{BuiltinQueryScorer, IntoQueryScorer};
+use crate::core::search::scorer_types::ScorerTypes;
 use crate::core::search::two_phase_iterator::TwoPhaseIterator;
+use crate::test_framework::core::search::test_scorer::TestScorer;
 use crate::test_framework::core::util::lucene_test_case::{at_least, random};
 use std::any::Any;
 use std::collections::HashMap;
@@ -76,6 +79,17 @@ impl Scorable for FakeScorer {
 }
 
 impl FixedScore for FakeScorer {}
+
+impl<ST: ScorerTypes> IntoQueryScorer<ST> for FakeScorer {
+  fn into_query_scorer(self) -> BuiltinQueryScorer<ST> {
+    Box::new(self).into_query_scorer_from_box()
+  }
+
+  fn into_query_scorer_from_box(self: Box<Self>) -> BuiltinQueryScorer<ST> {
+    let scorer: Box<dyn TestScorer> = self;
+    scorer.into_query_scorer()
+  }
+}
 
 impl DocIdSetIterator for FakeScorer {
   fn doc_id(&self) -> i32 {

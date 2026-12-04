@@ -16,25 +16,26 @@
  */
 use crate::core::search::scorable::{FixedScore, Scorable};
 use crate::core::util::error::lucene_error::Result;
+use crate::test_framework::core::search::test_scorer::TestScorable;
 
 /// Wraps another Scorable and asserts that scores are reasonable.
-pub(crate) struct AssertingScorable<'a, S: ?Sized> {
-  in_: &'a mut S,
+pub(crate) struct AssertingScorable<'a> {
+  in_: &'a mut dyn TestScorable,
 }
 
-impl<'a, S: Scorable + ?Sized> AssertingScorable<'a, S> {
-  pub(crate) fn wrap(in_: &'a mut S) -> Self {
+impl<'a> AssertingScorable<'a> {
+  pub(crate) fn wrap(in_: &'a mut dyn TestScorable) -> Self {
     Self { in_ }
   }
 }
 
-impl<S: Scorable + ?Sized> FixedScore for AssertingScorable<'_, S> {
+impl FixedScore for AssertingScorable<'_> {
   fn set_score(&mut self, score: f32) -> Result<()> {
     self.in_.set_score(score)
   }
 }
 
-impl<S: Scorable + ?Sized> Scorable for AssertingScorable<'_, S> {
+impl Scorable for AssertingScorable<'_> {
   type Child<'a>
     = crate::core::search::dummy::dummy_scorable::DummyScorable
   where

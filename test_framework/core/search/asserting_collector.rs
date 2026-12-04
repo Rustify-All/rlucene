@@ -18,7 +18,7 @@ use crate::core::index::index_reader::IndexReader;
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::search::collector::Collector;
-use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
+use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, NO_MORE_DOCS};
 use crate::core::search::doc_id_stream::DocIdStream;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::leaf_collector::LeafCollector;
@@ -27,6 +27,7 @@ use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::weight::Weight;
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::search::asserting_leaf_collector::AssertingLeafCollector;
+use crate::test_framework::core::search::test_collector::TestLeafCollector;
 use std::cell::Cell;
 use std::fmt::{Display, Formatter};
 
@@ -59,7 +60,7 @@ where
   C: Collector,
 {
   type LeafCollector<'a, IRC>
-    = AssertingCollectorLeafCollector<'a, C::LeafCollector<'a, IRC>>
+    = AssertingCollectorLeafCollector<'a>
   where
     Self: 'a,
     IRC: IndexReaderContext + 'a;
@@ -92,7 +93,7 @@ where
     let leaf_collector = in_.get_leaf_collector(context, weight, searcher)?;
     *has_finished_collecting_previous_leaf = false;
     Ok(AssertingCollectorLeafCollector {
-      in_: AssertingLeafCollector::new(leaf_collector, 0, NO_MORE_DOCS),
+      in_: AssertingLeafCollector::new(Box::new(leaf_collector), 0, NO_MORE_DOCS),
       doc_base,
       max_doc,
       has_finished_collecting_previous_leaf,
@@ -115,28 +116,22 @@ where
   }
 }
 
-pub(crate) struct AssertingCollectorLeafCollector<'a, L> {
-  in_: AssertingLeafCollector<L>,
+pub(crate) struct AssertingCollectorLeafCollector<'a> {
+  in_: AssertingLeafCollector<Box<dyn TestLeafCollector + 'a>>,
   doc_base: i32,
   max_doc: &'a mut i32,
   has_finished_collecting_previous_leaf: &'a mut bool,
 }
 
-impl<L> Display for AssertingCollectorLeafCollector<'_, L>
-where
-  L: LeafCollector,
-{
+impl Display for AssertingCollectorLeafCollector<'_> {
   fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
     Display::fmt(&self.in_, f)
   }
 }
 
-impl<L> LeafCollector for AssertingCollectorLeafCollector<'_, L>
-where
-  L: LeafCollector,
-{
+impl LeafCollector for AssertingCollectorLeafCollector<'_> {
   type CompetitiveIterator<'a>
-    = L::CompetitiveIterator<'a>
+    = Box<dyn DocIdSetIterator + 'a>
   where
     Self: 'a;
 

@@ -71,6 +71,8 @@ use crate::test_framework::core::search::test_boolean_query::CountingIndexSearch
 #[cfg(test)]
 use crate::test_framework::core::search::test_boolean_rewrites::NoRewriteIndexSearcher;
 #[cfg(test)]
+use crate::test_framework::core::search::test_collector::TestLeafCollector;
+#[cfg(test)]
 use crate::test_framework::core::search::test_custom_searcher_sort::CustomSearcher;
 #[cfg(test)]
 use crate::test_framework::core::search::test_index_searcher::{
@@ -2170,6 +2172,11 @@ impl IndexSearcherDefaults {
       let bits = ctx.reader().get_live_docs()?;
       let live_docs = bits.as_ref();
       let result: Result<()> = (|| {
+        // Share bulk-scoring instantiations across the unit tests' collectors and readers.
+        #[cfg(test)]
+        let mut leaf_collector = &mut leaf_collector as &mut dyn TestLeafCollector;
+        #[cfg(test)]
+        let live_docs = live_docs.map(|bits| bits as &dyn Bits);
         let _ = match searcher.query_timeout {
           None => scorer.score(&mut leaf_collector, live_docs, min_doc_id, max_doc_id)?,
           Some(ref qt) => {

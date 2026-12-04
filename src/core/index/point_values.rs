@@ -26,6 +26,8 @@ use crate::core::util::bkd::bkd_config::BKDConfig;
 use crate::core::util::clone::TryClone;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::ints_ref::IntsRef;
+#[cfg(test)]
+use crate::test_framework::core::index::test_intersect_visitor::TestIntersectVisitor;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -63,6 +65,8 @@ pub trait PointValues {
     V: IntersectVisitor,
   {
     let mut point_tree = self.get_point_tree()?;
+    #[cfg(test)]
+    let visitor = &mut TestIntersectVisitor::new(visitor);
     intersect_with_point_tree(visitor, &mut point_tree)?;
     debug_assert!(!point_tree.move_to_parent()?);
     Ok(())

@@ -1148,7 +1148,7 @@ where
   }
 
   type Impacts<'a>
-    = AssertingImpacts<IE::Impacts<'a>>
+    = AssertingImpacts<'a>
   where
     Self: 'a;
 
@@ -1260,29 +1260,26 @@ where
 
 impl<IE> ImpactsEnum for AssertingImpactsEnum<IE> where IE: ImpactsEnum {}
 
-pub struct AssertingImpacts<I> {
-  in_: I,
+pub struct AssertingImpacts<'a> {
+  in_: Box<dyn Impacts + 'a>,
   current_valid_for: Option<Arc<AtomicI32>>,
   valid_for: i32,
   asserting: bool,
 }
 
-impl<I> AssertingImpacts<I>
-where
-  I: Impacts,
-{
-  fn new(in_: I, current_valid_for: Arc<AtomicI32>, valid_for: i32) -> Self {
+impl<'a> AssertingImpacts<'a> {
+  fn new(in_: impl Impacts + 'a, current_valid_for: Arc<AtomicI32>, valid_for: i32) -> Self {
     Self {
-      in_,
+      in_: Box::new(in_),
       current_valid_for: Some(current_valid_for),
       valid_for,
       asserting: true,
     }
   }
 
-  fn new_default(in_: I) -> Self {
+  fn new_default(in_: impl Impacts + 'a) -> Self {
     Self {
-      in_,
+      in_: Box::new(in_),
       current_valid_for: None,
       valid_for: -1,
       asserting: false,
@@ -1302,10 +1299,7 @@ where
   }
 }
 
-impl<I> Impacts for AssertingImpacts<I>
-where
-  I: Impacts,
-{
+impl Impacts for AssertingImpacts<'_> {
   fn num_levels(&self) -> usize {
     if self.asserting {
       self.assert_still_valid();

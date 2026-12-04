@@ -33,9 +33,7 @@ pub(crate) trait IndexPackageAccess {
     soft_deletes_field_name: Option<String>,
     parent_field_name: Option<String>,
   ) -> Result<Self::FieldInfosBuilder>;
-  fn check_impacts<I>(&self, impacts: &I, max: i32) -> Result<()>
-  where
-    I: Impacts;
+  fn check_impacts(&self, impacts: &dyn Impacts, max: i32) -> Result<()>;
 }
 pub(crate) trait FieldInfosBuilder {
   fn add(&mut self, fi: Arc<FieldInfo>) -> Result<&mut Self>;
@@ -54,10 +52,7 @@ impl IndexPackageAccess for IndexPackageAccessImpl {
     FieldInfosBuilderImpl::new(soft_deletes_field_name, parent_field_name)
   }
 
-  fn check_impacts<I>(&self, impacts: &I, max: i32) -> Result<()>
-  where
-    I: Impacts,
-  {
+  fn check_impacts(&self, impacts: &dyn Impacts, max: i32) -> Result<()> {
     CheckIndex::check_impacts(impacts, max)
   }
 }

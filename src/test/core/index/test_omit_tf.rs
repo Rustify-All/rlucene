@@ -47,6 +47,7 @@ use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 pub use crate::test_framework::core::search::similarity::{
   SimpleSimilarity1, new_simple_similarity1,
 };
+use crate::test_framework::core::search::test_collector::ErasedLeafCollectorManager;
 use crate::test_framework::core::util::lucene_test_case::{
   get_only_leaf_reader, new_directory_shared, new_field, new_index_writer_config_with_analyzer,
   new_log_merge_policy_with_merge_factor, new_searcher_with_reader, random,
@@ -267,16 +268,16 @@ fn test_basic() -> Result<()> {
   };
   assert!(error.is_illegal_state_error(), "{error}");
 
-  let collector_manager = CollectorManagerImpl;
+  let collector_manager = ErasedLeafCollectorManager(CollectorManagerImpl);
   searcher.search_with_collector_manager(q1.clone(), &collector_manager)?;
 
-  let collector_manager = CollectorManagerImpl1;
+  let collector_manager = ErasedLeafCollectorManager(CollectorManagerImpl1);
   searcher.search_with_collector_manager(q2, &collector_manager)?;
 
-  let collector_manager = CollectorManagerImpl2;
+  let collector_manager = ErasedLeafCollectorManager(CollectorManagerImpl2);
   searcher.search_with_collector_manager(q3, &collector_manager)?;
 
-  let collector_manager = CollectorManagerImpl3;
+  let collector_manager = ErasedLeafCollectorManager(CollectorManagerImpl3);
   searcher.search_with_collector_manager(q4.clone(), &collector_manager)?;
 
   let mut bq = Builder::new();

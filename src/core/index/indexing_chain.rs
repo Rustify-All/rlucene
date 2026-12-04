@@ -15,7 +15,9 @@
  * limitations under the License.
  */
 use crate::core::analysis::analyzer::Analyzer;
-use crate::core::analysis::token_stream::{AnalyzerTokenStreams, TokenStream};
+#[cfg(not(test))]
+use crate::core::analysis::token_stream::AnalyzerTokenStreams;
+use crate::core::analysis::token_stream::TokenStream;
 use crate::core::codecs::Codec;
 use crate::core::codecs::doc_values_format::DocValuesFormat;
 use crate::core::codecs::field_infos_format::FieldInfosFormat;
@@ -23,7 +25,9 @@ use crate::core::codecs::norms_format::NormsFormat;
 use crate::core::codecs::norms_producer::NormsProducer;
 use crate::core::codecs::points_format::PointsFormat;
 use crate::core::codecs::points_writer::PointsWriter;
-use crate::core::document::fields::{FieldTokenStreamEnum, Fields, dispatch_fields};
+#[cfg(not(test))]
+use crate::core::document::fields::FieldTokenStreamEnum;
+use crate::core::document::fields::{Fields, dispatch_fields};
 use crate::core::document::invertable_field::InvertableType;
 use crate::core::index::BinaryValueEnum;
 use crate::core::index::BytesRef;
@@ -58,7 +62,9 @@ use std::num::NonZeroU32;
 use crate::core::analysis::reader::ReaderEnum;
 use crate::core::codecs::knn_vectors_format::KnnVectorsFormat;
 use crate::core::codecs::knn_vectors_writer::KnnVectorsWriter;
-use crate::core::document::field::{FieldDataEnum, IndexingTokenStreamEnum3};
+use crate::core::document::field::FieldDataEnum;
+#[cfg(not(test))]
+use crate::core::document::field::IndexingTokenStreamEnum3;
 use crate::core::index::BytesRefValue;
 use crate::core::index::index_writer::{
   IndexingDocument, IndexingFields, MAX_POSITION, MAX_STORED_STRING_LENGTH, MAX_TERM_LENGTH,
@@ -872,12 +878,17 @@ where
       }
       macro_rules! check_schema {
         ($field:expr) => {
-          dispatch_fields!($field, |field| self.process_field_schema(
-            (field.field_type(), field.is_reserved(), field.name()),
-            doc_id,
-            &mut field_count,
-            &mut doc_field_idx,
-          ))?
+          dispatch_fields!($field, |field| {
+            let field_type = field.field_type();
+            #[cfg(test)]
+            let field_type = &field_type as &dyn IndexableFieldType;
+            self.process_field_schema(
+              (field_type, field.is_reserved(), field.name()),
+              doc_id,
+              &mut field_count,
+              &mut doc_field_idx,
+            )
+          })?
         };
       }
       if let Some(field) = parent_field.as_deref() {
@@ -1211,7 +1222,7 @@ where
 
     let dv_type = *field.field_type().doc_values_type();
     if dv_type != DocValuesType::None {
-      Self::index_doc_value(doc_id, pf, dv_type, field, &mut self.doc_values_byte_pool)?;
+      index_doc_value(doc_id, pf, dv_type, field, &mut self.doc_values_byte_pool)?;
     }
 
     // points
@@ -1239,10 +1250,10 @@ where
 
     Ok(indexed_field)
   }
-  // Keep the concrete field and field type through the first schema pass.
-  fn process_field_schema<IFT: IndexableFieldType>(
+  fn process_field_schema(
     &mut self,
-    (field_type, is_reserved, field_name): (IFT, bool, &str),
+    #[cfg(not(test))] (field_type, is_reserved, field_name): (impl IndexableFieldType, bool, &str),
+    #[cfg(test)] (field_type, is_reserved, field_name): (&dyn IndexableFieldType, bool, &str),
     doc_id: i32,
     field_count: &mut usize,
     doc_field_idx: &mut usize,
@@ -1289,7 +1300,9 @@ where
     }
     *doc_field_idx += 1;
     let pf = &mut self.per_fields[pf_idx];
-    Self::update_doc_field_schema(field_name, &mut pf.schema, &field_type)?;
+    #[cfg(not(test))]
+    let field_type = &field_type;
+    Self::update_doc_field_schema(field_name, &mut pf.schema, field_type)?;
     if let Some(attrs) = field_type.get_attributes()
       && pf.field_info().is_none()
       && !attrs.is_empty()
@@ -1444,93 +1457,6 @@ where
     Ok(())
   }
 
-  pub fn index_doc_value<T>(
-    doc_id: i32,
-    fp: &mut PerField,
-    dv_type: DocValuesType,
-    field: &T,
-    pool: &mut ByteBlockPool,
-  ) -> Result<()>
-  where
-    T: IndexableField,
-  {
-    let field_name = &fp
-      .schema
-      .field_info()
-      .ok_or_else(|| LuceneError::illegal_state("field info is missing"))?
-      .name;
-    match fp.doc_values_writer.as_mut() {
-      Some(DocValuesWriterEnum::Numeric(writer)) => {
-        debug_assert_eq!(dv_type, DocValuesType::Numeric);
-        let value = field.numeric_value()?.ok_or_else(|| {
-          LuceneError::illegal_argument(format!("field=\"{field_name}\": null value not allowed"))
-        })?;
-        let num = match value {
-          Number::I64(value) => Some(value),
-          other => other.to_i64(),
-        };
-        match num {
-          Some(num) => {
-            writer.add_value(doc_id, num)?;
-          },
-          _ => {
-            return Err(LuceneError::illegal_argument(format!(
-              "field=\"{field_name}\": numeric value out of range: {num:?}"
-            )));
-          },
-        }
-      },
-      Some(DocValuesWriterEnum::Binary(writer)) => {
-        debug_assert_eq!(dv_type, DocValuesType::Binary);
-        let bytes = field.binary_value()?.ok_or_else(|| {
-          LuceneError::illegal_argument(format!("field=\"{field_name}\": null value not allowed"))
-        })?;
-        writer.add_value(doc_id, &bytes.as_bytes_ref())?;
-      },
-      Some(DocValuesWriterEnum::Sorted(writer)) => {
-        debug_assert_eq!(dv_type, DocValuesType::Sorted);
-        let bytes = field.binary_value()?.ok_or_else(|| {
-          LuceneError::illegal_argument(format!("field=\"{field_name}\": null value not allowed"))
-        })?;
-        writer.add_value(doc_id, &bytes.as_bytes_ref(), pool)?;
-      },
-      Some(DocValuesWriterEnum::SortedNumeric(writer)) => {
-        debug_assert_eq!(dv_type, DocValuesType::SortedNumeric);
-        let value = field.numeric_value()?.ok_or_else(|| {
-          LuceneError::illegal_argument(format!("field=\"{field_name}\": null value not allowed"))
-        })?;
-        let num = match value {
-          Number::I64(value) => Some(value),
-          other => other.to_i64(),
-        };
-
-        match num {
-          Some(num) => {
-            writer.add_value(doc_id, num)?;
-          },
-          _ => {
-            return Err(LuceneError::illegal_argument(format!(
-              "field=\"{field_name}\": numeric value out of range: {num:?}"
-            )));
-          },
-        }
-      },
-      Some(DocValuesWriterEnum::SortedSet(writer)) => {
-        debug_assert_eq!(dv_type, DocValuesType::SortedSet);
-        let bytes = field.binary_value()?.ok_or_else(|| {
-          LuceneError::illegal_argument(format!("field=\"{field_name}\": null value not allowed"))
-        })?;
-        writer.add_value(doc_id, &bytes.as_bytes_ref(), pool)?;
-      },
-      None => {
-        return Err(LuceneError::illegal_state(format!(
-          "field=\"{field_name}\": no DocValuesWriter for type {dv_type:?}"
-        )));
-      },
-    }
-    Ok(())
-  }
-
   fn index_vector_value<T>(&mut self, doc_id: i32, field_writer_idx: usize, field: &T) -> Result<()>
   where
     T: IndexableField,
@@ -1587,6 +1513,91 @@ where
     Ok(None)
   }
 }
+fn index_doc_value(
+  doc_id: i32,
+  fp: &mut PerField,
+  dv_type: DocValuesType,
+  #[cfg(not(test))] field: &impl IndexableField,
+  #[cfg(test)] field: &dyn test_doc_value::Field,
+  pool: &mut ByteBlockPool,
+) -> Result<()> {
+  let field_name = &fp
+    .schema
+    .field_info()
+    .ok_or_else(|| LuceneError::illegal_state("field info is missing"))?
+    .name;
+  match fp.doc_values_writer.as_mut() {
+    Some(DocValuesWriterEnum::Numeric(writer)) => {
+      debug_assert_eq!(dv_type, DocValuesType::Numeric);
+      let value = field.numeric_value()?.ok_or_else(|| {
+        LuceneError::illegal_argument(format!("field=\"{field_name}\": null value not allowed"))
+      })?;
+      let num = match value {
+        Number::I64(value) => Some(value),
+        other => other.to_i64(),
+      };
+      match num {
+        Some(num) => {
+          writer.add_value(doc_id, num)?;
+        },
+        _ => {
+          return Err(LuceneError::illegal_argument(format!(
+            "field=\"{field_name}\": numeric value out of range: {num:?}"
+          )));
+        },
+      }
+    },
+    Some(DocValuesWriterEnum::Binary(writer)) => {
+      debug_assert_eq!(dv_type, DocValuesType::Binary);
+      let bytes = field.binary_value()?.ok_or_else(|| {
+        LuceneError::illegal_argument(format!("field=\"{field_name}\": null value not allowed"))
+      })?;
+      writer.add_value(doc_id, &bytes.as_bytes_ref())?;
+    },
+    Some(DocValuesWriterEnum::Sorted(writer)) => {
+      debug_assert_eq!(dv_type, DocValuesType::Sorted);
+      let bytes = field.binary_value()?.ok_or_else(|| {
+        LuceneError::illegal_argument(format!("field=\"{field_name}\": null value not allowed"))
+      })?;
+      writer.add_value(doc_id, &bytes.as_bytes_ref(), pool)?;
+    },
+    Some(DocValuesWriterEnum::SortedNumeric(writer)) => {
+      debug_assert_eq!(dv_type, DocValuesType::SortedNumeric);
+      let value = field.numeric_value()?.ok_or_else(|| {
+        LuceneError::illegal_argument(format!("field=\"{field_name}\": null value not allowed"))
+      })?;
+      let num = match value {
+        Number::I64(value) => Some(value),
+        other => other.to_i64(),
+      };
+
+      match num {
+        Some(num) => {
+          writer.add_value(doc_id, num)?;
+        },
+        _ => {
+          return Err(LuceneError::illegal_argument(format!(
+            "field=\"{field_name}\": numeric value out of range: {num:?}"
+          )));
+        },
+      }
+    },
+    Some(DocValuesWriterEnum::SortedSet(writer)) => {
+      debug_assert_eq!(dv_type, DocValuesType::SortedSet);
+      let bytes = field.binary_value()?.ok_or_else(|| {
+        LuceneError::illegal_argument(format!("field=\"{field_name}\": null value not allowed"))
+      })?;
+      writer.add_value(doc_id, &bytes.as_bytes_ref(), pool)?;
+    },
+    None => {
+      return Err(LuceneError::illegal_state(format!(
+        "field=\"{field_name}\": no DocValuesWriter for type {dv_type:?}"
+      )));
+    },
+  }
+  Ok(())
+}
+
 impl<D> Accountable for IndexingChain<D>
 where
   D: Directory,
@@ -2008,6 +2019,12 @@ impl PerField {
           IOUtils::use_or_suppress_caught_result(stream_result, close_result)
         }};
       }
+      #[cfg(test)]
+      {
+        // Instantiate the inversion loop once for the unit tests' token streams.
+        consume_stream!(&mut stream as &mut dyn TokenStream)
+      }
+      #[cfg(not(test))]
       match &mut stream {
         IndexingTokenStreamEnum3::AnalyzerTokenStream(stream) => match &mut **stream {
           AnalyzerTokenStreams::Whitespace(stream) => consume_stream!(stream),
@@ -3180,5 +3197,25 @@ where
 
   fn is_reserved(&self) -> bool {
     true
+  }
+}
+
+#[cfg(test)]
+mod test_doc_value {
+  use super::{BinaryValueEnum, IndexableField, Number, Result};
+
+  pub(super) trait Field {
+    fn numeric_value(&self) -> Result<Option<Number>>;
+    fn binary_value(&self) -> Result<Option<BinaryValueEnum<'_>>>;
+  }
+
+  impl<T: IndexableField> Field for T {
+    fn numeric_value(&self) -> Result<Option<Number>> {
+      IndexableField::numeric_value(self)
+    }
+
+    fn binary_value(&self) -> Result<Option<BinaryValueEnum<'_>>> {
+      IndexableField::binary_value(self)
+    }
   }
 }

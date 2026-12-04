@@ -15,14 +15,83 @@
  * limitations under the License.
  */
 //! Heterogeneous fixtures for unit tests; excluded from production builds.
+use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
+use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::search::bulk_scorer::BulkScorer;
+use crate::core::search::collector::Collector;
+use crate::core::search::collector_manager::CollectorManager;
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::doc_id_stream::{DocIdStream, DocIdStreamConsumer};
+use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::leaf_collector::LeafCollector;
 use crate::core::search::scorable::Scorable;
+use crate::core::search::score_mode::ScoreMode;
+use crate::core::search::similarities_impl::similarities::Similarity;
+use crate::core::search::weight::Weight;
 use crate::core::util::bits::Bits;
 use crate::core::util::error::lucene_error::Result;
 use std::fmt::Display;
+
+/// Reuses the same leaf collector type in the search loop for different test collectors.
+pub(crate) struct ErasedLeafCollectorManager<M>(pub M);
+
+impl<M: CollectorManager> CollectorManager for ErasedLeafCollectorManager<M> {
+  type C = ErasedLeafCollector<M::C>;
+  type T = M::T;
+
+  fn new_collector(&self) -> Result<Self::C> {
+    Ok(ErasedLeafCollector(self.0.new_collector()?))
+  }
+
+  fn reduce(&self, collectors: Vec<Self::C>) -> Result<Self::T> {
+    self.0.reduce(
+      collectors
+        .into_iter()
+        .map(|collector| collector.0)
+        .collect(),
+    )
+  }
+}
+
+pub(crate) struct ErasedLeafCollector<C>(C);
+
+impl<C: Collector> Collector for ErasedLeafCollector<C> {
+  type LeafCollector<'a, IRC>
+    = Box<dyn TestLeafCollector + 'a>
+  where
+    C: 'a,
+    IRC: IndexReaderContext + 'a;
+
+  fn get_leaf_collector<'a, W, IRC, SIM>(
+    &'a mut self,
+    context: &LeafReaderContext<IRCLeafReader<IRC>>,
+    weight: Option<&W>,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Self::LeafCollector<'a, IRC>>
+  where
+    SIM: Similarity,
+    IRC: IndexReaderContext,
+    W: Weight<IRC, SIM> + ?Sized,
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    Ok(Box::new(
+      self.0.get_leaf_collector(context, weight, searcher)?,
+    ))
+  }
+
+  fn score_mode(&self) -> ScoreMode {
+    self.0.score_mode()
+  }
+
+  fn set_weight<W, IRC, SIM>(&self, weight: Option<&W>) -> Result<()>
+  where
+    SIM: Similarity,
+    IRC: IndexReaderContext,
+    W: Weight<IRC, SIM> + ?Sized,
+  {
+    self.0.set_weight(weight)
+  }
+}
 
 pub trait TestLeafCollector: Display {
   fn erased_set_scorer(
@@ -97,6 +166,37 @@ impl LeafCollector for dyn TestLeafCollector + '_ {
   }
   fn competitive_iterator(&mut self) -> Result<Option<Self::CompetitiveIterator<'_>>> {
     self.erased_competitive_iterator()
+  }
+}
+
+impl LeafCollector for Box<dyn TestLeafCollector + '_> {
+  type CompetitiveIterator<'a>
+    = Box<dyn DocIdSetIterator + 'a>
+  where
+    Self: 'a;
+
+  fn set_scorer<SC: Scorable + ?Sized>(&mut self, scorer: &mut SC) -> Result<()> {
+    self.as_mut().set_scorer(scorer)
+  }
+
+  fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, scorer: &mut SC) -> Result<()> {
+    self.as_mut().collect(doc, scorer)
+  }
+
+  fn collect_stream<DS: DocIdStream + ?Sized, SC: Scorable + ?Sized>(
+    &mut self,
+    stream: &mut DS,
+    scorer: &mut SC,
+  ) -> Result<()> {
+    self.as_mut().collect_stream(stream, scorer)
+  }
+
+  fn finish(&mut self) -> Result<()> {
+    self.as_mut().finish()
+  }
+
+  fn competitive_iterator(&mut self) -> Result<Option<Self::CompetitiveIterator<'_>>> {
+    self.as_mut().competitive_iterator()
   }
 }
 

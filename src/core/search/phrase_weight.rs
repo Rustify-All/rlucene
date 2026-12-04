@@ -325,14 +325,16 @@ pub trait PhraseWeightBase<
   where
     IRC: IndexReaderContext + 'static;
 
-  fn get_phrase_matcher<LR, const TOP_SCORES: bool>(
+  fn get_phrase_matcher<
+    #[cfg(not(test))] LR: LeafReader,
+    #[cfg(test)] LR: LeafReader + 'static,
+    const TOP_SCORES: bool,
+  >(
     &self,
     context: &LeafReaderContext<LR>,
     scorer: Self::SimScorer,
     expose_offsets: bool,
-  ) -> PhraseMatcherResult<Self::IE<LR>, Self::SimScorer, TOP_SCORES>
-  where
-    LR: LeafReader;
+  ) -> PhraseMatcherResult<Self::IE<LR>, Self::SimScorer, TOP_SCORES>;
   fn base(&self) -> &PhraseWeightMeta<SIM>;
   fn get_query(&self) -> QueryRef<'_>;
 }

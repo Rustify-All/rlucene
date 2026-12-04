@@ -161,7 +161,7 @@ macro_rules! iterator_nodes {
 }
 iterator_nodes! {
  Term: search::term_matches_iterator::TermMatchesIterator<LRPosting<LR>>,
- Phrase: PhraseMatchesIterator<crate::core::index::impacts_enum::ImpactsEnumEnum2<crate::core::index::leaf_reader::LRImpactsEnum<LR>, crate::core::index::slow_impacts_enum::SlowImpactsEnum<LRPosting<LR>>>, Arc<search::phrase_weight::SimScorerType<SIM>>>,
+ Phrase: PhraseMatchesIterator<crate::core::index::impacts_enum::ImpactsEnumEnum2<search::scorer_types::ScoringImpacts<LR>, crate::core::index::slow_impacts_enum::SlowImpactsEnum<LRPosting<LR>>>, Arc<search::phrase_weight::SimScorerType<SIM>>>,
  MultiPhrase: PhraseMatchesIterator<crate::core::index::slow_impacts_enum::SlowImpactsEnum<search::multi_phrase_query::MultiPhrasePostingsEnum<LRPosting<LR>>>, Arc<search::phrase_weight::SimScorerType<SIM>>>,
  Terms: TermsEnumDisjunctionMatchesIterator<LeafTermsEnum<LR>, TermBytesRefIterator>,
  Synonym: TermsEnumDisjunctionMatchesIterator<LeafTermsEnum<LR>, search::synonym_query::SynonymTermBytesRefIterator<'a>>,

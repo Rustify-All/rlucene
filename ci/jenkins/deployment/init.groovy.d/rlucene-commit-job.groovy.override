@@ -44,7 +44,7 @@ definition.setLightweight(true)
 
 def job = jenkins.createProject(WorkflowJob.class, jobName)
 job.setDescription(
-  'Runs cargo commit for the exact commit from each main branch push.'
+  'Runs commit checks and all library tests for the exact SHA from each main branch push.'
 )
 job.setDefinition(definition)
 job.addProperty(new DisableConcurrentBuildsJobProperty())

@@ -325,8 +325,6 @@ scorer_nodes! {
     #[cfg(test)] BlockScore: crate::test_framework::core::search::block_score_query_wrapper::BlockScoreScorer,
     #[cfg(test)] RandomApproximation: crate::test_framework::core::search::random_approximation_query::RandomApproximationScorer<BuiltinQueryScorer<ST>>,
     #[cfg(test)] MaxScoreWrapper: crate::test_framework::core::search::query::MaxScoreWrapperScorer<BuiltinQueryScorer<ST>>,
-    #[cfg(test)] Asserting: crate::test_framework::core::search::asserting_scorer::AssertingScorer,
-    #[cfg(test)] Fake: crate::test::core::search::test_boolean2_scorer_supplier::FakeScorer,
     Synonym: crate::core::search::synonym_query::SynonymScorer<ST, ST::Similarity>,
     SynonymTerm: crate::core::search::synonym_query::SynonymTermScorer<ST, ST::Similarity>,
     BoostedSynonymTerm: crate::core::search::synonym_query::FreqBoostTermScorer<ST, ST::Similarity>,

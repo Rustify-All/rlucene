@@ -48,6 +48,7 @@ use crate::test_framework::core::search::dummy_total_hit_count_collector::Collec
 pub use crate::test_framework::core::search::similarity::{
   SimpleSimilarity, new_simple_similarity,
 };
+use crate::test_framework::core::search::test_collector::ErasedLeafCollectorManager;
 
 #[allow(dead_code)] // for quick search
 struct TestSimilarity;
@@ -95,7 +96,7 @@ fn test_similarity() -> Result<()> {
   bq.add(TermQuery::new(a.clone()), Occur::Should)?;
   bq.add(TermQuery::new(b.clone()), Occur::Should)?;
 
-  let manager = CollectorManagerImpl1;
+  let manager = ErasedLeafCollectorManager(CollectorManagerImpl1);
   searcher.search_with_collector_manager(bq.build(), &manager)?;
 
   let mut pq = PhraseQuery::from_bytes_no_slop(a.field(), [a.bytes().clone(), c.bytes().clone()])?;
@@ -115,7 +116,7 @@ where
   IRC: IndexReaderContext + Sync,
   crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
 {
-  let manager = CollectorManagerImpl2::new(score);
+  let manager = ErasedLeafCollectorManager(CollectorManagerImpl2::new(score));
   searcher.search_with_collector_manager(query, &manager)?;
   Ok(())
 }

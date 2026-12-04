@@ -32,6 +32,7 @@ use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
 use crate::core::search::explanation::Explanation;
 use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::leaf_collector::LeafCollector;
 use crate::core::search::matches_utils::MatchWithNoTerms;
 use crate::core::search::query::{QueryWeight, QueryWeightMatches};
 use crate::core::search::scorer::{Scorer, TwoPhaseState};
@@ -39,6 +40,10 @@ use crate::core::search::scorer_supplier::ScorerSupplier;
 use crate::core::search::segment_cacheable::SegmentCacheable;
 use crate::core::util::bits::Bits;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+#[cfg(test)]
+use crate::test_framework::core::search::test_collector::TestLeafCollector;
+#[cfg(test)]
+use crate::test_framework::core::search::test_scorer::TestScorer;
 
 /// Expert: Calculate query weights and build query scorers.
 ///
@@ -399,13 +404,22 @@ where
       opt.is_some()
     };
 
+    let scorer = &mut self.scorer;
+    // Share the scoring loops after registering the scorer and probing the collector.
+    #[cfg(test)]
+    let (scorer, collector, accept_docs) = (
+      scorer as &mut dyn TestScorer,
+      collector as &mut dyn TestLeafCollector,
+      accept_docs.as_ref().map(|bits| bits as &dyn Bits),
+    );
+
     if !has_competitive_iterator
       && doc_id == -1
       && accept_docs.is_none()
       && min == 0
       && max == NO_MORE_DOCS
     {
-      score_all(collector, accept_docs, &mut self.scorer, has_two_phase)?;
+      score_all(collector, accept_docs, scorer, has_two_phase)?;
       Ok(NO_MORE_DOCS)
     } else {
       score_range(
@@ -413,7 +427,7 @@ where
         accept_docs,
         min,
         max,
-        &mut self.scorer,
+        scorer,
         has_competitive_iterator,
         has_two_phase,
       )
@@ -498,14 +512,14 @@ where
 }
 /// Specialized method to bulk-score all hits;
 /// we separate this from scoreRange to help out hotspot. See [`LUCENE-5487`](https://issues.apache.org/jira/browse/LUCENE-5487">LUCENE-5487)
-fn score_all<S, CLC: crate::core::search::leaf_collector::LeafCollector, AB: Bits + ?Sized>(
+fn score_all<S, CLC: LeafCollector + ?Sized, AB: Bits + ?Sized>(
   collector: &mut CLC,
   accept_docs: Option<&AB>,
   scorer: &mut S,
   has_two_phase: bool,
 ) -> Result<()>
 where
-  S: Scorer,
+  S: crate::core::search::scorable::Scorable + DocIdSetIterator + TwoPhaseIterator + ?Sized,
 {
   if !has_two_phase {
     loop {
@@ -545,7 +559,7 @@ where
 }
 /// Specialized method to bulk-score a range of hits;
 /// we separate this from scoreAll to help out hotspot. See [`LUCENE-5487`](https://issues.apache.org/jira/browse/LUCENE-5487">LUCENE-5487)
-fn score_range<S, CLC: crate::core::search::leaf_collector::LeafCollector, AB: Bits + ?Sized>(
+fn score_range<S, CLC: LeafCollector + ?Sized, AB: Bits + ?Sized>(
   collector: &mut CLC,
   accept_docs: Option<&AB>,
   mut min: i32,
@@ -555,7 +569,7 @@ fn score_range<S, CLC: crate::core::search::leaf_collector::LeafCollector, AB: B
   has_two_phase: bool,
 ) -> Result<i32>
 where
-  S: Scorer,
+  S: crate::core::search::scorable::Scorable + DocIdSetIterator + TwoPhaseIterator + ?Sized,
 {
   if has_competitive {
     let mut opt = collector.competitive_iterator()?;

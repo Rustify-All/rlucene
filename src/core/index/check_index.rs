@@ -581,7 +581,7 @@ where
     Ok(())
   }
 
-  fn msg<O: Write>(out: Option<&mut O>, message: &str) -> Result<()> {
+  fn msg<O: Write + ?Sized>(out: Option<&mut O>, message: &str) -> Result<()> {
     if let Some(out) = out {
       writeln!(out, "{message}")?;
     }
@@ -1859,9 +1859,9 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
   ) -> Result<TermIndexStatus>
   where
     F: Fields,
-    B: Bits,
+    B: Bits + ?Sized,
     N: NormsProducer,
-    O: Write,
+    O: Write + ?Sized,
   {
     let start = do_print.then(Instant::now);
 
@@ -2846,10 +2846,11 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
   }
 
   /// For use in tests only.
-  pub(crate) fn check_impacts<I>(impacts: &I, last_target: i32) -> Result<()>
-  where
-    I: Impacts,
-  {
+  pub(crate) fn check_impacts(
+    #[cfg(not(test))] impacts: &impl Impacts,
+    #[cfg(test)] impacts: &dyn Impacts,
+    last_target: i32,
+  ) -> Result<()> {
     let num_levels = impacts.num_levels();
     if num_levels < 1 {
       return Err(LuceneError::corrupt_index(format!(
@@ -2975,15 +2976,21 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
         .map(NormsProducerEnum2::B)
         .or_else(|| norms_reader.as_ref().map(NormsProducerEnum2::A));
       let live_docs = reader.get_live_docs()?;
+      let live_docs = live_docs.as_ref();
+      let out = info_stream.as_deref_mut();
+      #[cfg(test)]
+      let live_docs = live_docs.map(|bits| bits as &dyn Bits);
+      #[cfg(test)]
+      let out = out.map(|out| out as &mut dyn Write);
       Self::check_fields(
         fields,
-        live_docs.as_ref(),
+        live_docs,
         max_doc,
         field_infos.as_ref(),
         norms_producer.as_ref(),
         true,
         false,
-        info_stream.as_deref_mut(),
+        out,
         verbose,
         level,
       )
@@ -3940,11 +3947,22 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     I: DocValuesIterator,
     F: FnMut(&Arc<crate::core::index::field_info::FieldInfo>) -> Result<I>,
   {
-    let field = &field_info.name;
-
-    // Check advance
     let mut iterator_1 = producer(field_info)?;
     let mut iterator_2 = producer(field_info)?;
+    Self::check_dv_advance(&field_info.name, &mut iterator_1, &mut iterator_2)?;
+
+    let mut iterator_1 = producer(field_info)?;
+    let mut iterator_2 = producer(field_info)?;
+    Self::check_dv_advance_exact(&field_info.name, &mut iterator_1, &mut iterator_2)
+  }
+
+  fn check_dv_advance(
+    field: &str,
+    #[cfg(not(test))] iterator_1: &mut impl DocValuesIterator,
+    #[cfg(test)] iterator_1: &mut dyn DocValuesIterator,
+    #[cfg(not(test))] iterator_2: &mut impl DocValuesIterator,
+    #[cfg(test)] iterator_2: &mut dyn DocValuesIterator,
+  ) -> Result<()> {
     let mut i = 0;
     loop {
       let doc = iterator_1.next_doc()?;
@@ -3977,9 +3995,16 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
       }
     }
 
-    // Check advanceExact
-    let mut iterator_1 = producer(field_info)?;
-    let mut iterator_2 = producer(field_info)?;
+    Ok(())
+  }
+
+  fn check_dv_advance_exact(
+    field: &str,
+    #[cfg(not(test))] iterator_1: &mut impl DocValuesIterator,
+    #[cfg(test)] iterator_1: &mut dyn DocValuesIterator,
+    #[cfg(not(test))] iterator_2: &mut impl DocValuesIterator,
+    #[cfg(test)] iterator_2: &mut dyn DocValuesIterator,
+  ) -> Result<()> {
     let mut i = 0;
     let mut last_doc = -1;
     loop {
@@ -4485,15 +4510,28 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
           };
 
           // First run with no deletions:
-          Self::check_fields::<_, <R as LeafReader>::Bits, <R as CodecReader>::NormsProducer, O>(
+          #[cfg(not(test))]
+          let no_live_docs: Option<&R::Bits> = None;
+          #[cfg(test)]
+          let no_live_docs: Option<&dyn Bits> = None;
+          #[cfg(not(test))]
+          let no_norms: Option<&R::NormsProducer> = None;
+          #[cfg(test)]
+          let no_norms: Option<
+            &crate::core::codecs::dummy::dummy_norms_producer::DummyNormsProducer,
+          > = None;
+          let out = info_stream.as_deref_mut();
+          #[cfg(test)]
+          let out = out.map(|out| out as &mut dyn Write);
+          Self::check_fields(
             &tfv,
-            None,
+            no_live_docs,
             1,
             field_infos.as_ref(),
-            None,
+            no_norms,
             false,
             true,
-            info_stream.as_deref_mut(),
+            out,
             verbose,
             level,
           )?;
