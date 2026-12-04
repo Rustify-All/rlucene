@@ -352,6 +352,8 @@ type FieldExistsIterator<ST> = DocIdSetIteratorEnum4<
     <ST as ScorerTypes>::SortedSet,
   >,
 >;
+crate::either_docidsetiterator_named!(pub(crate) FieldExistsSortedSetIterator { Cursor: D });
+
 type BlendedIterator<ST> = DisjunctionDISIApproximation<
   ConstantScoreScorer<
     crate::core::search::constant_score_scorer::DisiState<
@@ -391,6 +393,7 @@ scorer_nodes! {
     IndexSortedIteratorTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<index_sort_sorted_numeric_doc_values_range_query::IteratorAndCountDisi<SingletonNumeric<ST>>>> => test,
     FieldExists: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<FieldExistsIterator<ST>>> => test,
     FieldExistsTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<FieldExistsIterator<ST>>> => test,
+    FieldExistsSortedSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<FieldExistsSortedSetIterator<ST::SortedSet>>> => test,
     BlendedTerms: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<BlendedIterator<ST>>> => test,
     BlendedTermsTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<BlendedIterator<ST>>> => test,
     BinaryRange: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<binary_range_field_range_query::BinaryRangeFieldRangeTPI<BinaryDocValuesWithEmpty<ST::Binary>>>> => test,

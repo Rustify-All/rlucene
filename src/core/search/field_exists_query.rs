@@ -28,7 +28,6 @@ use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::point_values::PointValues;
 use crate::core::index::terms::Terms;
 use crate::core::index::vector_encoding::VectorEncoding;
-use crate::core::search::constant_score_scorer::ConstantScoreDisiScorer;
 use crate::core::search::constant_score_scorer::ConstantScoreScorer;
 use crate::core::search::constant_score_weight::ConstantScoreWeight;
 use crate::core::search::doc_id_set_iterator::{DocIdSetIteratorEnum4, DocIdSetIteratorEnum5};
@@ -36,7 +35,8 @@ use crate::core::search::explanation::Explanation;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::match_all_docs_query::MatchAllDocsQuery;
 use crate::core::search::query::QueryRef;
-use crate::core::search::query::{Query, QueryBase};
+use crate::core::search::query::{Query, QueryBase, QueryWeightSsScorer};
+use crate::core::search::query_scorer::FieldExistsSortedSetIterator;
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::segment_cacheable::SegmentCacheable;
@@ -293,16 +293,7 @@ where
     QueryRef::FieldExists(&self.parent_query)
   }
 
-  type ScorerSupplier = DefaultScorerSupplier<
-    ConstantScoreDisiScorer<
-      DocIdSetIteratorEnum4<
-        IRCByteVectorIter<IRCLeafReader<IRC>>,
-        IRCFloatVectorIter<IRCLeafReader<IRC>>,
-        LRNormNumericDocValues<IRCLeafReader<IRC>>,
-        LRDisis<IRCLeafReader<IRC>>,
-      >,
-    >,
-  >;
+  type ScorerSupplier = DefaultScorerSupplier<QueryWeightSsScorer<IRC, SIM>>;
 
   fn scorer_supplier(
     &self,
@@ -359,6 +350,16 @@ where
           .get_sorted_numeric_doc_values(field)?
           .map(|sorted_numeric| DocIdSetIteratorEnum4::D(DocIdSetIteratorEnum5::D(sorted_numeric))),
 
+        DocValuesType::SortedSet if self.score_mode != ScoreMode::TopScores => {
+          return Ok(reader.get_sorted_set_doc_values(field)?.map(|values| {
+            DefaultScorerSupplier::new(QueryWeightSsScorer::<IRC, SIM>::new(
+              ConstantScoreScorer::from_plain_disi(
+                self.score,
+                FieldExistsSortedSetIterator::Cursor(values),
+              ),
+            ))
+          }));
+        },
         DocValuesType::SortedSet => reader
           .get_sorted_set_doc_values(field)?
           .map(|sorted_set| DocIdSetIteratorEnum4::D(DocIdSetIteratorEnum5::E(sorted_set))),
@@ -371,7 +372,11 @@ where
     };
     match disi_opt {
       Some(disi) => Ok(Some(DefaultScorerSupplier::new(
-        ConstantScoreScorer::from_disi(self.score, self.score_mode, disi),
+        QueryWeightSsScorer::<IRC, SIM>::new(ConstantScoreScorer::from_disi(
+          self.score,
+          self.score_mode,
+          disi,
+        )),
       ))),
       None => Ok(None),
     }
