@@ -53,7 +53,7 @@ use std::hash::{Hash, Hasher};
 #[derive(Debug, Clone)]
 pub struct ConstantScoreQuery {
   id: Identity,
-  query: Box<Query>,
+  pub(super) query: Box<Query>,
 }
 impl ConstantScoreQuery {
   /// Strips off scores from the passed in Query. The hits will get a constant score of 1.

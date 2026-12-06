@@ -1970,12 +1970,13 @@ impl IndexSearcherDefaults {
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let mut query = searcher.rewrite(ConstantScoreQuery::new(query))?;
-    if let Query::ConstantScore(csq) = query {
-      query = csq.into_inner()
-    }
+    let mut rewritten = searcher.rewrite(ConstantScoreQuery::new(query))?;
+    let query = match &mut rewritten {
+      Query::ConstantScore(csq) => csq.query.as_mut(),
+      query => query,
+    };
 
-    if let Query::Boolean(boolean_query) = &mut query {
+    if let Query::Boolean(boolean_query) = query {
       let has_deletions = searcher.reader_context.reader().has_deletions()?;
       if !has_deletions && boolean_query.is_two_clause_pure_disjunction_with_terms() {
         let [query0, query1, query2] =
@@ -2001,7 +2002,12 @@ impl IndexSearcherDefaults {
       },
     };
     let v = TotalHitCountCollectorManager::new(leaf_slices.as_slice());
-    searcher.search_with_collector_manager(ConstantScoreQuery::new(query), &v)
+    // The new wrapper has its own identity and can take ownership of the existing query box.
+    let query = match rewritten {
+      Query::ConstantScore(csq) => ConstantScoreQuery::new(csq.query),
+      query => ConstantScoreQuery::new(query),
+    };
+    searcher.search_with_collector_manager(query, &v)
   }
 
   pub(crate) fn search_after_score<IRC, SIM>(
