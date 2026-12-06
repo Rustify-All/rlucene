@@ -463,6 +463,7 @@ impl ByteArrayComparator for ByteArrayComparatorEnum {
 #[derive(Clone)]
 pub struct U64byteArrayComparator;
 impl ByteArrayComparator for U64byteArrayComparator {
+  #[inline]
   fn compare(&self, a: &[u8], a_i: usize, b: &[u8], b_i: usize) -> i32 {
     (BitUtil::get_i64_be(a, a_i) as u64)
       .cmp(&(BitUtil::get_i64_be(b, b_i) as u64))
@@ -472,6 +473,7 @@ impl ByteArrayComparator for U64byteArrayComparator {
 #[derive(Clone)]
 pub struct U32byteArrayComparator;
 impl ByteArrayComparator for U32byteArrayComparator {
+  #[inline]
   fn compare(&self, a: &[u8], a_i: usize, b: &[u8], b_i: usize) -> i32 {
     (BitUtil::get_i32_be(a, a_i) as u32)
       .cmp(&(BitUtil::get_i32_be(b, b_i) as u32))
@@ -483,6 +485,7 @@ pub struct ByteByteArrayComparator {
   num_bytes: usize,
 }
 impl ByteArrayComparator for ByteByteArrayComparator {
+  #[inline]
   fn compare(&self, a: &[u8], a_i: usize, b: &[u8], b_i: usize) -> i32 {
     debug_assert!(a.len() >= a_i + self.num_bytes);
     debug_assert!(b.len() >= b_i + self.num_bytes);

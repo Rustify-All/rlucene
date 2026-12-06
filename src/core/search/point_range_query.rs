@@ -341,22 +341,24 @@ impl PointRangeWeight {
   ///
   /// # Returns
   /// The number of points that match the queried range.
-  fn point_count<T>(&self, point_tree: &mut T) -> Result<i64>
+  fn point_count<T, C>(&self, point_tree: &mut T, comparator: &C) -> Result<i64>
   where
     T: PointTree,
+    C: ByteArrayComparator,
   {
-    let mut visitor = IntersectVisitorImpl2::new(self.point_range_query()?, &self.comparator);
+    let mut visitor = IntersectVisitorImpl2::new(self.point_range_query()?, comparator);
     self.point_count_with_visitor(&mut visitor, point_tree)?;
     Ok(visitor.matching_node_count)
   }
 
-  fn point_count_with_visitor<T>(
+  fn point_count_with_visitor<T, C>(
     &self,
-    visitor: &mut IntersectVisitorImpl2<'_>,
+    visitor: &mut IntersectVisitorImpl2<'_, C>,
     point_tree: &mut T,
   ) -> Result<()>
   where
     T: PointTree,
+    C: ByteArrayComparator,
   {
     let relation = visitor.compare(
       point_tree.get_min_packed_value()?.as_ref(),
@@ -595,15 +597,23 @@ where
       // single-valued.
       if query.num_dims == 1 && values.get_doc_count()? as usize == values.size()? {
         let mut tree = values.get_point_tree()?;
-        return Ok(self.point_count(&mut tree)? as i32);
+        // Keep the unsigned comparator concrete throughout the BKD walk.
+        let count = match &self.comparator {
+          ByteArrayComparatorEnum::U64(c) => self.point_count(&mut tree, c)?,
+          ByteArrayComparatorEnum::U32(c) => self.point_count(&mut tree, c)?,
+          ByteArrayComparatorEnum::Byte(c) => self.point_count(&mut tree, c)?,
+          comparator => self.point_count(&mut tree, comparator)?,
+        };
+        return Ok(count as i32);
       }
     }
     <Self as Weight<IRC, SIM>>::default_count(self, context)
   }
 }
-pub(crate) fn matches(
+#[inline(always)]
+pub(crate) fn matches<C: ByteArrayComparator>(
   query: &PointRangeQuery,
-  comparator: &ByteArrayComparatorEnum,
+  comparator: &C,
   packed_value: &[u8],
 ) -> Result<bool> {
   let num_dims = query.num_dims;
@@ -630,9 +640,9 @@ fn get_inverse_intersect_visitor<'a>(
 ) -> IntersectVisitorImpl<'a> {
   IntersectVisitorImpl::new(result, cost, query, comparator)
 }
-pub(crate) fn relate(
+pub(crate) fn relate<C: ByteArrayComparator>(
   query: &PointRangeQuery,
-  comparator: &ByteArrayComparatorEnum,
+  comparator: &C,
   min_packed_value: &[u8],
   max_packed_value: &[u8],
 ) -> Result<Relation> {
@@ -1007,13 +1017,13 @@ impl IntersectVisitor for IntersectVisitorImpl1<'_> {
   }
 }
 
-struct IntersectVisitorImpl2<'a> {
+struct IntersectVisitorImpl2<'a, C> {
   query: &'a PointRangeQuery,
-  comparator: &'a ByteArrayComparatorEnum,
+  comparator: &'a C,
   matching_node_count: i64,
 }
-impl<'a> IntersectVisitorImpl2<'a> {
-  pub fn new(query: &'a PointRangeQuery, comparator: &'a ByteArrayComparatorEnum) -> Self {
+impl<'a, C: ByteArrayComparator> IntersectVisitorImpl2<'a, C> {
+  pub fn new(query: &'a PointRangeQuery, comparator: &'a C) -> Self {
     Self {
       query,
       comparator,
@@ -1021,7 +1031,7 @@ impl<'a> IntersectVisitorImpl2<'a> {
     }
   }
 }
-impl IntersectVisitor for IntersectVisitorImpl2<'_> {
+impl<C: ByteArrayComparator> IntersectVisitor for IntersectVisitorImpl2<'_, C> {
   fn visit(&mut self, doc_id: i32) -> Result<()> {
     Err(LuceneError::unsupported_operation(format!(
       "This IntersectVisitor does not perform any actions on a docID={} node being visited",
@@ -1029,6 +1039,7 @@ impl IntersectVisitor for IntersectVisitorImpl2<'_> {
     )))
   }
 
+  #[inline(always)]
   fn visit_with_packed_value(&mut self, _doc_id: i32, packed_value: &[u8]) -> Result<()> {
     if matches(self.query, self.comparator, packed_value)? {
       self.matching_node_count += 1;
