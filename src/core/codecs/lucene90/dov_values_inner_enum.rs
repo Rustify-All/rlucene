@@ -18,12 +18,13 @@ use crate::core::codecs::dummy::dummy_sorted_doc_values::DummySortedDocValues;
 use crate::core::codecs::indexed_disi::IndexedDISIImpl;
 use crate::core::codecs::lucene90::lucene90_doc_values_producer::{
   BaseSortedDocValuesOrdinals, DenseBaseSortedDocValues, DenseBinaryDocValuesBase,
-  DenseBinaryDocValuesBaseImpl, DenseBinaryDocValuesBaseImpl1, DenseNumericDocValuesBase,
-  DenseNumericDocValuesBaseImpl, DenseNumericDocValuesBaseImpl1, DenseNumericDocValuesBaseImpl2,
-  DenseNumericDocValuesBaseImpl3, DenseNumericDocValuesBaseImpl4, LongValuesImpl, LongValuesImpl1,
-  LongValuesImpl2, LongValuesImpl3, LongValuesImpl4, SparseBaseSortedDocValues,
-  SparseBinaryDocValuesBaseImpl, SparseBinaryDocValuesBaseImpl1, SparseNumericDocValuesBase,
-  SparseNumericDocValuesBaseImpl, SparseNumericDocValuesBaseImpl1, SparseNumericDocValuesBaseImpl2,
+  DenseBinaryDocValuesBaseImpl, DenseBinaryDocValuesBaseImpl1, DenseNumericDocValues,
+  DenseNumericDocValuesBase, DenseNumericDocValuesBaseImpl, DenseNumericDocValuesBaseImpl1,
+  DenseNumericDocValuesBaseImpl2, DenseNumericDocValuesBaseImpl3, DenseNumericDocValuesBaseImpl4,
+  LongValuesImpl, LongValuesImpl1, LongValuesImpl2, LongValuesImpl3, LongValuesImpl4,
+  SparseBaseSortedDocValues, SparseBinaryDocValuesBaseImpl, SparseBinaryDocValuesBaseImpl1,
+  SparseNumericDocValues, SparseNumericDocValuesBase, SparseNumericDocValuesBaseImpl,
+  SparseNumericDocValuesBaseImpl1, SparseNumericDocValuesBaseImpl2,
   SparseNumericDocValuesBaseImpl3, SparseNumericDocValuesBaseImpl4,
 };
 use crate::core::codecs::lucene90_doc_values_producer::{
@@ -33,6 +34,7 @@ use crate::core::codecs::lucene90_doc_values_producer::{
 use crate::core::index::BytesRef;
 use crate::core::index::doc_values_iterator::DocValuesIterator;
 use crate::core::index::dummy::dummy_terms_enum::DummyTermsEnum;
+use crate::core::index::numeric_doc_values::NumericDocValuesVisitor;
 use crate::core::index::sorted_doc_values::SortedDocValues;
 use crate::core::index::sorted_set_doc_values::SortedSetDocValues;
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
@@ -391,7 +393,48 @@ where
   }
 }
 
-pub enum SparseNumericDocValuesSubEnum<R> {
+// Use the same variant declarations for ordinary reads and concrete cursor visits.
+macro_rules! sparse_numeric_decoders {
+  ($r:ident; $($variant:ident($decoder:ty)),+ $(,)?) => {
+    pub enum SparseNumericDocValuesSubEnum<$r> {
+      $($variant($decoder)),+
+    }
+
+    impl<I: IndexInput> SparseNumericDocValuesBase<I>
+      for SparseNumericDocValuesSubEnum<I::RandomAccessSlice>
+    {
+      fn long_value(
+        &mut self,
+        disi: &IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>,
+      ) -> Result<i64> {
+        match self {
+          $(Self::$variant(sub) => SparseNumericDocValuesBase::<I>::long_value(sub, disi)),+
+        }
+      }
+    }
+
+    impl<$r: RandomAccessInput> SparseNumericDocValuesSubEnum<$r> {
+      pub(super) fn visit<I, V>(
+        &mut self,
+        disi: &mut IndexedDISIImpl<I::IndexInput, $r>,
+        visitor: V,
+      ) -> V::Output
+      where
+        I: IndexInput<RandomAccessSlice = $r>,
+        V: NumericDocValuesVisitor,
+      {
+        match self {
+          $(Self::$variant(sub) => visitor.visit(Some(
+            &mut SparseNumericDocValues::<I, _, _>::new(sub, disi),
+          ))),+
+        }
+      }
+    }
+  };
+}
+
+sparse_numeric_decoders! {
+  R;
   Sparse(SparseNumericDocValuesBaseImpl),
   Sparse1(SparseNumericDocValuesBaseImpl1<R>),
   Sparse2(SparseNumericDocValuesBaseImpl2<R>),
@@ -399,62 +442,43 @@ pub enum SparseNumericDocValuesSubEnum<R> {
   Sparse4(SparseNumericDocValuesBaseImpl4<R>),
 }
 
-impl<I> SparseNumericDocValuesBase<I> for SparseNumericDocValuesSubEnum<I::RandomAccessSlice>
-where
-  I: IndexInput,
-{
-  fn long_value(
-    &mut self,
-    disi: &IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>,
-  ) -> Result<i64> {
-    match self {
-      SparseNumericDocValuesSubEnum::Sparse(sub) => {
-        <SparseNumericDocValuesBaseImpl as SparseNumericDocValuesBase<I>>::long_value(sub, disi)
-      },
-      SparseNumericDocValuesSubEnum::Sparse1(sub) => <SparseNumericDocValuesBaseImpl1<
-        I::RandomAccessSlice,
-      > as SparseNumericDocValuesBase<I>>::long_value(
-        sub, disi
-      ),
-      SparseNumericDocValuesSubEnum::Sparse2(sub) => <SparseNumericDocValuesBaseImpl2<
-        I::RandomAccessSlice,
-      > as SparseNumericDocValuesBase<I>>::long_value(
-        sub, disi
-      ),
-      SparseNumericDocValuesSubEnum::Sparse3(sub) => <SparseNumericDocValuesBaseImpl3<
-        I::RandomAccessSlice,
-      > as SparseNumericDocValuesBase<I>>::long_value(
-        sub, disi
-      ),
-      SparseNumericDocValuesSubEnum::Sparse4(sub) => <SparseNumericDocValuesBaseImpl4<
-        I::RandomAccessSlice,
-      > as SparseNumericDocValuesBase<I>>::long_value(
-        sub, disi
-      ),
+macro_rules! dense_numeric_decoders {
+  ($r:ident; $($variant:ident($decoder:ty)),+ $(,)?) => {
+    pub enum DenseNumericDocValuesSubEnum<$r> {
+      $($variant($decoder)),+
     }
-  }
+
+    impl<$r: RandomAccessInput> DenseNumericDocValuesBase for DenseNumericDocValuesSubEnum<$r> {
+      #[inline(always)]
+      fn long_value(&mut self, doc: i32) -> Result<i64> {
+        match self {
+          $(Self::$variant(sub) => sub.long_value(doc)),+
+        }
+      }
+    }
+
+    impl<$r: RandomAccessInput> DenseNumericDocValuesSubEnum<$r> {
+      pub(super) fn visit<V: NumericDocValuesVisitor>(
+        &mut self,
+        max_doc: i32,
+        doc: &mut i32,
+        visitor: V,
+      ) -> V::Output {
+        match self {
+          $(Self::$variant(sub) => visitor.visit(Some(
+            &mut DenseNumericDocValues::<$r, _, _>::new(sub, max_doc, doc),
+          ))),+
+        }
+      }
+    }
+  };
 }
 
-pub enum DenseNumericDocValuesSubEnum<R> {
+dense_numeric_decoders! {
+  R;
   Dense(DenseNumericDocValuesBaseImpl),
   Dense1(DenseNumericDocValuesBaseImpl1<R>),
   Dense2(DenseNumericDocValuesBaseImpl2<R>),
   Dense3(DenseNumericDocValuesBaseImpl3<R>),
   Dense4(DenseNumericDocValuesBaseImpl4<R>),
-}
-
-impl<R> DenseNumericDocValuesBase for DenseNumericDocValuesSubEnum<R>
-where
-  R: RandomAccessInput,
-{
-  #[inline(always)]
-  fn long_value(&mut self, doc: i32) -> Result<i64> {
-    match self {
-      DenseNumericDocValuesSubEnum::Dense(sub) => sub.long_value(doc),
-      DenseNumericDocValuesSubEnum::Dense1(sub) => sub.long_value(doc),
-      DenseNumericDocValuesSubEnum::Dense2(sub) => sub.long_value(doc),
-      DenseNumericDocValuesSubEnum::Dense3(sub) => sub.long_value(doc),
-      DenseNumericDocValuesSubEnum::Dense4(sub) => sub.long_value(doc),
-    }
-  }
 }

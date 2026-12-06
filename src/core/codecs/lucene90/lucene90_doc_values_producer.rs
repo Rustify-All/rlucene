@@ -40,7 +40,7 @@ use crate::core::index::dummy::dummy_postings_enum::DummyPostingsEnum;
 use crate::core::index::dummy::dummy_terms_enum::DummyTermsEnum;
 use crate::core::index::field_info::FieldInfo;
 use crate::core::index::field_infos::FieldInfos;
-use crate::core::index::numeric_doc_values::NumericDocValues;
+use crate::core::index::numeric_doc_values::{NumericDocValues, NumericDocValuesVisitor};
 use crate::core::index::segment_info::SegmentInfo;
 use crate::core::index::segment_read_state::SegmentReadState;
 use crate::core::index::singleton_sorted_numeric_doc_values::SingletonSortedNumericDocValues;
@@ -72,8 +72,9 @@ use crate::core::util::packed::direct_reader::{
   DirectPackedEnum, DirectPackedReader4, DirectPackedReader12, DirectReader, FromSlice,
 };
 use crate::core::util::{ToInt, TryIntoInt};
-use std::borrow::Cow;
+use std::borrow::{BorrowMut, Cow};
 use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 pub struct Lucene90DocValuesProducer<I> {
@@ -631,6 +632,7 @@ where
       Ok(Lucene90NumericDocValuesEnum::A(DenseNumericDocValues::new(
         dense_numeric_doc_values_base_enum,
         self.max_doc,
+        -1,
       )))
     } else {
       let disi = IndexedDISIImpl::new(
@@ -688,7 +690,7 @@ where
         }
       };
       Ok(Lucene90NumericDocValuesEnum::B(
-        SparseNumericDocValues::new(sparse_numeric_doc_values_base_enum, disi),
+        SparseNumericDocValues::new(sparse_numeric_doc_values_base_enum, Box::new(disi)),
       ))
     }
   }
@@ -1221,61 +1223,70 @@ pub struct SortedNumericEntry {
   pub addresses_offset: usize,
   pub addresses_length: usize,
 }
-pub struct DenseNumericDocValues<R> {
-  sub: DenseNumericDocValuesSubEnum<R>,
+pub struct DenseNumericDocValues<R, V = DenseNumericDocValuesSubEnum<R>, D = i32> {
+  sub: V,
   max_doc: i32,
-  doc: i32,
+  doc: D,
+  reader: PhantomData<fn() -> R>,
 }
-impl<R> DenseNumericDocValues<R> {
-  fn new(base: DenseNumericDocValuesSubEnum<R>, max_doc: i32) -> Self {
+impl<R, V, D> DenseNumericDocValues<R, V, D> {
+  pub(super) fn new(sub: V, max_doc: i32, doc: D) -> Self {
     Self {
-      sub: base,
+      sub,
       max_doc,
-      doc: -1,
+      doc,
+      reader: PhantomData,
     }
   }
 }
 
-impl<R> DocValuesIterator for DenseNumericDocValues<R>
+impl<R: RandomAccessInput> DenseNumericDocValues<R> {
+  fn visit<V: NumericDocValuesVisitor>(&mut self, visitor: V) -> V::Output {
+    self.sub.visit(self.max_doc, &mut self.doc, visitor)
+  }
+}
+
+impl<R, V, D> DocValuesIterator for DenseNumericDocValues<R, V, D>
 where
-  R: RandomAccessInput,
+  V: DenseNumericDocValuesBase,
+  D: BorrowMut<i32>,
 {
   fn advance_exact(&mut self, target: i32) -> Result<bool> {
-    self.doc = target;
+    *self.doc.borrow_mut() = target;
     Ok(true)
   }
 }
 
-impl<R> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions
-  for DenseNumericDocValues<R>
-where
-  R: RandomAccessInput,
+impl<R, V, D> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions
+  for DenseNumericDocValues<R, V, D>
 {
 }
-impl<R> crate::core::search::doc_id_set_iterator::BitSetIteratorAccess for DenseNumericDocValues<R> where
-  R: RandomAccessInput
+impl<R, V, D> crate::core::search::doc_id_set_iterator::BitSetIteratorAccess
+  for DenseNumericDocValues<R, V, D>
 {
 }
 
-impl<R> DocIdSetIterator for DenseNumericDocValues<R>
+impl<R, V, D> DocIdSetIterator for DenseNumericDocValues<R, V, D>
 where
-  R: RandomAccessInput,
+  V: DenseNumericDocValuesBase,
+  D: BorrowMut<i32>,
 {
   fn doc_id(&self) -> i32 {
-    self.doc
+    *self.doc.borrow()
   }
 
   fn next_doc(&mut self) -> Result<i32> {
-    self.advance(self.doc + 1)
+    self.advance(*self.doc.borrow() + 1)
   }
 
   fn advance(&mut self, target: i32) -> Result<i32> {
+    let doc = self.doc.borrow_mut();
     if target >= self.max_doc {
-      self.doc = NO_MORE_DOCS;
+      *doc = NO_MORE_DOCS;
     } else {
-      self.doc = target;
+      *doc = target;
     }
-    Ok(self.doc)
+    Ok(*doc)
   }
 
   fn cost(&self) -> Result<i64> {
@@ -1283,89 +1294,94 @@ where
   }
 }
 
-impl<R> NumericDocValues for DenseNumericDocValues<R>
+impl<R, V, D> NumericDocValues for DenseNumericDocValues<R, V, D>
 where
-  R: RandomAccessInput,
+  V: DenseNumericDocValuesBase,
+  D: BorrowMut<i32>,
 {
   #[inline(always)]
   fn long_value(&mut self) -> Result<i64> {
-    self.sub.long_value(self.doc)
+    self.sub.long_value(*self.doc.borrow())
   }
 }
 
-pub struct SparseNumericDocValues<I>
-where
+pub struct SparseNumericDocValues<
+  I,
+  V = SparseNumericDocValuesSubEnum<<I as IndexInput>::RandomAccessSlice>,
+  D = Box<IndexedDISIImpl<<I as IndexInput>::IndexInput, <I as IndexInput>::RandomAccessSlice>>,
+> where
   I: IndexInput,
 {
-  sub: SparseNumericDocValuesSubEnum<I::RandomAccessSlice>,
-  disi: Box<IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>>,
+  sub: V,
+  disi: D,
+  input: PhantomData<fn() -> I>,
 }
 
-impl<I> SparseNumericDocValues<I>
-where
-  I: IndexInput,
-{
-  fn new(
-    sub: SparseNumericDocValuesSubEnum<I::RandomAccessSlice>,
-    disi: IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>,
-  ) -> Self {
+impl<I: IndexInput, V, D> SparseNumericDocValues<I, V, D> {
+  pub(super) fn new(sub: V, disi: D) -> Self {
     Self {
       sub,
-      disi: Box::new(disi),
+      disi,
+      input: PhantomData,
     }
   }
 }
 
-impl<I> DocValuesIterator for SparseNumericDocValues<I>
-where
-  I: IndexInput,
-{
-  fn advance_exact(&mut self, target: i32) -> Result<bool> {
-    self.disi.advance_exact(target)
+impl<I: IndexInput> SparseNumericDocValues<I> {
+  fn visit<V: NumericDocValuesVisitor>(&mut self, visitor: V) -> V::Output {
+    self.sub.visit::<I, _>(self.disi.as_mut(), visitor)
   }
 }
 
-impl<I> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions
-  for SparseNumericDocValues<I>
+impl<I, V, D> DocValuesIterator for SparseNumericDocValues<I, V, D>
 where
   I: IndexInput,
+  D: BorrowMut<IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>>,
+{
+  fn advance_exact(&mut self, target: i32) -> Result<bool> {
+    self.disi.borrow_mut().advance_exact(target)
+  }
+}
+
+impl<I: IndexInput, V, D> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions
+  for SparseNumericDocValues<I, V, D>
 {
 }
-impl<I> crate::core::search::doc_id_set_iterator::BitSetIteratorAccess for SparseNumericDocValues<I> where
-  I: IndexInput
+impl<I: IndexInput, V, D> crate::core::search::doc_id_set_iterator::BitSetIteratorAccess
+  for SparseNumericDocValues<I, V, D>
 {
 }
 
-impl<I> DocIdSetIterator for SparseNumericDocValues<I>
+impl<I, V, D> DocIdSetIterator for SparseNumericDocValues<I, V, D>
 where
   I: IndexInput,
+  D: BorrowMut<IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>>,
 {
   fn doc_id(&self) -> i32 {
-    self.disi.doc_id()
+    self.disi.borrow().doc_id()
   }
 
   fn next_doc(&mut self) -> Result<i32> {
-    self.disi.next_doc()
+    self.disi.borrow_mut().next_doc()
   }
 
   fn advance(&mut self, target: i32) -> Result<i32> {
-    self.disi.advance(target)
+    self.disi.borrow_mut().advance(target)
   }
 
   fn cost(&self) -> Result<i64> {
-    self.disi.cost()
+    self.disi.borrow().cost()
   }
 }
 
-impl<I> NumericDocValues for SparseNumericDocValues<I>
+impl<I, V, D> NumericDocValues for SparseNumericDocValues<I, V, D>
 where
   I: IndexInput,
+  V: SparseNumericDocValuesBase<I>,
+  D: BorrowMut<IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>>,
 {
   fn long_value(&mut self) -> Result<i64> {
-    <SparseNumericDocValuesSubEnum<I::RandomAccessSlice> as SparseNumericDocValuesBase<I>>::long_value(
-      &mut self.sub,
-      &self.disi,
-    )
+    self.sub.long_value(self.disi.borrow())
   }
 }
 
@@ -1782,6 +1798,13 @@ where
 pub trait DenseNumericDocValuesBase {
   fn long_value(&mut self, doc: i32) -> Result<i64>;
 }
+
+impl<V: DenseNumericDocValuesBase> DenseNumericDocValuesBase for &mut V {
+  #[inline]
+  fn long_value(&mut self, doc: i32) -> Result<i64> {
+    (**self).long_value(doc)
+  }
+}
 pub struct DenseNumericDocValuesBaseImpl {
   min_values: i64,
 }
@@ -1852,6 +1875,17 @@ where
     disi: &IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>,
   ) -> Result<i64>;
 }
+
+impl<I: IndexInput, V: SparseNumericDocValuesBase<I>> SparseNumericDocValuesBase<I> for &mut V {
+  #[inline]
+  fn long_value(
+    &mut self,
+    disi: &IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>,
+  ) -> Result<i64> {
+    (**self).long_value(disi)
+  }
+}
+
 pub struct SparseNumericDocValuesBaseImpl {
   min_values: i64,
 }
@@ -3639,104 +3673,73 @@ where
 }
 
 // 1. NumericDocValues
-pub enum Lucene90NumericDocValuesEnum<I>
-where
-  I: IndexInput,
-{
+macro_rules! numeric_doc_values_cursors {
+  ($i:ident; $($variant:ident($cursor:ty)),+ $(,)?) => {
+    pub enum Lucene90NumericDocValuesEnum<$i: IndexInput> {
+      $($variant($cursor)),+
+    }
+
+    impl<$i: IndexInput> DocValuesIterator for Lucene90NumericDocValuesEnum<$i> {
+      #[inline(always)]
+      fn advance_exact(&mut self, target: i32) -> Result<bool> {
+        match self { $(Self::$variant(values) => values.advance_exact(target)),+ }
+      }
+    }
+
+    impl<$i: IndexInput> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions
+      for Lucene90NumericDocValuesEnum<$i>
+    {
+    }
+    impl<$i: IndexInput> crate::core::search::doc_id_set_iterator::BitSetIteratorAccess
+      for Lucene90NumericDocValuesEnum<$i>
+    {
+    }
+
+    impl<$i: IndexInput> DocIdSetIterator for Lucene90NumericDocValuesEnum<$i> {
+      #[inline]
+      fn doc_id(&self) -> i32 {
+        match self { $(Self::$variant(values) => values.doc_id()),+ }
+      }
+
+      #[inline]
+      fn next_doc(&mut self) -> Result<i32> {
+        match self { $(Self::$variant(values) => values.next_doc()),+ }
+      }
+
+      #[inline]
+      fn advance(&mut self, target: i32) -> Result<i32> {
+        match self { $(Self::$variant(values) => values.advance(target)),+ }
+      }
+
+      #[inline]
+      fn slow_advance(&mut self, target: i32) -> Result<i32> {
+        match self { $(Self::$variant(values) => values.slow_advance(target)),+ }
+      }
+
+      #[inline]
+      fn cost(&self) -> Result<i64> {
+        match self { $(Self::$variant(values) => values.cost()),+ }
+      }
+    }
+
+    impl<$i: IndexInput> NumericDocValues for Lucene90NumericDocValuesEnum<$i> {
+      #[inline(always)]
+      fn long_value(&mut self) -> Result<i64> {
+        match self { $(Self::$variant(values) => values.long_value()),+ }
+      }
+
+      fn visit<V: NumericDocValuesVisitor>(&mut self, visitor: V) -> V::Output {
+        match self { $(Self::$variant(values) => values.visit(visitor)),+ }
+      }
+    }
+  };
+}
+
+numeric_doc_values_cursors! {
+  I;
   A(DenseNumericDocValues<I::RandomAccessSlice>),
   B(SparseNumericDocValues<I>),
   C(EmptyNumeric),
-}
-
-impl<I> DocValuesIterator for Lucene90NumericDocValuesEnum<I>
-where
-  I: IndexInput,
-{
-  #[inline(always)]
-  fn advance_exact(&mut self, target: i32) -> Result<bool> {
-    match self {
-      Self::A(values) => values.advance_exact(target),
-      Self::B(values) => values.advance_exact(target),
-      Self::C(values) => values.advance_exact(target),
-    }
-  }
-}
-
-impl<I> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions
-  for Lucene90NumericDocValuesEnum<I>
-where
-  I: IndexInput,
-{
-}
-impl<I> crate::core::search::doc_id_set_iterator::BitSetIteratorAccess
-  for Lucene90NumericDocValuesEnum<I>
-where
-  I: IndexInput,
-{
-}
-
-impl<I> DocIdSetIterator for Lucene90NumericDocValuesEnum<I>
-where
-  I: IndexInput,
-{
-  #[inline]
-  fn doc_id(&self) -> i32 {
-    match self {
-      Self::A(values) => values.doc_id(),
-      Self::B(values) => values.doc_id(),
-      Self::C(values) => values.doc_id(),
-    }
-  }
-
-  #[inline]
-  fn next_doc(&mut self) -> Result<i32> {
-    match self {
-      Self::A(values) => values.next_doc(),
-      Self::B(values) => values.next_doc(),
-      Self::C(values) => values.next_doc(),
-    }
-  }
-
-  #[inline]
-  fn advance(&mut self, target: i32) -> Result<i32> {
-    match self {
-      Self::A(values) => values.advance(target),
-      Self::B(values) => values.advance(target),
-      Self::C(values) => values.advance(target),
-    }
-  }
-
-  #[inline]
-  fn slow_advance(&mut self, target: i32) -> Result<i32> {
-    match self {
-      Self::A(values) => values.slow_advance(target),
-      Self::B(values) => values.slow_advance(target),
-      Self::C(values) => values.slow_advance(target),
-    }
-  }
-
-  #[inline]
-  fn cost(&self) -> Result<i64> {
-    match self {
-      Self::A(values) => values.cost(),
-      Self::B(values) => values.cost(),
-      Self::C(values) => values.cost(),
-    }
-  }
-}
-
-impl<I> NumericDocValues for Lucene90NumericDocValuesEnum<I>
-where
-  I: IndexInput,
-{
-  #[inline(always)]
-  fn long_value(&mut self) -> Result<i64> {
-    match self {
-      Self::A(values) => values.long_value(),
-      Self::B(values) => values.long_value(),
-      Self::C(values) => values.long_value(),
-    }
-  }
 }
 
 // 2.SortedNumericDocValues

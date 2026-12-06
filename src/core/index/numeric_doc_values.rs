@@ -48,6 +48,13 @@ pub trait NumericDocValuesVisitor {
   fn visit<D: NumericDocValues>(self, values: Option<&mut D>) -> Self::Output;
 }
 
+impl<D: NumericDocValues> NumericDocValues for &mut D {
+  #[inline]
+  fn long_value(&mut self) -> Result<i64> {
+    (**self).long_value()
+  }
+}
+
 macro_rules! either_numeric_docvalues {
     ($vis:vis $name:ident { $( $Variant:ident : $T:ident ),+ $(,)? }) => {
         $vis enum $name<$( $T ),+> {
