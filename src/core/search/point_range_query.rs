@@ -29,7 +29,7 @@ use crate::core::index::point_values::{IntersectVisitor, PointTree, PointValues,
 use crate::core::search::constant_score_scorer::ConstantScoreDisiScorer;
 use crate::core::search::constant_score_scorer::ConstantScoreScorer;
 use crate::core::search::constant_score_weight::ConstantScoreWeight;
-use crate::core::search::doc_id_set_iterator::{AllDISI, DocIdSetIterator};
+use crate::core::search::doc_id_set_iterator::{AllDISI, DocIdSetIterator, NO_MORE_DOCS};
 use crate::core::search::explanation::Explanation;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::query::QueryRef;
@@ -1045,6 +1045,27 @@ impl<C: ByteArrayComparator> IntersectVisitor for IntersectVisitorImpl2<'_, C> {
       self.matching_node_count += 1;
     }
     Ok(())
+  }
+
+  fn visit_iterator_with_packed_value<I>(
+    &mut self,
+    iterator: &mut I,
+    packed_value: &[u8],
+  ) -> Result<()>
+  where
+    I: DocIdSetIterator,
+  {
+    if iterator.next_doc()? == NO_MORE_DOCS {
+      return Ok(());
+    }
+
+    let increment = i64::from(matches(self.query, self.comparator, packed_value)?);
+    loop {
+      self.matching_node_count += increment;
+      if iterator.next_doc()? == NO_MORE_DOCS {
+        return Ok(());
+      }
+    }
   }
 
   fn compare(&self, min_packed_value: &[u8], max_packed_value: &[u8]) -> Result<Relation> {
