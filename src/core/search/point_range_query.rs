@@ -46,7 +46,9 @@ use crate::core::util::array_util::{ArrayUtil, ByteArrayComparator, ByteArrayCom
 use crate::core::util::bit_set::BitSet;
 use crate::core::util::bit_set_iterator::BitSetIterator;
 use crate::core::util::core_helper::HasIdentity;
-use crate::core::util::doc_id_set_builder::{DocIdSetBuilder, OwnedDocIdSetBuilderIterator};
+use crate::core::util::doc_id_set_builder::{
+  DocIdSetBuilder, DocIdSetBuilderIterator, OwnedDocIdSetBuilderIterator,
+};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::fixed_bit_set::FixedBitSet;
 use crate::core::util::ints_ref::IntsRef;
@@ -755,12 +757,16 @@ where
       )));
     }
     self.values.intersect(&mut visitor)?;
-    let iterator = visitor.result.build_iterator()?;
-    Ok(ScorerEnum2::B(ConstantScoreScorer::from_disi(
-      self.score,
-      self.score_mode,
-      iterator,
-    )))
+    Ok(match visitor.result.build_iterator()? {
+      DocIdSetBuilderIterator::BitSet(iterator) => ScorerEnum2::A(ConstantScoreScorer::from_disi(
+        self.score,
+        self.score_mode,
+        iterator,
+      )),
+      iterator @ DocIdSetBuilderIterator::IntArray(_) => ScorerEnum2::B(
+        ConstantScoreScorer::from_disi(self.score, self.score_mode, iterator),
+      ),
+    })
   }
 
   fn bulk_scorer(

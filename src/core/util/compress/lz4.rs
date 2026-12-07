@@ -152,32 +152,32 @@ impl LZ4 {
     let end = d_off as usize;
     let fast_len = fast_len as usize;
 
-    // Capture the source before writing because rounding can make the ranges overlap.
-    if fast_len == 8
-      && let Some(source) = dest
-        .get(start..)
-        .and_then(|slice| slice.first_chunk::<8>())
-        .copied()
-      && let Some(target) = dest
-        .get_mut(end..)
-        .and_then(|slice| slice.first_chunk_mut::<8>())
-    {
-      *target = source;
-      return;
+    // Capture each fixed source before writing because a rounded match can overlap.
+    macro_rules! copy_fixed {
+      ($width:literal) => {
+        if let Some(source) = dest
+          .get(start..)
+          .and_then(|bytes| bytes.first_chunk::<$width>())
+          .copied()
+          && let Some(target) = dest
+            .get_mut(end..)
+            .and_then(|bytes| bytes.first_chunk_mut::<$width>())
+        {
+          *target = source;
+          return;
+        }
+      };
     }
 
-    // match_dec >= match_len does not rule out overlap after rounding to fast_len.
-    // Use the fixed-size copy only for disjoint, valid 16-byte ranges.
-    if fast_len == 16
-      && match_dec >= 16
-      && d_off >= match_dec
-      && end <= dest.len().saturating_sub(16)
-    {
-      let (before, after) = dest.split_at_mut(end);
-      after[..16].copy_from_slice(&before[start..start + 16]);
-    } else {
-      dest.copy_within(start..start + fast_len, end);
+    match fast_len {
+      8 => copy_fixed!(8),
+      16 => copy_fixed!(16),
+      24 => copy_fixed!(24),
+      32 => copy_fixed!(32),
+      40 => copy_fixed!(40),
+      _ => (),
     }
+    dest.copy_within(start..start + fast_len, end);
   }
 
   /// Decompress at least `decompressed_len` bytes into `dest[d_off..]`.

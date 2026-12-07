@@ -706,7 +706,20 @@ where
       // Additional validation: only the empty document has a serialized
       // length of 0
       let num_stored_fields = &self.num_stored_fields[..chunk_docs];
-      for i in 0..chunk_docs {
+      let starts = offsets[..chunk_docs].as_chunks::<4>().0;
+      let ends = offsets[1..].as_chunks::<4>().0;
+      let field_counts = num_stored_fields.as_chunks::<4>().0;
+      let mut checked = 0;
+      for ((start, end), counts) in starts.iter().zip(ends).zip(field_counts) {
+        let empty_docs = wide::i64x4::new(*start).simd_eq(wide::i64x4::new(*end));
+        let no_fields = wide::i64x4::new(*counts).simd_eq(wide::i64x4::ZERO);
+        if (empty_docs ^ no_fields).to_bitmask() != 0 {
+          break;
+        }
+        checked += 4;
+      }
+      // Report the first invalid document using the original scalar check.
+      for i in checked..chunk_docs {
         let len = offsets[i + 1] - offsets[i];
         let stored_fields = num_stored_fields[i];
         if (len == 0) != (stored_fields == 0) {
