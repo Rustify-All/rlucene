@@ -18,6 +18,7 @@ pub(crate) mod automaton;
 pub(crate) mod bkd;
 pub(crate) mod compress;
 pub(crate) mod fst;
+mod graph;
 pub(crate) mod hnsw;
 pub(crate) mod packed;
 pub mod quantization;
