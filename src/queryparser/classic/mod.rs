@@ -14,4 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+mod date_range;
+pub mod query_parser_base;
 pub mod query_parser_constants;
+
+/// A parse error reported by the classic query parser.
+pub use crate::core::util::error::parse::Parse as ParseException;

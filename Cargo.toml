@@ -27,10 +27,12 @@ impl_trait_in_params = "forbid"
 bit-set = "0.11.1"
 byteorder = "1.5.0"
 chrono = { default-features = false, features = ["clock", "std"], version = "0.4.45" }
+chrono-tz = "0.10.4"
 crossbeam = "0.8.4"
 crc32fast = "1.5.0"
 flate2 = { default-features = false, features = ["zlib-rs"], version = "1.1.9" }
 fs2 = "0.4.3"
+iana-time-zone = "0.1.65"
 linked-hash-map = "0.5.6"
 libc = "0.2.189"
 log = "0.4.33"
@@ -52,13 +54,12 @@ thread_local = "1.1.10"
 wide = "1.6.1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { features = ["Win32_Foundation"], version = "0.61.2" }
+windows-sys = { features = ["Win32_Foundation", "Win32_Globalization"], version = "0.61.2" }
 
 [dev-dependencies]
 num-integer = "0.1.47"
 rand_xoshiro = "0.8.1"
 tempfile = "3.27.0"
-chrono-tz = "0.10.4"
 
 [features]
 default = []

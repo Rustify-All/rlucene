@@ -23,6 +23,7 @@ use std::string::FromUtf8Error;
 use thiserror::Error;
 
 use crate::core::util::VersionError;
+use crate::core::util::error::parse::Parse;
 use crate::core::util::error::{
   AlreadyClosedError, ArrayIndexOutOfBoundsError, BufferAllocationError, CollectionTerminatedError,
   ConcurrentModificationError, CorruptIndexError, Eof, FuzzyTermsError, IllegalArgumentError,
@@ -336,6 +337,11 @@ pub enum LuceneErrorKind {
   NumberFormat(#[from] NumberFormatError),
   #[error("{0}")]
   NumberOverflow(#[from] NumberOverflow),
+  #[error("{source}")]
+  Parse {
+    source: Parse,
+    suppressed: Option<LuceneError>,
+  },
   #[error("parse int error: {source}")]
   ParseIntError {
     source: std::num::ParseIntError,
@@ -430,6 +436,10 @@ impl Clone for LuceneErrorKind {
       LuceneErrorKind::NotImplemented(err) => LuceneErrorKind::NotImplemented(err.clone()),
       LuceneErrorKind::NumberFormat(err) => LuceneErrorKind::NumberFormat(err.clone()),
       LuceneErrorKind::NumberOverflow(err) => LuceneErrorKind::NumberOverflow(err.clone()),
+      LuceneErrorKind::Parse { source, suppressed } => LuceneErrorKind::Parse {
+        source: source.clone(),
+        suppressed: suppressed.clone(),
+      },
       LuceneErrorKind::ParseIntError { source, suppressed } => LuceneErrorKind::ParseIntError {
         source: source.clone(),
         suppressed: suppressed.clone(),
@@ -576,6 +586,16 @@ impl From<Error> for LuceneError {
   }
 }
 
+impl From<Parse> for LuceneError {
+  fn from(source: Parse) -> Self {
+    LuceneErrorKind::Parse {
+      source,
+      suppressed: None,
+    }
+    .into()
+  }
+}
+
 impl From<std::num::ParseIntError> for LuceneError {
   fn from(source: std::num::ParseIntError) -> Self {
     LuceneErrorKind::ParseIntError {
@@ -619,6 +639,7 @@ macro_rules! error_ctor {
         | LuceneErrorKind::FromUtf8Error { suppressed, .. }
         | LuceneErrorKind::Io { suppressed, .. }
         | LuceneErrorKind::IoWithPath { suppressed, .. }
+        | LuceneErrorKind::Parse { suppressed, .. }
         | LuceneErrorKind::ParseIntError { suppressed, .. }
         | LuceneErrorKind::Utf8Error { suppressed, .. }
         | LuceneErrorKind::VersionError { suppressed, .. } => {
@@ -639,6 +660,7 @@ macro_rules! error_ctor {
         | LuceneErrorKind::FromUtf8Error { suppressed, .. }
         | LuceneErrorKind::Io { suppressed, .. }
         | LuceneErrorKind::IoWithPath { suppressed, .. }
+        | LuceneErrorKind::Parse { suppressed, .. }
         | LuceneErrorKind::ParseIntError { suppressed, .. }
         | LuceneErrorKind::Utf8Error { suppressed, .. }
         | LuceneErrorKind::VersionError { suppressed, .. } => Ok(suppressed.as_ref()),

@@ -19,16 +19,12 @@ use crate::core::document::date_tools::Resolution;
 use crate::core::search::multi_term_query::RewriteMethodEnum;
 
 /// Locale used by date range parsing.
-///
-/// Keeps the locale identifier as a distinct configuration type; a locale
-/// abstraction is not yet available.
+/// The string is a locale identifier such as `en-US`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Locale(pub String);
 
 /// Time zone used by date range parsing.
-///
-/// Keeps the time-zone identifier as a distinct configuration type; a time-zone
-/// database abstraction is not yet available in the query parser layer.
+/// The string is a time-zone identifier such as `Europe/Paris`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TimeZone(pub String);
 
@@ -119,5 +115,9 @@ pub trait CommonQueryParserConfiguration {
 
   /// Sets the default [`Resolution`] used for certain field when no
   /// [`Resolution`] is defined for this field.
-  fn set_date_resolution(&mut self, date_resolution: Resolution);
+  ///
+  /// Passing `None` clears the default resolution.
+  fn set_date_resolution<R>(&mut self, date_resolution: R)
+  where
+    R: Into<Option<Resolution>>;
 }
