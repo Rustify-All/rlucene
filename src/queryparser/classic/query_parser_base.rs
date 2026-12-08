@@ -461,20 +461,23 @@ impl CommonQueryParserConfiguration for QueryParserBase {
 /// Implementors supply the grammar and store the shared [`QueryParserBase`].
 /// The default query construction methods can be overridden by specialized parsers.
 pub trait ClassicQueryParser {
+  /// Parser state borrowing one query string.
+  type Input<'a>;
+
   /// Returns the shared configuration and query builder.
   fn base(&self) -> &QueryParserBase;
 
   /// Resets the grammar to read the supplied query.
-  fn re_init(&mut self, query: &str);
+  fn re_init<'a>(&self, query: &'a str) -> Self::Input<'a>;
 
   /// Parses a query followed by the end of the input.
-  fn top_level_query(&mut self, field: &str) -> Result<Option<Query>>;
+  fn top_level_query(&self, field: &str, input: &mut Self::Input<'_>) -> Result<Option<Query>>;
 
   /// Parses a query string. An empty analyzed query becomes an empty BooleanQuery.
-  fn parse(&mut self, query: &str) -> Result<Query> {
-    self.re_init(query);
-    let field = self.base().get_field().to_owned();
-    match self.top_level_query(&field) {
+  fn parse(&self, query: &str) -> Result<Query> {
+    let mut input = self.re_init(query);
+    let field = self.base().get_field();
+    match self.top_level_query(field, &mut input) {
       Ok(Some(query)) => Ok(query),
       Ok(None) => Ok(self.new_boolean_query().build().into()),
       Err(error) => {

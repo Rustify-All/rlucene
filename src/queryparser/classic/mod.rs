@@ -15,6 +15,8 @@
  * limitations under the License.
  */
 mod date_range;
+mod parse_exception;
+pub mod query_parser;
 pub mod query_parser_base;
 pub mod query_parser_constants;
 pub mod query_parser_token_manager;

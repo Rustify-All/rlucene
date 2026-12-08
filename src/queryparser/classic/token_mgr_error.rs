@@ -50,9 +50,9 @@ pub struct TokenMgrError {
 }
 
 impl TokenMgrError {
-  /// Escapes the prefix of a JavaCC lexical diagnostic.
-  fn add_escapes(message: &mut String, prefix: &str) {
-    for unit in prefix.encode_utf16() {
+  /// Escapes text in a classic parser diagnostic.
+  pub(super) fn add_escapes(message: &mut String, text: &str) {
+    for unit in text.encode_utf16() {
       match unit {
         0x08 => message.push_str("\\b"),
         0x09 => message.push_str("\\t"),
