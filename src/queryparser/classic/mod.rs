@@ -17,6 +17,9 @@
 mod date_range;
 pub mod query_parser_base;
 pub mod query_parser_constants;
+pub mod query_parser_token_manager;
+pub mod token;
+pub mod token_mgr_error;
 
 /// A parse error reported by the classic query parser.
 pub use crate::core::util::error::parse::Parse as ParseException;
