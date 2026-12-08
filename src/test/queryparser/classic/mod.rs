@@ -14,4 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+pub(super) mod test_multi_analyzer;
+pub(super) mod test_multi_field_query_parser;
 pub(super) mod test_query_parser;

@@ -85,20 +85,24 @@ impl ClassicQueryParser for QPTestParser {
     self.parser.re_init(query)
   }
 
-  fn top_level_query(&self, field: &str, input: &mut Self::Input<'_>) -> Result<Option<Query>> {
+  fn top_level_query(
+    &self,
+    field: Option<&str>,
+    input: &mut Self::Input<'_>,
+  ) -> Result<Option<Query>> {
     input.top_level_query(self, field)
   }
 
   fn get_fuzzy_query(
     &self,
-    _field: &str,
+    _field: Option<&str>,
     _term: &str,
     _min_similarity: f32,
   ) -> Result<Option<Query>> {
     Err(ParseException::new("Fuzzy queries not allowed", 0).into())
   }
 
-  fn get_wildcard_query(&self, _field: &str, _term: &str) -> Result<Option<Query>> {
+  fn get_wildcard_query(&self, _field: Option<&str>, _term: &str) -> Result<Option<Query>> {
     Err(ParseException::new("Wildcard queries not allowed", 0).into())
   }
 }
@@ -185,13 +189,17 @@ fn test_fuzzy_slope_extendability() -> Result<()> {
       self.0.re_init(query)
     }
 
-    fn top_level_query(&self, field: &str, input: &mut Self::Input<'_>) -> Result<Option<Query>> {
+    fn top_level_query(
+      &self,
+      field: Option<&str>,
+      input: &mut Self::Input<'_>,
+    ) -> Result<Option<Query>> {
       input.top_level_query(self, field)
     }
 
     fn handle_bare_fuzzy(
       &self,
-      field: &str,
+      field: Option<&str>,
       fuzzy_slop: &str,
       term_image: &str,
     ) -> Result<Option<Query>> {
@@ -241,7 +249,11 @@ fn test_fuzzy_distance_extendability() -> Result<()> {
       self.parser.re_init(query)
     }
 
-    fn top_level_query(&self, field: &str, input: &mut Self::Input<'_>) -> Result<Option<Query>> {
+    fn top_level_query(
+      &self,
+      field: Option<&str>,
+      input: &mut Self::Input<'_>,
+    ) -> Result<Option<Query>> {
       input.top_level_query(self, field)
     }
 
@@ -290,25 +302,31 @@ fn test_star_parsing() -> Result<()> {
       self.parser.re_init(query)
     }
 
-    fn top_level_query(&self, field: &str, input: &mut Self::Input<'_>) -> Result<Option<Query>> {
+    fn top_level_query(
+      &self,
+      field: Option<&str>,
+      input: &mut Self::Input<'_>,
+    ) -> Result<Option<Query>> {
       input.top_level_query(self, field)
     }
 
-    fn get_wildcard_query(&self, field: &str, term: &str) -> Result<Option<Query>> {
+    fn get_wildcard_query(&self, field: Option<&str>, term: &str) -> Result<Option<Query>> {
       // Bypass the default wildcard validation.
+      let field = field.ok_or_else(|| LuceneError::illegal_state("expected a query field"))?;
       self.query_type.set(1);
       Ok(Some(TermQuery::new(Term::from_text(field, term)).into()))
     }
 
-    fn get_prefix_query(&self, field: &str, term: &str) -> Result<Option<Query>> {
+    fn get_prefix_query(&self, field: Option<&str>, term: &str) -> Result<Option<Query>> {
       // Bypass the default prefix validation.
+      let field = field.ok_or_else(|| LuceneError::illegal_state("expected a query field"))?;
       self.query_type.set(2);
       Ok(Some(TermQuery::new(Term::from_text(field, term)).into()))
     }
 
     fn get_field_query(
       &self,
-      field: &str,
+      field: Option<&str>,
       query_text: &str,
       quoted: bool,
     ) -> Result<Option<Query>> {
@@ -429,12 +447,22 @@ impl ClassicQueryParser for SmartQueryParser {
     self.parser.re_init(query)
   }
 
-  fn top_level_query(&self, field: &str, input: &mut Self::Input<'_>) -> Result<Option<Query>> {
+  fn top_level_query(
+    &self,
+    field: Option<&str>,
+    input: &mut Self::Input<'_>,
+  ) -> Result<Option<Query>> {
     input.top_level_query(self, field)
   }
 
-  fn get_field_query(&self, field: &str, query_text: &str, quoted: bool) -> Result<Option<Query>> {
+  fn get_field_query(
+    &self,
+    field: Option<&str>,
+    query_text: &str,
+    quoted: bool,
+  ) -> Result<Option<Query>> {
     if quoted {
+      let field = field.ok_or_else(|| LuceneError::illegal_state("expected a query field"))?;
       self.new_field_query(&self.more_precise, field, query_text, quoted)
     } else {
       self.parser.get_field_query(field, query_text, quoted)

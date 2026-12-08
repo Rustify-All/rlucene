@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 mod date_range;
+pub mod multi_field_query_parser;
 mod parse_exception;
 pub mod query_parser;
 pub mod query_parser_base;

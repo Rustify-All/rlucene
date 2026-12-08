@@ -64,8 +64,15 @@ impl QueryParser {
     F: Into<String>,
     A: Into<AnalyzerEnum>,
   {
+    Self::with_default_field(Some(field.into()), analyzer)
+  }
+
+  pub(super) fn with_default_field<A: Into<AnalyzerEnum>>(
+    field: Option<String>,
+    analyzer: A,
+  ) -> Self {
     Self {
-      base: QueryParserBase::new(field, analyzer),
+      base: QueryParserBase::with_default_field(field, analyzer),
       split_on_whitespace: Self::DEFAULT_SPLIT_ON_WHITESPACE,
     }
   }
@@ -140,13 +147,11 @@ impl ClassicQueryParser for QueryParser {
     QueryParserInput::new(token_source, self.split_on_whitespace)
   }
 
-  fn top_level_query(&self, field: &str, input: &mut Self::Input<'_>) -> Result<Option<Query>> {
-    // The inherited setting can also be changed through base_mut.
-    if !self.split_on_whitespace && self.get_auto_generate_phrase_queries() {
-      return Err(LuceneError::illegal_argument(
-        AUTO_GENERATE_PHRASE_QUERIES_REQUIRES_SPLIT,
-      ));
-    }
+  fn top_level_query(
+    &self,
+    field: Option<&str>,
+    input: &mut Self::Input<'_>,
+  ) -> Result<Option<Query>> {
     input.split_on_whitespace = self.split_on_whitespace;
     input.top_level_query(self, field)
   }
@@ -235,8 +240,14 @@ impl<'query> QueryParserInput<'query> {
   pub fn top_level_query<P: ClassicQueryParser + ?Sized>(
     &mut self,
     parser: &P,
-    field: &str,
+    field: Option<&str>,
   ) -> Result<Option<Query>> {
+    // The inherited setting can also be changed through base_mut.
+    if !self.split_on_whitespace && parser.base().get_auto_generate_phrase_queries() {
+      return Err(LuceneError::illegal_argument(
+        AUTO_GENERATE_PHRASE_QUERIES_REQUIRES_SPLIT,
+      ));
+    }
     let q = self.query(parser, field)?;
     self.jj_consume_token(EOF)?;
     Ok(q)
@@ -245,7 +256,7 @@ impl<'query> QueryParserInput<'query> {
   fn query<P: ClassicQueryParser + ?Sized>(
     &mut self,
     parser: &P,
-    field: &str,
+    field: Option<&str>,
   ) -> Result<Option<Query>> {
     let mut clauses = Vec::new();
     let mut first_query = None;
@@ -320,7 +331,7 @@ impl<'query> QueryParserInput<'query> {
   fn clause<P: ClassicQueryParser + ?Sized>(
     &mut self,
     parser: &P,
-    field: &str,
+    field: Option<&str>,
   ) -> Result<Option<Query>> {
     let mut boost = None;
     let field_name;
@@ -330,12 +341,12 @@ impl<'query> QueryParserInput<'query> {
           let field_token = self.jj_consume_token(TERM)?;
           self.jj_consume_token(COLON)?;
           field_name = QueryParserBase::discard_escape_char(field_token.image)?;
-          field_name.as_str()
+          Some(field_name.as_str())
         },
         STAR => {
           self.jj_consume_token(STAR)?;
           self.jj_consume_token(COLON)?;
-          "*"
+          Some("*")
         },
         _ => {
           self.jj_la1[7] = self.jj_gen;
@@ -375,7 +386,7 @@ impl<'query> QueryParserInput<'query> {
   fn term<P: ClassicQueryParser + ?Sized>(
     &mut self,
     parser: &P,
-    field: &str,
+    field: Option<&str>,
   ) -> Result<Option<Query>> {
     let mut boost = None;
     let mut fuzzy_slop = None;
@@ -582,7 +593,7 @@ impl<'query> QueryParserInput<'query> {
   fn multi_term<P: ClassicQueryParser + ?Sized>(
     &mut self,
     parser: &P,
-    field: &str,
+    field: Option<&str>,
     clauses: &mut Vec<BooleanClause>,
   ) -> Result<Option<Query>> {
     let mut first_query = None;

@@ -97,7 +97,7 @@ pub struct QueryParserBase {
   operator: Operator,
   multi_term_rewrite_method: RewriteMethodEnum,
   allow_leading_wildcard: bool,
-  field: String,
+  field: Option<String>,
   phrase_slop: i32,
   fuzzy_min_sim: f32,
   fuzzy_prefix_length: i32,
@@ -122,12 +122,19 @@ impl QueryParserBase {
     F: Into<String>,
     A: Into<AnalyzerEnum>,
   {
+    Self::with_default_field(Some(field.into()), analyzer)
+  }
+
+  pub(super) fn with_default_field<A: Into<AnalyzerEnum>>(
+    field: Option<String>,
+    analyzer: A,
+  ) -> Self {
     Self {
       query_builder: QueryBuilder::new(analyzer.into()),
       operator: Self::OR_OPERATOR,
       multi_term_rewrite_method: ConstantScoreBlendedRewrite.into(),
       allow_leading_wildcard: false,
-      field: field.into(),
+      field,
       phrase_slop: 0,
       fuzzy_min_sim: FuzzyQuery::DEFAULT_MAX_EDITS as f32,
       fuzzy_prefix_length: FuzzyQuery::DEFAULT_PREFIX_LENGTH as i32,
@@ -147,13 +154,13 @@ impl QueryParserBase {
     A: Into<AnalyzerEnum>,
   {
     self.query_builder.set_analyzer(analyzer.into());
-    self.field = field.into();
+    self.field = Some(field.into());
     self.set_auto_generate_phrase_queries(false);
   }
 
-  /// Returns the default field.
-  pub fn get_field(&self) -> &str {
-    &self.field
+  /// Returns the default field when the parser has one.
+  pub fn get_field(&self) -> Option<&str> {
+    self.field.as_deref()
   }
 
   /// Returns whether phrase queries are generated automatically.
@@ -471,7 +478,13 @@ pub trait ClassicQueryParser {
   fn re_init<'a>(&self, query: &'a str) -> Self::Input<'a>;
 
   /// Parses a query followed by the end of the input.
-  fn top_level_query(&self, field: &str, input: &mut Self::Input<'_>) -> Result<Option<Query>>;
+  ///
+  /// The field is absent when a multi-field parser must expand an unqualified clause.
+  fn top_level_query(
+    &self,
+    field: Option<&str>,
+    input: &mut Self::Input<'_>,
+  ) -> Result<Option<Query>>;
 
   /// Parses a query string. An empty analyzed query becomes an empty BooleanQuery.
   fn parse(&self, query: &str) -> Result<Query> {
@@ -593,10 +606,15 @@ pub trait ClassicQueryParser {
   }
 
   /// Builds a field query with the configured analyzer.
-  fn get_field_query(&self, field: &str, query_text: &str, quoted: bool) -> Result<Option<Query>> {
+  fn get_field_query(
+    &self,
+    field: Option<&str>,
+    query_text: &str,
+    quoted: bool,
+  ) -> Result<Option<Query>> {
     self.new_field_query(
       self.base().query_builder.get_analyzer(),
-      field,
+      require_field(field)?,
       query_text,
       quoted,
     )
@@ -624,7 +642,7 @@ pub trait ClassicQueryParser {
   /// Builds a quoted field query and applies slop to a phrase or multi-phrase result.
   fn get_field_query_with_slop(
     &self,
-    field: &str,
+    field: Option<&str>,
     query_text: &str,
     slop: i32,
   ) -> Result<Option<Query>> {
@@ -643,12 +661,13 @@ pub trait ClassicQueryParser {
   /// Builds a range query, converting short dates using the field's date resolution.
   fn get_range_query(
     &self,
-    field: &str,
+    field: Option<&str>,
     part1: Option<&str>,
     part2: Option<&str>,
     start_inclusive: bool,
     end_inclusive: bool,
   ) -> Result<Option<Query>> {
+    let field = require_field(field)?;
     let base = self.base();
     let (part1, part2) = date_range::convert_bounds(
       part1,
@@ -772,7 +791,8 @@ pub trait ClassicQueryParser {
   }
 
   /// Builds a wildcard query from the original token image.
-  fn get_wildcard_query(&self, field: &str, term: &str) -> Result<Option<Query>> {
+  fn get_wildcard_query(&self, field: Option<&str>, term: &str) -> Result<Option<Query>> {
+    let field = require_field(field)?;
     if field == "*" && term == "*" {
       return Ok(Some(self.new_match_all_docs_query()));
     }
@@ -792,7 +812,8 @@ pub trait ClassicQueryParser {
   }
 
   /// Builds a regexp query, normalizing the entire expression.
-  fn get_regexp_query(&self, field: &str, term: &str) -> Result<Option<Query>> {
+  fn get_regexp_query(&self, field: Option<&str>, term: &str) -> Result<Option<Query>> {
+    let field = require_field(field)?;
     let bytes = self
       .base()
       .query_builder
@@ -802,7 +823,8 @@ pub trait ClassicQueryParser {
   }
 
   /// Builds a prefix query for a term with its trailing wildcard removed.
-  fn get_prefix_query(&self, field: &str, term: &str) -> Result<Option<Query>> {
+  fn get_prefix_query(&self, field: Option<&str>, term: &str) -> Result<Option<Query>> {
+    let field = require_field(field)?;
     if !self.base().allow_leading_wildcard && term.starts_with('*') {
       return Err(
         ParseException::new("'*' not allowed as first character in PrefixQuery", 0).into(),
@@ -817,7 +839,13 @@ pub trait ClassicQueryParser {
   }
 
   /// Builds a fuzzy query for the normalized term.
-  fn get_fuzzy_query(&self, field: &str, term: &str, min_similarity: f32) -> Result<Option<Query>> {
+  fn get_fuzzy_query(
+    &self,
+    field: Option<&str>,
+    term: &str,
+    min_similarity: f32,
+  ) -> Result<Option<Query>> {
+    let field = require_field(field)?;
     let bytes = self
       .base()
       .query_builder
@@ -835,7 +863,7 @@ pub trait ClassicQueryParser {
   /// Builds a query from a bare token and its operator.
   fn handle_bare_token_query(
     &self,
-    field: &str,
+    field: Option<&str>,
     term: &str,
     kind: BareTokenKind<'_>,
   ) -> Result<Option<Query>> {
@@ -870,7 +898,7 @@ pub trait ClassicQueryParser {
   /// Validates a fuzzy distance and builds the query for a bare term.
   fn handle_bare_fuzzy(
     &self,
-    field: &str,
+    field: Option<&str>,
     fuzzy_token: &str,
     term_image: &str,
   ) -> Result<Option<Query>> {
@@ -892,7 +920,7 @@ pub trait ClassicQueryParser {
   /// Builds a quoted field query, applying a slop token when present.
   fn handle_quoted_term(
     &self,
-    field: &str,
+    field: Option<&str>,
     term: &str,
     fuzzy_slop: Option<&str>,
   ) -> Result<Option<Query>> {
@@ -918,6 +946,10 @@ pub trait ClassicQueryParser {
   }
 }
 
+fn require_field(field: Option<&str>) -> Result<&str> {
+  field.ok_or_else(|| LuceneError::illegal_argument("a field is required to build this query"))
+}
+
 impl Operator {
   fn occur(self) -> Occur {
     match self {
@@ -928,7 +960,7 @@ impl Operator {
 }
 
 /// Rebuilds a phrase query with a slop value.
-fn add_slop_to_phrase(query: &PhraseQuery, slop: i32) -> Result<PhraseQuery> {
+pub(super) fn add_slop_to_phrase(query: &PhraseQuery, slop: i32) -> Result<PhraseQuery> {
   let slop =
     usize::try_from(slop).map_err(|_| LuceneError::illegal_argument("Slop must be >= 0"))?;
   let mut builder = PhraseQueryBuilder::new();
