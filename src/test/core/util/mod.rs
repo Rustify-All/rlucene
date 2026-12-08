@@ -65,6 +65,7 @@ mod test_not_doc_id_set;
 mod test_numeric_utils;
 mod test_paged_bytes;
 mod test_priority_queue;
+mod test_query_builder;
 mod test_radix_selector;
 mod test_ram_usage_estimator;
 mod test_roaring_doc_id_set;
