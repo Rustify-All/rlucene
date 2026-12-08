@@ -17,7 +17,7 @@
 use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::attribute_impl::AttributeImpl;
 use crate::core::util::attribute_source::{AttributeSource, Attributes};
-use crate::core::util::error::lucene_error::Result;
+use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::test_framework::core::analysis::token::Token;
 
 pub struct CannedTokenStream {
@@ -49,16 +49,17 @@ impl CannedTokenStream {
 impl crate::core::util::close::Closeable for CannedTokenStream {}
 
 impl TokenStream for CannedTokenStream {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.upto < self.tokens.len() {
       self.clear_attributes()?;
 
-      match self.attr {
-        Attributes::PackedToken(ref mut token_attr) => {
-          self.tokens[self.upto].copy_to(token_attr)?
-        },
-        _ => unreachable!("PackedTokenAttribute not found in CannedTokenStream"),
-      };
+      let token_attr = self
+        .attr
+        .packed_token_mut()
+        .ok_or_else(|| LuceneError::illegal_state("CannedTokenStream has no packed attributes"))?;
+      self.tokens[self.upto].copy_to(token_attr)?;
 
       self.upto += 1;
 

@@ -30,6 +30,7 @@ use crate::core::index::log_merge_policy::LogMergePolicy;
 use crate::core::index::segment_infos::SegmentInfos;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
 use crate::core::store::directory::Directory;
+use crate::core::util::attribute_source::Attributes;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
@@ -244,7 +245,7 @@ impl Analyzer for ForceMergeTempSpaceUsageAnalyzer {
         self.next_random(),
         WHITESPACE.clone(),
         true,
-      )) as Box<dyn TokenStream + Send + Sync>,
+      )) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }

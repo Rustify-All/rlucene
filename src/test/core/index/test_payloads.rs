@@ -489,7 +489,7 @@ impl PayloadAnalyzer {
 impl Analyzer for PayloadAnalyzer {
   fn create_components(&self, field_name: &str) -> Result<TokenStreamComponents> {
     let tokenizer = MockTokenizer::new(random());
-    let token_stream: Box<dyn TokenStream + Send + Sync> =
+    let token_stream: Box<dyn TokenStream<Attrs = Attributes> + Send + Sync> =
       if self.field_to_data.lock().contains_key(field_name) {
         Box::new(PayloadFilter::new(
           tokenizer,
@@ -558,6 +558,8 @@ impl<TS> TokenStream for PayloadFilter<TS>
 where
   TS: TokenStream,
 {
+  type Attrs = TS::Attrs;
+
   fn increment_token(&mut self) -> Result<bool> {
     if !self.token_filter_base.input.increment_token()? {
       return Ok(false);
@@ -604,15 +606,11 @@ where
     self.token_filter_base.input.set_reader(input)
   }
 
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    self.token_filter_base.input.set_reader_test_point()
-  }
-
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &Self::Attrs {
     self.token_filter_base.input.get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
     self.token_filter_base.input.get_attribute_source_mut()
   }
 }
@@ -724,6 +722,8 @@ impl crate::core::util::close::Closeable for PoolingPayloadTokenStream {
 }
 
 impl TokenStream for PoolingPayloadTokenStream {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if !self.first {
       return Ok(false);

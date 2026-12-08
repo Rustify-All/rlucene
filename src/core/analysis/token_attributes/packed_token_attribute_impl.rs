@@ -300,7 +300,15 @@ impl Display for PackedTokenAttributeImpl {
   }
 }
 
-impl CharTermAttributeImplBase for PackedTokenAttributeImpl {}
+impl CharTermAttributeImplBase for PackedTokenAttributeImpl {
+  fn matches_metadata(&self, other: &Self) -> bool {
+    self == other
+  }
+
+  fn hash_metadata<H: Hasher>(&self, state: &mut H) {
+    self.hash(state);
+  }
+}
 
 impl CharTermAttributeImpl<PackedTokenAttributeImpl> {
   pub(crate) fn set_static_type(&mut self, type_: &'static str) -> Result<()> {

@@ -3003,6 +3003,8 @@ impl PositionsTokenStream {
 impl crate::core::util::close::Closeable for PositionsTokenStream {}
 
 impl TokenStream for PositionsTokenStream {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.pos == 0 {
       return Ok(false);
@@ -3058,7 +3060,7 @@ impl TestRandom2Analyzer {
 
 impl Analyzer for TestRandom2Analyzer {
   fn create_components(&self, _field: &str) -> Result<TokenStreamComponents> {
-    let tokenizer: Box<dyn TokenStream + Send + Sync> =
+    let tokenizer: Box<dyn TokenStream<Attrs = Attributes> + Send + Sync> =
       Box::new(MockTokenizer::new(self.next_random()));
     Ok(TokenStreamComponents::new(tokenizer, None))
   }

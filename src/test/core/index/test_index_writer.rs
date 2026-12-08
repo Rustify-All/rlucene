@@ -1555,7 +1555,8 @@ struct StringSplitAnalyzer {
 impl Analyzer for StringSplitAnalyzer {
   fn create_components(&self, _field_name: &str) -> Result<TokenStreamComponents> {
     Ok(TokenStreamComponents::new(
-      Box::new(StringSplitTokenizer::new()) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(StringSplitTokenizer::new())
+        as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }
@@ -1590,6 +1591,8 @@ impl Closeable for StringSplitTokenizer {
 }
 
 impl TokenStream for StringSplitTokenizer {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.upto == self.tokens.len() {
       return Ok(false);
@@ -2245,7 +2248,7 @@ impl Analyzer for StopwordsPosIncHoleAnalyzer {
     let tokenizer = MockTokenizer::new(random_from_seed(self.seed));
     let stream = MockTokenFilter::new(tokenizer, ENGLISH_STOPSET.clone());
     Ok(TokenStreamComponents::new(
-      Box::new(stream) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(stream) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }
@@ -2269,7 +2272,7 @@ impl Analyzer for StopwordsPosIncHole2Analyzer {
     let stream = MockTokenFilter::new(tokenizer, ENGLISH_STOPSET.clone());
     let stream = MockTokenFilter::new(stream, CharacterRunAutomaton::new(self.second_set.clone())?);
     Ok(TokenStreamComponents::new(
-      Box::new(stream) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(stream) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }
@@ -6373,6 +6376,8 @@ impl NegativePositionsTokenStream {
 impl crate::core::util::close::Closeable for NegativePositionsTokenStream {}
 
 impl TokenStream for NegativePositionsTokenStream {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.upto == self.terms.len() {
       return Ok(false);

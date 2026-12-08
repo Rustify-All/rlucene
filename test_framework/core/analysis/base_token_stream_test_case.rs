@@ -16,6 +16,7 @@
  */
 use crate::core::analysis::analyzer::{Analyzer, ReuseStrategy};
 use crate::core::analysis::reader::ReaderEnum;
+use crate::core::analysis::token_attributes::packed_token_attribute_impl::PackedTokenAttribute;
 use crate::core::analysis::token_attributes::{
   char_term_attribute, flags_attribute, keyword_attribute, offset_attribute, payload_attribute,
   position_increment_attribute, position_length_attribute, term_to_bytes_ref_attribute,
@@ -28,12 +29,13 @@ use crate::core::index::BytesRef;
 use crate::core::search::boost_attribute;
 use crate::core::util::attribute::Attribute;
 use crate::core::util::attribute_impl::AttributeImpl;
-use crate::core::util::attribute_source::AttributeSource;
+use crate::core::util::attribute_source::{AttributeSource, Attributes};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::io_utils::IOUtils;
 use rand::Rng;
 use std::collections::HashMap;
+use std::fmt::Display;
 
 #[allow(dead_code)] // for quick search
 struct BaseTokenStreamTestCase;
@@ -92,6 +94,27 @@ impl CheckClearAttributesAttribute for CheckClearAttributesAttributeImpl {
     v
   }
 }
+
+/// Attribute inspection available to token stream assertions.
+pub trait TestTokenStreamAttributes: Attribute + Display {
+  /// Reports and resets the flag that tracks attribute clearing.
+  fn get_and_reset_clear_called(&mut self) -> Result<bool>;
+}
+
+impl TestTokenStreamAttributes for Attributes {
+  fn get_and_reset_clear_called(&mut self) -> Result<bool> {
+    Attributes::get_and_reset_clear_called(self)
+  }
+}
+
+impl TestTokenStreamAttributes for PackedTokenAttribute {
+  fn get_and_reset_clear_called(&mut self) -> Result<bool> {
+    Ok(CheckClearAttributesAttribute::get_and_reset_clear_called(
+      self,
+    ))
+  }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn assert_token_stream_contents<TS>(
   ts: &mut TS,
@@ -111,6 +134,7 @@ fn assert_token_stream_contents<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   let (
     offset_att,
@@ -408,6 +432,7 @@ pub fn assert_token_stream_contents1<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents(
     ts,
@@ -443,6 +468,7 @@ pub fn assert_token_stream_contents2<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents3(
     ts,
@@ -475,6 +501,7 @@ pub fn assert_token_stream_contents3<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents(
     ts,
@@ -511,6 +538,7 @@ pub fn assert_token_stream_contents4<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents(
     ts,
@@ -545,6 +573,7 @@ pub fn assert_token_stream_contents5<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents3(
     ts,
@@ -575,6 +604,7 @@ pub fn assert_token_stream_contents6<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents3(
     ts,
@@ -604,6 +634,7 @@ pub fn assert_token_stream_contents7<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents6(
     ts,
@@ -632,6 +663,7 @@ pub fn assert_token_stream_contents8<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents5(
     ts,
@@ -659,6 +691,7 @@ pub fn assert_token_stream_contents9<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents7(
     ts,
@@ -683,6 +716,7 @@ pub fn assert_token_stream_contents10<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents7(
     ts,
@@ -708,6 +742,7 @@ pub fn assert_token_stream_contents11<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents7(
     ts,
@@ -725,6 +760,7 @@ where
 pub fn assert_token_stream_contents12<TS>(ts: &mut TS, output: &[&str]) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents7(ts, output, None, None, None, None, None, None)
 }
@@ -737,6 +773,7 @@ pub fn assert_token_stream_contents13<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents7(ts, output, None, None, types, None, None, None)
 }
@@ -749,6 +786,7 @@ pub fn assert_token_stream_contents14<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents7(ts, output, None, None, None, pos_increments, None, None)
 }
@@ -762,6 +800,7 @@ pub fn assert_token_stream_contents15<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents7(
     ts,
@@ -785,6 +824,7 @@ pub fn assert_token_stream_contents16<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents7(
     ts,
@@ -808,6 +848,7 @@ pub fn assert_token_stream_contents17<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents7(
     ts,
@@ -832,6 +873,7 @@ pub fn assert_token_stream_contents18<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents7(
     ts,
@@ -857,6 +899,7 @@ pub fn assert_token_stream_contents19<TS>(
 ) -> Result<()>
 where
   TS: TokenStream,
+  TS::Attrs: TestTokenStreamAttributes,
 {
   assert_token_stream_contents7(
     ts,

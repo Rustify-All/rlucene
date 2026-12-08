@@ -16,8 +16,8 @@
  */
 use crate::core::analysis::reader::ReaderEnum;
 use crate::core::analysis::token_filter::{TokenFilter, TokenFilterBase};
-use crate::core::analysis::token_stream::TokenStream;
-use crate::core::util::attribute_source::{AttributeSource, Attributes};
+use crate::core::analysis::token_stream::{TokenStream, TokenStreamAttributes};
+use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
@@ -35,12 +35,21 @@ where
   T: TokenStream,
   V: FilteringTokenFilterBase,
 {
-  pub fn new(input: T, sub: V) -> Self {
+  pub fn new(mut input: T, sub: V) -> Self {
+    input
+      .get_attribute_source_mut()
+      .ensure_packed_token_attributes(&[AttributeKey::PositionIncrement]);
     Self {
       skipped_positions: 0,
       base: TokenFilterBase::new(input),
       sub,
     }
+  }
+
+  /// Borrows the input and the token predicate for a prepared stream.
+  #[cfg(not(test))]
+  pub(crate) fn borrow_input(&mut self) -> (&mut T, &V) {
+    (&mut self.base.input, &self.sub)
   }
 }
 
@@ -69,23 +78,16 @@ where
   T: TokenStream,
   V: FilteringTokenFilterBase,
 {
+  type Attrs = T::Attrs;
+
   #[inline(always)]
   fn increment_token(&mut self) -> Result<bool> {
     self.skipped_positions = 0;
-    {
-      let att = self.base.input.get_attribute_source_mut();
-      let missing_position_increment = match att {
-        Attributes::PackedToken(_) => false,
-        Attributes::BytesTerm(_) => true,
-        Attributes::BinaryTokenStream(_) => false,
-        #[cfg(test)]
-        Attributes::RandomTokenStream(att) => att.get_position_increment().is_err(),
-      };
-      if missing_position_increment {
-        return Err(LuceneError::illegal_state(
-          "PositionIncrementAttribute is missing",
-        ));
-      }
+    let attributes = self.base.input.get_attribute_source();
+    if !attributes.has_attribute(AttributeKey::PositionIncrement) {
+      return Err(LuceneError::illegal_state(
+        "PositionIncrementAttribute is missing",
+      ));
     }
     loop {
       if !self.base.input.increment_token()? {
@@ -94,8 +96,7 @@ where
       let att = self.base.input.get_attribute_source_mut();
       if self.sub.accept(att)? {
         if self.skipped_positions != 0 {
-          let new_pos = att.get_position_increment()? + self.skipped_positions;
-          att.set_position_increment(new_pos)?;
+          att.add_position_increment(self.skipped_positions)?;
         }
         return Ok(true);
       }
@@ -106,10 +107,11 @@ where
 
   fn end(&mut self) -> Result<()> {
     self.base.end()?;
-    let att = self.base.input.get_attribute_source_mut();
-    // we can safely unwrap
-    att.set_position_increment(att.get_position_increment()? + self.skipped_positions)?;
-    Ok(())
+    self
+      .base
+      .input
+      .get_attribute_source_mut()
+      .add_position_increment(self.skipped_positions)
   }
 
   fn reset(&mut self) -> Result<()> {
@@ -122,15 +124,11 @@ where
     self.base.set_reader(input)
   }
 
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    self.base.set_reader_test_point()
-  }
-
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &Self::Attrs {
     self.base.input.get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
     self.base.input.get_attribute_source_mut()
   }
 }
@@ -147,5 +145,12 @@ where
 /// [`increment_token`](TokenStream::increment_token) uses this method to decide if a token should be passed to the caller.
 pub trait FilteringTokenFilterBase {
   /// Returns whether the current input token should be emitted by `increment_token`.
-  fn accept(&self, att: &Attributes) -> Result<bool>;
+  fn accept<A: TokenStreamAttributes>(&self, att: &A) -> Result<bool>;
+}
+
+impl<V: FilteringTokenFilterBase> FilteringTokenFilterBase for &V {
+  #[inline]
+  fn accept<A: TokenStreamAttributes>(&self, att: &A) -> Result<bool> {
+    (**self).accept(att)
+  }
 }

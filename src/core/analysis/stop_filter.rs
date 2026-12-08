@@ -18,8 +18,8 @@ use crate::core::analysis::char_array_set::CharArraySet;
 use crate::core::analysis::filtering_token_filter::{
   FilteringTokenFilter, FilteringTokenFilterBase,
 };
-use crate::core::analysis::token_stream::TokenStream;
-use crate::core::util::attribute_source::{AttributeSource, Attributes};
+use crate::core::analysis::token_stream::{TokenStream, TokenStreamAttributes};
+use crate::core::util::attribute_source::AttributeKey;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 
@@ -51,25 +51,33 @@ impl StopFilter {
     T: TokenStream,
     S: Into<Arc<CharArraySet>>,
   {
-    let v = StopFilter {
-      stop_words: Some(stop_words.into()),
-    };
-    FilteringTokenFilter::new(input, v)
+    Self::with_stop_words(input, Some(stop_words.into()))
   }
 
   pub(crate) fn with_empty_stop_words<T>(input: T) -> FilteringTokenFilter<T, StopFilter>
   where
     T: TokenStream,
   {
-    FilteringTokenFilter::new(input, Self { stop_words: None })
+    Self::with_stop_words(input, None)
+  }
+
+  fn with_stop_words<T: TokenStream>(
+    input: T,
+    stop_words: Option<Arc<CharArraySet>>,
+  ) -> FilteringTokenFilter<T, Self> {
+    let mut filter = FilteringTokenFilter::new(input, Self { stop_words });
+    filter
+      .get_attribute_source_mut()
+      .ensure_packed_token_attributes(&[AttributeKey::CharTerm]);
+    filter
   }
 }
 
 impl FilteringTokenFilterBase for StopFilter {
-  fn accept(&self, att: &Attributes) -> Result<bool> {
-    let length = att.length()?;
+  fn accept<A: TokenStreamAttributes>(&self, att: &A) -> Result<bool> {
+    let (length, buffer) = att.char_term_buffer()?;
     debug_assert!(length <= i32::MAX as usize);
-    let token = &att.buffer()?[..length];
+    let token = &buffer[..length];
     Ok(
       self
         .stop_words

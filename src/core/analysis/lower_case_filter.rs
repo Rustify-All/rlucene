@@ -17,21 +17,24 @@
 use crate::core::analysis::character_utils::CharacterUtils;
 use crate::core::analysis::reader::ReaderEnum;
 use crate::core::analysis::token_filter::{TokenFilter, TokenFilterBase};
-use crate::core::analysis::token_stream::TokenStream;
-use crate::core::util::attribute_source::{AttributeSource, Attributes};
+use crate::core::analysis::token_stream::{TokenStream, TokenStreamAttributes};
+use crate::core::util::attribute_source::AttributeKey;
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 /// Normalizes token text to lower case.
 pub struct LowerCaseFilter<TS> {
   pub(crate) token_filter_base: TokenFilterBase<TS>,
 }
-impl<TS> LowerCaseFilter<TS> {
+impl<TS: TokenStream> LowerCaseFilter<TS> {
   /// Create a new `LowerCaseFilter` that normalizes token text to lower case.
   ///
   /// # Parameters
   ///
   /// - `in_`: [`TokenStream`](crate::core::analysis::token_stream::TokenStream) to filter.
-  pub fn new(input: TS) -> Self {
+  pub fn new(mut input: TS) -> Self {
+    input
+      .get_attribute_source_mut()
+      .ensure_packed_token_attributes(&[AttributeKey::CharTerm]);
     let token_filter_base = TokenFilterBase::new(input);
     Self { token_filter_base }
   }
@@ -50,24 +53,13 @@ impl<TS> TokenStream for LowerCaseFilter<TS>
 where
   TS: TokenStream,
 {
+  type Attrs = TS::Attrs;
+
   #[inline(always)]
   fn increment_token(&mut self) -> Result<bool> {
     if self.token_filter_base.input.increment_token()? {
-      // Select the current attributes after each successful input token.
-      macro_rules! lower_case {
-        ($attr:expr) => {{
-          let attr = $attr;
-          let len = attr.length()?;
-          CharacterUtils::convert_to_lower_case(attr.buffer_mut()?, 0, len);
-        }};
-      }
-      match self.get_attribute_source_mut() {
-        Attributes::PackedToken(attr) => lower_case!(attr),
-        Attributes::BytesTerm(attr) => lower_case!(attr),
-        Attributes::BinaryTokenStream(attr) => lower_case!(attr),
-        #[cfg(test)]
-        Attributes::RandomTokenStream(attr) => lower_case!(attr),
-      }
+      let (length, buffer) = self.get_attribute_source_mut().char_term_buffer_mut()?;
+      CharacterUtils::convert_to_lower_case(buffer, 0, length);
       Ok(true)
     } else {
       Ok(false)
@@ -86,15 +78,11 @@ where
     self.token_filter_base.set_reader(input)
   }
 
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    self.token_filter_base.set_reader_test_point()
-  }
-
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &Self::Attrs {
     self.token_filter_base.input.get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
     self.token_filter_base.input.get_attribute_source_mut()
   }
 }

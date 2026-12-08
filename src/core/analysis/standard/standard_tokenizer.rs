@@ -17,9 +17,12 @@
 use crate::core::analysis::reader::ReaderEnum;
 use crate::core::analysis::standard::standard_analyzer::DEFAULT_MAX_TOKEN_LENGTH;
 use crate::core::analysis::standard::standard_tokenizer_impl::{StandardTokenizerImpl, YYEOF};
-use crate::core::analysis::token_stream::{TokenStream, default_attribute};
+use crate::core::analysis::token_attributes::packed_token_attribute_impl::PackedTokenAttribute;
+#[cfg(not(test))]
+use crate::core::analysis::token_stream::ConcreteTokenStream;
+use crate::core::analysis::token_stream::{TokenStream, TokenStreamAttributes, default_attribute};
 use crate::core::analysis::tokenizer::{Tokenizer, TokenizerBase};
-use crate::core::util::attribute_source::{AttributeSource, Attributes};
+use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attributes};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 /// A grammar-based tokenizer constructed with JFlex.
@@ -31,12 +34,16 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 /// Many applications have specific tokenizer requirements. If this tokenizer
 /// does not suit your application, consider copying this source code directory
 /// into your project and maintaining your own grammar-based tokenizer.
-pub struct StandardTokenizer {
+pub struct StandardTokenizer<A: TokenStreamAttributes = Attributes> {
+  state: StandardTokenizerState,
+  tokenizer_base: TokenizerBase<A>,
+}
+
+struct StandardTokenizerState {
   /// A private instance of the JFlex-constructed scanner
   scanner: StandardTokenizerImpl,
   skipped_positions: i32,
   max_token_length: usize,
-  tokenizer_base: TokenizerBase,
 }
 /// Alpha/numeric token type.
 pub const ALPHANUM: i32 = 0;
@@ -76,7 +83,14 @@ pub const TOKEN_TYPES: [&str; 8] = [
   "<EMOJI>",
 ];
 
-impl StandardTokenizer {
+const REQUIRED_ATTRIBUTES: &[AttributeKey] = &[
+  AttributeKey::CharTerm,
+  AttributeKey::Offset,
+  AttributeKey::PositionIncrement,
+  AttributeKey::Type,
+];
+
+impl StandardTokenizer<Attributes> {
   /// Creates a new instance of [`StandardTokenizer`].
   ///
   /// Attaches `input` to the newly created JFlex scanner.
@@ -87,12 +101,38 @@ impl StandardTokenizer {
   }
 
   pub fn with_att(att: Attributes) -> Self {
+    Self::with_attributes(att)
+  }
+
+  /// Borrows the default attributes for an already-reset stream.
+  #[cfg(not(test))]
+  pub(crate) fn packed_stream(
+    &mut self,
+  ) -> Option<impl ConcreteTokenStream<Attrs = PackedTokenAttribute> + '_> {
+    let att = self
+      .tokenizer_base
+      .token_stream_base
+      .att
+      .packed_token_mut()?;
+    Some(StandardPackedStream {
+      state: &mut self.state,
+      input: &self.tokenizer_base.input,
+      att,
+    })
+  }
+}
+
+impl<A: TokenStreamAttributes> StandardTokenizer<A> {
+  pub fn with_attributes(mut att: A) -> Self {
+    att.ensure_packed_token_attributes(REQUIRED_ATTRIBUTES);
     let tokenizer_base = TokenizerBase::new(att);
     let scanner = StandardTokenizerImpl::new(ReaderEnum::default());
     Self {
-      scanner,
-      skipped_positions: 0,
-      max_token_length: DEFAULT_MAX_TOKEN_LENGTH,
+      state: StandardTokenizerState {
+        scanner,
+        skipped_positions: 0,
+        max_token_length: DEFAULT_MAX_TOKEN_LENGTH,
+      },
       tokenizer_base,
     }
   }
@@ -118,97 +158,158 @@ impl StandardTokenizer {
         "maxTokenLength may not exceed {MAX_TOKEN_LENGTH_LIMIT}"
       )));
     }
-    if length != self.max_token_length {
-      self.max_token_length = length;
-      self.scanner.set_buffer_size(length);
+    if length != self.state.max_token_length {
+      self.state.max_token_length = length;
+      self.state.scanner.set_buffer_size(length);
     }
     Ok(())
   }
   /// Returns the current maximum token length
   pub fn get_max_token_length(&self) -> usize {
-    self.max_token_length
+    self.state.max_token_length
   }
 }
 
-impl Closeable for StandardTokenizer {
-  fn close(&mut self) -> Result<()> {
-    self.tokenizer_base.close()?;
-    self.scanner.yyreset(self.tokenizer_base.input.clone());
-    Ok(())
-  }
-}
-
-impl TokenStream for StandardTokenizer {
+impl StandardTokenizerState {
   #[inline(always)]
-  fn increment_token(&mut self) -> Result<bool> {
-    // A caller may replace attributes between calls. Select for this call,
-    // then keep the original character/token body concrete.
-    macro_rules! increment_with_attributes {
-      ($attributes:expr, $set_type:ident) => {{
-        let att = $attributes;
-        att.clear_attributes()?;
-        self.skipped_positions = 0;
+  fn scan_token<A: AttributeSource>(
+    &mut self,
+    input: &ReaderEnum,
+    att: &mut A,
+    set_type: impl Fn(&mut A, &'static str) -> Result<()>,
+  ) -> Result<bool> {
+    self.skipped_positions = 0;
+    loop {
+      let token_type = self.scanner.get_next_token()?;
+      if token_type == YYEOF {
+        return Ok(false);
+      }
 
-        loop {
-          let token_type = self.scanner.get_next_token()?;
-          if token_type == YYEOF {
-            return Ok(false);
-          }
+      let length = self.scanner.match_length_units;
+      if length <= self.max_token_length {
+        att.set_position_increment(self.skipped_positions + 1)?;
+        self.scanner.get_text(att)?;
+        let start = self.scanner.yychar();
+        let end = start + length as i32;
+        att.set_offset(input.correct_offset(start), input.correct_offset(end))?;
+        set_type(
+          att,
+          TOKEN_TYPES
+            .get(token_type as usize)
+            .ok_or_else(|| LuceneError::illegal_state("invalid token type"))?,
+        )?;
+        return Ok(true);
+      }
 
-          let length = self.scanner.match_length_units;
-          if length <= self.max_token_length {
-            {
-              att.set_position_increment(self.skipped_positions + 1)?;
-              self.scanner.get_text(att)?;
-            }
-            let start = self.scanner.yychar();
-            let end = start + length as i32;
-            let start = self.tokenizer_base.input.correct_offset(start);
-            let end = self.tokenizer_base.input.correct_offset(end);
-            att.set_offset(start, end)?;
-            att.$set_type(
-              *TOKEN_TYPES
-                .get(token_type as usize)
-                .ok_or_else(|| LuceneError::illegal_state("invalid token type"))?,
-            )?;
-            return Ok(true);
-          }
-
-          self.skipped_positions += 1;
-        }
-      }};
-    }
-    match &mut self.tokenizer_base.token_stream_base.att {
-      Attributes::PackedToken(att) => increment_with_attributes!(att, set_static_type),
-      Attributes::BytesTerm(att) => increment_with_attributes!(att, set_type),
-      Attributes::BinaryTokenStream(att) => increment_with_attributes!(att, set_type),
-      #[cfg(test)]
-      Attributes::RandomTokenStream(att) => increment_with_attributes!(att, set_type),
+      self.skipped_positions += 1;
     }
   }
 
-  fn end(&mut self) -> Result<()> {
-    self.tokenizer_base.end()?;
+  #[inline]
+  fn finish<A: AttributeSource>(&self, input: &ReaderEnum, att: &mut A) -> Result<()> {
+    att.end_attributes();
     let final_offset =
-      self.correct_offset(self.scanner.yychar() + self.scanner.match_length_units as i32);
-    let att = &mut self.tokenizer_base.token_stream_base.att;
+      input.correct_offset(self.scanner.yychar() + self.scanner.match_length_units as i32);
     att.set_offset(final_offset, final_offset)?;
     let position_increment = att.get_position_increment()?;
     att.set_position_increment(position_increment + self.skipped_positions)
   }
+}
+
+#[cfg(not(test))]
+struct StandardPackedStream<'a> {
+  state: &'a mut StandardTokenizerState,
+  input: &'a ReaderEnum,
+  att: &'a mut PackedTokenAttribute,
+}
+
+// The owning tokenizer manages the reader's lifecycle.
+#[cfg(not(test))]
+impl Closeable for StandardPackedStream<'_> {}
+
+#[cfg(not(test))]
+impl ConcreteTokenStream for StandardPackedStream<'_> {}
+
+#[cfg(not(test))]
+impl TokenStream for StandardPackedStream<'_> {
+  type Attrs = PackedTokenAttribute;
+
+  #[inline]
+  fn increment_token(&mut self) -> Result<bool> {
+    self.att.clear_attributes()?;
+    self
+      .state
+      .scan_token(self.input, self.att, PackedTokenAttribute::set_static_type)
+  }
+
+  fn end(&mut self) -> Result<()> {
+    self.state.finish(self.input, self.att)
+  }
+
+  #[inline]
+  fn get_attribute_source(&self) -> &Self::Attrs {
+    self.att
+  }
+
+  #[inline]
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
+    self.att
+  }
+}
+
+impl<A: TokenStreamAttributes> Closeable for StandardTokenizer<A> {
+  fn close(&mut self) -> Result<()> {
+    self.tokenizer_base.close()?;
+    self
+      .state
+      .scanner
+      .yyreset(self.tokenizer_base.input.clone());
+    Ok(())
+  }
+}
+
+impl<A: TokenStreamAttributes> TokenStream for StandardTokenizer<A> {
+  type Attrs = A;
+
+  #[inline(always)]
+  fn increment_token(&mut self) -> Result<bool> {
+    // Select the registered implementations for this call, including after
+    // a caller replaces the attribute source.
+    let input = &self.tokenizer_base.input;
+    let source = &mut self.tokenizer_base.token_stream_base.att;
+    if let Some(att) = source.clear_and_get_packed_for_tokenizer(REQUIRED_ATTRIBUTES)? {
+      self
+        .state
+        .scan_token(input, att, PackedTokenAttribute::set_static_type)
+    } else {
+      self
+        .state
+        .scan_token(input, source, |att, token_type| att.set_type(token_type))
+    }
+  }
+
+  fn end(&mut self) -> Result<()> {
+    self.state.finish(
+      &self.tokenizer_base.input,
+      &mut self.tokenizer_base.token_stream_base.att,
+    )
+  }
 
   fn reset(&mut self) -> Result<()> {
     self.tokenizer_base.reset()?;
-    self.scanner.yyreset(self.tokenizer_base.input.clone());
-    self.skipped_positions = 0;
+    self
+      .state
+      .scanner
+      .yyreset(self.tokenizer_base.input.clone());
+    self.state.skipped_positions = 0;
     Ok(())
   }
 
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &A {
     self.tokenizer_base.get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut A {
     self.tokenizer_base.get_attribute_source_mut()
   }
 
@@ -217,12 +318,12 @@ impl TokenStream for StandardTokenizer {
   }
 }
 
-impl Tokenizer for StandardTokenizer {
-  fn get_tokenizer_base_mut(&mut self) -> &mut TokenizerBase {
+impl<A: TokenStreamAttributes> Tokenizer for StandardTokenizer<A> {
+  fn get_tokenizer_base_mut(&mut self) -> &mut TokenizerBase<A> {
     &mut self.tokenizer_base
   }
 
-  fn get_tokenizer_base(&self) -> &TokenizerBase {
+  fn get_tokenizer_base(&self) -> &TokenizerBase<A> {
     &self.tokenizer_base
   }
 }

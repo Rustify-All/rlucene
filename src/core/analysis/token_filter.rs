@@ -16,7 +16,6 @@
  */
 use crate::core::analysis::reader::ReaderEnum;
 use crate::core::analysis::token_stream::TokenStream;
-use crate::core::util::attribute_source::Attributes;
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 /// A [`TokenFilter`] is a [`TokenStream`] whose input is another [`TokenStream`].
@@ -45,6 +44,8 @@ impl<T> TokenStream for TokenFilterBase<T>
 where
   T: TokenStream,
 {
+  type Attrs = T::Attrs;
+
   fn end(&mut self) -> Result<()> {
     self.input.end()
   }
@@ -57,15 +58,11 @@ where
     self.input.set_reader(input)
   }
 
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    self.input.set_reader_test_point()
-  }
-
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &Self::Attrs {
     self.input.get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
     self.input.get_attribute_source_mut()
   }
 }

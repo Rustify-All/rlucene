@@ -72,6 +72,7 @@ impl AttributeImpl for PermissiveOffsetAttributeImpl {
   }
 }
 
+#[derive(Clone)]
 pub struct RandomTokenStreamAttr {
   packed: PackedTokenAttribute,
   o_att: PermissiveOffsetAttributeImpl,
@@ -96,6 +97,34 @@ impl RandomTokenStreamAttr {
       p_att,
       attribute,
     })
+  }
+}
+
+impl crate::core::util::clone::TryClone for RandomTokenStreamAttr {
+  fn try_clone(&self) -> Result<Self> {
+    Ok(self.clone())
+  }
+}
+
+impl AttributeImpl for RandomTokenStreamAttr {
+  fn clear(&mut self) {
+    self.packed.clear();
+    self.o_att.clear();
+    self.p_att.clear();
+  }
+
+  fn end(&mut self) {
+    self.packed.end();
+    self.o_att.end();
+    self.p_att.end();
+  }
+
+  type AttributeImpl = Self;
+
+  fn copy_to(&self, target: &mut Self) -> Result<()> {
+    self.packed.copy_to(&mut target.packed)?;
+    self.o_att.copy_to(&mut target.o_att)?;
+    self.p_att.copy_to(&mut target.p_att)
   }
 }
 
@@ -186,11 +215,11 @@ impl AttributeSource for RandomTokenStreamAttr {
   }
 
   fn get_payload(&self) -> Result<Option<&BytesRef<Vec<u8>>>> {
-    Ok(self.p_att.get_payload())
+    Ok(PayloadAttribute::get_payload(&self.p_att))
   }
 
   fn set_payload(&mut self, payload: Option<BytesRef<Vec<u8>>>) -> Result<()> {
-    self.p_att.set_payload(payload);
+    PayloadAttribute::set_payload(&mut self.p_att, payload);
     Ok(())
   }
 
@@ -232,15 +261,11 @@ impl AttributeSource for RandomTokenStreamAttr {
   }
 
   fn end_attributes(&mut self) {
-    self.packed.end_attributes();
-    self.o_att.end();
-    self.p_att.end();
+    AttributeImpl::end(self);
   }
 
   fn clear_attributes(&mut self) -> Result<()> {
-    self.packed.clear_attributes()?;
-    self.o_att.clear();
-    self.p_att.clear();
+    AttributeImpl::clear(self);
     Ok(())
   }
 }

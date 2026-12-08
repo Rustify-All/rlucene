@@ -116,12 +116,13 @@ impl Analyzer for ThrowingAnalyzer {
     let tokenizer = MockTokenizer::new(random_from_seed(self.seed));
     if field_name == "distinctiveFieldName" {
       Ok(TokenStreamComponents::new(
-        Box::new(ThrowingTokenFilter::new(tokenizer)) as Box<dyn TokenStream + Send + Sync>,
+        Box::new(ThrowingTokenFilter::new(tokenizer))
+          as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
         None,
       ))
     } else {
       Ok(TokenStreamComponents::new(
-        Box::new(tokenizer) as Box<dyn TokenStream + Send + Sync>,
+        Box::new(tokenizer) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
         None,
       ))
     }
@@ -165,6 +166,8 @@ impl<T> TokenStream for ThrowingTokenFilter<T>
 where
   T: TokenStream,
 {
+  type Attrs = T::Attrs;
+
   fn increment_token(&mut self) -> Result<bool> {
     Err(LuceneError::illegal_state("Something is icky."))
   }
@@ -177,20 +180,16 @@ where
     self.base.reset()
   }
 
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &Self::Attrs {
     self.base.input.get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
     self.base.input.get_attribute_source_mut()
   }
 
   fn set_reader(&mut self, input: ReaderEnum) -> Result<()> {
     self.base.input.set_reader(input)
-  }
-
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    self.base.input.set_reader_test_point()
   }
 }
 

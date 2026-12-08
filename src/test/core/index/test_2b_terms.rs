@@ -96,6 +96,8 @@ impl MyTokenStream {
 impl Closeable for MyTokenStream {}
 
 impl TokenStream for MyTokenStream {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     self.attrs.clear_attributes()?;
     if self.token_count >= self.tokens_per_doc {

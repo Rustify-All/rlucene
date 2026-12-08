@@ -15,14 +15,14 @@
  * limitations under the License.
  */
 use crate::core::analysis::reader::{Reader, ReaderEnum};
-use crate::core::analysis::token_stream::{TokenStream, TokenStreamBase};
+use crate::core::analysis::token_stream::{TokenStream, TokenStreamAttributes, TokenStreamBase};
 use crate::core::util::attribute_source::Attributes;
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 /// A [`Tokenizer`] is a [`TokenStream`] whose input is a [`ReaderEnum`].
 pub trait Tokenizer: TokenStream {
-  fn get_tokenizer_base_mut(&mut self) -> &mut TokenizerBase;
-  fn get_tokenizer_base(&self) -> &TokenizerBase;
+  fn get_tokenizer_base_mut(&mut self) -> &mut TokenizerBase<Self::Attrs>;
+  fn get_tokenizer_base(&self) -> &TokenizerBase<Self::Attrs>;
   /// Return the corrected offset.
   /// If input is a CharFilter this method calls CharFilter.correctOffset else returns currentOff.
   fn correct_offset(&self, current_off: i32) -> i32 {
@@ -31,15 +31,15 @@ pub trait Tokenizer: TokenStream {
   }
 }
 
-pub struct TokenizerBase {
+pub struct TokenizerBase<A: TokenStreamAttributes = Attributes> {
   /// The text source for this Tokenizer.
   pub(crate) input: ReaderEnum,
   /// Pending reader: not actually assigned to input until reset()
   pub(crate) input_pending: ReaderEnum,
-  pub(crate) token_stream_base: TokenStreamBase,
+  pub(crate) token_stream_base: TokenStreamBase<A>,
 }
-impl TokenizerBase {
-  pub fn new(att: Attributes) -> Self {
+impl<A: TokenStreamAttributes> TokenizerBase<A> {
+  pub fn new(att: A) -> Self {
     Self {
       input_pending: ReaderEnum::IllegalState(IllegalStateReader),
       input: ReaderEnum::IllegalState(IllegalStateReader),
@@ -48,13 +48,13 @@ impl TokenizerBase {
   }
 }
 
-impl Drop for TokenizerBase {
+impl<A: TokenStreamAttributes> Drop for TokenizerBase<A> {
   fn drop(&mut self) {
     let _ = self.close();
   }
 }
 
-impl Closeable for TokenizerBase {
+impl<A: TokenStreamAttributes> Closeable for TokenizerBase<A> {
   /// Releases resources associated with this stream.
   fn close(&mut self) -> Result<()> {
     self.input.close()?;
@@ -64,7 +64,9 @@ impl Closeable for TokenizerBase {
   }
 }
 
-impl TokenStream for TokenizerBase {
+impl<A: TokenStreamAttributes> TokenStream for TokenizerBase<A> {
+  type Attrs = A;
+
   fn end(&mut self) -> Result<()> {
     self.default_end()
   }
@@ -76,11 +78,11 @@ impl TokenStream for TokenizerBase {
     Ok(())
   }
 
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &A {
     &self.token_stream_base.att
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut A {
     &mut self.token_stream_base.att
   }
 
@@ -91,7 +93,6 @@ impl TokenStream for TokenizerBase {
       ));
     }
     self.input_pending = input;
-    self.set_reader_test_point()?;
     Ok(())
   }
 }

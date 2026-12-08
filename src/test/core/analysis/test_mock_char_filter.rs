@@ -17,6 +17,7 @@
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents};
 use crate::core::analysis::reader::ReaderEnum;
 use crate::core::analysis::token_stream::TokenStream;
+use crate::core::util::attribute_source::Attributes;
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::analysis::base_token_stream_test_case::assert_analyzes_to9;
 use crate::test_framework::core::analysis::mock_char_filter::MockCharFilter;
@@ -76,7 +77,7 @@ impl Analyzer for MockCharFilterAnalyzer {
       false,
     );
     Ok(TokenStreamComponents::new(
-      Box::new(tokenizer) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(tokenizer) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }

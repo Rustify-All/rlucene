@@ -356,6 +356,8 @@ impl Closeable for OptionalNullPayloadTokenStream {
 }
 
 impl TokenStream for OptionalNullPayloadTokenStream {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     self.delegate.increment_token()
   }

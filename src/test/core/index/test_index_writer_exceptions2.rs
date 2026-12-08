@@ -36,6 +36,7 @@ use crate::core::index::serial_merge_scheduler::SerialMergeScheduler;
 use crate::core::index::term::Term;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
 use crate::core::store::directory::{Directory, MockDirWrapper};
+use crate::core::util::attribute_source::Attributes;
 use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
 use crate::test_framework::core::analysis::cranky_token_filter::CrankyTokenFilter;
@@ -90,21 +91,22 @@ impl Analyzer for Exceptions2Analyzer {
       false,
     );
     tokenizer.set_enable_checks(false);
-    let stream: Box<dyn TokenStream + Send + Sync> = if field_name.contains("payloads") {
-      // emit some payloads
-      Box::new(MockVariableLengthPayloadFilter::new(
-        Arc::new(Mutex::new(random_from_seed(self.analyzer_seed))),
-        tokenizer,
-      ))
-    } else {
-      Box::new(tokenizer)
-    };
+    let stream: Box<dyn TokenStream<Attrs = Attributes> + Send + Sync> =
+      if field_name.contains("payloads") {
+        // emit some payloads
+        Box::new(MockVariableLengthPayloadFilter::new(
+          Arc::new(Mutex::new(random_from_seed(self.analyzer_seed))),
+          tokenizer,
+        ))
+      } else {
+        Box::new(tokenizer)
+      };
     let stream = CrankyTokenFilter::new(
       stream,
       Arc::new(Mutex::new(random_from_seed(self.analyzer_seed))),
     );
     Ok(TokenStreamComponents::new(
-      Box::new(stream) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(stream) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }

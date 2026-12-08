@@ -18,7 +18,7 @@ use crate::core::analysis::character_utils::CharacterUtils;
 use crate::core::analysis::reader::ReaderEnum;
 use crate::core::analysis::token_filter::{TokenFilter, TokenFilterBase};
 use crate::core::analysis::token_stream::TokenStream;
-use crate::core::util::attribute_source::{AttributeSource, Attributes};
+use crate::core::util::attribute_source::AttributeSource;
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
@@ -55,6 +55,8 @@ impl<TS> TokenStream for MockLowerCaseFilter<TS>
 where
   TS: TokenStream,
 {
+  type Attrs = TS::Attrs;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.token_filter_base.input.increment_token()? {
       let attr = self.get_attribute_source_mut();
@@ -78,15 +80,11 @@ where
     self.token_filter_base.set_reader(input)
   }
 
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    self.token_filter_base.set_reader_test_point()
-  }
-
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &Self::Attrs {
     self.token_filter_base.input.get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
     self.token_filter_base.input.get_attribute_source_mut()
   }
 }

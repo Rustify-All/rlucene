@@ -69,7 +69,9 @@ pub trait CharTermAttribute: Attribute + Display {
   /// `self` for chaining.
   fn set_empty(&mut self) -> &mut Self;
 
-  /// Appends the subsequence `csq[start..end]` to this term.
+  /// Appends the subsequence at the Rust `char` indices `start..end`.
+  /// These indices count Unicode scalar values, like [`Self::length`].
+  /// A missing sequence is treated as `"null"`.
   ///
   /// # Returns
   ///

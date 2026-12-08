@@ -33,6 +33,7 @@ use crate::core::index::terms::Terms;
 use crate::core::index::terms_enum::TermsEnum;
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::util::attribute_source::AttributeSource;
+use crate::core::util::attribute_source::Attributes;
 use crate::core::util::automation::automata::Automata;
 use crate::core::util::automation::character_run_automaton::CharacterRunAutomaton;
 use crate::core::util::automation::operations::Operations;
@@ -540,7 +541,7 @@ impl Analyzer for TooLongTokenAnalyzer {
       5,
     );
     Ok(TokenStreamComponents::new(
-      Box::new(tokenizer) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(tokenizer) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }
@@ -569,7 +570,7 @@ impl Analyzer for RandomRegexpsAnalyzer {
       self.limit,
     );
     Ok(TokenStreamComponents::new(
-      Box::new(tokenizer) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(tokenizer) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }

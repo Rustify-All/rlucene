@@ -66,6 +66,7 @@ use crate::core::search::term_query::TermQuery;
 use crate::core::store::directory::Directory;
 use crate::core::store::{Context, IndexInput, IndexOutput};
 use crate::core::util::HasIdentity;
+use crate::core::util::attribute_source::Attributes;
 use crate::core::util::bytes_ref_iterator::BytesRefIterator;
 use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
@@ -2242,7 +2243,8 @@ impl MockTokenizerAnalyzer {
 impl Analyzer for MockTokenizerAnalyzer {
   fn create_components(&self, _field_name: &str) -> Result<TokenStreamComponents> {
     Ok(TokenStreamComponents::new(
-      Box::new(MockTokenizer::new(self.next_random())) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(MockTokenizer::new(self.next_random()))
+        as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }

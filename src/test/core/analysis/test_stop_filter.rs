@@ -210,6 +210,7 @@ fn do_test_stopwords_positions<T>(
 ) -> Result<()>
 where
   T: TokenStream,
+  T::Attrs: std::fmt::Display,
 {
   stop_filter.reset()?;
   for i in 0..number_of_tokens {

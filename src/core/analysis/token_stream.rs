@@ -16,18 +16,74 @@
  */
 use crate::analysis::common::analysis_impl::core::whitespace_analyzer::WhitespaceAnalyzerTS;
 use crate::core::analysis::dummy::dummy_token_stream::DummyTokenStream;
+#[cfg(not(test))]
+use crate::core::analysis::filtering_token_filter::{
+  FilteringTokenFilter, FilteringTokenFilterBase,
+};
 use crate::core::analysis::lower_case_filter::LowerCaseFilter;
 use crate::core::analysis::reader::ReaderEnum;
 use crate::core::analysis::standard::standard_analyzer::StandardAnalyzerTS;
-use crate::core::analysis::token_attributes::packed_token_attribute_impl::PackedTokenAttributeImpl;
-use crate::core::util::attribute_source::{AttributeSource, Attributes};
+use crate::core::analysis::token_attributes::bytes_term_attribute_impl::BytesTermAttributeImpl;
+use crate::core::analysis::token_attributes::packed_token_attribute_impl::{
+  PackedTokenAttribute, PackedTokenAttributeImpl,
+};
+use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attributes};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::impl_from_for_enum;
 use parking_lot::{ArcMutexGuard, RawMutex};
 use std::cell::RefMut;
 
+/// The attributes a token stream exposes to its filters and consumers.
+pub trait TokenStreamAttributes: AttributeSource {
+  /// Reports whether the source supplies the requested attribute.
+  fn has_attribute(&self, key: AttributeKey) -> bool;
+
+  /// Registers default attributes where the source permits registration.
+  fn ensure_packed_token_attributes(&mut self, _required: &[AttributeKey]) {}
+
+  /// Prepares attributes for indexing and reports whether term bytes are supplied.
+  fn ensure_indexing_attributes(&mut self) -> bool {
+    self.has_attribute(AttributeKey::TermToBytesRef)
+  }
+
+  fn char_term_buffer(&self) -> Result<(usize, &[char])> {
+    Ok((self.length()?, self.buffer()?))
+  }
+
+  fn char_term_buffer_mut(&mut self) -> Result<(usize, &mut [char])> {
+    Ok((self.length()?, self.buffer_mut()?))
+  }
+
+  fn add_position_increment(&mut self, increment: i32) -> Result<()> {
+    self.set_position_increment(self.get_position_increment()? + increment)
+  }
+
+  #[doc(hidden)]
+  fn clear_and_get_packed_for_tokenizer(
+    &mut self,
+    _required: &[AttributeKey],
+  ) -> Result<Option<&mut PackedTokenAttribute>> {
+    self.clear_attributes()?;
+    Ok(None)
+  }
+
+  #[doc(hidden)]
+  fn packed_token_mut(&mut self) -> Option<&mut PackedTokenAttribute> {
+    None
+  }
+
+  #[doc(hidden)]
+  fn binary_token_and_packed_mut(
+    &mut self,
+  ) -> Option<(&mut BytesTermAttributeImpl, &mut PackedTokenAttribute)> {
+    None
+  }
+}
+
 pub trait TokenStream: Closeable {
+  type Attrs: TokenStreamAttributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     Err(LuceneError::unsupported_operation(
       "must be implemented by sub",
@@ -44,21 +100,56 @@ pub trait TokenStream: Closeable {
   fn default_reset(&mut self) -> Result<()> {
     Ok(())
   }
-  fn get_attribute_source(&self) -> &Attributes;
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes;
+  fn get_attribute_source(&self) -> &Self::Attrs;
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs;
   fn set_reader(&mut self, _input: ReaderEnum) -> Result<()> {
-    Ok(())
-  }
-  fn set_reader_test_point(&mut self) -> Result<()> {
     Ok(())
   }
 }
 
-pub struct TokenStreamBase {
-  pub(crate) att: Attributes,
+/// An operation on a concrete stream borrowed for the duration of the call.
+pub(crate) trait TokenStreamVisitor {
+  type Output;
+
+  fn visit<S: TokenStream + ?Sized>(self, stream: &mut S) -> Self::Output;
 }
-impl TokenStreamBase {
-  pub fn new(att: Attributes) -> Self {
+
+/// An attribute source with concrete storage for an indexed token.
+/// Its accessors resolve directly to the built-in attribute implementations.
+#[cfg(not(test))]
+pub(crate) trait ConcreteTokenStreamAttributes: TokenStreamAttributes {}
+
+#[cfg(not(test))]
+impl ConcreteTokenStreamAttributes for PackedTokenAttribute {}
+
+/// A statically dispatched stream with concrete attributes for indexing.
+#[cfg(not(test))]
+pub(crate) trait ConcreteTokenStream:
+  TokenStream<Attrs: ConcreteTokenStreamAttributes> + Sized
+{
+}
+
+#[cfg(not(test))]
+impl<T: ConcreteTokenStream> ConcreteTokenStream for LowerCaseFilter<T> {}
+
+#[cfg(not(test))]
+impl<T: ConcreteTokenStream, V: FilteringTokenFilterBase> ConcreteTokenStream
+  for FilteringTokenFilter<T, V>
+{
+}
+
+/// An analyzer's built-in stream can lend a concrete stream after reset.
+#[cfg(not(test))]
+pub(crate) trait BuiltinTokenStream: TokenStream<Attrs = Attributes> {
+  /// Borrows the indexing stream when the attributes match its concrete layout.
+  fn concrete_stream(&mut self) -> Option<impl ConcreteTokenStream + '_>;
+}
+
+pub struct TokenStreamBase<A = Attributes> {
+  pub(crate) att: A,
+}
+impl<A> TokenStreamBase<A> {
+  pub fn new(att: A) -> Self {
     Self { att }
   }
 }
@@ -83,10 +174,13 @@ macro_rules! either_token_stream {
             }
         }
 
-        impl<$( $T ),+> TokenStream for $name<$( $T ),+>
+        impl<Attrs, $( $T ),+> TokenStream for $name<$( $T ),+>
         where
-            $( $T: TokenStream ),+
+            Attrs: $crate::core::analysis::token_stream::TokenStreamAttributes,
+            $( $T: TokenStream<Attrs = Attrs> ),+
         {
+            type Attrs = Attrs;
+
             #[inline]
             fn increment_token(&mut self) -> Result<bool> {
                 match self { $( Self::$Variant(inner) => inner.increment_token(), )+ }
@@ -113,12 +207,12 @@ macro_rules! either_token_stream {
             }
 
             #[inline]
-            fn get_attribute_source(&self) -> &Attributes {
+            fn get_attribute_source(&self) -> &Self::Attrs {
                 match self { $( Self::$Variant(inner) => inner.get_attribute_source(), )+ }
             }
 
             #[inline]
-            fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+            fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
                 match self { $( Self::$Variant(inner) => inner.get_attribute_source_mut(), )+ }
             }
 
@@ -126,27 +220,70 @@ macro_rules! either_token_stream {
             fn set_reader(&mut self, input: ReaderEnum) -> Result<()> {
                 match self { $( Self::$Variant(inner) => inner.set_reader(input), )+ }
             }
-
-            #[inline]
-            fn set_reader_test_point(&mut self) -> Result<()> {
-                match self { $( Self::$Variant(inner) => inner.set_reader_test_point(), )+ }
-            }
         }
     };
 }
 either_token_stream!(pub TokenStreamEnum { Whitespace: A, Dummy: B });
 either_token_stream!(pub TokenStreamEnum2 { A: A, B: B });
 either_token_stream!(pub TokenStreamEnum3 { String: A, LowerCase: B, Custom: C });
-either_token_stream!(pub TokenStreamEnum4 { Whitespace: A, Standard: B, Dummy: C, Custom: D });
 
-type CustomAnalyzerTokenStream = Box<dyn TokenStream + Send + Sync>;
+type CustomAnalyzerTokenStream = Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>;
 
-pub type AnalyzerTokenStreams = TokenStreamEnum4<
-  WhitespaceAnalyzerTS,
-  StandardAnalyzerTS,
-  DummyTokenStream,
-  CustomAnalyzerTokenStream,
->;
+macro_rules! analyzer_token_streams {
+  (
+    $name:ident {
+      builtins { $( $variant:ident : $slot:ident => $stream:ty ),+ $(,)? }
+      Dummy: $dummy:ident, Custom: $custom:ident $(,)?
+    }
+  ) => {
+    either_token_stream!(pub $name { $( $variant: $slot, )+ Dummy: $dummy, Custom: $custom });
+
+    /// The concrete variants for built-in analyzers and the dynamic variant for caller streams.
+    pub type AnalyzerTokenStreams = $name<$( $stream, )+ DummyTokenStream, CustomAnalyzerTokenStream>;
+
+    impl_from_for_enum!(
+      AnalyzerTokenStreams,
+      $( $stream => $variant, )+
+      DummyTokenStream => Dummy,
+      CustomAnalyzerTokenStream => Custom,
+    );
+
+    #[cfg(not(test))]
+    impl AnalyzerTokenStreams {
+      /// Selects the indexing stream once, after its owner has been reset.
+      pub(crate) fn visit_after_reset<V: TokenStreamVisitor>(&mut self, visitor: V) -> V::Output {
+        match self {
+          $( Self::$variant(stream) => visit_builtin_stream(stream, visitor), )+
+          Self::Dummy(stream) => visitor.visit(stream),
+          Self::Custom(stream) => visitor.visit(stream),
+        }
+      }
+    }
+  };
+}
+
+analyzer_token_streams!(TokenStreamEnum4 {
+  builtins {
+    Whitespace: A => WhitespaceAnalyzerTS,
+    Standard: B => StandardAnalyzerTS,
+  }
+  Dummy: C,
+  Custom: D,
+});
+
+#[cfg(not(test))]
+#[inline]
+fn visit_builtin_stream<S: BuiltinTokenStream, V: TokenStreamVisitor>(
+  stream: &mut S,
+  visitor: V,
+) -> V::Output {
+  if let Some(mut concrete) = stream.concrete_stream() {
+    return visitor.visit(&mut concrete);
+  }
+  // Callers can replace or extend the attributes through the public stream.
+  visitor.visit(stream)
+}
+
 type NormalizeTokenStreamEnum = TokenStreamEnum3<
   crate::core::analysis::analyzer::StringTokenStream,
   LowerCaseFilter<Box<NormalizeTokenStream>>,
@@ -154,14 +291,6 @@ type NormalizeTokenStreamEnum = TokenStreamEnum3<
 >;
 
 pub struct NormalizeTokenStream(NormalizeTokenStreamEnum);
-
-impl_from_for_enum!(
-    AnalyzerTokenStreams,
-    WhitespaceAnalyzerTS=> Whitespace,
-    StandardAnalyzerTS => Standard,
-    DummyTokenStream => Dummy,
-    Box<dyn TokenStream + Send + Sync> => Custom,
-);
 
 impl From<crate::core::analysis::analyzer::StringTokenStream> for NormalizeTokenStream {
   fn from(v: crate::core::analysis::analyzer::StringTokenStream) -> Self {
@@ -175,8 +304,8 @@ impl From<LowerCaseFilter<Box<NormalizeTokenStream>>> for NormalizeTokenStream {
   }
 }
 
-impl From<Box<dyn TokenStream + Send + Sync>> for NormalizeTokenStream {
-  fn from(v: Box<dyn TokenStream + Send + Sync>) -> Self {
+impl From<CustomAnalyzerTokenStream> for NormalizeTokenStream {
+  fn from(v: CustomAnalyzerTokenStream) -> Self {
     Self(NormalizeTokenStreamEnum::Custom(v))
   }
 }
@@ -185,6 +314,8 @@ impl<T> TokenStream for Box<T>
 where
   T: TokenStream + ?Sized,
 {
+  type Attrs = T::Attrs;
+
   fn increment_token(&mut self) -> Result<bool> {
     (**self).increment_token()
   }
@@ -205,20 +336,16 @@ where
     (**self).default_reset()
   }
 
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &Self::Attrs {
     (**self).get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
     (**self).get_attribute_source_mut()
   }
 
   fn set_reader(&mut self, input: ReaderEnum) -> Result<()> {
     (**self).set_reader(input)
-  }
-
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    (**self).set_reader_test_point()
   }
 }
 
@@ -229,6 +356,8 @@ impl Closeable for NormalizeTokenStream {
 }
 
 impl TokenStream for NormalizeTokenStream {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     self.0.increment_token()
   }
@@ -260,15 +389,13 @@ impl TokenStream for NormalizeTokenStream {
   fn set_reader(&mut self, input: ReaderEnum) -> Result<()> {
     self.0.set_reader(input)
   }
-
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    self.0.set_reader_test_point()
-  }
 }
 impl<T> TokenStream for &mut T
 where
   T: TokenStream,
 {
+  type Attrs = T::Attrs;
+
   fn increment_token(&mut self) -> Result<bool> {
     (**self).increment_token()
   }
@@ -289,20 +416,16 @@ where
     (**self).default_reset()
   }
 
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &Self::Attrs {
     (**self).get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
     (**self).get_attribute_source_mut()
   }
 
   fn set_reader(&mut self, input: ReaderEnum) -> Result<()> {
     (**self).set_reader(input)
-  }
-
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    (**self).set_reader_test_point()
   }
 }
 
@@ -319,6 +442,8 @@ impl<T> TokenStream for RefMut<'_, T>
 where
   T: TokenStream,
 {
+  type Attrs = T::Attrs;
+
   fn increment_token(&mut self) -> Result<bool> {
     (**self).increment_token()
   }
@@ -339,20 +464,16 @@ where
     (**self).default_reset()
   }
 
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &Self::Attrs {
     (**self).get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
     (**self).get_attribute_source_mut()
   }
 
   fn set_reader(&mut self, input: ReaderEnum) -> Result<()> {
     (**self).set_reader(input)
-  }
-
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    (**self).set_reader_test_point()
   }
 }
 
@@ -369,6 +490,8 @@ impl<T> TokenStream for ArcMutexGuard<RawMutex, T>
 where
   T: TokenStream,
 {
+  type Attrs = T::Attrs;
+
   fn increment_token(&mut self) -> Result<bool> {
     (**self).increment_token()
   }
@@ -389,19 +512,15 @@ where
     (**self).default_reset()
   }
 
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &Self::Attrs {
     (**self).get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
     (**self).get_attribute_source_mut()
   }
 
   fn set_reader(&mut self, input: ReaderEnum) -> Result<()> {
     (**self).set_reader(input)
-  }
-
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    (**self).set_reader_test_point()
   }
 }

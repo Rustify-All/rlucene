@@ -339,6 +339,15 @@ where
     self.sub.copy_to(&mut other.sub)
   }
 }
+
+impl<T> crate::core::util::clone::TryClone for CharTermAttributeImpl<T>
+where
+  T: AttributeImpl + CharTermAttributeImplBase + Clone,
+{
+  fn try_clone(&self) -> Result<Self> {
+    Ok(self.clone())
+  }
+}
 impl<T> Hash for CharTermAttributeImpl<T>
 where
   T: AttributeImpl + CharTermAttributeImplBase,
@@ -349,6 +358,7 @@ where
   {
     self.term_length.hash(state);
     self.term_buffer[..self.term_length].hash(state);
+    self.sub.hash_metadata(state);
   }
 }
 impl<T> PartialEq for CharTermAttributeImpl<T>
@@ -360,6 +370,7 @@ where
       return false;
     }
     self.term_buffer[..self.term_length] == other.term_buffer[..other.term_length]
+      && self.sub.matches_metadata(&other.sub)
   }
 }
 impl<T> Display for CharTermAttributeImpl<T>
@@ -421,4 +432,19 @@ impl AttributeImpl for EmptyAttributeImpl {
   }
 }
 impl CharTermAttributeImplBase for EmptyAttributeImpl {}
-pub trait CharTermAttributeImplBase {}
+pub trait CharTermAttributeImplBase {
+  /// Compares attribute values in addition to the character term.
+  fn matches_metadata(&self, _other: &Self) -> bool
+  where
+    Self: Sized,
+  {
+    true
+  }
+
+  /// Hashes the additional attribute values used by `matches_metadata`.
+  fn hash_metadata<H: std::hash::Hasher>(&self, _state: &mut H)
+  where
+    Self: Sized,
+  {
+  }
+}

@@ -1747,7 +1747,7 @@ impl Analyzer for MockTokenizerAnalyzer {
         self.next_random(),
         WHITESPACE.clone(),
         true,
-      )) as Box<dyn TokenStream + Send + Sync>,
+      )) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }
@@ -1910,6 +1910,8 @@ impl RandomTokenStream {
 impl crate::core::util::close::Closeable for RandomTokenStream {}
 
 impl TokenStream for RandomTokenStream {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.i < self.terms.len() {
       self.attr.clear_attributes()?;

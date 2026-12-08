@@ -16,7 +16,7 @@
  */
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerText};
 use crate::core::analysis::reader::ReaderEnum;
-use crate::core::analysis::token_attributes::packed_token_and_binary::BinaryTokenStreamAttributeImpl;
+use crate::core::analysis::token_attributes::bytes_term_attribute_impl::BytesTermAttributeImpl;
 use crate::core::analysis::token_stream::{TokenStream, TokenStreamBase};
 use crate::core::codecs::knn_field_vectors_writer::VectorValueEnum;
 use crate::core::document::field_type::FieldType;
@@ -614,7 +614,7 @@ impl<FT: Borrow<FieldType>> IndexableField for Field<FT> {
           reuse_token_stream.as_ref(),
           Some(ReusedIndexingTokenStream::A(_))
         ) {
-          *reuse_token_stream = Some(ReusedIndexingTokenStream::A(BinaryTokenStream::new()?));
+          *reuse_token_stream = Some(ReusedIndexingTokenStream::A(BinaryTokenStream::new()));
         }
         let stream = reuse_token_stream
           .as_mut()
@@ -1008,12 +1008,12 @@ pub struct BinaryTokenStream {
 
 impl BinaryTokenStream {
   /// Creates a new TokenStream that returns a BytesRef as single token.
-  pub(crate) fn new() -> Result<Self> {
-    Ok(Self {
-      used: false,
+  pub(crate) fn new() -> Self {
+    Self {
+      used: true,
       value: None,
-      token_stream_base: TokenStreamBase::new(BinaryTokenStreamAttributeImpl::new()?.into()),
-    })
+      token_stream_base: TokenStreamBase::new(BytesTermAttributeImpl::new().into()),
+    }
   }
 
   /// Sets the bytes value.
@@ -1030,19 +1030,20 @@ impl Drop for BinaryTokenStream {
 
 impl Closeable for BinaryTokenStream {
   fn close(&mut self) -> Result<()> {
-    let _ = self.value.take();
+    self.value = None;
     Ok(())
   }
 }
 
 impl TokenStream for BinaryTokenStream {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.used {
       return Ok(false);
     }
-    self.token_stream_base.att.clear_attributes()?;
-    let value = self.value.take();
-    self.token_stream_base.att.set_bytes_ref(value)?;
+    // The stream retains its input for reset; the emitted attribute can change independently.
+    self.token_stream_base.att.set_binary_token(&self.value)?;
     self.used = true;
     Ok(true)
   }
@@ -1076,7 +1077,7 @@ impl StringTokenStream {
   /// Creates a new TokenStream that returns a String as single token.
   pub(crate) fn new() -> Self {
     Self {
-      used: false,
+      used: true,
       value: String::new(),
       has_value: false,
       end_offset: 0,
@@ -1116,16 +1117,20 @@ impl Closeable for StringTokenStream {
 }
 
 impl TokenStream for StringTokenStream {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.used {
       return Ok(false);
     }
-    self.token_stream_base.att.clear_attributes()?;
     if !self.has_value {
+      self.token_stream_base.att.clear_attributes()?;
       return Err(LuceneError::illegal_argument("set_value() not call?"));
     }
-    self.token_stream_base.att.append_str(Some(&self.value))?;
-    self.token_stream_base.att.set_offset(0, self.end_offset)?;
+    self
+      .token_stream_base
+      .att
+      .set_string_token(&self.value, self.end_offset)?;
     self.used = true;
     Ok(true)
   }

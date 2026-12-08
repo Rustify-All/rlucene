@@ -187,7 +187,7 @@ impl Analyzer for PositionIncrementGapAnalyzer {
       false,
     );
     Ok(TokenStreamComponents::new(
-      Box::new(tokenizer) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(tokenizer) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }
@@ -258,7 +258,7 @@ impl Analyzer for TokenReuseAnalyzer {
       state: false,
     };
     Ok(TokenStreamComponents::new(
-      Box::new(filter) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(filter) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }
@@ -283,6 +283,8 @@ impl crate::core::util::close::Closeable for TokenReuseFilter {
 }
 
 impl TokenStream for TokenReuseFilter {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.state {
       let attrs = self.token_filter_base.input.get_attribute_source_mut();
@@ -336,10 +338,6 @@ impl TokenStream for TokenReuseFilter {
 
   fn set_reader(&mut self, input: ReaderEnum) -> Result<()> {
     self.token_filter_base.input.set_reader(input)
-  }
-
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    self.token_filter_base.input.set_reader_test_point()
   }
 }
 
@@ -764,6 +762,8 @@ impl PreAnalyzedTokenStream {
 impl crate::core::util::close::Closeable for PreAnalyzedTokenStream {}
 
 impl TokenStream for PreAnalyzedTokenStream {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.index == self.tokens.len() {
       return Ok(false);

@@ -14,7 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#[cfg(feature = "nightly")]
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents};
 #[cfg(feature = "nightly")]
 use crate::core::analysis::token_stream::TokenStream;
@@ -45,6 +44,8 @@ use crate::core::index::two_phase_commit::TwoPhaseCommit;
 use crate::core::search::term_query::TermQuery;
 use crate::core::store::IndexInput;
 use crate::core::store::directory::Directory;
+#[cfg(feature = "nightly")]
+use crate::core::util::attribute_source::Attributes;
 use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind};
@@ -1264,7 +1265,7 @@ fn test_indexing_then_deleting() -> Result<()> {
         true,
       );
       Ok(TokenStreamComponents::new(
-        Box::new(tokenizer) as Box<dyn TokenStream + Send + Sync>,
+        Box::new(tokenizer) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
         None,
       ))
     }

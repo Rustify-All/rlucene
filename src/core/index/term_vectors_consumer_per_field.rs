@@ -37,6 +37,7 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::int_block_pool::IntBlockPool;
 use crate::core::util::{ByteBlockPool, SharedCounter};
 
+#[derive(Clone, Copy)]
 pub(crate) struct TermVectorOptions {
   vectors: bool,
   positions: bool,

@@ -43,6 +43,7 @@ use crate::core::search::term_query::TermQuery;
 use crate::core::search::top_docs::TopDocsLike;
 use crate::core::search::top_score_doc_collector_manager::TopScoreDocCollectorManager;
 use crate::core::util::attribute_source::AttributeSource;
+use crate::core::util::attribute_source::Attributes;
 use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::io_utils::IOUtils;
@@ -88,7 +89,7 @@ impl Analyzer for PhraseQueryAnalyzer {
       false,
     );
     Ok(TokenStreamComponents::new(
-      Box::new(tokenizer) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(tokenizer) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }

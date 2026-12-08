@@ -64,6 +64,15 @@ impl BinaryTokenStreamAttributeImpl {
   }
 }
 impl BinaryTokenStreamAttributeImpl {
+  pub(crate) fn into_parts(
+    self,
+  ) -> (
+    BytesTermAttributeImpl,
+    CharTermAttributeImpl<PackedTokenAttributeImpl>,
+  ) {
+    (self.binary, self.packed_token)
+  }
+
   pub fn get_packed_token(&self) -> &CharTermAttributeImpl<PackedTokenAttributeImpl> {
     &self.packed_token
   }

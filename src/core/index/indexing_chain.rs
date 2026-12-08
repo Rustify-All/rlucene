@@ -15,9 +15,9 @@
  * limitations under the License.
  */
 use crate::core::analysis::analyzer::Analyzer;
-#[cfg(not(test))]
-use crate::core::analysis::token_stream::AnalyzerTokenStreams;
-use crate::core::analysis::token_stream::TokenStream;
+use crate::core::analysis::token_attributes::bytes_term_attribute_impl::BytesTermAttributeImpl;
+use crate::core::analysis::token_attributes::packed_token_attribute_impl::PackedTokenAttribute;
+use crate::core::analysis::token_stream::{TokenStream, TokenStreamAttributes, TokenStreamVisitor};
 use crate::core::codecs::Codec;
 use crate::core::codecs::doc_values_format::DocValuesFormat;
 use crate::core::codecs::field_infos_format::FieldInfosFormat;
@@ -25,8 +25,6 @@ use crate::core::codecs::norms_format::NormsFormat;
 use crate::core::codecs::norms_producer::NormsProducer;
 use crate::core::codecs::points_format::PointsFormat;
 use crate::core::codecs::points_writer::PointsWriter;
-#[cfg(not(test))]
-use crate::core::document::fields::FieldTokenStreamEnum;
 use crate::core::document::fields::{Fields, dispatch_fields};
 use crate::core::document::invertable_field::InvertableType;
 use crate::core::index::BinaryValueEnum;
@@ -63,8 +61,6 @@ use crate::core::analysis::reader::ReaderEnum;
 use crate::core::codecs::knn_vectors_format::KnnVectorsFormat;
 use crate::core::codecs::knn_vectors_writer::KnnVectorsWriter;
 use crate::core::document::field::FieldDataEnum;
-#[cfg(not(test))]
-use crate::core::document::field::IndexingTokenStreamEnum3;
 use crate::core::index::BytesRefValue;
 use crate::core::index::index_writer::{
   IndexingDocument, IndexingFields, MAX_POSITION, MAX_STORED_STRING_LENGTH, MAX_TERM_LENGTH,
@@ -113,7 +109,9 @@ use crate::core::store::directory::Directory;
 use crate::core::util::accountable::Accountable;
 use crate::core::util::allocator_byte::DirectTrackingAllocatorByte;
 use crate::core::util::array_util::ArrayUtil;
-use crate::core::util::attribute_source::{AttributeSource, Attributes, EmptyAttributeSource};
+#[cfg(test)]
+use crate::core::util::attribute_source::Attributes;
+use crate::core::util::attribute_source::{AttributeSource, EmptyAttributeSource};
 use crate::core::util::bit_set::of;
 use crate::core::util::bit_set::{BitSet, SparseFixedBitSetBitSet};
 use crate::core::util::bit_util::BitUtil;
@@ -1641,6 +1639,216 @@ where
   }
 }
 
+/// The built-in binary term and token metadata selected for one inversion step.
+struct BinaryInversionAttributes<'a> {
+  bytes: &'a mut BytesTermAttributeImpl,
+  packed: &'a mut PackedTokenAttribute,
+}
+
+impl AttributeSource for BinaryInversionAttributes<'_> {
+  #[inline]
+  fn start_offset(&self) -> Result<i32> {
+    self.packed.start_offset()
+  }
+
+  #[inline]
+  fn end_offset(&self) -> Result<i32> {
+    self.packed.end_offset()
+  }
+
+  #[inline]
+  fn get_position_increment(&self) -> Result<i32> {
+    self.packed.get_position_increment()
+  }
+
+  #[inline]
+  fn get_payload(&self) -> Result<Option<&BytesRef<Vec<u8>>>> {
+    self.packed.get_payload()
+  }
+
+  #[inline]
+  fn get_bytes_ref(&mut self) -> Result<Option<&BytesRef<Vec<u8>>>> {
+    self.bytes.get_bytes_ref()
+  }
+
+  #[inline]
+  fn get_term_frequency(&self) -> Result<i32> {
+    self.packed.get_term_frequency()
+  }
+
+  fn clear_attributes(&mut self) -> Result<()> {
+    self.bytes.clear_attributes()?;
+    self.packed.clear_attributes()
+  }
+}
+
+struct TokenStreamInversion<'a> {
+  state: &'a mut FieldInvertState,
+  terms_hash: &'a mut FreqProxTermsWriterPerField,
+  context: &'a mut IndexContext,
+  field_name: &'a str,
+  doc_id: i32,
+  first: bool,
+  vector_options: TermVectorOptions,
+  has_hit_aborting_exception: &'a mut bool,
+  aborting_exception: &'a OnceLock<CaughtResult>,
+}
+
+impl TokenStreamVisitor for TokenStreamInversion<'_> {
+  type Output = Result<()>;
+
+  fn visit<S: TokenStream + ?Sized>(mut self, stream: &mut S) -> Result<()> {
+    let has_term_attribute = stream
+      .get_attribute_source_mut()
+      .ensure_indexing_attributes();
+    let do_vectors = self.terms_hash.start(
+      self.vector_options,
+      self.first,
+      &self.context.term_vectors_bytes_used,
+      &mut self.context.byte_pool,
+    )?;
+    if do_vectors {
+      self.consume_tokens::<true, S>(stream, has_term_attribute)?;
+    } else {
+      self.consume_tokens::<false, S>(stream, has_term_attribute)?;
+    }
+    stream.end()?;
+    self.state.position += stream.get_attribute_source().get_position_increment()?;
+    self.state.offset += stream.get_attribute_source().end_offset()?;
+    Ok(())
+  }
+}
+
+impl TokenStreamInversion<'_> {
+  fn consume_tokens<const VECTORS: bool, S: TokenStream + ?Sized>(
+    &mut self,
+    stream: &mut S,
+    has_term_attribute: bool,
+  ) -> Result<()> {
+    // An increment_token error only loses this document and consumes its doc ID.
+    while stream.increment_token()? {
+      // A custom stream may replace its attributes between tokens.
+      let source = stream.get_attribute_source_mut();
+      if let Some(packed) = TokenStreamAttributes::packed_token_mut(source) {
+        self.invert_token::<VECTORS, _>(packed, has_term_attribute)?;
+      } else if let Some((bytes, packed)) =
+        TokenStreamAttributes::binary_token_and_packed_mut(source)
+      {
+        let mut attributes = BinaryInversionAttributes { bytes, packed };
+        self.invert_token::<VECTORS, _>(&mut attributes, has_term_attribute)?;
+      } else {
+        self.invert_token::<VECTORS, _>(source, has_term_attribute)?;
+      }
+    }
+    Ok(())
+  }
+
+  fn invert_token<const VECTORS: bool, AS: AttributeSource>(
+    &mut self,
+    attribute_source: &mut AS,
+    has_term_attribute: bool,
+  ) -> Result<()> {
+    let invert_state = &mut *self.state;
+    let field_name = self.field_name;
+    let pos_incr = attribute_source.get_position_increment()?;
+    invert_state.position += pos_incr;
+    if invert_state.position < invert_state.last_position {
+      return if pos_incr == 0 {
+        Err(LuceneError::illegal_argument(format!(
+          "first position increment must be > 0 (got 0) for field '{}'",
+          field_name
+        )))
+      } else if pos_incr < 0 {
+        // position increment must be > 0
+        Err(LuceneError::illegal_argument(format!(
+          "position increment must be > 0 (got {}) for field '{}'",
+          pos_incr, field_name
+        )))
+      } else {
+        Err(LuceneError::illegal_argument(format!(
+          "position overflowed i32::MAX (got pos_incr={} last_position={} position={}) for field '{}'",
+          pos_incr, invert_state.last_position, invert_state.position, field_name
+        )))
+      };
+    } else if invert_state.position > MAX_POSITION {
+      return Err(LuceneError::illegal_argument(format!(
+        "position {} too large for field {}",
+        invert_state.position, field_name
+      )));
+    }
+    if pos_incr == 0 {
+      invert_state.num_overlap += 1;
+    }
+    invert_state.last_position = invert_state.position;
+    let start = attribute_source.start_offset()?;
+    let end = attribute_source.end_offset()?;
+    let start_offset = invert_state.offset + start;
+    let end_offset = invert_state.offset + end;
+    if start_offset < invert_state.last_start_offset || end_offset < start_offset {
+      return Err(LuceneError::illegal_argument(format!(
+        "startOffset must be non-negative, and endOffset must be >= startOffset, and offsets must not go backwards offsets: start={} end={} last_start={} for field {}",
+        start_offset, end_offset, invert_state.last_start_offset, field_name
+      )));
+    }
+    invert_state.last_start_offset = start_offset;
+    // update length
+    let tf = attribute_source.get_term_frequency()?;
+    invert_state.length = invert_state.length.checked_add(tf).ok_or_else(|| {
+      LuceneError::illegal_argument(format!("too many tokens for field {}", field_name))
+    })?;
+    if !has_term_attribute {
+      return Err(LuceneError::illegal_argument(format!(
+        "field '{}' is missing TermToBytesRefAttribute",
+        field_name
+      )));
+    }
+    // If we hit an error in here, we abort
+    // all buffered documents since the last
+    // flush, on the likelihood that the
+    // internal state of the terms hash is now
+    // corrupt and should not be flushed to a
+    // new segment:
+    let add_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      self.terms_hash.add_with_bytes_ref_mode::<VECTORS, _>(
+        // use attribute_source's bytes_ref
+        None,
+        self.doc_id,
+        invert_state,
+        attribute_source,
+        self.context,
+      )
+    }));
+    match add_result {
+      Ok(Ok(())) => Ok(()),
+      Ok(Err(e)) if matches!(e.kind(), LuceneErrorKind::MaxBytesLengthExceeded(_)) => {
+        let bytes_ref = attribute_source
+          .get_bytes_ref()?
+          .ok_or_else(|| LuceneError::illegal_state("BytesRef is None in attribute_source"))?;
+        let mut prefix = [0u8; 30];
+        let len = 30.min(bytes_ref.length);
+        prefix[..len].copy_from_slice(&bytes_ref.bytes[bytes_ref.offset..bytes_ref.offset + len]);
+        let mut ia = LuceneError::illegal_argument(format!(
+          "Document contains at least one immense term in field=\"{}\" (whose UTF8 encoding is longer than the max length {}), all of which were skipped. Please correct the analyzer to not produce such terms. The prefix of the first immense term is: '{:?}...', original message: {}",
+          field_name, MAX_TERM_LENGTH, prefix, e
+        ));
+        ia.add_suppressed(e);
+        Err(ia)
+      },
+      add_result => {
+        let failure = add_result
+          .clone_caught_failure("panic while adding term")
+          .ok_or_else(|| LuceneError::illegal_state("term add result must have failed"))?;
+        PerField::on_aborting_exception(
+          self.has_hit_aborting_exception,
+          self.aborting_exception,
+          failure,
+        );
+        unwrap_caught_result!(add_result)
+      },
+    }
+  }
+}
+
 pub(crate) struct PerFieldInversion {
   state: FieldInvertState,
   token_stream: Option<ReusedIndexingTokenStream>,
@@ -1883,176 +2091,32 @@ impl PerField {
       let mut stream = field
         .token_stream(analyzer, token_stream)?
         .ok_or_else(|| LuceneError::illegal_state("Analyzer token_stream is not initialized"))?;
-      // Keep the owner (including the analyzer's stream guard) alive while a concrete
-      // stream is borrowed for the entire reset/increment/end/close sequence.
-      macro_rules! consume_tokens {
-        ($stream:expr, $vectors:literal) => {{
-          while $stream.increment_token()? {
-            // If we hit an error in stream.next below
-            // (which is fairly common, e.g. if analyzer
-            // chokes on a given document), then it's
-            // non-aborting and (above) this one document
-            // will be marked as deleted, but still
-            // consume a docID
-            let attribute_source = $stream.get_attribute_source_mut();
-            // A custom stream may replace its attributes between tokens. Select
-            // once for this token, then keep the inversion and postings concrete.
-            macro_rules! invert_token {
-              ($attribute_source:expr) => {{
-                let attribute_source = $attribute_source;
-            let pos_incr = attribute_source.get_position_increment()?;
-            invert_state.position += pos_incr;
-            if invert_state.position < invert_state.last_position {
-              return if pos_incr == 0 {
-                Err(LuceneError::illegal_argument(format!(
-                  "first position increment must be > 0 (got 0) for field '{}'",
-                  field_name
-                )))
-              } else if pos_incr < 0 {
-                // position increment must be > 0
-                Err(LuceneError::illegal_argument(format!(
-                  "position increment must be > 0 (got {}) for field '{}'",
-                  pos_incr, field_name
-                )))
-              } else {
-                Err(LuceneError::illegal_argument(format!(
-                  "position overflowed i32::MAX (got pos_incr={} last_position={} position={}) for field '{}'",
-                  pos_incr, invert_state.last_position, invert_state.position, field_name
-                )))
-              };
-            } else if invert_state.position > MAX_POSITION {
-              return Err(LuceneError::illegal_argument(format!(
-                "position {} too large for field {}",
-                invert_state.position, field_name
-              )));
-            }
-            if pos_incr == 0 {
-              invert_state.num_overlap += 1;
-            }
-            invert_state.last_position = invert_state.position;
-            let start = attribute_source.start_offset()?;
-            let end = attribute_source.end_offset()?;
-            let start_offset = invert_state.offset + start;
-            let end_offset = invert_state.offset + end;
-            if start_offset < invert_state.last_start_offset || end_offset < start_offset {
-              return Err(LuceneError::illegal_argument(format!(
-                "startOffset must be non-negative, and endOffset must be >= startOffset, and offsets must not go backwards offsets: start={} end={} last_start={} for field {}",
-                start_offset, end_offset, invert_state.last_start_offset, field_name
-              )));
-            }
-            invert_state.last_start_offset = start_offset;
-            // update length
-            let tf = attribute_source.get_term_frequency()?;
-            invert_state.length = invert_state.length.checked_add(tf).ok_or_else(|| {
-              LuceneError::illegal_argument(format!("too many tokens for field {}", field_name))
-            })?;
-            // If we hit an error in here, we abort
-            // all buffered documents since the last
-            // flush, on the likelihood that the
-            // internal state of the terms hash is now
-            // corrupt and should not be flushed to a
-            // new segment:
-            let add_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-              terms_hash_per_field.add_with_bytes_ref_mode::<$vectors, _>(
-                // use attribute_source's bytes_ref
-                None,
-                doc_id,
-                invert_state,
-                attribute_source,
-                context,
-              )
-            }));
-            match add_result {
-              Ok(Ok(())) => {},
-              Ok(Err(e)) if matches!(e.kind(), LuceneErrorKind::MaxBytesLengthExceeded(_)) => {
-                let bytes_ref = attribute_source.get_bytes_ref()?.ok_or_else(|| {
-                  LuceneError::illegal_state("BytesRef is None in attribute_source")
-                })?;
-                let mut prefix = [0u8; 30];
-                let len = 30.min(bytes_ref.length);
-                prefix[..len]
-                  .copy_from_slice(&bytes_ref.bytes[bytes_ref.offset..bytes_ref.offset + len]);
-                let mut ia = LuceneError::illegal_argument(format!(
-                  "Document contains at least one immense term in field=\"{}\" (whose UTF8 encoding is longer than the max length {}), all of which were skipped. Please correct the analyzer to not produce such terms. The prefix of the first immense term is: '{:?}...', original message: {}",
-                  field_name, MAX_TERM_LENGTH, prefix, e
-                ));
-                ia.add_suppressed(e);
-                return Err(ia);
-              },
-              add_result => {
-                let failure = add_result
-                  .clone_caught_failure("panic while adding term")
-                  .ok_or_else(|| LuceneError::illegal_state("term add result must have failed"))?;
-                Self::on_aborting_exception(
-                  has_hit_aborting_exception,
-                  aborting_exception,
-                  failure,
-                );
-                return unwrap_caught_result!(add_result);
-              },
-            }
-              }};
-            }
-            match attribute_source {
-              Attributes::PackedToken(attributes) => invert_token!(attributes),
-              Attributes::BytesTerm(attributes) => invert_token!(attributes),
-              Attributes::BinaryTokenStream(attributes) => invert_token!(attributes),
-              #[cfg(test)]
-              Attributes::RandomTokenStream(attributes) => invert_token!(attributes),
-            }
-          }
-        }};
-      }
-      macro_rules! consume_stream {
-        ($stream:expr) => {{
-          let stream = $stream;
-          let stream_result =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
-              stream.reset()?;
-              let do_vectors = terms_hash_per_field.start(
-                vector_options,
-                first,
-                &context.term_vectors_bytes_used,
-                &mut context.byte_pool,
-              )?;
-              if do_vectors {
-                consume_tokens!(stream, true);
-              } else {
-                consume_tokens!(stream, false);
-              }
-              stream.end()?;
-              invert_state.position += stream.get_attribute_source().get_position_increment()?;
-              invert_state.offset += stream.get_attribute_source().end_offset()?;
-              Ok(())
-            }));
-          succeeded_in_processing_field = matches!(&stream_result, Ok(Ok(())));
-          let close_result =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stream.close()));
-          IOUtils::use_or_suppress_caught_result(stream_result, close_result)
-        }};
-      }
-      #[cfg(test)]
-      {
-        // Instantiate the inversion loop once for the unit tests' token streams.
-        consume_stream!(&mut stream as &mut dyn TokenStream)
-      }
-      #[cfg(not(test))]
-      match &mut stream {
-        IndexingTokenStreamEnum3::AnalyzerTokenStream(stream) => match &mut **stream {
-          AnalyzerTokenStreams::Whitespace(stream) => consume_stream!(stream),
-          AnalyzerTokenStreams::Standard(stream) => consume_stream!(stream),
-          AnalyzerTokenStreams::Dummy(stream) => consume_stream!(stream),
-          AnalyzerTokenStreams::Custom(stream) => consume_stream!(stream),
-        },
-        IndexingTokenStreamEnum3::Reused(stream) => match &mut **stream {
-          ReusedIndexingTokenStream::A(stream) => consume_stream!(stream),
-          ReusedIndexingTokenStream::B(stream) => consume_stream!(stream),
-        },
-        IndexingTokenStreamEnum3::FieldTokenStream(stream) => match &mut **stream {
-          FieldTokenStreamEnum::Dummy(stream) => consume_stream!(stream),
-          FieldTokenStreamEnum::Custom(stream) => consume_stream!(stream),
-        },
-      }
+      let stream_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        stream.reset()?;
+        let inversion = TokenStreamInversion {
+          state: invert_state,
+          terms_hash: terms_hash_per_field,
+          context,
+          field_name,
+          doc_id,
+          first,
+          vector_options,
+          has_hit_aborting_exception,
+          aborting_exception,
+        };
+        #[cfg(test)]
+        {
+          // Instantiate the inversion loop once for the unit tests' token streams.
+          inversion.visit(&mut stream as &mut dyn TokenStream<Attrs = Attributes>)
+        }
+        #[cfg(not(test))]
+        {
+          stream.visit_after_reset(inversion)
+        }
+      }));
+      succeeded_in_processing_field = matches!(&stream_result, Ok(Ok(())));
+      let close_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stream.close()));
+      IOUtils::use_or_suppress_caught_result(stream_result, close_result)
     }));
 
     if !succeeded_in_processing_field && info_stream.is_enabled("DW") {

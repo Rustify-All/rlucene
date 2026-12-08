@@ -16,7 +16,7 @@
  */
 use crate::core::analysis::token_filter::{TokenFilter, TokenFilterBase};
 use crate::core::analysis::token_stream::TokenStream;
-use crate::core::util::attribute_source::{AttributeSource, Attributes};
+use crate::core::util::attribute_source::AttributeSource;
 use crate::core::util::automation::automata::Automata;
 use crate::core::util::automation::character_run_automaton::CharacterRunAutomaton;
 use crate::core::util::automation::operations::Operations;
@@ -100,7 +100,7 @@ where
     }
   }
 
-  fn is_filtered(&self, attr: &Attributes) -> Result<bool> {
+  fn is_filtered(&self, attr: &TS::Attrs) -> Result<bool> {
     let len = attr.length()?;
     let term = attr.buffer()?[..len].iter().collect::<String>();
     self.filter.run_str(&term)
@@ -120,6 +120,8 @@ impl<TS> TokenStream for MockTokenFilter<TS>
 where
   TS: TokenStream,
 {
+  type Attrs = TS::Attrs;
+
   fn increment_token(&mut self) -> Result<bool> {
     self.skipped_positions = 0;
     while self.token_filter_base.input.increment_token()? {
@@ -152,15 +154,11 @@ where
     self.token_filter_base.input.set_reader(input)
   }
 
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    self.token_filter_base.input.set_reader_test_point()
-  }
-
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &Self::Attrs {
     self.token_filter_base.input.get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
     self.token_filter_base.input.get_attribute_source_mut()
   }
 }

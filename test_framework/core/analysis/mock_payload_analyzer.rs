@@ -51,7 +51,7 @@ impl Analyzer for MockPayloadAnalyzer {
     let tokenizer = MockTokenizer::new(random());
     let filter = MockPayloadFilter::new(tokenizer, field_name);
     Ok(TokenStreamComponents::new(
-      Box::new(filter) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(filter) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }
@@ -104,6 +104,8 @@ impl<TS> TokenStream for MockPayloadFilter<TS>
 where
   TS: TokenStream,
 {
+  type Attrs = TS::Attrs;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.token_filter_base.input.increment_token()? {
       let attr = self.token_filter_base.input.get_attribute_source_mut();
@@ -139,15 +141,11 @@ where
     self.token_filter_base.input.set_reader(input)
   }
 
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    self.token_filter_base.input.set_reader_test_point()
-  }
-
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &Self::Attrs {
     self.token_filter_base.input.get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
     self.token_filter_base.input.get_attribute_source_mut()
   }
 }

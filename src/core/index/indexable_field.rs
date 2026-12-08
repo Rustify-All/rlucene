@@ -17,6 +17,8 @@
 
 use crate::core::analysis::analyzer::Analyzer;
 use crate::core::analysis::reader::ReaderEnum;
+#[cfg(not(test))]
+use crate::core::analysis::token_stream::TokenStreamVisitor;
 use crate::core::analysis::token_stream::{AnalyzerTokenStreams, TokenStreamEnum2};
 use crate::core::document::field::{BinaryTokenStream, StringTokenStream};
 use crate::core::document::field::{FieldDataEnum, IndexingTokenStreamEnum3};
@@ -146,6 +148,30 @@ pub type IndexingTokenStream<'a> = Option<
   >,
 >;
 pub type ReusedIndexingTokenStream = TokenStreamEnum2<BinaryTokenStream, StringTokenStream>;
+
+#[cfg(not(test))]
+impl<'a>
+  IndexingTokenStreamEnum3<
+    ArcMutexGuard<RawMutex, AnalyzerTokenStreams>,
+    &'a mut ReusedIndexingTokenStream,
+    &'a mut FieldTokenStreamEnum,
+  >
+{
+  pub(crate) fn visit_after_reset<V: TokenStreamVisitor>(&mut self, visitor: V) -> V::Output {
+    match self {
+      Self::AnalyzerTokenStream(stream) => stream.visit_after_reset(visitor),
+      Self::Reused(stream) => match &mut **stream {
+        ReusedIndexingTokenStream::A(stream) => visitor.visit(stream),
+        ReusedIndexingTokenStream::B(stream) => visitor.visit(stream),
+      },
+      Self::FieldTokenStream(stream) => match &mut **stream {
+        FieldTokenStreamEnum::Dummy(stream) => visitor.visit(stream),
+        FieldTokenStreamEnum::Custom(stream) => visitor.visit(stream),
+      },
+    }
+  }
+}
+
 /// Binary value returned by an indexable field.
 ///
 /// Borrowed values reuse existing Vec-backed storage, slice values borrow external

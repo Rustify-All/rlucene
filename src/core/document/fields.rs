@@ -330,7 +330,7 @@ impl IndexableField for Fields {
   }
 }
 
-pub type CustomTokenStream = Box<dyn TokenStream + Send + Sync>;
+pub type CustomTokenStream = Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>;
 pub enum FieldTokenStreamEnum {
   Dummy(DummyTokenStream),
   Custom(CustomTokenStream),
@@ -338,7 +338,7 @@ pub enum FieldTokenStreamEnum {
 impl FieldTokenStreamEnum {
   pub fn custom<S>(sim: S) -> Self
   where
-    S: TokenStream + Send + Sync + 'static,
+    S: TokenStream<Attrs = Attributes> + Send + Sync + 'static,
   {
     FieldTokenStreamEnum::Custom(Box::new(sim))
   }
@@ -354,6 +354,8 @@ impl Closeable for FieldTokenStreamEnum {
 }
 
 impl TokenStream for FieldTokenStreamEnum {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     match self {
       FieldTokenStreamEnum::Dummy(dummy) => dummy.increment_token(),
@@ -407,13 +409,6 @@ impl TokenStream for FieldTokenStreamEnum {
     match self {
       FieldTokenStreamEnum::Dummy(dummy) => dummy.set_reader(_input),
       FieldTokenStreamEnum::Custom(custom) => custom.set_reader(_input),
-    }
-  }
-
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    match self {
-      FieldTokenStreamEnum::Dummy(dummy) => dummy.set_reader_test_point(),
-      FieldTokenStreamEnum::Custom(custom) => custom.set_reader_test_point(),
     }
   }
 }

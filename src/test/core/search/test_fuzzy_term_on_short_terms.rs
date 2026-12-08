@@ -26,6 +26,7 @@ use crate::core::index::term::Term;
 use crate::core::search::fuzzy_query::FuzzyQuery;
 use crate::core::search::query::{IntoQuery, QueryBase};
 use crate::core::store::directory::DirEnum;
+use crate::core::util::attribute_source::Attributes;
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::analysis::mock_tokenizer::{MockTokenizer, SIMPLE};
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
@@ -143,7 +144,7 @@ impl Analyzer for FuzzyTermOnShortTermsAnalyzer {
       true,
     );
     Ok(TokenStreamComponents::new(
-      Box::new(tokenizer) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(tokenizer) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }

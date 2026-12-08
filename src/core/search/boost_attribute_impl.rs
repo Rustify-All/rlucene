@@ -17,6 +17,8 @@
 use crate::core::search::boost_attribute::{BoostAttribute, DEFAULT_BOOST};
 use crate::core::util::attribute::Attribute;
 use crate::core::util::attribute_impl::AttributeImpl;
+use crate::core::util::attribute_source::AttributeSource;
+use crate::core::util::clone::TryClone;
 use crate::core::util::error::lucene_error::Result;
 /// Implementation of [`BoostAttribute`].
 pub struct BoostAttributeImpl {
@@ -63,5 +65,31 @@ impl BoostAttribute for BoostAttributeImpl {
 
   fn get_boost(&self) -> f32 {
     self.boost
+  }
+}
+
+impl TryClone for BoostAttributeImpl {
+  fn try_clone(&self) -> Result<Self> {
+    Ok(self.clone())
+  }
+}
+
+impl AttributeSource for BoostAttributeImpl {
+  fn get_boost(&self) -> Result<f32> {
+    Ok(BoostAttribute::get_boost(self))
+  }
+
+  fn set_boost(&mut self, boost: f32) -> Result<()> {
+    BoostAttribute::set_boost(self, boost);
+    Ok(())
+  }
+
+  fn end_attributes(&mut self) {
+    self.end();
+  }
+
+  fn clear_attributes(&mut self) -> Result<()> {
+    self.clear();
+    Ok(())
   }
 }

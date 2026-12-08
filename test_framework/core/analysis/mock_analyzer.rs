@@ -126,9 +126,13 @@ impl MockAnalyzer {
     StdRng::seed_from_u64(self.tokenizer_random.lock().random())
   }
 
-  fn maybe_payload<TS>(&self, stream: TS, field_name: &str) -> Box<dyn TokenStream + Send + Sync>
+  fn maybe_payload<TS>(
+    &self,
+    stream: TS,
+    field_name: &str,
+  ) -> Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>
   where
-    TS: TokenStream + Send + Sync + 'static,
+    TS: TokenStream<Attrs = Attributes> + Send + Sync + 'static,
   {
     let mut previous_mappings = self.previous_mappings.lock();
     let val = match previous_mappings.get(field_name) {
@@ -217,7 +221,11 @@ impl Analyzer for MockAnalyzer {
     in_: NormalizeTokenStream,
   ) -> Result<NormalizeTokenStream> {
     if self.lower_case {
-      Ok((Box::new(MockLowerCaseFilter::new(in_)) as Box<dyn TokenStream + Send + Sync>).into())
+      Ok(
+        (Box::new(MockLowerCaseFilter::new(in_))
+          as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>)
+          .into(),
+      )
     } else {
       Ok(in_)
     }
@@ -271,6 +279,8 @@ impl<TS> TokenStream for MockFilterWrap<TS>
 where
   TS: TokenStream,
 {
+  type Attrs = TS::Attrs;
+
   fn increment_token(&mut self) -> Result<bool> {
     self.filter.increment_token()
   }
@@ -291,19 +301,15 @@ where
     self.filter.default_end()
   }
 
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &Self::Attrs {
     self.filter.get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
     self.filter.get_attribute_source_mut()
   }
 
   fn set_reader(&mut self, input: ReaderEnum) -> Result<()> {
     self.filter.set_reader(input)
-  }
-
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    self.filter.set_reader_test_point()
   }
 }

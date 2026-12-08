@@ -18,6 +18,8 @@ use crate::core::analysis::token_attributes::payload_attribute::PayloadAttribute
 use crate::core::index::BytesRef;
 use crate::core::util::attribute::Attribute;
 use crate::core::util::attribute_impl::AttributeImpl;
+use crate::core::util::attribute_source::AttributeSource;
+use crate::core::util::clone::TryClone;
 use crate::core::util::error::lucene_error::Result;
 #[cfg(any(test, debug_assertions))]
 use std::collections::HashSet;
@@ -81,6 +83,32 @@ impl AttributeImpl for PayloadAttributeImpl {
         other.payload = None;
       },
     }
+    Ok(())
+  }
+}
+
+impl TryClone for PayloadAttributeImpl {
+  fn try_clone(&self) -> Result<Self> {
+    Ok(self.clone())
+  }
+}
+
+impl AttributeSource for PayloadAttributeImpl {
+  fn get_payload(&self) -> Result<Option<&BytesRef<Vec<u8>>>> {
+    Ok(PayloadAttribute::get_payload(self))
+  }
+
+  fn set_payload(&mut self, payload: Option<BytesRef<Vec<u8>>>) -> Result<()> {
+    PayloadAttribute::set_payload(self, payload);
+    Ok(())
+  }
+
+  fn end_attributes(&mut self) {
+    self.end();
+  }
+
+  fn clear_attributes(&mut self) -> Result<()> {
+    self.clear();
     Ok(())
   }
 }

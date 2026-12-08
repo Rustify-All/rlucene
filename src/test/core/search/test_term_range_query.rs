@@ -570,7 +570,7 @@ impl Analyzer for SingleCharAnalyzer {
   fn create_components(&self, _field: &str) -> Result<TokenStreamComponents> {
     Ok(TokenStreamComponents::new(
       Box::new(SingleCharTokenizer::new())
-        as Box<dyn crate::core::analysis::token_stream::TokenStream + Send + Sync>,
+        as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }
@@ -608,6 +608,8 @@ impl crate::core::util::close::Closeable for SingleCharTokenizer {
 }
 
 impl TokenStream for SingleCharTokenizer {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.done {
       return Ok(false);

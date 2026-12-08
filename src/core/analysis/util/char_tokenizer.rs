@@ -17,169 +17,262 @@
 use crate::core::analysis::character_utils::{CharacterBuffer, CharacterUtils};
 use crate::core::analysis::reader::ReaderEnum;
 use crate::core::analysis::standard::standard_tokenizer::MAX_TOKEN_LENGTH_LIMIT;
-use crate::core::analysis::token_stream::{TokenStream, default_attribute};
+#[cfg(not(test))]
+use crate::core::analysis::token_attributes::packed_token_attribute_impl::PackedTokenAttribute;
+#[cfg(not(test))]
+use crate::core::analysis::token_stream::{BuiltinTokenStream, ConcreteTokenStream};
+use crate::core::analysis::token_stream::{TokenStream, TokenStreamAttributes, default_attribute};
 use crate::core::analysis::tokenizer::{Tokenizer, TokenizerBase};
-use crate::core::util::attribute_source::{AttributeSource, Attributes};
+use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attributes};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-pub struct CharTokenizer<S> {
+const REQUIRED_ATTRIBUTES: &[AttributeKey] = &[AttributeKey::CharTerm, AttributeKey::Offset];
+
+pub struct CharTokenizer<S, A: TokenStreamAttributes = Attributes> {
+  state: CharTokenizerState<S>,
+  pub(crate) tokenizer_base: TokenizerBase<A>,
+}
+
+struct CharTokenizerState<S> {
   offset: i32,
   buffer_index: usize,
   data_len: usize,
   final_offset: i32,
   max_token_len: usize,
   io_buffer: CharacterBuffer,
-  pub(crate) tokenizer_base: TokenizerBase,
   sub: S,
 }
-impl<S> CharTokenizer<S>
+impl<S> CharTokenizer<S, Attributes>
 where
   S: CharTokenizerBase,
 {
   pub fn new(sub: S) -> Result<Self> {
     Self::with_max_token_len(default_attribute()?, DEFAULT_MAX_WORD_LEN, sub)
   }
+
   pub fn with_att(att: Attributes, sub: S) -> Result<Self> {
-    Self::with_max_token_len(att, DEFAULT_MAX_WORD_LEN, sub)
+    Self::with_attributes(att, sub)
   }
+
   pub fn with_max_token_len(att: Attributes, max_token_len: usize, sub: S) -> Result<Self> {
+    Self::with_max_token_len_and_attributes(att, max_token_len, sub)
+  }
+}
+
+#[cfg(not(test))]
+impl<S: CharTokenizerBase> BuiltinTokenStream for CharTokenizer<S> {
+  fn concrete_stream(&mut self) -> Option<impl ConcreteTokenStream + '_> {
+    let att = self
+      .tokenizer_base
+      .token_stream_base
+      .att
+      .packed_token_mut()?;
+    Some(CharPackedStream {
+      state: &mut self.state,
+      input: &mut self.tokenizer_base.input,
+      att,
+    })
+  }
+}
+
+impl<S, A> CharTokenizer<S, A>
+where
+  S: CharTokenizerBase,
+  A: TokenStreamAttributes,
+{
+  pub fn with_attributes(att: A, sub: S) -> Result<Self> {
+    Self::with_max_token_len_and_attributes(att, DEFAULT_MAX_WORD_LEN, sub)
+  }
+
+  pub fn with_max_token_len_and_attributes(
+    mut att: A,
+    max_token_len: usize,
+    sub: S,
+  ) -> Result<Self> {
     if max_token_len > MAX_TOKEN_LENGTH_LIMIT || max_token_len == 0 {
       return Err(LuceneError::illegal_argument(format!(
         "maxTokenLen must be greater than 0 and less than {}, passed: {}",
         MAX_TOKEN_LENGTH_LIMIT, max_token_len
       )));
     }
+    att.ensure_packed_token_attributes(REQUIRED_ATTRIBUTES);
     Ok(CharTokenizer {
-      offset: 0,
-      buffer_index: 0,
-      data_len: 0,
-      final_offset: 0,
-      max_token_len,
-      io_buffer: CharacterUtils::new_character_buffer(I_BUFFER_SIZE)?,
+      state: CharTokenizerState {
+        offset: 0,
+        buffer_index: 0,
+        data_len: 0,
+        final_offset: 0,
+        max_token_len,
+        io_buffer: CharacterUtils::new_character_buffer(I_BUFFER_SIZE)?,
+        sub,
+      },
       tokenizer_base: TokenizerBase::new(att),
-      sub,
     })
   }
 }
 
-impl<S> Drop for CharTokenizer<S> {
+impl<S: CharTokenizerBase> CharTokenizerState<S> {
+  #[inline]
+  fn scan_token<A: AttributeSource>(
+    &mut self,
+    input: &mut ReaderEnum,
+    att: &mut A,
+  ) -> Result<bool> {
+    let mut length: usize = 0;
+    let mut start: i32 = -1;
+    let mut end: i32 = -1;
+    loop {
+      if self.buffer_index >= self.data_len {
+        CharacterUtils::fill(&mut self.io_buffer, input)?;
+        if self.io_buffer.get_length() == 0 {
+          self.data_len = 0;
+          if length > 0 {
+            break;
+          } else {
+            self.final_offset = input.correct_offset(self.offset);
+            return Ok(false);
+          }
+        }
+        self.data_len = self.io_buffer.get_length();
+        self.buffer_index = 0;
+      }
+      let c = self.io_buffer.get_buffer()[self.buffer_index];
+      self.buffer_index += 1;
+      // Rust buffers contain scalar values; Lucene offsets count UTF-16 code units.
+      let char_count = c.len_utf16() as i32;
+      self.offset += char_count;
+      if self.sub.is_token_char(&c) {
+        let mut buffer = att.buffer_mut()?;
+        if length == 0 {
+          // start of token
+          debug_assert_eq!(start, -1);
+          start = self.offset - char_count;
+          end = start;
+        } else if length >= buffer.len() - 1 {
+          buffer = att.resize_buffer(2 + length)?;
+        }
+
+        buffer[length] = c;
+        length += 1;
+        end += char_count;
+
+        if end - start >= self.max_token_len as i32 {
+          break;
+        }
+      } else if length > 0 {
+        break;
+      }
+    }
+    att.set_length(length)?;
+    debug_assert_ne!(start, -1);
+    self.final_offset = input.correct_offset(end);
+    att.set_offset(input.correct_offset(start), self.final_offset)?;
+    Ok(true)
+  }
+
+  #[inline]
+  fn finish<A: AttributeSource>(&self, att: &mut A) -> Result<()> {
+    att.end_attributes();
+    att.set_offset(self.final_offset, self.final_offset)
+  }
+}
+
+#[cfg(not(test))]
+struct CharPackedStream<'a, S> {
+  state: &'a mut CharTokenizerState<S>,
+  input: &'a mut ReaderEnum,
+  att: &'a mut PackedTokenAttribute,
+}
+
+// The owning tokenizer manages the reader's lifecycle.
+#[cfg(not(test))]
+impl<S> Closeable for CharPackedStream<'_, S> {}
+
+#[cfg(not(test))]
+impl<S: CharTokenizerBase> ConcreteTokenStream for CharPackedStream<'_, S> {}
+
+#[cfg(not(test))]
+impl<S: CharTokenizerBase> TokenStream for CharPackedStream<'_, S> {
+  type Attrs = PackedTokenAttribute;
+
+  #[inline]
+  fn increment_token(&mut self) -> Result<bool> {
+    self.att.clear_attributes()?;
+    self.state.scan_token(self.input, self.att)
+  }
+
+  fn end(&mut self) -> Result<()> {
+    self.state.finish(self.att)
+  }
+
+  #[inline]
+  fn get_attribute_source(&self) -> &Self::Attrs {
+    self.att
+  }
+
+  #[inline]
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
+    self.att
+  }
+}
+
+impl<S, A: TokenStreamAttributes> Drop for CharTokenizer<S, A> {
   fn drop(&mut self) {
     let _ = self.tokenizer_base.close();
   }
 }
 
-impl<S> Closeable for CharTokenizer<S>
+impl<S, A> Closeable for CharTokenizer<S, A>
 where
   S: CharTokenizerBase,
+  A: TokenStreamAttributes,
 {
   fn close(&mut self) -> Result<()> {
     self.tokenizer_base.close()
   }
 }
 
-impl<S> TokenStream for CharTokenizer<S>
+impl<S, A> TokenStream for CharTokenizer<S, A>
 where
   S: CharTokenizerBase,
+  A: TokenStreamAttributes,
 {
+  type Attrs = A;
+
   fn increment_token(&mut self) -> Result<bool> {
     // A caller may replace attributes between calls. Select for this call,
     // then keep the original character/token body concrete.
-    macro_rules! increment_with_attributes {
-      ($attributes:expr) => {{
-        let att = $attributes;
-        att.clear_attributes()?;
-        let mut length: usize = 0;
-        let mut start: i32 = -1;
-        let mut end: i32 = -1;
-        loop {
-          if self.buffer_index >= self.data_len {
-            // // read supplementary char aware with CharacterUtils
-            CharacterUtils::fill(&mut self.io_buffer, &mut self.tokenizer_base.input)?;
-            if self.io_buffer.get_length() == 0 {
-              self.data_len = 0;
-              if length > 0 {
-                break;
-              } else {
-                let offset = self.offset;
-                self.final_offset = self.tokenizer_base.input.correct_offset(offset);
-                return Ok(false);
-              }
-            }
-            self.data_len = self.io_buffer.get_length();
-            self.buffer_index = 0;
-          }
-          let c = self.io_buffer.get_buffer()[self.buffer_index];
-          self.buffer_index += 1;
-          // Rust buffers contain scalar values; Lucene offsets count UTF-16 code units.
-          let char_count = c.len_utf16() as i32;
-          self.offset += char_count;
-          if self.sub.is_token_char(&c) {
-            let mut buffer = att.buffer_mut()?;
-            if length == 0 {
-              // start of token
-              debug_assert_eq!(start, -1);
-              start = self.offset - char_count;
-              end = start;
-            } else if length >= buffer.len() - 1 {
-              buffer = att.resize_buffer(2 + length)?;
-            }
-
-            buffer[length] = c;
-            length += 1;
-            end += char_count;
-
-            if end - start >= self.max_token_len as i32 {
-              break;
-            }
-          } else if length > 0 {
-            break;
-          }
-        }
-        att.set_length(length)?;
-        debug_assert_ne!(start, -1);
-        self.final_offset = self.tokenizer_base.input.correct_offset(end);
-        att.set_offset(
-          self.tokenizer_base.input.correct_offset(start),
-          self.final_offset,
-        )?;
-        Ok(true)
-      }};
-    }
-    match &mut self.tokenizer_base.token_stream_base.att {
-      Attributes::PackedToken(att) => increment_with_attributes!(att),
-      Attributes::BytesTerm(att) => increment_with_attributes!(att),
-      Attributes::BinaryTokenStream(att) => increment_with_attributes!(att),
-      #[cfg(test)]
-      Attributes::RandomTokenStream(att) => increment_with_attributes!(att),
+    let input = &mut self.tokenizer_base.input;
+    let source = &mut self.tokenizer_base.token_stream_base.att;
+    if let Some(att) = source.clear_and_get_packed_for_tokenizer(REQUIRED_ATTRIBUTES)? {
+      self.state.scan_token(input, att)
+    } else {
+      self.state.scan_token(input, source)
     }
   }
 
   fn end(&mut self) -> Result<()> {
-    self.tokenizer_base.end()?;
-    // set final offset
     self
-      .tokenizer_base
-      .token_stream_base
-      .att
-      .set_offset(self.final_offset, self.final_offset)
+      .state
+      .finish(&mut self.tokenizer_base.token_stream_base.att)
   }
 
   fn reset(&mut self) -> Result<()> {
     self.tokenizer_base.reset()?;
-    self.buffer_index = 0;
-    self.offset = 0;
-    self.data_len = 0;
-    self.final_offset = 0;
-    self.io_buffer.reset();
+    self.state.buffer_index = 0;
+    self.state.offset = 0;
+    self.state.data_len = 0;
+    self.state.final_offset = 0;
+    self.state.io_buffer.reset();
     Ok(())
   }
 
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &A {
     self.tokenizer_base.get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut A {
     self.tokenizer_base.get_attribute_source_mut()
   }
 
@@ -188,15 +281,16 @@ where
   }
 }
 
-impl<S> Tokenizer for CharTokenizer<S>
+impl<S, A> Tokenizer for CharTokenizer<S, A>
 where
   S: CharTokenizerBase,
+  A: TokenStreamAttributes,
 {
-  fn get_tokenizer_base_mut(&mut self) -> &mut TokenizerBase {
+  fn get_tokenizer_base_mut(&mut self) -> &mut TokenizerBase<A> {
     &mut self.tokenizer_base
   }
 
-  fn get_tokenizer_base(&self) -> &TokenizerBase {
+  fn get_tokenizer_base(&self) -> &TokenizerBase<A> {
     &self.tokenizer_base
   }
 }

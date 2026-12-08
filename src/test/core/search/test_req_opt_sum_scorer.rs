@@ -14,7 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::core::analysis::token_attributes::term_frequency_attribute::TermFrequencyAttribute;
 use crate::core::analysis::token_stream::TokenStream;
 use crate::core::document::document::Document;
 use crate::core::document::field::{Field, Store};
@@ -581,6 +580,8 @@ impl TermFreqTokenStream {
 impl crate::core::util::close::Closeable for TermFreqTokenStream {}
 
 impl TokenStream for TermFreqTokenStream {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.finish {
       return Ok(false);
@@ -588,13 +589,8 @@ impl TokenStream for TermFreqTokenStream {
 
     self.clear_attributes()?;
 
-    match self.attr {
-      Attributes::PackedToken(ref mut token_attr) => {
-        token_attr.append_str(Some(&self.term))?;
-        token_attr.sub.set_term_frequency(self.term_freq)?;
-      },
-      _ => unreachable!("PackedTokenAttribute not found in TermFreqTokenStream"),
-    }
+    self.attr.append_str(Some(&self.term))?;
+    self.attr.set_term_frequency(self.term_freq)?;
 
     self.finish = true;
     Ok(true)

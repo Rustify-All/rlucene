@@ -33,6 +33,7 @@ use crate::core::index::serial_merge_scheduler::SerialMergeScheduler;
 use crate::core::index::term::Term;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
 use crate::core::search::term_query::TermQuery;
+use crate::core::util::attribute_source::Attributes;
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::analysis::mock_fixed_length_payload_filter::MockFixedLengthPayloadFilter;
@@ -858,7 +859,7 @@ impl Analyzer for CommitOnCloseDiskUsageNoPayloadAnalyzer {
         self.next_random(),
         WHITESPACE.clone(),
         true,
-      )) as Box<dyn TokenStream + Send + Sync>,
+      )) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }
@@ -906,7 +907,7 @@ impl Analyzer for CommitOnCloseDiskUsageFixedLengthPayloadAnalyzer {
       self.length,
     );
     Ok(TokenStreamComponents::new(
-      Box::new(filter) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(filter) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }

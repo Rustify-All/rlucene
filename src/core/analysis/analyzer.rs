@@ -23,7 +23,7 @@ use crate::core::analysis::token_stream::{
 };
 use crate::core::index::BytesRef;
 use crate::core::util::IOUtils;
-use crate::core::util::attribute_source::{AttributeSource, Attributes};
+use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attributes};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::impl_from_for_enum;
@@ -299,6 +299,8 @@ pub trait Analyzer: Closeable + Send + Sync {
 
       let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
         || -> Result<BytesRef<Vec<u8>>> {
+          ts.get_attribute_source_mut()
+            .ensure_packed_token_attributes(&[AttributeKey::TermToBytesRef]);
           ts.reset()?;
           if !ts.increment_token()? {
             return Err(LuceneError::illegal_state(format!(
@@ -724,7 +726,7 @@ impl TokenStreamComponents {
       AnalyzerTokenStreams::Custom(ts) => {
         ts.set_reader(reader)?;
       },
-      _ => return Err(LuceneError::unsupported_operation("")),
+      AnalyzerTokenStreams::Dummy(_) => return Err(LuceneError::unsupported_operation("")),
     }
     Ok(sink)
   }
@@ -746,7 +748,8 @@ pub struct StringTokenStream {
   att: Attributes,
 }
 impl StringTokenStream {
-  fn new(att: Attributes, value: String, length: i32) -> Self {
+  fn new(mut att: Attributes, value: String, length: i32) -> Self {
+    att.ensure_packed_token_attributes(&[AttributeKey::CharTerm, AttributeKey::Offset]);
     Self {
       value,
       length,
@@ -765,13 +768,13 @@ impl Drop for StringTokenStream {
 impl Closeable for StringTokenStream {}
 
 impl TokenStream for StringTokenStream {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.used {
       return Ok(false);
     }
-    self.att.clear_attributes()?;
-    self.att.append_str(Some(&self.value))?;
-    self.att.set_offset(0, self.length)?;
+    self.att.set_string_token(&self.value, self.length)?;
     self.used = true;
     Ok(true)
   }

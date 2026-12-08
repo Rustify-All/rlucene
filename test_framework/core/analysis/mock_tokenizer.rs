@@ -255,6 +255,8 @@ impl<R> TokenStream for MockTokenizer<R>
 where
   R: Rng,
 {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.stream_state != State::Reset && self.stream_state != State::Increment {
       self.fail(format!(
@@ -403,10 +405,7 @@ where
   }
 
   fn set_reader(&mut self, input: ReaderEnum) -> Result<()> {
-    self.tokenizer_base.set_reader(input)
-  }
-
-  fn set_reader_test_point(&mut self) -> Result<()> {
+    self.tokenizer_base.set_reader(input)?;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
       if self.stream_state != State::Close {
         self.fail(format!(

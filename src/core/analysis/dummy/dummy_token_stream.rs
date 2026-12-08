@@ -28,6 +28,8 @@ impl Closeable for DummyTokenStream {
 }
 
 impl TokenStream for DummyTokenStream {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> crate::core::util::error::lucene_error::Result<bool> {
     dummy_unreachable!()
   }

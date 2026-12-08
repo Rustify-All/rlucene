@@ -24,6 +24,8 @@ use crate::core::analysis::standard::standard_tokenizer::{
 use crate::core::analysis::stop_filter::StopFilter;
 use crate::core::analysis::stop_word_analyzer_base::{StopWordAnalyzerBase, init_stop_wors};
 use crate::core::analysis::token_stream::NormalizeTokenStream;
+#[cfg(not(test))]
+use crate::core::analysis::token_stream::{BuiltinTokenStream, ConcreteTokenStream};
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::LazyLock;
@@ -78,6 +80,19 @@ impl StandardAnalyzer {
 }
 
 pub type StandardAnalyzerTS = FilteringTokenFilter<LowerCaseFilter<StandardTokenizer>, StopFilter>;
+
+#[cfg(not(test))]
+impl BuiltinTokenStream for StandardAnalyzerTS {
+  fn concrete_stream(&mut self) -> Option<impl ConcreteTokenStream + '_> {
+    let (input, stop_filter) = self.borrow_input();
+    let tokenizer = input.token_filter_base.input.packed_stream()?;
+    Some(FilteringTokenFilter::new(
+      LowerCaseFilter::new(tokenizer),
+      stop_filter,
+    ))
+  }
+}
+
 impl Analyzer for StandardAnalyzer {
   fn create_components(&self, _field: &str) -> Result<TokenStreamComponents> {
     let mut src = StandardTokenizer::new()?;

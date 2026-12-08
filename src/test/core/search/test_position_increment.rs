@@ -174,7 +174,8 @@ struct PositionIncrementAnalyzer {
 impl Analyzer for PositionIncrementAnalyzer {
   fn create_components(&self, _field_name: &str) -> Result<TokenStreamComponents> {
     Ok(TokenStreamComponents::new(
-      Box::new(PositionIncrementTokenizer::new()) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(PositionIncrementTokenizer::new())
+        as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }
@@ -213,6 +214,8 @@ impl crate::core::util::close::Closeable for PositionIncrementTokenizer {
 }
 
 impl TokenStream for PositionIncrementTokenizer {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.i == Self::TOKENS.len() {
       return Ok(false);

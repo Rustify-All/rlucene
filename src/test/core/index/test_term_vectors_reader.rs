@@ -596,7 +596,8 @@ impl From<MyAnalyzer> for AnalyzerEnum {
 impl Analyzer for MyAnalyzer {
   fn create_components(&self, _field_name: &str) -> Result<TokenStreamComponents> {
     Ok(TokenStreamComponents::new(
-      Box::new(MyTokenizer::new(self.tokens.clone())) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(MyTokenizer::new(self.tokens.clone()))
+        as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }
@@ -654,6 +655,8 @@ impl crate::core::util::close::Closeable for MyTokenizer {
 }
 
 impl TokenStream for MyTokenizer {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.token_upto >= self.tokens.len() {
       return Ok(false);

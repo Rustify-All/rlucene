@@ -21,6 +21,7 @@ use crate::core::analysis::standard::standard_analyzer::{
 };
 use crate::core::analysis::standard::standard_tokenizer::StandardTokenizer;
 use crate::core::analysis::token_stream::TokenStream;
+use crate::core::util::attribute_source::Attributes;
 use crate::core::util::close::Closeable;
 use crate::test_framework::core::analysis::base_token_stream_test_case::{
   assert_analyzes_to6, assert_analyzes_to7, assert_analyzes_to9, assert_token_stream_contents12,
@@ -42,7 +43,8 @@ struct StandardTokenizerAnalyzer {
 
 impl Analyzer for StandardTokenizerAnalyzer {
   fn create_components(&self, _field: &str) -> Result<TokenStreamComponents> {
-    let tokenizer: Box<dyn TokenStream + Send + Sync> = Box::new(StandardTokenizer::new()?);
+    let tokenizer: Box<dyn TokenStream<Attrs = Attributes> + Send + Sync> =
+      Box::new(StandardTokenizer::new()?);
     Ok(TokenStreamComponents::new(tokenizer, None))
   }
 

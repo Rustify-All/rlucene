@@ -438,12 +438,12 @@ impl FuzzyTermsEnumAttributeSource {
 }
 impl AttributeSource for FuzzyTermsEnumAttributeSource {
   fn set_boost(&mut self, _boost: f32) -> Result<()> {
-    self.boost_att.set_boost(_boost);
+    BoostAttribute::set_boost(&mut self.boost_att, _boost);
     Ok(())
   }
 
   fn get_boost(&self) -> Result<f32> {
-    Ok(self.boost_att.get_boost())
+    Ok(BoostAttribute::get_boost(&self.boost_att))
   }
 
   fn set_max_non_competitive_boost(&mut self, _max_non_competitive_boost: f32) -> Result<()> {

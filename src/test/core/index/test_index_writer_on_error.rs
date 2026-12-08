@@ -36,6 +36,7 @@ use crate::core::index::serial_merge_scheduler::SerialMergeScheduler;
 use crate::core::index::term::Term;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
 use crate::core::store::directory::{Directory, MaybeNrtDirEnum, MockDirWrapper};
+use crate::core::util::attribute_source::Attributes;
 use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::test_framework::core::analysis::mock_tokenizer::{MockTokenizer, WHITESPACE};
@@ -97,12 +98,12 @@ impl Analyzer for OnErrorAnalyzer {
         tokenizer,
       );
       Ok(TokenStreamComponents::new(
-        Box::new(stream) as Box<dyn TokenStream + Send + Sync>,
+        Box::new(stream) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
         None,
       ))
     } else {
       Ok(TokenStreamComponents::new(
-        Box::new(tokenizer) as Box<dyn TokenStream + Send + Sync>,
+        Box::new(tokenizer) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
         None,
       ))
     }

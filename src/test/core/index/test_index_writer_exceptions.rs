@@ -432,6 +432,8 @@ impl<T> TokenStream for CrashingFilter<T>
 where
   T: TokenStream,
 {
+  type Attrs = T::Attrs;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.field_name == "crash" && self.count >= 4 {
       return Err(LuceneError::io(Error::other(CRASH_FAIL_MESSAGE)));
@@ -450,20 +452,16 @@ where
     self.base.end()
   }
 
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &Self::Attrs {
     self.base.input.get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
     self.base.input.get_attribute_source_mut()
   }
 
   fn set_reader(&mut self, input: ReaderEnum) -> Result<()> {
     self.base.input.set_reader(input)
-  }
-
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    self.base.input.set_reader_test_point()
   }
 }
 
@@ -507,12 +505,13 @@ impl Analyzer for CrashingAnalyzer {
       .is_none_or(|do_crash| do_crash.load(Ordering::SeqCst));
     if should_crash {
       Ok(TokenStreamComponents::new(
-        Box::new(CrashingFilter::new(field_name, tokenizer)) as Box<dyn TokenStream + Send + Sync>,
+        Box::new(CrashingFilter::new(field_name, tokenizer))
+          as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
         None,
       ))
     } else {
       Ok(TokenStreamComponents::new(
-        Box::new(tokenizer) as Box<dyn TokenStream + Send + Sync>,
+        Box::new(tokenizer) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
         None,
       ))
     }
@@ -542,7 +541,7 @@ impl Analyzer for ThrowingAnalyzer {
       Box::new(ThrowingFilter {
         base: TokenFilterBase::new(tokenizer),
         count: 0,
-      }) as Box<dyn TokenStream + Send + Sync>,
+      }) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }
@@ -575,6 +574,8 @@ impl<T> TokenStream for ThrowingFilter<T>
 where
   T: TokenStream,
 {
+  type Attrs = T::Attrs;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.count == 5 {
       return Err(LuceneError::io(Error::other("token stream failure")));
@@ -593,20 +594,16 @@ where
     self.base.end()
   }
 
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &Self::Attrs {
     self.base.input.get_attribute_source()
   }
 
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
     self.base.input.get_attribute_source_mut()
   }
 
   fn set_reader(&mut self, input: ReaderEnum) -> Result<()> {
     self.base.input.set_reader(input)
-  }
-
-  fn set_reader_test_point(&mut self) -> Result<()> {
-    self.base.input.set_reader_test_point()
   }
 }
 
@@ -625,7 +622,7 @@ impl Analyzer for NegativeGapAnalyzer {
       false,
     );
     Ok(TokenStreamComponents::new(
-      Box::new(tokenizer) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(tokenizer) as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }
@@ -737,6 +734,8 @@ struct TooManyTokensStream {
 impl Closeable for TooManyTokensStream {}
 
 impl TokenStream for TooManyTokensStream {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.num == i32::MAX as i64 + 1 {
       return Ok(false);
@@ -2959,7 +2958,8 @@ impl Analyzer for ExceptionJustBeforeFlushWithPointValuesAnalyzer {
     );
     tokenizer.set_enable_checks(false); // disable workflow checking as we forcefully close() in exceptional cases.
     Ok(TokenStreamComponents::new(
-      Box::new(CrashingFilter::new(field_name, tokenizer)) as Box<dyn TokenStream + Send + Sync>,
+      Box::new(CrashingFilter::new(field_name, tokenizer))
+        as Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>,
       None,
     ))
   }

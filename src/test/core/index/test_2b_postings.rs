@@ -104,6 +104,8 @@ impl MyTokenStream {
 impl Closeable for MyTokenStream {}
 
 impl TokenStream for MyTokenStream {
+  type Attrs = Attributes;
+
   fn increment_token(&mut self) -> Result<bool> {
     if self.index <= b'z' {
       self.attrs.clear_attributes()?;
