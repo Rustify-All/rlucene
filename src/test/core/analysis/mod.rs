@@ -20,6 +20,7 @@ mod test_token;
 mod test_whitespace_analyzer;
 pub(crate) mod token_attributes;
 
+mod test_caching_token_filter;
 mod test_char_array_map;
 mod test_char_array_set;
 pub(crate) mod test_char_filter;

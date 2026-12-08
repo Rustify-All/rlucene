@@ -14,9 +14,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::core::analysis::analyzer::Analyzer;
+use crate::core::analysis::caching_token_filter::CachingTokenFilter;
+use crate::core::analysis::dummy::dummy_token_stream::DummyTokenStream;
+use crate::core::analysis::token_stream::TokenStream;
 use crate::core::document::document::Document;
 use crate::core::document::field::{Field, Store};
 use crate::core::document::field_type::FieldType;
+use crate::core::document::fields::FieldTokenStreamEnum;
 use crate::core::document::stored_field::stored_field_type;
 use crate::core::index::BytesRef;
 use crate::core::index::BytesRefValue;
@@ -36,9 +41,11 @@ use crate::core::index::terms_enum::TermsEnum;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
+use crate::core::util::attribute_source::Attributes;
 use crate::core::util::bytes_ref_iterator::BytesRefIterator;
-use crate::core::util::close::CloseableRef;
+use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
+use crate::core::util::io_utils::IOUtils;
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::util::lucene_test_case::{
@@ -46,8 +53,10 @@ use crate::test_framework::core::util::lucene_test_case::{
   new_string_field, new_text_field, random,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
+use parking_lot::Mutex;
 use rand::Rng;
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 #[allow(dead_code)]
@@ -277,11 +286,115 @@ fn test_end_offset_position_char_analyzer() -> Result<()> {
   dir.close()?;
   Ok(())
 }
+// LUCENE-1448
 #[test]
 fn test_end_offset_position_with_caching_token_filter() -> Result<()> {
-  // TODO: CachingTokenFilter is not implemented, so the token-stream reuse path cannot be
-  // represented faithfully.
-  test_not_required_in_rust_lucene!();
+  let mut random = random();
+  let dir = new_directory_shared(&mut random)?;
+  let analyzer = MockAnalyzer::new(&mut random);
+  let iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
+  let w = IndexWriter::new(dir.clone(), iwc)?;
+  let mut doc = Document::new();
+  {
+    let mut components = w.get_config()?.get_analyzer().create_components("field")?;
+    let mut input = components.get_token_stream()?;
+    input.set_reader("abcd   ".into())?;
+    let input = std::mem::replace(&mut *input, DummyTokenStream.into());
+    let stream = Arc::new(Mutex::new(Some(CachingTokenFilter::new(input))));
+
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
+      let mut custom_type =
+        FieldType::from_ref(&*crate::core::document::text_field::TYPE_NOT_STORED)?;
+      custom_type.set_store_term_vectors(true)?;
+      custom_type.set_store_term_vector_positions(true)?;
+      custom_type.set_store_term_vector_offsets(true)?;
+
+      for _ in 0..2 {
+        let f = Field::from_token_stream(
+          "field",
+          FieldTokenStreamEnum::custom(SharedFieldTokenStream {
+            shared: stream.clone(),
+            input: None,
+          }),
+          custom_type.clone(),
+        )?;
+        doc.add(f);
+      }
+      w.add_document(doc)?;
+      Ok(())
+    }));
+    let close_result = catch_unwind(AssertUnwindSafe(|| stream.lock().as_mut().unwrap().close()));
+    IOUtils::use_or_suppress_caught_result(result, close_result)?;
+  }
+  w.close()?;
+
+  let reader = directory_reader::open(dir.clone())?;
+  let mut tv_reader = reader.term_vectors()?;
+  let field = tv_reader.get(0)?;
+  let tv = field.as_ref().unwrap();
+  let terms = tv.terms("field")?;
+  let terms = terms.as_ref().unwrap();
+  let mut terms_enum = terms.iterator()?;
+  assert!(terms_enum.next()?.is_some());
+  let mut dp_enum = terms_enum.postings_with_flags(None, ALL as i32)?;
+  assert_eq!(2, terms_enum.total_term_freq()?);
+
+  assert_ne!(dp_enum.next_doc()?, NO_MORE_DOCS);
+  dp_enum.next_position()?;
+  assert_eq!(0, dp_enum.start_offset()?);
+  assert_eq!(4, dp_enum.end_offset()?);
+
+  dp_enum.next_position()?;
+  assert_eq!(8, dp_enum.start_offset()?);
+  assert_eq!(12, dp_enum.end_offset()?);
+  assert_eq!(NO_MORE_DOCS, dp_enum.next_doc()?);
+
+  reader.close()?;
+  dir.close()?;
+  Ok(())
+}
+
+// Each field owns the stream from reset until close, so its attributes can be borrowed directly.
+struct SharedFieldTokenStream<T> {
+  shared: Arc<Mutex<Option<T>>>,
+  input: Option<T>,
+}
+
+impl<T: TokenStream<Attrs = Attributes>> TokenStream for SharedFieldTokenStream<T> {
+  type Attrs = Attributes;
+
+  fn reset(&mut self) -> Result<()> {
+    if self.input.is_none() {
+      self.input = self.shared.lock().take();
+    }
+    self.input.as_mut().unwrap().reset()
+  }
+
+  fn increment_token(&mut self) -> Result<bool> {
+    self.input.as_mut().unwrap().increment_token()
+  }
+
+  fn end(&mut self) -> Result<()> {
+    self.input.as_mut().unwrap().end()
+  }
+
+  fn get_attribute_source(&self) -> &Attributes {
+    self.input.as_ref().unwrap().get_attribute_source()
+  }
+
+  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+    self.input.as_mut().unwrap().get_attribute_source_mut()
+  }
+}
+
+impl<T: Closeable> Closeable for SharedFieldTokenStream<T> {
+  fn close(&mut self) -> Result<()> {
+    if let Some(input) = self.input.take() {
+      self.shared.lock().insert(input).close()
+    } else {
+      Ok(())
+    }
+  }
 }
 #[test]
 fn test_end_offset_position_stop_filter() -> Result<()> {

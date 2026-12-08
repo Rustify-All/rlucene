@@ -16,6 +16,7 @@
  */
 
 pub mod analyzer;
+pub mod caching_token_filter;
 pub(crate) mod char_array_map;
 pub(crate) mod char_array_set;
 pub mod char_filter;
