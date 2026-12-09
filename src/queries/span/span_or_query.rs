@@ -45,11 +45,10 @@ use crate::queries::span::span_position_queue::{
   SpanPosition, SpanPositionComparator, SpanPositionQueue,
 };
 use crate::queries::span::span_query::{
-  SpanQuery, SpanQueryEnum, SpanQueryWeight, get_term_states,
+  SpanQuery, SpanQueryEnum, SpanQuerySpans, SpanQueryWeight, get_term_states,
 };
 use crate::queries::span::span_weight::{Postings, SpanWeight, SpanWeightBase};
 use crate::queries::span::spans::{NO_MORE_POSITIONS, Spans};
-use crate::queries::span::term_spans::TermSpans;
 use std::cell::{Cell, OnceCell};
 use std::collections::BTreeMap;
 use std::fmt::{Debug, Display, Formatter};
@@ -270,13 +269,7 @@ impl<SIM: Similarity> SpanWeightBase for SpanOrWeight<SIM> {
   ) -> Result<Option<Self::Spans<LR>>> {
     let mut sub_spans = Vec::with_capacity(self.query.clauses.len());
     for weight in &self.sub_weights {
-      let spans = match weight {
-        SpanQueryWeight::Term(weight) => weight
-          .get_spans(context, required_postings)?
-          .map(SpanOrSpans::from_term),
-        SpanQueryWeight::Or(weight) => weight.get_spans(context, required_postings)?,
-      };
-      if let Some(spans) = spans {
+      if let Some(spans) = weight.get_spans(context, required_postings)? {
         sub_spans.push(spans);
       }
     }
@@ -284,7 +277,7 @@ impl<SIM: Similarity> SpanWeightBase for SpanOrWeight<SIM> {
     match sub_spans.len() {
       0 => Ok(None),
       1 => Ok(sub_spans.pop()),
-      _ => SpanOrSpans::disjunction(sub_spans, Arc::clone(&self.query)).map(Some),
+      _ => disjunction(sub_spans, Arc::clone(&self.query)).map(Some),
     }
   }
 
@@ -293,191 +286,62 @@ impl<SIM: Similarity> SpanWeightBase for SpanOrWeight<SIM> {
   }
 }
 
-/// Spans created by a span disjunction. A disjunction with only one matching
-/// child returns that child's spans directly through the same Rust type.
-pub struct SpanOrSpans<P> {
-  inner: SpanOrSpansKind<P>,
-}
+/// Spans returned by a SpanOrQuery.
+pub type SpanOrSpans<P> = SpanQuerySpans<P>;
 
-enum SpanOrSpansKind<P> {
-  Term(TermSpans<P>),
-  Or(SpanOrIterator<P, false>),
-  OrTwoPhase(SpanOrIterator<P, true>),
-}
-
-impl<P: PostingsEnum> SpanOrSpans<P> {
-  pub(crate) fn from_term(spans: TermSpans<P>) -> Self {
-    Self {
-      inner: SpanOrSpansKind::Term(spans),
-    }
+fn disjunction<P: PostingsEnum>(
+  sub_spans: Vec<SpanOrSpans<P>>,
+  query: Arc<SpanOrQuery>,
+) -> Result<SpanOrSpans<P>> {
+  debug_assert!(sub_spans.len() >= 2);
+  let sub_spans_len = sub_spans.len();
+  let mut wrappers = Vec::with_capacity(sub_spans_len);
+  let mut by_doc_queue = SpanDisiPriorityQueue::new(sub_spans_len);
+  let mut has_two_phase = false;
+  let mut approximation_cost = 0i64;
+  for spans in sub_spans {
+    let wrapped = SpanDisiWrapper::new(spans)?;
+    has_two_phase |= wrapped.has_two_phase;
+    approximation_cost = approximation_cost.wrapping_add(wrapped.cost);
+    let index = wrappers.len();
+    wrappers.push(wrapped);
+    by_doc_queue.add(index, &wrappers);
   }
 
-  fn disjunction(sub_spans: Vec<Self>, query: Arc<SpanOrQuery>) -> Result<Self> {
-    debug_assert!(sub_spans.len() >= 2);
-    let sub_spans_len = sub_spans.len();
-    let mut wrappers = Vec::with_capacity(sub_spans_len);
-    let mut by_doc_queue = SpanDisiPriorityQueue::new(sub_spans_len);
-    let mut has_two_phase = false;
-    let mut approximation_cost = 0i64;
-    for spans in sub_spans {
-      let wrapped = SpanDisiWrapper::new(spans)?;
-      has_two_phase |= wrapped.has_two_phase;
-      approximation_cost = approximation_cost.wrapping_add(wrapped.cost);
-      let index = wrappers.len();
-      wrappers.push(wrapped);
-      by_doc_queue.add(index, &wrappers);
-    }
-
-    // Do not prepopulate.
-    let by_position_queue = SpanPositionQueue::new(sub_spans_len, SpanPositionComparator)?;
-    let inner = if has_two_phase {
-      // The child cursors and their cost weights are fixed. Accumulate in the
-      // initial document queue order, as in Java's asTwoPhaseIterator.
-      let mut sum_match_cost = 0.0;
-      let mut sum_approx_cost = 0i64;
-      for index in by_doc_queue.iterator() {
-        let wrapper = &wrappers[index];
-        if wrapper.has_two_phase {
-          let cost_weight = wrapper.cost.max(1);
-          sum_match_cost += wrapper.spans.match_cost() * cost_weight as f32;
-          sum_approx_cost = sum_approx_cost.wrapping_add(cost_weight);
-        }
+  // Do not prepopulate.
+  let by_position_queue = SpanPositionQueue::new(sub_spans_len, SpanPositionComparator)?;
+  let spans = if has_two_phase {
+    // The child cursors and their cost weights are fixed. Accumulate in the
+    // initial document queue order, as in Java's asTwoPhaseIterator.
+    let mut sum_match_cost = 0.0;
+    let mut sum_approx_cost = 0i64;
+    for index in by_doc_queue.iterator() {
+      let wrapper = &wrappers[index];
+      if wrapper.has_two_phase {
+        let cost_weight = wrapper.cost.max(1);
+        sum_match_cost += wrapper.spans.match_cost() * cost_weight as f32;
+        sum_approx_cost = sum_approx_cost.wrapping_add(cost_weight);
       }
-      SpanOrSpansKind::OrTwoPhase(SpanOrIterator::new(
-        query,
-        wrappers,
-        by_doc_queue,
-        by_position_queue,
-        approximation_cost,
-        sum_match_cost / sum_approx_cost as f32,
-      ))
-    } else {
-      SpanOrSpansKind::Or(SpanOrIterator::new(
-        query,
-        wrappers,
-        by_doc_queue,
-        by_position_queue,
-        approximation_cost,
-        0.0,
-      ))
-    };
-    Ok(Self { inner })
-  }
-}
-
-macro_rules! dispatch_or_spans {
-  ($value:expr, |$spans:ident| $body:expr) => {
-    match $value {
-      SpanOrSpansKind::Term($spans) => $body,
-      SpanOrSpansKind::Or($spans) => $body,
-      SpanOrSpansKind::OrTwoPhase($spans) => $body,
     }
+    SpanQuerySpans::from_or_two_phase(SpanOrIterator::new(
+      query,
+      wrappers,
+      by_doc_queue,
+      by_position_queue,
+      approximation_cost,
+      sum_match_cost / sum_approx_cost as f32,
+    ))
+  } else {
+    SpanQuerySpans::from_or(SpanOrIterator::new(
+      query,
+      wrappers,
+      by_doc_queue,
+      by_position_queue,
+      approximation_cost,
+      0.0,
+    ))
   };
-}
-
-impl<P: PostingsEnum> Display for SpanOrSpans<P> {
-  fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
-    dispatch_or_spans!(&self.inner, |spans| Display::fmt(spans, formatter))
-  }
-}
-
-impl<P: PostingsEnum> DocIdSetIteratorExtensions for SpanOrSpans<P> {}
-
-impl<P: PostingsEnum> BitSetIteratorAccess for SpanOrSpans<P> {}
-
-impl<P: PostingsEnum> DocIdSetIterator for SpanOrSpans<P> {
-  fn next_doc(&mut self) -> Result<i32> {
-    dispatch_or_spans!(&mut self.inner, |spans| spans.next_doc())
-  }
-
-  fn advance(&mut self, target: i32) -> Result<i32> {
-    dispatch_or_spans!(&mut self.inner, |spans| spans.advance(target))
-  }
-
-  fn doc_id(&self) -> i32 {
-    dispatch_or_spans!(&self.inner, |spans| spans.doc_id())
-  }
-
-  fn cost(&self) -> Result<i64> {
-    dispatch_or_spans!(&self.inner, |spans| spans.cost())
-  }
-}
-
-impl<P: PostingsEnum> ApproximationDISI for SpanOrSpans<P> {
-  fn approx_next_doc(&mut self) -> Result<i32> {
-    dispatch_or_spans!(&mut self.inner, |spans| spans.approx_next_doc())
-  }
-
-  fn approx_advance(&mut self, target: i32) -> Result<i32> {
-    dispatch_or_spans!(&mut self.inner, |spans| spans.approx_advance(target))
-  }
-
-  fn approx_slow_advance(&mut self, target: i32) -> Result<i32> {
-    dispatch_or_spans!(&mut self.inner, |spans| spans.approx_slow_advance(target))
-  }
-
-  fn approx_doc_id(&self) -> i32 {
-    dispatch_or_spans!(&self.inner, |spans| spans.approx_doc_id())
-  }
-
-  fn approx_cost(&self) -> Result<i64> {
-    dispatch_or_spans!(&self.inner, |spans| spans.approx_cost())
-  }
-}
-
-impl<P: PostingsEnum> TwoPhaseIterator for SpanOrSpans<P> {
-  fn matches(&mut self) -> Result<bool> {
-    dispatch_or_spans!(&mut self.inner, |spans| spans.matches())
-  }
-
-  fn match_cost(&self) -> f32 {
-    dispatch_or_spans!(&self.inner, |spans| spans.match_cost())
-  }
-}
-
-impl<P: PostingsEnum> Spans for SpanOrSpans<P> {
-  fn has_two_phase_iterator(&self) -> bool {
-    matches!(self.inner, SpanOrSpansKind::OrTwoPhase(_))
-  }
-
-  fn as_two_phase_iterator(&mut self) -> Option<impl TwoPhaseIterator + '_> {
-    match &mut self.inner {
-      SpanOrSpansKind::OrTwoPhase(spans) => Some(spans),
-      _ => None,
-    }
-  }
-
-  fn positions_cost(&self) -> f32 {
-    dispatch_or_spans!(&self.inner, |spans| spans.positions_cost())
-  }
-
-  fn next_start_position(&mut self) -> Result<i32> {
-    dispatch_or_spans!(&mut self.inner, |spans| spans.next_start_position())
-  }
-
-  fn start_position(&self) -> i32 {
-    dispatch_or_spans!(&self.inner, |spans| spans.start_position())
-  }
-
-  fn end_position(&self) -> i32 {
-    dispatch_or_spans!(&self.inner, |spans| spans.end_position())
-  }
-
-  fn width(&self) -> i32 {
-    dispatch_or_spans!(&self.inner, |spans| spans.width())
-  }
-
-  fn collect<V: SpanCollector>(&mut self, collector: &mut V) -> Result<()> {
-    dispatch_or_spans!(&mut self.inner, |spans| spans.collect(collector))
-  }
-
-  fn do_start_current_doc(&mut self) -> Result<()> {
-    dispatch_or_spans!(&mut self.inner, |spans| spans.do_start_current_doc())
-  }
-
-  fn do_current_spans(&mut self) -> Result<()> {
-    dispatch_or_spans!(&mut self.inner, |spans| spans.do_current_spans())
-  }
+  Ok(spans)
 }
 
 /// The anonymous Spans returned by SpanOrWeight.getSpans in Java.
@@ -485,7 +349,7 @@ impl<P: PostingsEnum> Spans for SpanOrSpans<P> {
 /// A single vector owns the child cursors. The document and position queues
 /// refer to them by index, and the approximation borrows the same cursors.
 /// The two-phase mode is selected before the disjunction starts iterating.
-struct SpanOrIterator<P, const TWO_PHASE: bool> {
+pub(super) struct SpanOrIterator<P: PostingsEnum, const TWO_PHASE: bool> {
   query: Arc<SpanOrQuery>,
   sub_spans: Vec<SpanDisiWrapper<SpanOrSpans<P>>>,
   by_doc_queue: SpanDisiPriorityQueue,
@@ -639,7 +503,6 @@ macro_rules! span_or_approximation_bit_set_access {
   };
 }
 
-span_or_approximation_bit_set_access!(SpanOrSpans);
 span_or_approximation_bit_set_access!(SpanOrIterator, TWO_PHASE);
 
 impl<P: PostingsEnum, const TWO_PHASE: bool> TwoPhaseIterator for SpanOrIterator<P, TWO_PHASE> {

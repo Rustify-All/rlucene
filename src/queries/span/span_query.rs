@@ -15,20 +15,35 @@
  * limitations under the License.
  */
 use crate::core::index::index_reader_context::IndexReaderContext;
-use crate::core::index::leaf_reader::LeafReader;
+use crate::core::index::leaf_reader::{LRPosting, LeafReader};
 use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::index::postings_enum::PostingsEnum;
 use crate::core::index::term::Term;
 use crate::core::index::term_states::TermStates;
+use crate::core::search::approximation_disi::{ApproximationBitSetAccess, ApproximationDISI};
+use crate::core::search::doc_id_set_iterator::{
+  BitSetIteratorAccess, DocIdSetIterator, DocIdSetIteratorExtensions,
+};
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::query::{Query, QueryBase};
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::similarities_impl::similarities::Similarity;
+use crate::core::search::two_phase_iterator::{TwoPhaseIterator, TwoPhaseIteratorEnum3};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-use crate::queries::span::span_or_query::{SpanOrQuery, SpanOrWeight};
+use crate::queries::span::near_spans_ordered::NearSpansOrdered;
+use crate::queries::span::near_spans_unordered::NearSpansUnordered;
+use crate::queries::span::span_collector::SpanCollector;
+use crate::queries::span::span_near_query::{
+  GapSpans, SpanGapQuery, SpanGapWeight, SpanNearQuery, SpanNearWeight,
+};
+use crate::queries::span::span_or_query::{SpanOrIterator, SpanOrQuery, SpanOrWeight};
 use crate::queries::span::span_term_query::{SpanTermQuery, SpanTermWeight};
-use crate::queries::span::span_weight::SpanWeight;
+use crate::queries::span::span_weight::{Postings, SpanWeight};
+use crate::queries::span::spans::Spans;
+use crate::queries::span::term_spans::TermSpans;
 use std::collections::BTreeMap;
+use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
 /// Base trait for span-based queries.
@@ -44,6 +59,9 @@ pub trait SpanQuery: QueryBase {
 pub enum SpanQueryEnum {
   Term(SpanTermQuery),
   Or(SpanOrQuery),
+  Near(SpanNearQuery),
+  #[doc(hidden)]
+  Gap(SpanGapQuery),
 }
 
 impl From<SpanTermQuery> for SpanQueryEnum {
@@ -58,12 +76,20 @@ impl From<SpanOrQuery> for SpanQueryEnum {
   }
 }
 
+impl From<SpanNearQuery> for SpanQueryEnum {
+  fn from(query: SpanNearQuery) -> Self {
+    Self::Near(query)
+  }
+}
+
 impl SpanQueryEnum {
   /// Returns the name of the field matched by this query.
   pub fn get_field(&self) -> Option<&str> {
     match self {
       Self::Term(query) => query.get_field(),
       Self::Or(query) => query.get_field(),
+      Self::Near(query) => query.get_field(),
+      Self::Gap(query) => query.get_field(),
     }
   }
 
@@ -85,6 +111,12 @@ impl SpanQueryEnum {
       Self::Or(query) => query
         .create_weight(searcher, score_mode, boost)
         .map(SpanQueryWeight::Or),
+      Self::Near(query) => query
+        .create_weight(searcher, score_mode, boost)
+        .map(SpanQueryWeight::Near),
+      Self::Gap(query) => query
+        .create_weight(searcher, score_mode, boost)
+        .map(SpanQueryWeight::Gap),
     }
   }
 
@@ -97,12 +129,16 @@ impl SpanQueryEnum {
     let rewritten = match self {
       Self::Term(query) => query.rewrite(searcher)?,
       Self::Or(query) => query.rewrite(searcher)?,
+      Self::Near(query) => query.rewrite(searcher)?,
+      Self::Gap(query) => query.rewrite(searcher)?,
     };
     // Java casts rewritten clauses back to SpanQuery before adding them.
     match rewritten {
       None => Ok(None),
       Some(Query::SpanTerm(query)) => Ok(Some(query.into())),
       Some(Query::SpanOr(query)) => Ok(Some(query.into())),
+      Some(Query::SpanNear(query)) => Ok(Some(query.into())),
+      Some(Query::SpanGap(query)) => Ok(Some(Self::Gap(query))),
       Some(_) => Err(LuceneError::illegal_state(
         "span clause rewrote to a query that is not a SpanQuery",
       )),
@@ -113,6 +149,8 @@ impl SpanQueryEnum {
     match self {
       Self::Term(query) => query.visit(visitor),
       Self::Or(query) => query.visit(visitor),
+      Self::Near(query) => query.visit(visitor),
+      Self::Gap(query) => query.visit(visitor),
     }
   }
 
@@ -120,6 +158,8 @@ impl SpanQueryEnum {
     match self {
       Self::Term(query) => query.to_string(field),
       Self::Or(query) => query.to_string(field),
+      Self::Near(query) => query.to_string(field),
+      Self::Gap(query) => query.to_string(field),
     }
   }
 }
@@ -141,6 +181,8 @@ pub(crate) fn get_term_states<SIM: Similarity>(
 pub(crate) enum SpanQueryWeight<SIM: Similarity> {
   Term(SpanWeight<SpanTermWeight, SIM>),
   Or(SpanWeight<SpanOrWeight<SIM>, SIM>),
+  Near(SpanWeight<SpanNearWeight<SIM>, SIM>),
+  Gap(SpanWeight<SpanGapWeight, SIM>),
 }
 
 impl<SIM: Similarity> SpanQueryWeight<SIM> {
@@ -151,6 +193,8 @@ impl<SIM: Similarity> SpanQueryWeight<SIM> {
     match self {
       Self::Term(weight) => weight.is_leaf_cacheable(context),
       Self::Or(weight) => weight.is_leaf_cacheable(context),
+      Self::Near(weight) => weight.is_leaf_cacheable(context),
+      Self::Gap(weight) => weight.is_leaf_cacheable(context),
     }
   }
 
@@ -158,6 +202,225 @@ impl<SIM: Similarity> SpanQueryWeight<SIM> {
     match self {
       Self::Term(weight) => weight.extract_term_states(contexts),
       Self::Or(weight) => weight.extract_term_states(contexts),
+      Self::Near(weight) => weight.extract_term_states(contexts),
+      Self::Gap(weight) => weight.extract_term_states(contexts),
     }
+  }
+
+  pub(crate) fn get_spans<LR: LeafReader>(
+    &self,
+    context: &LeafReaderContext<LR>,
+    required_postings: Postings,
+  ) -> Result<Option<SpanQuerySpans<LRPosting<LR>>>> {
+    match self {
+      Self::Term(weight) => weight
+        .get_spans(context, required_postings)
+        .map(|spans| spans.map(SpanQuerySpans::from_term)),
+      Self::Or(weight) => weight.get_spans(context, required_postings),
+      Self::Near(weight) => weight.get_spans(context, required_postings),
+      Self::Gap(weight) => weight.get_spans(context, required_postings),
+    }
+  }
+}
+
+/// A concrete span cursor shared by compound span queries.
+pub struct SpanQuerySpans<P: PostingsEnum> {
+  inner: SpanQuerySpansKind<P>,
+}
+
+enum SpanQuerySpansKind<P: PostingsEnum> {
+  Term(TermSpans<P>),
+  Or(SpanOrIterator<P, false>),
+  OrTwoPhase(SpanOrIterator<P, true>),
+  NearOrdered(NearSpansOrdered<P>),
+  NearUnordered(NearSpansUnordered<P>),
+  Gap(GapSpans),
+}
+
+impl<P: PostingsEnum> SpanQuerySpans<P> {
+  fn from_term(spans: TermSpans<P>) -> Self {
+    Self {
+      inner: SpanQuerySpansKind::Term(spans),
+    }
+  }
+
+  pub(super) fn from_or(spans: SpanOrIterator<P, false>) -> Self {
+    Self {
+      inner: SpanQuerySpansKind::Or(spans),
+    }
+  }
+
+  pub(super) fn from_or_two_phase(spans: SpanOrIterator<P, true>) -> Self {
+    Self {
+      inner: SpanQuerySpansKind::OrTwoPhase(spans),
+    }
+  }
+
+  pub(super) fn from_ordered(spans: NearSpansOrdered<P>) -> Self {
+    Self {
+      inner: SpanQuerySpansKind::NearOrdered(spans),
+    }
+  }
+
+  pub(super) fn from_unordered(spans: NearSpansUnordered<P>) -> Self {
+    Self {
+      inner: SpanQuerySpansKind::NearUnordered(spans),
+    }
+  }
+
+  pub(super) fn from_gap(spans: GapSpans) -> Self {
+    Self {
+      inner: SpanQuerySpansKind::Gap(spans),
+    }
+  }
+
+  pub(super) fn as_gap_mut(&mut self) -> Option<&mut GapSpans> {
+    match &mut self.inner {
+      SpanQuerySpansKind::Gap(spans) => Some(spans),
+      _ => None,
+    }
+  }
+}
+
+macro_rules! dispatch_span_query_spans {
+  ($value:expr, |$spans:ident| $body:expr) => {
+    match $value {
+      SpanQuerySpansKind::Term($spans) => $body,
+      SpanQuerySpansKind::Or($spans) => $body,
+      SpanQuerySpansKind::OrTwoPhase($spans) => $body,
+      SpanQuerySpansKind::NearOrdered($spans) => $body,
+      SpanQuerySpansKind::NearUnordered($spans) => $body,
+      SpanQuerySpansKind::Gap($spans) => $body,
+    }
+  };
+}
+
+impl<P: PostingsEnum> Display for SpanQuerySpans<P> {
+  fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+    dispatch_span_query_spans!(&self.inner, |spans| Display::fmt(spans, formatter))
+  }
+}
+
+impl<P: PostingsEnum> DocIdSetIteratorExtensions for SpanQuerySpans<P> {}
+
+impl<P: PostingsEnum> BitSetIteratorAccess for SpanQuerySpans<P> {}
+
+impl<P: PostingsEnum> ApproximationBitSetAccess for SpanQuerySpans<P> {
+  fn approx_is_bit_iter(&self) -> bool {
+    self.is_bit_iter()
+  }
+
+  fn approx_get(&self, index: usize) -> Result<bool> {
+    self.get(index)
+  }
+
+  fn approx_set_doc_id(&mut self, doc: i32) -> Result<()> {
+    self.set_doc_id(doc)
+  }
+
+  fn approx_bit_set_length(&self) -> Result<usize> {
+    self.bit_set_length()
+  }
+}
+
+impl<P: PostingsEnum> DocIdSetIterator for SpanQuerySpans<P> {
+  fn next_doc(&mut self) -> Result<i32> {
+    dispatch_span_query_spans!(&mut self.inner, |spans| spans.next_doc())
+  }
+
+  fn advance(&mut self, target: i32) -> Result<i32> {
+    dispatch_span_query_spans!(&mut self.inner, |spans| spans.advance(target))
+  }
+
+  fn doc_id(&self) -> i32 {
+    dispatch_span_query_spans!(&self.inner, |spans| spans.doc_id())
+  }
+
+  fn cost(&self) -> Result<i64> {
+    dispatch_span_query_spans!(&self.inner, |spans| spans.cost())
+  }
+}
+
+impl<P: PostingsEnum> ApproximationDISI for SpanQuerySpans<P> {
+  fn approx_next_doc(&mut self) -> Result<i32> {
+    dispatch_span_query_spans!(&mut self.inner, |spans| spans.approx_next_doc())
+  }
+
+  fn approx_advance(&mut self, target: i32) -> Result<i32> {
+    dispatch_span_query_spans!(&mut self.inner, |spans| spans.approx_advance(target))
+  }
+
+  fn approx_slow_advance(&mut self, target: i32) -> Result<i32> {
+    dispatch_span_query_spans!(&mut self.inner, |spans| spans.approx_slow_advance(target))
+  }
+
+  fn approx_doc_id(&self) -> i32 {
+    dispatch_span_query_spans!(&self.inner, |spans| spans.approx_doc_id())
+  }
+
+  fn approx_cost(&self) -> Result<i64> {
+    dispatch_span_query_spans!(&self.inner, |spans| spans.approx_cost())
+  }
+}
+
+impl<P: PostingsEnum> TwoPhaseIterator for SpanQuerySpans<P> {
+  fn matches(&mut self) -> Result<bool> {
+    dispatch_span_query_spans!(&mut self.inner, |spans| spans.matches())
+  }
+
+  fn match_cost(&self) -> f32 {
+    dispatch_span_query_spans!(&self.inner, |spans| spans.match_cost())
+  }
+}
+
+impl<P: PostingsEnum> Spans for SpanQuerySpans<P> {
+  fn has_two_phase_iterator(&self) -> bool {
+    matches!(
+      self.inner,
+      SpanQuerySpansKind::OrTwoPhase(_)
+        | SpanQuerySpansKind::NearOrdered(_)
+        | SpanQuerySpansKind::NearUnordered(_)
+    )
+  }
+
+  fn as_two_phase_iterator(&mut self) -> Option<impl TwoPhaseIterator + '_> {
+    match &mut self.inner {
+      SpanQuerySpansKind::OrTwoPhase(spans) => Some(TwoPhaseIteratorEnum3::A(spans)),
+      SpanQuerySpansKind::NearOrdered(spans) => Some(TwoPhaseIteratorEnum3::B(spans)),
+      SpanQuerySpansKind::NearUnordered(spans) => Some(TwoPhaseIteratorEnum3::C(spans)),
+      _ => None,
+    }
+  }
+
+  fn positions_cost(&self) -> f32 {
+    dispatch_span_query_spans!(&self.inner, |spans| spans.positions_cost())
+  }
+
+  fn next_start_position(&mut self) -> Result<i32> {
+    dispatch_span_query_spans!(&mut self.inner, |spans| spans.next_start_position())
+  }
+
+  fn start_position(&self) -> i32 {
+    dispatch_span_query_spans!(&self.inner, |spans| spans.start_position())
+  }
+
+  fn end_position(&self) -> i32 {
+    dispatch_span_query_spans!(&self.inner, |spans| spans.end_position())
+  }
+
+  fn width(&self) -> i32 {
+    dispatch_span_query_spans!(&self.inner, |spans| spans.width())
+  }
+
+  fn collect<V: SpanCollector>(&mut self, collector: &mut V) -> Result<()> {
+    dispatch_span_query_spans!(&mut self.inner, |spans| spans.collect(collector))
+  }
+
+  fn do_start_current_doc(&mut self) -> Result<()> {
+    dispatch_span_query_spans!(&mut self.inner, |spans| spans.do_start_current_doc())
+  }
+
+  fn do_current_spans(&mut self) -> Result<()> {
+    dispatch_span_query_spans!(&mut self.inner, |spans| spans.do_current_spans())
   }
 }

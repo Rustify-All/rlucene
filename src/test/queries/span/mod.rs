@@ -15,8 +15,11 @@
  * limitations under the License.
  */
 
+mod span_test_util;
 mod test_basics;
 mod test_filter_spans;
+mod test_near_spans_ordered;
 mod test_span_collection;
+mod test_span_near_query;
 mod test_span_or_query;
 mod test_span_term_query;

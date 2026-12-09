@@ -29,6 +29,7 @@ use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use crate::queries::span::span_collector::SpanCollector;
+use crate::queries::span::span_near_query::SpanNearQuery;
 use crate::queries::span::span_or_query::SpanOrQuery;
 use crate::queries::span::span_term_query::SpanTermQuery;
 use crate::queries::span::span_weight::Postings;
@@ -144,10 +145,63 @@ fn check_collected_terms<S: Spans>(
   Ok(())
 }
 
-// TODO: Port testNestedNearQuery once SpanNearQuery is implemented.
 #[test]
 fn test_nested_near_query() -> Result<()> {
-  Ok(())
+  let mut random = random();
+  let test = TestSpanCollection::set_up(&mut random)?;
+  // Drop the spans before tear_down closes the reader and directory.
+  {
+    // near(w1, near(w2, or(w3, w4)))
+    let q1 = SpanTermQuery::new(Term::from_text(FIELD, "w1"));
+    let q2 = SpanTermQuery::new(Term::from_text(FIELD, "w2"));
+    let q3 = SpanTermQuery::new(Term::from_text(FIELD, "w3"));
+    let q4 = SpanTermQuery::new(Term::from_text(FIELD, "w4"));
+
+    let q5 = SpanOrQuery::new([q4.into(), q3.into()])?;
+    let q6 = SpanNearQuery::new([q2.into(), q5.into()], 1, true)?;
+    let q7 = SpanNearQuery::new([q1.into(), q6.into()], 1, true)?;
+
+    let mut collector = TermCollector::default();
+    let searcher = &test.searcher;
+    let weight = q7.create_weight(searcher, &ScoreMode::CompleteNoScores, 1.0)?;
+    let mut spans = weight
+      .get_spans(&searcher.get_leaf_contexts()?[0], Postings::Positions)?
+      .expect("expected spans");
+    assert_eq!(0, spans.advance(0)?);
+    spans.next_start_position()?;
+    check_collected_terms(
+      &mut spans,
+      &mut collector,
+      &[
+        Term::from_text(FIELD, "w1"),
+        Term::from_text(FIELD, "w2"),
+        Term::from_text(FIELD, "w3"),
+      ],
+    )?;
+
+    assert_eq!(3, spans.advance(3)?);
+    spans.next_start_position()?;
+    check_collected_terms(
+      &mut spans,
+      &mut collector,
+      &[
+        Term::from_text(FIELD, "w1"),
+        Term::from_text(FIELD, "w2"),
+        Term::from_text(FIELD, "w4"),
+      ],
+    )?;
+    spans.next_start_position()?;
+    check_collected_terms(
+      &mut spans,
+      &mut collector,
+      &[
+        Term::from_text(FIELD, "w1"),
+        Term::from_text(FIELD, "w2"),
+        Term::from_text(FIELD, "w3"),
+      ],
+    )?;
+  }
+  test.tear_down()
 }
 
 #[test]
@@ -186,7 +240,7 @@ fn test_or_query() -> Result<()> {
   test.tear_down()
 }
 
-// TODO: Port testSpanNotQuery once SpanNearQuery and SpanNotQuery are implemented.
+// TODO: Port testSpanNotQuery once SpanNotQuery is implemented.
 #[test]
 fn test_span_not_query() -> Result<()> {
   Ok(())

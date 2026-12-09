@@ -381,7 +381,7 @@ scorer_nodes! {
     MultiPhraseSloppy: PhraseScorer<SloppyPhraseMatcher<SlowImpactsEnum<MultiPhrasePostingsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>>, ST::Norm, false> => test,
     MultiPhraseTopExact: PhraseScorer<ExactPhraseMatcher<SlowImpactsEnum<MultiPhrasePostingsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>, true>, ST::Norm, true> => test,
     MultiPhraseTopSloppy: PhraseScorer<SloppyPhraseMatcher<SlowImpactsEnum<MultiPhrasePostingsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>>, ST::Norm, true> => test,
-    SpanOr: crate::queries::span::span_scorer::SpanScorer<crate::queries::span::span_or_query::SpanOrSpans<ST::Posting>, Arc<SimilaritySimScorer<ST::Similarity>>, ST::Norm> => test,
+    Span: crate::queries::span::span_scorer::SpanScorer<crate::queries::span::span_query::SpanQuerySpans<ST::Posting>, Arc<SimilaritySimScorer<ST::Similarity>>, ST::Norm> => test,
     SpanTerm: crate::queries::span::span_scorer::SpanScorer<crate::queries::span::term_spans::TermSpans<ST::Posting>, Arc<SimilaritySimScorer<ST::Similarity>>, ST::Norm> => test,
     SpatialSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<DocIdSetIteratorEnum2<EmptyDISI, BitSetIterator<FixedBitSet>>>> => test,
     SpatialSetTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<DocIdSetIteratorEnum2<EmptyDISI, BitSetIterator<FixedBitSet>>>> => test,
