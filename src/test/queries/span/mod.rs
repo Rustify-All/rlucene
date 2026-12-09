@@ -17,4 +17,6 @@
 
 mod test_basics;
 mod test_filter_spans;
+mod test_span_collection;
+mod test_span_or_query;
 mod test_span_term_query;

@@ -34,6 +34,7 @@ use crate::core::search::{
   named_matches::NamedMatches,
 };
 use crate::core::util::error::lucene_error::Result;
+use crate::queries::span::span_or_query::SpanOrSpans;
 use crate::queries::span::span_weight::{SpanWeightMatchesIterator, SpanWeightSubMatchesIterator};
 use crate::queries::span::term_spans::TermSpans;
 use std::rc::Rc;
@@ -53,6 +54,7 @@ type DocValuesIterator<LR> = TermsEnumDisjunctionMatchesIterator<
   >,
 >;
 type SpanIterator<LR> = SpanWeightMatchesIterator<TermSpans<LRPosting<LR>>>;
+type SpanOrIterator<LR> = SpanWeightMatchesIterator<SpanOrSpans<LRPosting<LR>>>;
 pub enum QueryWeightMatches<
   'a,
   IRC: IndexReaderContext + 'static,
@@ -118,6 +120,7 @@ macro_rules! iterator_nodes {
   enum MatchesIteratorNode<'a, LR: LeafReader, SIM> where SIM: Similarity, {
    $( $(#[$attr])* $variant(Box<$ty>), )+
    Span(Box<SpanIterator<LR>>),
+   SpanOr(Box<SpanOrIterator<LR>>),
    Combined(Box<DisjunctionMatchesIterator<QueryWeightMatchesIterator<'a, LR, SIM>>>),
    #[cfg(test)] Asserting(Box<crate::test_framework::core::search::asserting_matches_iterator::AssertingMatchesIterator<'a, LR, SIM>>),
    #[cfg(test)] Fixture(Box<dyn TestMatchesIterator + 'a>),
@@ -127,6 +130,9 @@ macro_rules! iterator_nodes {
   } )+
   impl<'a, LR: LeafReader, SIM> From<Box<SpanIterator<LR>>> for QueryWeightMatchesIterator<'a, LR, SIM> where SIM: Similarity, {
    fn from(value: Box<SpanIterator<LR>>) -> Self { Self { inner: MatchesIteratorNode::Span(value), reader_type: std::marker::PhantomData } }
+  }
+  impl<'a, LR: LeafReader, SIM> From<Box<SpanOrIterator<LR>>> for QueryWeightMatchesIterator<'a, LR, SIM> where SIM: Similarity, {
+   fn from(value: Box<SpanOrIterator<LR>>) -> Self { Self { inner: MatchesIteratorNode::SpanOr(value), reader_type: std::marker::PhantomData } }
   }
   impl<'a, LR: LeafReader, SIM> From<Box<DisjunctionMatchesIterator<Self>>> for QueryWeightMatchesIterator<'a, LR, SIM> where SIM: Similarity, {
    fn from(value: Box<DisjunctionMatchesIterator<Self>>) -> Self { Self { inner: MatchesIteratorNode::Combined(value), reader_type: std::marker::PhantomData } }
@@ -142,6 +148,7 @@ macro_rules! iterator_nodes {
     match $value {
      $( $(#[$attr])* MatchesIteratorNode::$variant($m) => $body, )+
      MatchesIteratorNode::Span($m) => $body,
+     MatchesIteratorNode::SpanOr($m) => $body,
      MatchesIteratorNode::Combined($m) => $body,
      #[cfg(test)] MatchesIteratorNode::Asserting($m) => $body,
      #[cfg(test)] MatchesIteratorNode::Fixture($m) => $body,
@@ -160,6 +167,7 @@ macro_rules! iterator_nodes {
     match &mut self.inner {
      $( $(#[$attr])* MatchesIteratorNode::$variant(m) => { let sub = MatchesIterator::get_sub_matches(&mut **m)?; debug_assert!(sub.is_none()); Ok(None) }, )+
      MatchesIteratorNode::Span(m) => Ok(m.get_sub_matches()?.map(|sub| Box::new(sub).into())),
+     MatchesIteratorNode::SpanOr(m) => Ok(m.get_sub_matches()?.map(|sub| Box::new(sub).into())),
      MatchesIteratorNode::Combined(m) => MatchesIterator::get_sub_matches(&mut **m),
      #[cfg(test)] MatchesIteratorNode::Asserting(m) => MatchesIterator::get_sub_matches(&mut **m),
      #[cfg(test)] MatchesIteratorNode::Fixture(m) => m.erased_sub_matches().map(|sub| sub.map(Into::into)),
@@ -277,6 +285,7 @@ macro_rules! field_nodes {
 }
 field_nodes! {
  Term [IRC]: search::term_query::TermWeight<SIM> {},
+ SpanOr [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_or_query::SpanOrWeight<SIM>, SIM> {},
  SpanTerm [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_term_query::SpanTermWeight, SIM> {},
  Phrase [IRC]: search::phrase_weight::PhraseWeight<search::phrase_query::PhraseQueryWeightBase<SIM>, SIM> {},
  MultiPhrase [IRC]: search::phrase_weight::PhraseWeight<search::multi_phrase_query::MultiPhraseQueryWeightBase<SIM>, SIM> {},

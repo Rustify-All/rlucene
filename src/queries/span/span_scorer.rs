@@ -34,14 +34,14 @@ pub struct SpanScorer<S, SS, N> {
   spans: S,
   scorer: Option<SS>,
   norms: Option<N>,
-  /// accumulated sloppy freq (computed in setFreqCurrentDoc)
+  /// Accumulated sloppy frequency, computed in `set_freq_current_doc`.
   freq: f32,
-  /// last doc we called setFreqCurrentDoc() for
+  /// Last document for which `set_freq_current_doc` was called.
   last_scored_doc: i32,
 }
 
 impl<S, SS, N> SpanScorer<S, SS, N> {
-  /// Creates a new instance.
+  /// Sole constructor.
   pub fn new(spans: S, scorer: Option<SS>, norms: Option<N>) -> Self {
     SpanScorer {
       spans,
@@ -52,7 +52,7 @@ impl<S, SS, N> SpanScorer<S, SS, N> {
     }
   }
 
-  /// return the Spans for this Scorer
+  /// Returns the [`Spans`] for this scorer.
   pub fn get_spans(&self) -> &S {
     &self.spans
   }
@@ -120,8 +120,7 @@ where
     Ok(())
   }
 
-  /// Ensure setFreqCurrentDoc is called, if not already called for the
-  /// current doc.
+  /// Ensures `set_freq_current_doc` is called once for the current document.
   fn ensure_freq(&mut self) -> Result<()> {
     let current_doc = self.spans.doc_id();
     if self.last_scored_doc != current_doc {
@@ -232,6 +231,8 @@ where
     crate::core::search::doc_id_set_iterator::BitSetIteratorAccess::bit_set_length(&self.spans)
   }
 }
+// In Java, twoPhaseIterator returns spans.asTwoPhaseIterator(). Forward the
+// approximation and match operations to the same spans cursor here.
 impl<S, SS, N> ApproximationDISI for SpanScorer<S, SS, N>
 where
   S: Spans + 'static,
@@ -239,19 +240,19 @@ where
   N: NumericDocValues,
 {
   fn approx_doc_id(&self) -> i32 {
-    DocIdSetIterator::doc_id(self)
+    self.spans.approx_doc_id()
   }
   fn approx_next_doc(&mut self) -> Result<i32> {
-    DocIdSetIterator::next_doc(self)
+    self.spans.approx_next_doc()
   }
   fn approx_advance(&mut self, target: i32) -> Result<i32> {
-    DocIdSetIterator::advance(self, target)
+    self.spans.approx_advance(target)
   }
   fn approx_slow_advance(&mut self, target: i32) -> Result<i32> {
-    DocIdSetIterator::slow_advance(self, target)
+    self.spans.approx_slow_advance(target)
   }
   fn approx_cost(&self) -> Result<i64> {
-    DocIdSetIterator::cost(self)
+    self.spans.approx_cost()
   }
 }
 impl<S, SS, N> ApproximationBitSetAccess for SpanScorer<S, SS, N>
@@ -261,16 +262,16 @@ where
   N: NumericDocValues,
 {
   fn approx_is_bit_iter(&self) -> bool {
-    crate::core::search::doc_id_set_iterator::BitSetIteratorAccess::is_bit_iter(self)
+    self.spans.approx_is_bit_iter()
   }
   fn approx_get(&self, index: usize) -> Result<bool> {
-    crate::core::search::doc_id_set_iterator::BitSetIteratorAccess::get(self, index)
+    self.spans.approx_get(index)
   }
   fn approx_set_doc_id(&mut self, doc: i32) -> Result<()> {
-    crate::core::search::doc_id_set_iterator::BitSetIteratorAccess::set_doc_id(self, doc)
+    self.spans.approx_set_doc_id(doc)
   }
   fn approx_bit_set_length(&self) -> Result<usize> {
-    crate::core::search::doc_id_set_iterator::BitSetIteratorAccess::bit_set_length(self)
+    self.spans.approx_bit_set_length()
   }
 }
 
@@ -281,19 +282,10 @@ where
   N: NumericDocValues,
 {
   fn matches(&mut self) -> Result<bool> {
-    if self.spans.as_two_phase_iterator().is_some() {
-      Err(LuceneError::illegal_state(
-        "scorer reported a two-phase iterator but did not provide one",
-      ))
-    } else {
-      Ok(true)
-    }
+    self.spans.matches()
   }
   fn match_cost(&self) -> f32 {
-    self
-      .spans
-      .as_two_phase_iterator()
-      .map_or(0.0, |iterator| iterator.match_cost())
+    self.spans.match_cost()
   }
 }
 
@@ -312,7 +304,7 @@ where
   }
 
   fn has_two_phase_iterator(&self) -> TwoPhaseState {
-    if self.spans.as_two_phase_iterator().is_some() {
+    if self.spans.has_two_phase_iterator() {
       TwoPhaseState::Yes
     } else {
       TwoPhaseState::No

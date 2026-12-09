@@ -91,7 +91,11 @@ where
   W: SpanWeightBase,
   SIM: Similarity,
 {
-  /// Creates a `SpanWeight`. `term_states` may be absent when scores are unnecessary.
+  /// Creates a `SpanWeight` from the parent query's per-query weight and the
+  /// searcher to query against.
+  ///
+  /// `term_states` maps terms to the [`TermStates`] used to build the
+  /// similarity scorer. It may be absent when scores are unnecessary.
   pub fn new<IRC>(
     sub: W,
     searcher: &IndexSearcher<IRC, SIM>,
@@ -152,12 +156,13 @@ where
     )?)))
   }
 
-  /// Collects all term states used by this weight.
+  /// Adds all term states used by this weight to `contexts`.
   pub fn extract_term_states(&self, contexts: &mut BTreeMap<Arc<Term>, Arc<TermStates>>) {
     self.sub.extract_term_states(contexts);
   }
 
-  /// Returns spans iterating over matches from this weight in the given leaf.
+  /// Returns spans iterating over matches from this weight in the leaf
+  /// identified by `context`.
   pub fn get_spans<LR: LeafReader>(
     &self,
     context: &LeafReaderContext<LR>,
@@ -166,12 +171,22 @@ where
     self.sub.get_spans(context, required_postings)
   }
 
+  /// Returns the similarity scorer.
   pub fn get_sim_scorer(&self) -> Option<&Arc<SimilaritySimScorer<SIM>>> {
     self.sim_scorer.as_ref()
   }
 
   pub fn get_query(&self) -> QueryRef<'_> {
     self.sub.get_query()
+  }
+
+  // Child span weights receive a leaf context from their parent. The reader
+  // type is sufficient to dispatch is_cacheable to the query-specific weight.
+  pub(crate) fn is_leaf_cacheable<LR: LeafReader>(
+    &self,
+    context: &LeafReaderContext<LR>,
+  ) -> Result<bool> {
+    self.sub.is_cacheable(context)
   }
 }
 
@@ -201,7 +216,7 @@ where
   SIM: Similarity,
 {
   fn is_cacheable(&self, context: &LeafReaderContext<IRCLeafReader<IRC>>) -> Result<bool> {
-    self.sub.is_cacheable(context)
+    self.is_leaf_cacheable(context)
   }
 }
 
@@ -229,6 +244,8 @@ where
       None => None,
     };
     let scorer = SpanScorer::new(spans, self.sim_scorer.clone(), norms);
+    // The Java supplier exposes this scorer's iterator cost. The Rust
+    // supplier does the same and transfers ownership on the single get call.
     Ok(Some(DefaultScorerSupplier::new(scorer)))
   }
 

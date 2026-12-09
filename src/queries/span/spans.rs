@@ -25,10 +25,7 @@ use crate::queries::span::span_collector::SpanCollector;
 /// the current document. These are enumerated in order, by increasing
 /// document number, within that by increasing start position and finally
 /// by increasing end position.
-pub trait Spans: DocIdSetIterator {
-  type TwoPhaseRef<'a>: TwoPhaseIterator
-  where
-    Self: 'a;
+pub trait Spans: DocIdSetIterator + TwoPhaseIterator {
   /// Returns the next start position for the current doc.
   /// There is always at least one start/end position per doc.
   /// After the last start/end position at the current doc this returns
@@ -61,7 +58,9 @@ pub trait Spans: DocIdSetIterator {
   /// [`next_start_position`](Spans::next_start_position), and before
   /// [`NO_MORE_POSITIONS`] has been reached.
   ///
-  /// * `collector` a SpanCollector
+  /// * `collector` the [`SpanCollector`] receiving the postings data
+  ///
+  /// @lucene.experimental
   fn collect<V>(&mut self, collector: &mut V) -> Result<()>
   where
     V: SpanCollector;
@@ -75,13 +74,24 @@ pub trait Spans: DocIdSetIterator {
   /// @lucene.experimental
   fn positions_cost(&self) -> f32;
 
-  /// Optional method: Return a [`TwoPhaseIterator`] view of this
-  /// [`Scorer`](crate::core::search::scorer::Scorer). A return value of
-  /// `None` indicates that two-phase iteration is not supported.
+  /// Returns a [`TwoPhaseIterator`] view of these spans. A return value of
+  /// `None` indicates that two-phase iteration is unsupported.
   ///
-  /// See [`Scorer::has_two_phase_iterator`](crate::core::search::scorer::Scorer::has_two_phase_iterator).
-  fn as_two_phase_iterator(&self) -> Option<Self::TwoPhaseRef<'_>> {
-    None
+  /// The view borrows the same spans mutably so that candidate advancement,
+  /// match confirmation, and position iteration share the document cursor.
+  ///
+  /// See also [`Scorer::has_two_phase_iterator`](crate::core::search::scorer::Scorer::has_two_phase_iterator).
+  fn as_two_phase_iterator(&mut self) -> Option<&mut Self>
+  where
+    Self: Sized,
+  {
+    self.has_two_phase_iterator().then_some(self)
+  }
+
+  /// Reports whether [`Spans::as_two_phase_iterator`] returns a view without
+  /// mutably borrowing the cursor.
+  fn has_two_phase_iterator(&self) -> bool {
+    false
   }
 
   /// Called before the current doc's frequency is calculated
@@ -89,8 +99,8 @@ pub trait Spans: DocIdSetIterator {
     Ok(())
   }
 
-  /// Called each time the scorer's SpanScorer is advanced during
-  /// frequency calculation
+  /// Called each time the scorer advances these spans during frequency
+  /// calculation.
   fn do_current_spans(&mut self) -> Result<()> {
     Ok(())
   }

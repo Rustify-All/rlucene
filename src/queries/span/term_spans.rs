@@ -17,10 +17,11 @@
 
 use crate::core::index::postings_enum::PostingsEnum;
 use crate::core::index::term::Term;
+use crate::core::search::approximation_disi::{ApproximationBitSetAccess, ApproximationDISI};
 use crate::core::search::doc_id_set_iterator::{
   BitSetIteratorAccess, DocIdSetIterator, DocIdSetIteratorExtensions, NO_MORE_DOCS,
 };
-use crate::core::search::two_phase_iterator::EmptyTPI;
+use crate::core::search::two_phase_iterator::TwoPhaseIterator;
 use crate::core::util::error::lucene_error::Result;
 use crate::queries::span::span_collector::SpanCollector;
 use crate::queries::span::spans::{NO_MORE_POSITIONS, Spans};
@@ -91,12 +92,59 @@ impl<P: PostingsEnum> DocIdSetIteratorExtensions for TermSpans<P> {}
 
 impl<P: PostingsEnum> BitSetIteratorAccess for TermSpans<P> {}
 
-impl<P: PostingsEnum> Spans for TermSpans<P> {
-  type TwoPhaseRef<'a>
-    = EmptyTPI
-  where
-    Self: 'a;
+// Term postings are exact. The approximation methods use the same cursor
+// while Spans::as_two_phase_iterator still returns None.
+impl<P: PostingsEnum> ApproximationDISI for TermSpans<P> {
+  fn approx_doc_id(&self) -> i32 {
+    self.doc_id()
+  }
 
+  fn approx_next_doc(&mut self) -> Result<i32> {
+    self.next_doc()
+  }
+
+  fn approx_advance(&mut self, target: i32) -> Result<i32> {
+    self.advance(target)
+  }
+
+  fn approx_slow_advance(&mut self, target: i32) -> Result<i32> {
+    self.slow_advance(target)
+  }
+
+  fn approx_cost(&self) -> Result<i64> {
+    self.cost()
+  }
+}
+
+impl<P: PostingsEnum> ApproximationBitSetAccess for TermSpans<P> {
+  fn approx_is_bit_iter(&self) -> bool {
+    self.is_bit_iter()
+  }
+
+  fn approx_get(&self, index: usize) -> Result<bool> {
+    self.get(index)
+  }
+
+  fn approx_set_doc_id(&mut self, doc: i32) -> Result<()> {
+    self.set_doc_id(doc)
+  }
+
+  fn approx_bit_set_length(&self) -> Result<usize> {
+    self.bit_set_length()
+  }
+}
+
+impl<P: PostingsEnum> TwoPhaseIterator for TermSpans<P> {
+  fn matches(&mut self) -> Result<bool> {
+    Ok(true)
+  }
+
+  fn match_cost(&self) -> f32 {
+    0.0
+  }
+}
+
+impl<P: PostingsEnum> Spans for TermSpans<P> {
   fn next_start_position(&mut self) -> Result<i32> {
     if self.count == self.freq {
       debug_assert_ne!(self.position, NO_MORE_POSITIONS);

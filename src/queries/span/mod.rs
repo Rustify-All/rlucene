@@ -15,6 +15,11 @@
  * limitations under the License.
  */
 pub mod span_collector;
+pub(crate) mod span_disi_priority_queue;
+pub(crate) mod span_disi_wrapper;
+pub(crate) mod span_disjunction_disi_approximation;
+pub mod span_or_query;
+pub(crate) mod span_position_queue;
 pub mod span_query;
 pub mod span_scorer;
 pub mod span_term_query;

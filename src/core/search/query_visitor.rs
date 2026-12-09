@@ -80,6 +80,14 @@ pub trait QueryVisitor {
     true
   }
 
+  /// Checks a query field that can be absent, such as the field of an empty SpanOrQuery.
+  ///
+  /// `None` corresponds to Java passing `null` to `acceptField`. The default accepts
+  /// an absent field and uses [`Self::accept_field`] for named fields.
+  fn accept_optional_field(&self, field: Option<&str>) -> bool {
+    field.is_none_or(|field| self.accept_field(field))
+  }
+
   /// Pulls a visitor instance for visiting child clauses of a query.
   ///
   /// The default implementation returns this visitor, unless `occur` is equal to
@@ -159,6 +167,13 @@ where
     }
   }
 
+  fn accept_optional_field(&self, field: Option<&str>) -> bool {
+    match self {
+      Self::Visitor(visitor) => visitor.accept_optional_field(field),
+      Self::Empty => true,
+    }
+  }
+
   fn get_sub_visitor<'a>(
     &'a mut self,
     occur: Occur,
@@ -204,6 +219,10 @@ where
 
   fn accept_field(&self, field: &str) -> bool {
     (**self).accept_field(field)
+  }
+
+  fn accept_optional_field(&self, field: Option<&str>) -> bool {
+    (**self).accept_optional_field(field)
   }
 
   fn get_sub_visitor<'a>(&'a mut self, occur: Occur, parent: QueryRef<'_>) -> Self::SubVisitor<'a> {
