@@ -17,5 +17,7 @@
 pub mod span_collector;
 pub mod span_query;
 pub mod span_scorer;
+pub mod span_term_query;
 pub mod span_weight;
 pub mod spans;
+pub mod term_spans;

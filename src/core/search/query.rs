@@ -76,6 +76,7 @@ use crate::core::search::wildcard_query::WildcardQuery;
 use crate::core::util::accountable::Accountable;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::queries::span::span_term_query::SpanTermQuery;
 use crate::sandbox::search::term_automaton_query::TermAutomatonQuery;
 #[cfg(test)]
 use crate::test_framework::core::search::asserting_query::AssertingQuery;
@@ -174,6 +175,7 @@ impl_into_box_query!(
   SortedNumericDocValuesRangeQuery,
   SortedNumericDocValuesSetQuery,
   SortedSetDocValuesRangeQuery,
+  SpanTermQuery,
   SynonymQuery,
   TermQuery,
   TermAutomatonQuery,
@@ -318,6 +320,7 @@ define_queries! {
     SortedNumericDocValuesRange => SortedNumericDocValuesRangeQuery,
     SortedNumericDocValuesSet => SortedNumericDocValuesSetQuery,
     SortedSetDocValuesRange => SortedSetDocValuesRangeQuery,
+    SpanTerm => SpanTermQuery,
     Synonym => SynonymQuery,
     Term => TermQuery,
     TermAutomaton => TermAutomatonQuery,
@@ -468,6 +471,7 @@ impl QueryBase for Query {
       Self::SortedSetDocValuesRange(q) => {
         q.create_weight(searcher, score_mode, boost).map(Into::into)
       },
+      Self::SpanTerm(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::Synonym(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::Term(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::TermAutomaton(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),

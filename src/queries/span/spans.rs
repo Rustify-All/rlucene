@@ -62,7 +62,7 @@ pub trait Spans: DocIdSetIterator {
   /// [`NO_MORE_POSITIONS`] has been reached.
   ///
   /// * `collector` a SpanCollector
-  fn collect<V>(&self, collector: &mut V) -> Result<()>
+  fn collect<V>(&mut self, collector: &mut V) -> Result<()>
   where
     V: SpanCollector;
 

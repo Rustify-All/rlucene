@@ -18,5 +18,5 @@ use crate::core::search::query::QueryBase;
 /// Base trait for span-based queries.
 pub trait SpanQuery: QueryBase {
   /// Returns the name of the field matched by this query.
-  fn get_field(&self) -> &str;
+  fn get_field(&self) -> Option<&str>;
 }

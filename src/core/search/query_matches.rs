@@ -34,6 +34,8 @@ use crate::core::search::{
   named_matches::NamedMatches,
 };
 use crate::core::util::error::lucene_error::Result;
+use crate::queries::span::span_weight::{SpanWeightMatchesIterator, SpanWeightSubMatchesIterator};
+use crate::queries::span::term_spans::TermSpans;
 use std::rc::Rc;
 use std::sync::Arc;
 type LeafTermsEnum<LR> =
@@ -50,6 +52,7 @@ type DocValuesIterator<LR> = TermsEnumDisjunctionMatchesIterator<
     crate::core::index::doc_values::SortedSet<LR>,
   >,
 >;
+type SpanIterator<LR> = SpanWeightMatchesIterator<TermSpans<LRPosting<LR>>>;
 pub enum QueryWeightMatches<
   'a,
   IRC: IndexReaderContext + 'static,
@@ -114,6 +117,7 @@ macro_rules! iterator_nodes {
   }
   enum MatchesIteratorNode<'a, LR: LeafReader, SIM> where SIM: Similarity, {
    $( $(#[$attr])* $variant(Box<$ty>), )+
+   Span(Box<SpanIterator<LR>>),
    Combined(Box<DisjunctionMatchesIterator<QueryWeightMatchesIterator<'a, LR, SIM>>>),
    #[cfg(test)] Asserting(Box<crate::test_framework::core::search::asserting_matches_iterator::AssertingMatchesIterator<'a, LR, SIM>>),
    #[cfg(test)] Fixture(Box<dyn TestMatchesIterator + 'a>),
@@ -121,6 +125,9 @@ macro_rules! iterator_nodes {
   $( $(#[$attr])* impl<'a, LR: LeafReader, SIM> From<Box<$ty>> for QueryWeightMatchesIterator<'a, LR, SIM> where SIM: Similarity, {
    fn from(value: Box<$ty>) -> Self { Self { inner: MatchesIteratorNode::$variant(value), reader_type: std::marker::PhantomData } }
   } )+
+  impl<'a, LR: LeafReader, SIM> From<Box<SpanIterator<LR>>> for QueryWeightMatchesIterator<'a, LR, SIM> where SIM: Similarity, {
+   fn from(value: Box<SpanIterator<LR>>) -> Self { Self { inner: MatchesIteratorNode::Span(value), reader_type: std::marker::PhantomData } }
+  }
   impl<'a, LR: LeafReader, SIM> From<Box<DisjunctionMatchesIterator<Self>>> for QueryWeightMatchesIterator<'a, LR, SIM> where SIM: Similarity, {
    fn from(value: Box<DisjunctionMatchesIterator<Self>>) -> Self { Self { inner: MatchesIteratorNode::Combined(value), reader_type: std::marker::PhantomData } }
   }
@@ -134,6 +141,7 @@ macro_rules! iterator_nodes {
    ($value:expr, |$m:ident| $body:expr) => {
     match $value {
      $( $(#[$attr])* MatchesIteratorNode::$variant($m) => $body, )+
+     MatchesIteratorNode::Span($m) => $body,
      MatchesIteratorNode::Combined($m) => $body,
      #[cfg(test)] MatchesIteratorNode::Asserting($m) => $body,
      #[cfg(test)] MatchesIteratorNode::Fixture($m) => $body,
@@ -151,6 +159,7 @@ macro_rules! iterator_nodes {
    fn get_sub_matches(&mut self) -> Result<Option<Self::SubMatches<'_>>> {
     match &mut self.inner {
      $( $(#[$attr])* MatchesIteratorNode::$variant(m) => { let sub = MatchesIterator::get_sub_matches(&mut **m)?; debug_assert!(sub.is_none()); Ok(None) }, )+
+     MatchesIteratorNode::Span(m) => Ok(m.get_sub_matches()?.map(|sub| Box::new(sub).into())),
      MatchesIteratorNode::Combined(m) => MatchesIterator::get_sub_matches(&mut **m),
      #[cfg(test)] MatchesIteratorNode::Asserting(m) => MatchesIterator::get_sub_matches(&mut **m),
      #[cfg(test)] MatchesIteratorNode::Fixture(m) => m.erased_sub_matches().map(|sub| sub.map(Into::into)),
@@ -161,6 +170,7 @@ macro_rules! iterator_nodes {
 }
 iterator_nodes! {
  Term: search::term_matches_iterator::TermMatchesIterator<LRPosting<LR>>,
+ SpanTerm: SpanWeightSubMatchesIterator<'a>,
  Phrase: PhraseMatchesIterator<crate::core::index::impacts_enum::ImpactsEnumEnum2<search::scorer_types::ScoringImpacts<LR>, crate::core::index::slow_impacts_enum::SlowImpactsEnum<LRPosting<LR>>>, Arc<search::phrase_weight::SimScorerType<SIM>>>,
  MultiPhrase: PhraseMatchesIterator<crate::core::index::slow_impacts_enum::SlowImpactsEnum<search::multi_phrase_query::MultiPhrasePostingsEnum<LRPosting<LR>>>, Arc<search::phrase_weight::SimScorerType<SIM>>>,
  Terms: TermsEnumDisjunctionMatchesIterator<LeafTermsEnum<LR>, TermBytesRefIterator>,
@@ -267,6 +277,7 @@ macro_rules! field_nodes {
 }
 field_nodes! {
  Term [IRC]: search::term_query::TermWeight<SIM> {},
+ SpanTerm [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_term_query::SpanTermWeight, SIM> {},
  Phrase [IRC]: search::phrase_weight::PhraseWeight<search::phrase_query::PhraseQueryWeightBase<SIM>, SIM> {},
  MultiPhrase [IRC]: search::phrase_weight::PhraseWeight<search::multi_phrase_query::MultiPhraseQueryWeightBase<SIM>, SIM> {},
  DocValues [IRC, SIM]: search::doc_values_rewrite_method::MultiTermQueryDocValuesWeight {},
