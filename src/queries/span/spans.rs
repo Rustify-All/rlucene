@@ -77,11 +77,11 @@ pub trait Spans: DocIdSetIterator + TwoPhaseIterator {
   /// Returns a [`TwoPhaseIterator`] view of these spans. A return value of
   /// `None` indicates that two-phase iteration is unsupported.
   ///
-  /// The view borrows the same spans mutably so that candidate advancement,
+  /// The view may borrow an iterator stored in these spans. Candidate advancement,
   /// match confirmation, and position iteration share the document cursor.
   ///
   /// See also [`Scorer::has_two_phase_iterator`](crate::core::search::scorer::Scorer::has_two_phase_iterator).
-  fn as_two_phase_iterator(&mut self) -> Option<&mut Self>
+  fn as_two_phase_iterator(&mut self) -> Option<impl TwoPhaseIterator + '_>
   where
     Self: Sized,
   {
