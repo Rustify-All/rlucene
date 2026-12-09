@@ -176,6 +176,11 @@ where
     self.sim_scorer.as_ref()
   }
 
+  #[cfg(test)]
+  pub(crate) fn sub(&self) -> &W {
+    &self.sub
+  }
+
   pub fn get_query(&self) -> QueryRef<'_> {
     self.sub.get_query()
   }
@@ -293,7 +298,7 @@ where
       }
       // The similarity scorer won't be set when scoring isn't needed.
       return Ok(Explanation::match_no_details(
-        0.0,
+        0.0f32,
         format!(
           "match {} in {doc} without score",
           self.get_query().to_string("")?

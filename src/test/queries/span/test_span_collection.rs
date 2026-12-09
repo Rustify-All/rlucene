@@ -30,6 +30,7 @@ use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use crate::queries::span::span_collector::SpanCollector;
 use crate::queries::span::span_near_query::SpanNearQuery;
+use crate::queries::span::span_not_query::SpanNotQuery;
 use crate::queries::span::span_or_query::SpanOrQuery;
 use crate::queries::span::span_term_query::SpanTermQuery;
 use crate::queries::span::span_weight::Postings;
@@ -240,8 +241,33 @@ fn test_or_query() -> Result<()> {
   test.tear_down()
 }
 
-// TODO: Port testSpanNotQuery once SpanNotQuery is implemented.
 #[test]
 fn test_span_not_query() -> Result<()> {
-  Ok(())
+  let mut random = random();
+  let test = TestSpanCollection::set_up(&mut random)?;
+  // Drop the spans before tear_down closes the reader and directory.
+  {
+    let q1 = SpanTermQuery::new(Term::from_text(FIELD, "w1"));
+    let q2 = SpanTermQuery::new(Term::from_text(FIELD, "w2"));
+    let q3 = SpanTermQuery::new(Term::from_text(FIELD, "w3"));
+
+    let near_query = SpanNearQuery::new([q1.into(), q2.into()], 2, true)?;
+    let not_query = SpanNotQuery::new(near_query.into(), q3.into())?;
+
+    let mut collector = TermCollector::default();
+    let searcher = &test.searcher;
+    let weight = not_query.create_weight(searcher, &ScoreMode::CompleteNoScores, 1.0)?;
+    let mut spans = weight
+      .get_spans(&searcher.get_leaf_contexts()?[0], Postings::Positions)?
+      .expect("expected spans");
+
+    assert_eq!(2, spans.advance(2)?);
+    spans.next_start_position()?;
+    check_collected_terms(
+      &mut spans,
+      &mut collector,
+      &[Term::from_text(FIELD, "w1"), Term::from_text(FIELD, "w2")],
+    )?;
+  }
+  test.tear_down()
 }

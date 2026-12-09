@@ -15,11 +15,20 @@
  * limitations under the License.
  */
 
+pub(crate) mod asserting_span_query;
+pub(crate) mod asserting_span_weight;
+pub(crate) mod asserting_spans;
+mod base_span_explanation_test_case;
 mod span_test_util;
 mod test_basics;
 mod test_filter_spans;
 mod test_near_spans_ordered;
 mod test_span_collection;
+mod test_span_explanations;
 mod test_span_near_query;
+mod test_span_not_query;
 mod test_span_or_query;
+mod test_span_search_equivalence;
 mod test_span_term_query;
+mod test_spans;
+mod test_spans_enum;

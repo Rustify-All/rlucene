@@ -15,13 +15,9 @@
  * limitations under the License.
  */
 
-use crate::core::util::error::lucene_error::Result;
-
 #[allow(dead_code)] // for quick search
 struct TestFilterSpans;
 
 #[test]
-#[ignore = "Java-only: Rust trait implementations enforce required method coverage without runtime reflection"]
-fn test_overrides() -> Result<()> {
-  test_not_required_in_rust_lucene!();
-}
+#[ignore = "Java-only: checks method declaring classes through reflection"]
+fn test_overrides() {}

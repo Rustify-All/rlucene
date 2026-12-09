@@ -127,6 +127,7 @@ define_nodes! {
     MultiPhrase: search::phrase_weight::PhraseWeight<search::multi_phrase_query::MultiPhraseQueryWeightBase<SIM>, SIM>,
     SpanGap: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_near_query::SpanGapWeight, SIM>,
     SpanNear: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_near_query::SpanNearWeight<SIM>, SIM>,
+    SpanNot: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_not_query::SpanNotWeight<SIM>, SIM>,
     SpanOr: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_or_query::SpanOrWeight<SIM>, SIM>,
     SpanTerm: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_term_query::SpanTermWeight, SIM>,
     IndexOrDocValues: search::index_or_doc_values_query::IndexOrDocValuesQueryWeight<IRC, SIM>,

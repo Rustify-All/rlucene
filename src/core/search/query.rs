@@ -77,9 +77,12 @@ use crate::core::util::accountable::Accountable;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::queries::span::span_near_query::{SpanGapQuery, SpanNearQuery};
+use crate::queries::span::span_not_query::SpanNotQuery;
 use crate::queries::span::span_or_query::SpanOrQuery;
 use crate::queries::span::span_term_query::SpanTermQuery;
 use crate::sandbox::search::term_automaton_query::TermAutomatonQuery;
+#[cfg(test)]
+use crate::test::queries::span::asserting_span_query::AssertingSpanQuery;
 #[cfg(test)]
 use crate::test_framework::core::search::asserting_query::AssertingQuery;
 #[cfg(test)]
@@ -179,6 +182,7 @@ impl_into_box_query!(
   SortedSetDocValuesRangeQuery,
   SpanGapQuery,
   SpanNearQuery,
+  SpanNotQuery,
   SpanOrQuery,
   SpanTermQuery,
   SynonymQuery,
@@ -327,6 +331,7 @@ define_queries! {
     SortedSetDocValuesRange => SortedSetDocValuesRangeQuery,
     SpanGap => SpanGapQuery,
     SpanNear => SpanNearQuery,
+    SpanNot => SpanNotQuery,
     SpanOr => SpanOrQuery,
     SpanTerm => SpanTermQuery,
     Synonym => SynonymQuery,
@@ -336,6 +341,8 @@ define_queries! {
     XYPointInGeometry => XYPointInGeometryQuery,
     #[cfg(test)]
     Asserting => AssertingQuery,
+    #[cfg(test)]
+    AssertingSpan => AssertingSpanQuery,
     #[cfg(test)]
     AssertNeedsScores => AssertNeedsScores,
     #[cfg(test)]
@@ -481,6 +488,7 @@ impl QueryBase for Query {
       },
       Self::SpanGap(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanNear(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::SpanNot(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanOr(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanTerm(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::Synonym(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
@@ -492,6 +500,10 @@ impl QueryBase for Query {
       Self::XYPointInGeometry(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       #[cfg(test)]
       Self::Asserting(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      #[cfg(test)]
+      Self::AssertingSpan(q) => q
+        .create_weight(searcher, score_mode, boost)
+        .map(QueryWeight::<IRC, SIM>::fixture),
       #[cfg(test)]
       Self::AssertNeedsScores(q) => q
         .create_weight(searcher, score_mode, boost)

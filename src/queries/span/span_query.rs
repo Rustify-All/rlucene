@@ -29,19 +29,29 @@ use crate::core::search::query::{Query, QueryBase};
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::similarities_impl::similarities::Similarity;
-use crate::core::search::two_phase_iterator::{TwoPhaseIterator, TwoPhaseIteratorEnum3};
+use crate::core::search::two_phase_iterator::TwoPhaseIterator;
+#[cfg(not(test))]
+use crate::core::search::two_phase_iterator::TwoPhaseIteratorEnum4;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::queries::span::filter_spans::FilterSpans;
 use crate::queries::span::near_spans_ordered::NearSpansOrdered;
 use crate::queries::span::near_spans_unordered::NearSpansUnordered;
 use crate::queries::span::span_collector::SpanCollector;
 use crate::queries::span::span_near_query::{
   GapSpans, SpanGapQuery, SpanGapWeight, SpanNearQuery, SpanNearWeight,
 };
+use crate::queries::span::span_not_query::{SpanNotAcceptor, SpanNotQuery, SpanNotWeight};
 use crate::queries::span::span_or_query::{SpanOrIterator, SpanOrQuery, SpanOrWeight};
 use crate::queries::span::span_term_query::{SpanTermQuery, SpanTermWeight};
 use crate::queries::span::span_weight::{Postings, SpanWeight};
 use crate::queries::span::spans::Spans;
 use crate::queries::span::term_spans::TermSpans;
+#[cfg(test)]
+use crate::test::queries::span::asserting_span_query::AssertingSpanQuery;
+#[cfg(test)]
+use crate::test::queries::span::asserting_span_weight::AssertingSpanWeight;
+#[cfg(test)]
+use crate::test::queries::span::asserting_spans::AssertingSpans;
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
@@ -60,8 +70,11 @@ pub enum SpanQueryEnum {
   Term(SpanTermQuery),
   Or(SpanOrQuery),
   Near(SpanNearQuery),
+  Not(SpanNotQuery),
   #[doc(hidden)]
   Gap(SpanGapQuery),
+  #[cfg(test)]
+  Asserting(AssertingSpanQuery),
 }
 
 impl From<SpanTermQuery> for SpanQueryEnum {
@@ -82,6 +95,26 @@ impl From<SpanNearQuery> for SpanQueryEnum {
   }
 }
 
+impl From<SpanNotQuery> for SpanQueryEnum {
+  fn from(query: SpanNotQuery) -> Self {
+    Self::Not(query)
+  }
+}
+
+#[cfg(test)]
+impl From<SpanQueryEnum> for Query {
+  fn from(query: SpanQueryEnum) -> Self {
+    match query {
+      SpanQueryEnum::Term(query) => Self::SpanTerm(query),
+      SpanQueryEnum::Or(query) => Self::SpanOr(query),
+      SpanQueryEnum::Near(query) => Self::SpanNear(query),
+      SpanQueryEnum::Not(query) => Self::SpanNot(query),
+      SpanQueryEnum::Gap(query) => Self::SpanGap(query),
+      SpanQueryEnum::Asserting(query) => Self::AssertingSpan(query),
+    }
+  }
+}
+
 impl SpanQueryEnum {
   /// Returns the name of the field matched by this query.
   pub fn get_field(&self) -> Option<&str> {
@@ -89,7 +122,10 @@ impl SpanQueryEnum {
       Self::Term(query) => query.get_field(),
       Self::Or(query) => query.get_field(),
       Self::Near(query) => query.get_field(),
+      Self::Not(query) => query.get_field(),
       Self::Gap(query) => query.get_field(),
+      #[cfg(test)]
+      Self::Asserting(query) => query.get_field(),
     }
   }
 
@@ -114,9 +150,16 @@ impl SpanQueryEnum {
       Self::Near(query) => query
         .create_weight(searcher, score_mode, boost)
         .map(SpanQueryWeight::Near),
+      Self::Not(query) => query
+        .create_weight(searcher, score_mode, boost)
+        .map(SpanQueryWeight::Not),
       Self::Gap(query) => query
         .create_weight(searcher, score_mode, boost)
         .map(SpanQueryWeight::Gap),
+      #[cfg(test)]
+      Self::Asserting(query) => query
+        .create_weight(searcher, score_mode, boost)
+        .map(SpanQueryWeight::Asserting),
     }
   }
 
@@ -130,7 +173,10 @@ impl SpanQueryEnum {
       Self::Term(query) => query.rewrite(searcher)?,
       Self::Or(query) => query.rewrite(searcher)?,
       Self::Near(query) => query.rewrite(searcher)?,
+      Self::Not(query) => query.rewrite(searcher)?,
       Self::Gap(query) => query.rewrite(searcher)?,
+      #[cfg(test)]
+      Self::Asserting(query) => query.rewrite(searcher)?,
     };
     // Java casts rewritten clauses back to SpanQuery before adding them.
     match rewritten {
@@ -138,7 +184,10 @@ impl SpanQueryEnum {
       Some(Query::SpanTerm(query)) => Ok(Some(query.into())),
       Some(Query::SpanOr(query)) => Ok(Some(query.into())),
       Some(Query::SpanNear(query)) => Ok(Some(query.into())),
+      Some(Query::SpanNot(query)) => Ok(Some(query.into())),
       Some(Query::SpanGap(query)) => Ok(Some(Self::Gap(query))),
+      #[cfg(test)]
+      Some(Query::AssertingSpan(query)) => Ok(Some(Self::Asserting(query))),
       Some(_) => Err(LuceneError::illegal_state(
         "span clause rewrote to a query that is not a SpanQuery",
       )),
@@ -150,7 +199,10 @@ impl SpanQueryEnum {
       Self::Term(query) => query.visit(visitor),
       Self::Or(query) => query.visit(visitor),
       Self::Near(query) => query.visit(visitor),
+      Self::Not(query) => query.visit(visitor),
       Self::Gap(query) => query.visit(visitor),
+      #[cfg(test)]
+      Self::Asserting(query) => query.visit(visitor),
     }
   }
 
@@ -159,7 +211,10 @@ impl SpanQueryEnum {
       Self::Term(query) => query.to_string(field),
       Self::Or(query) => query.to_string(field),
       Self::Near(query) => query.to_string(field),
+      Self::Not(query) => query.to_string(field),
       Self::Gap(query) => query.to_string(field),
+      #[cfg(test)]
+      Self::Asserting(query) => query.to_string(field),
     }
   }
 }
@@ -182,7 +237,10 @@ pub(crate) enum SpanQueryWeight<SIM: Similarity> {
   Term(SpanWeight<SpanTermWeight, SIM>),
   Or(SpanWeight<SpanOrWeight<SIM>, SIM>),
   Near(SpanWeight<SpanNearWeight<SIM>, SIM>),
+  Not(SpanWeight<SpanNotWeight<SIM>, SIM>),
   Gap(SpanWeight<SpanGapWeight, SIM>),
+  #[cfg(test)]
+  Asserting(AssertingSpanWeight<SIM>),
 }
 
 impl<SIM: Similarity> SpanQueryWeight<SIM> {
@@ -194,7 +252,10 @@ impl<SIM: Similarity> SpanQueryWeight<SIM> {
       Self::Term(weight) => weight.is_leaf_cacheable(context),
       Self::Or(weight) => weight.is_leaf_cacheable(context),
       Self::Near(weight) => weight.is_leaf_cacheable(context),
+      Self::Not(weight) => weight.is_leaf_cacheable(context),
       Self::Gap(weight) => weight.is_leaf_cacheable(context),
+      #[cfg(test)]
+      Self::Asserting(weight) => weight.is_leaf_cacheable(context),
     }
   }
 
@@ -203,7 +264,10 @@ impl<SIM: Similarity> SpanQueryWeight<SIM> {
       Self::Term(weight) => weight.extract_term_states(contexts),
       Self::Or(weight) => weight.extract_term_states(contexts),
       Self::Near(weight) => weight.extract_term_states(contexts),
+      Self::Not(weight) => weight.extract_term_states(contexts),
       Self::Gap(weight) => weight.extract_term_states(contexts),
+      #[cfg(test)]
+      Self::Asserting(weight) => weight.extract_term_states(contexts),
     }
   }
 
@@ -218,7 +282,10 @@ impl<SIM: Similarity> SpanQueryWeight<SIM> {
         .map(|spans| spans.map(SpanQuerySpans::from_term)),
       Self::Or(weight) => weight.get_spans(context, required_postings),
       Self::Near(weight) => weight.get_spans(context, required_postings),
+      Self::Not(weight) => weight.get_spans(context, required_postings),
       Self::Gap(weight) => weight.get_spans(context, required_postings),
+      #[cfg(test)]
+      Self::Asserting(weight) => weight.get_spans(context, required_postings),
     }
   }
 }
@@ -234,7 +301,10 @@ enum SpanQuerySpansKind<P: PostingsEnum> {
   OrTwoPhase(SpanOrIterator<P, true>),
   NearOrdered(NearSpansOrdered<P>),
   NearUnordered(NearSpansUnordered<P>),
+  Not(Box<FilterSpans<SpanQuerySpans<P>, SpanNotAcceptor<P>>>),
   Gap(GapSpans),
+  #[cfg(test)]
+  Asserting(Box<AssertingSpans<SpanQuerySpans<P>>>),
 }
 
 impl<P: PostingsEnum> SpanQuerySpans<P> {
@@ -268,9 +338,22 @@ impl<P: PostingsEnum> SpanQuerySpans<P> {
     }
   }
 
+  pub(super) fn from_not(spans: FilterSpans<Self, SpanNotAcceptor<P>>) -> Self {
+    Self {
+      inner: SpanQuerySpansKind::Not(Box::new(spans)),
+    }
+  }
+
   pub(super) fn from_gap(spans: GapSpans) -> Self {
     Self {
       inner: SpanQuerySpansKind::Gap(spans),
+    }
+  }
+
+  #[cfg(test)]
+  pub(crate) fn from_asserting(spans: AssertingSpans<Self>) -> Self {
+    Self {
+      inner: SpanQuerySpansKind::Asserting(Box::new(spans)),
     }
   }
 
@@ -290,7 +373,10 @@ macro_rules! dispatch_span_query_spans {
       SpanQuerySpansKind::OrTwoPhase($spans) => $body,
       SpanQuerySpansKind::NearOrdered($spans) => $body,
       SpanQuerySpansKind::NearUnordered($spans) => $body,
+      SpanQuerySpansKind::Not($spans) => $body,
       SpanQuerySpansKind::Gap($spans) => $body,
+      #[cfg(test)]
+      SpanQuerySpansKind::Asserting($spans) => $body,
     }
   };
 }
@@ -375,19 +461,24 @@ impl<P: PostingsEnum> TwoPhaseIterator for SpanQuerySpans<P> {
 
 impl<P: PostingsEnum> Spans for SpanQuerySpans<P> {
   fn has_two_phase_iterator(&self) -> bool {
-    matches!(
-      self.inner,
+    match &self.inner {
       SpanQuerySpansKind::OrTwoPhase(_)
-        | SpanQuerySpansKind::NearOrdered(_)
-        | SpanQuerySpansKind::NearUnordered(_)
-    )
+      | SpanQuerySpansKind::NearOrdered(_)
+      | SpanQuerySpansKind::NearUnordered(_)
+      | SpanQuerySpansKind::Not(_) => true,
+      #[cfg(test)]
+      SpanQuerySpansKind::Asserting(spans) => spans.has_two_phase_iterator(),
+      _ => false,
+    }
   }
 
+  #[cfg(not(test))]
   fn as_two_phase_iterator(&mut self) -> Option<impl TwoPhaseIterator + '_> {
     match &mut self.inner {
-      SpanQuerySpansKind::OrTwoPhase(spans) => Some(TwoPhaseIteratorEnum3::A(spans)),
-      SpanQuerySpansKind::NearOrdered(spans) => Some(TwoPhaseIteratorEnum3::B(spans)),
-      SpanQuerySpansKind::NearUnordered(spans) => Some(TwoPhaseIteratorEnum3::C(spans)),
+      SpanQuerySpansKind::OrTwoPhase(spans) => Some(TwoPhaseIteratorEnum4::A(spans)),
+      SpanQuerySpansKind::NearOrdered(spans) => Some(TwoPhaseIteratorEnum4::B(spans)),
+      SpanQuerySpansKind::NearUnordered(spans) => Some(TwoPhaseIteratorEnum4::C(spans)),
+      SpanQuerySpansKind::Not(spans) => Some(TwoPhaseIteratorEnum4::D(spans.as_mut())),
       _ => None,
     }
   }

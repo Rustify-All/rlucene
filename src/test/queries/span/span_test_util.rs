@@ -15,12 +15,106 @@
  * limitations under the License.
  */
 
+use crate::core::index::term::Term;
 use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
+use crate::core::search::match_no_docs_query::MatchNoDocsQuery;
+use crate::core::search::query::Query;
 use crate::core::util::error::lucene_error::Result;
+use crate::queries::span::span_near_query::SpanNearQuery;
+use crate::queries::span::span_not_query::SpanNotQuery;
+use crate::queries::span::span_or_query::SpanOrQuery;
+use crate::queries::span::span_query::SpanQueryEnum;
+use crate::queries::span::span_term_query::SpanTermQuery;
 use crate::queries::span::spans::{NO_MORE_POSITIONS, Spans};
+use crate::test::queries::span::asserting_span_query::AssertingSpanQuery;
+use crate::test_framework::core::search::query_utils::QueryUtils;
 
 #[allow(dead_code)] // for quick search
 struct SpanTestUtil;
+
+/// Adds the query and spans assertions used by Java's SpanTestUtil.
+pub(super) fn span_query(query: SpanQueryEnum) -> SpanQueryEnum {
+  let checked = Query::from(query.clone());
+  QueryUtils::check_from_query(&checked);
+  QueryUtils::check_unequal(&checked, &MatchNoDocsQuery::new().into());
+  SpanQueryEnum::Asserting(AssertingSpanQuery::new(query))
+}
+
+/// Makes a span term query with additional assertions.
+pub(super) fn span_term_query(field: &str, term: &str) -> SpanQueryEnum {
+  span_query(SpanTermQuery::new(Term::from_text(field, term)).into())
+}
+
+/// Makes a span or query with additional assertions from terms in the same field.
+pub(super) fn span_or_query(field: &str, terms: &[&str]) -> Result<SpanQueryEnum> {
+  span_or_query_with_clauses(terms.iter().map(|term| span_term_query(field, term)))
+}
+
+/// Makes a span or query with additional assertions from the given clauses.
+pub(super) fn span_or_query_with_clauses<I: IntoIterator<Item = SpanQueryEnum>>(
+  clauses: I,
+) -> Result<SpanQueryEnum> {
+  Ok(span_query(SpanOrQuery::new(clauses)?.into()))
+}
+
+/// Makes a span not query with additional assertions.
+pub(super) fn span_not_query(
+  include: SpanQueryEnum,
+  exclude: SpanQueryEnum,
+) -> Result<SpanQueryEnum> {
+  Ok(span_query(SpanNotQuery::new(include, exclude)?.into()))
+}
+
+/// Makes a span not query with an exclusion window and additional assertions.
+pub(super) fn span_not_query_with_pre_post(
+  include: SpanQueryEnum,
+  exclude: SpanQueryEnum,
+  pre: i32,
+  post: i32,
+) -> Result<SpanQueryEnum> {
+  Ok(span_query(
+    SpanNotQuery::with_pre_post(include, exclude, pre, post)?.into(),
+  ))
+}
+
+/// Makes an ordered span near query with additional assertions from terms in the same field.
+pub(super) fn span_near_ordered_query(
+  field: &str,
+  slop: i32,
+  terms: &[&str],
+) -> Result<SpanQueryEnum> {
+  span_near_ordered_query_with_clauses(slop, terms.iter().map(|term| span_term_query(field, term)))
+}
+
+/// Makes an ordered span near query with additional assertions from the given clauses.
+pub(super) fn span_near_ordered_query_with_clauses<I: IntoIterator<Item = SpanQueryEnum>>(
+  slop: i32,
+  clauses: I,
+) -> Result<SpanQueryEnum> {
+  Ok(span_query(SpanNearQuery::new(clauses, slop, true)?.into()))
+}
+
+/// Makes an unordered span near query with additional assertions from terms in the same field.
+pub(super) fn span_near_unordered_query(
+  field: &str,
+  slop: i32,
+  terms: &[&str],
+) -> Result<SpanQueryEnum> {
+  let mut builder = SpanNearQuery::new_unordered_near_query(field);
+  builder.set_slop(slop);
+  for term in terms {
+    builder.add_clause(SpanTermQuery::new(Term::from_text(field, *term)).into())?;
+  }
+  Ok(span_query(builder.build()?.into()))
+}
+
+/// Makes an unordered span near query with additional assertions from the given clauses.
+pub(super) fn span_near_unordered_query_with_clauses<I: IntoIterator<Item = SpanQueryEnum>>(
+  slop: i32,
+  clauses: I,
+) -> Result<SpanQueryEnum> {
+  Ok(span_query(SpanNearQuery::new(clauses, slop, false)?.into()))
+}
 
 /// Asserts the next position, advancing to the next document when needed.
 pub(super) fn assert_next<S: Spans>(spans: &mut S, doc: i32, start: i32, end: i32) -> Result<()> {
