@@ -38,6 +38,7 @@ use crate::queries::span::near_spans_ordered::NearSpansOrdered;
 use crate::queries::span::near_spans_unordered::NearSpansUnordered;
 use crate::queries::span::span_collector::SpanCollector;
 use crate::queries::span::span_first_query::SpanFirstQuery;
+use crate::queries::span::span_multi_term_query_wrapper::SpanMultiTermQueryWrapper;
 use crate::queries::span::span_near_query::{
   GapSpans, SpanGapQuery, SpanGapWeight, SpanNearQuery, SpanNearWeight,
 };
@@ -74,6 +75,7 @@ pub enum SpanQueryEnum {
   Or(SpanOrQuery),
   Near(SpanNearQuery),
   Not(SpanNotQuery),
+  MultiTerm(SpanMultiTermQueryWrapper),
   PositionRange(SpanPositionRangeQuery),
   First(SpanFirstQuery),
   #[doc(hidden)]
@@ -106,6 +108,12 @@ impl From<SpanNotQuery> for SpanQueryEnum {
   }
 }
 
+impl From<SpanMultiTermQueryWrapper> for SpanQueryEnum {
+  fn from(query: SpanMultiTermQueryWrapper) -> Self {
+    Self::MultiTerm(query)
+  }
+}
+
 impl From<SpanPositionRangeQuery> for SpanQueryEnum {
   fn from(query: SpanPositionRangeQuery) -> Self {
     Self::PositionRange(query)
@@ -126,6 +134,7 @@ impl From<SpanQueryEnum> for Query {
       SpanQueryEnum::Or(query) => Self::SpanOr(query),
       SpanQueryEnum::Near(query) => Self::SpanNear(query),
       SpanQueryEnum::Not(query) => Self::SpanNot(query),
+      SpanQueryEnum::MultiTerm(query) => Self::SpanMultiTerm(query),
       SpanQueryEnum::PositionRange(query) => Self::SpanPositionRange(query),
       SpanQueryEnum::First(query) => Self::SpanFirst(query),
       SpanQueryEnum::Gap(query) => Self::SpanGap(query),
@@ -142,6 +151,7 @@ impl SpanQueryEnum {
       Self::Or(query) => query.get_field(),
       Self::Near(query) => query.get_field(),
       Self::Not(query) => query.get_field(),
+      Self::MultiTerm(query) => query.get_field(),
       Self::PositionRange(query) => query.get_field(),
       Self::First(query) => query.get_field(),
       Self::Gap(query) => query.get_field(),
@@ -174,6 +184,9 @@ impl SpanQueryEnum {
       Self::Not(query) => query
         .create_weight(searcher, score_mode, boost)
         .map(SpanQueryWeight::Not),
+      Self::MultiTerm(query) => query
+        .create_weight(searcher, score_mode, boost)
+        .map(SpanQueryWeight::Or),
       Self::PositionRange(query) => query
         .create_weight(searcher, score_mode, boost)
         .map(SpanQueryWeight::PositionRange),
@@ -201,6 +214,7 @@ impl SpanQueryEnum {
       Self::Or(query) => query.rewrite(searcher)?,
       Self::Near(query) => query.rewrite(searcher)?,
       Self::Not(query) => query.rewrite(searcher)?,
+      Self::MultiTerm(query) => query.rewrite(searcher)?,
       Self::PositionRange(query) => query.rewrite(searcher)?,
       Self::First(query) => query.rewrite(searcher)?,
       Self::Gap(query) => query.rewrite(searcher)?,
@@ -214,6 +228,7 @@ impl SpanQueryEnum {
       Some(Query::SpanOr(query)) => Ok(Some(query.into())),
       Some(Query::SpanNear(query)) => Ok(Some(query.into())),
       Some(Query::SpanNot(query)) => Ok(Some(query.into())),
+      Some(Query::SpanMultiTerm(query)) => Ok(Some(query.into())),
       Some(Query::SpanPositionRange(query)) => Ok(Some(query.into())),
       Some(Query::SpanFirst(query)) => Ok(Some(query.into())),
       Some(Query::SpanGap(query)) => Ok(Some(Self::Gap(query))),
@@ -231,6 +246,7 @@ impl SpanQueryEnum {
       Self::Or(query) => query.visit(visitor),
       Self::Near(query) => query.visit(visitor),
       Self::Not(query) => query.visit(visitor),
+      Self::MultiTerm(query) => query.visit(visitor),
       Self::PositionRange(query) => query.visit(visitor),
       Self::First(query) => query.visit(visitor),
       Self::Gap(query) => query.visit(visitor),
@@ -245,6 +261,7 @@ impl SpanQueryEnum {
       Self::Or(query) => query.to_string(field),
       Self::Near(query) => query.to_string(field),
       Self::Not(query) => query.to_string(field),
+      Self::MultiTerm(query) => query.to_string(field),
       Self::PositionRange(query) => query.to_string(field),
       Self::First(query) => query.to_string(field),
       Self::Gap(query) => query.to_string(field),

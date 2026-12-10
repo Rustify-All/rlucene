@@ -58,6 +58,10 @@ pub struct RegexpQuery {
 }
 
 impl RegexpQuery {
+  pub(crate) fn get_rewrite_method(&self) -> &RewriteMethodEnum {
+    self.base.get_rewrite_method()
+  }
+
   /// A provider that provides no named automata
   /// Constructs a query for terms matching `term`.
   ///

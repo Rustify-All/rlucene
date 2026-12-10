@@ -51,6 +51,10 @@ pub struct WildcardQuery {
 }
 
 impl WildcardQuery {
+  pub(crate) fn get_rewrite_method(&self) -> &RewriteMethodEnum {
+    self.base.get_rewrite_method()
+  }
+
   /// String equality with support for wildcards
   pub const WILDCARD_STRING: char = '*';
 

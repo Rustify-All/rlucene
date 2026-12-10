@@ -179,6 +179,16 @@ pub enum RewriteMethodEnum {
   TopTermsBoostOnlyBoolean(TopTermsBoostOnlyBooleanQueryRewrite),
   TopTermsScoringBoolean(TopTermsScoringBooleanQueryRewrite),
 }
+impl RewriteMethodEnum {
+  pub(crate) fn top_terms_size(&self) -> Option<usize> {
+    match self {
+      Self::TopTermsBlendedFreqScoring(rewrite) => Some(rewrite.get_size()),
+      Self::TopTermsBoostOnlyBoolean(rewrite) => Some(rewrite.get_size()),
+      Self::TopTermsScoringBoolean(rewrite) => Some(rewrite.get_size()),
+      _ => None,
+    }
+  }
+}
 impl RewriteMethod for RewriteMethodEnum {
   fn rewrite<IRC, Q, SIM>(
     &self,
@@ -496,6 +506,16 @@ pub enum MultiTermQuerySet {
   DumbPrefix(DumbPrefixQuery),
   #[cfg(test)]
   DumbRegexp(DumbRegexpQuery),
+}
+
+impl MultiTermQuerySet {
+  pub(crate) fn get_field(&self) -> &str {
+    dispatch_multi_term_query!(self, |query| query.get_field())
+  }
+
+  pub(crate) fn get_rewrite_method(&self) -> &RewriteMethodEnum {
+    dispatch_multi_term_query!(self, |query| query.get_rewrite_method())
+  }
 }
 
 impl QueryBase for MultiTermQuerySet {

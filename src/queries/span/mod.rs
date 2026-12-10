@@ -23,6 +23,7 @@ pub(crate) mod span_disi_priority_queue;
 pub(crate) mod span_disi_wrapper;
 pub(crate) mod span_disjunction_disi_approximation;
 pub mod span_first_query;
+pub mod span_multi_term_query_wrapper;
 pub mod span_near_query;
 pub mod span_not_query;
 pub mod span_or_query;

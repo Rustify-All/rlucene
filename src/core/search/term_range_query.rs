@@ -59,6 +59,10 @@ pub struct TermRangeQuery {
   id: Identity,
 }
 impl TermRangeQuery {
+  pub(crate) fn get_rewrite_method(&self) -> &RewriteMethodEnum {
+    self.base.get_rewrite_method()
+  }
+
   /// Constructs a query selecting all terms greater than or equal to `lower_term`
   /// but less than or equal to `upper_term`.
   ///

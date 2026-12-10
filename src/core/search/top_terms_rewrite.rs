@@ -131,7 +131,11 @@ pub(crate) struct TermCollectorImpl {
 impl TermCollectorImpl {
   pub(crate) fn new(max_size: usize) -> Result<Self> {
     let cmp = ScoreTermCmp::new();
-    let st_queue = PriorityQueue::new(max_size + 1, cmp)?;
+    let queue_size = max_size
+      .checked_add(1)
+      .ok_or_else(|| LuceneError::illegal_argument("top terms queue size overflow"))?;
+    // Like Java's PriorityQueue, allocate a small heap and grow as terms are collected.
+    let st_queue = PriorityQueue::new(queue_size.min(11), cmp)?;
     Ok(Self {
       #[cfg(debug_assertions)]
       last_term: None,
@@ -249,7 +253,9 @@ impl TermCollector for TermCollectorImpl {
         .compare
         .visited_terms
         .insert(Arc::clone(&owned), st);
-      self.st_queue.add((owned, boost))?;
+      self
+        .st_queue
+        .add_with_growth((owned, boost), self.max_size + 1)?;
 
       if self.st_queue.size() > self.max_size {
         let dropped = self

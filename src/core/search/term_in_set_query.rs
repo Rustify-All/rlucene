@@ -59,6 +59,10 @@ pub struct TermInSetQuery {
 }
 
 impl TermInSetQuery {
+  pub(crate) fn get_rewrite_method(&self) -> &RewriteMethodEnum {
+    &self.rewrite_method
+  }
+
   /// Create a new TermInSetQuery that matches documents containing any of the specified terms.
   ///
   /// Accepts arrays, vectors, or iterators of text, byte buffers, or `BytesRef` values.

@@ -42,6 +42,10 @@ pub struct PrefixQuery {
   base: AutomatonQuery,
 }
 impl PrefixQuery {
+  pub(crate) fn get_rewrite_method(&self) -> &RewriteMethodEnum {
+    self.base.get_rewrite_method()
+  }
+
   /// Constructs a query for terms starting with `prefix`.
   ///
   /// Uses `CONSTANT_SCORE_BLENDED_REWRITE` as the default rewrite method.

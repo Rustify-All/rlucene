@@ -56,6 +56,10 @@ pub struct AutomatonQuery {
   pub(crate) rewrite_method: RewriteMethodEnum,
 }
 impl AutomatonQuery {
+  pub(crate) fn get_rewrite_method(&self) -> &RewriteMethodEnum {
+    &self.rewrite_method
+  }
+
   /// Create a new [`AutomatonQuery`] from an [`Automaton`].
   ///
   /// - `term`: [`Term`] containing field and possibly some pattern structure. The term text is

@@ -46,6 +46,10 @@ pub struct BoostCheckingQuery {
 }
 
 impl BoostCheckingQuery {
+  pub(crate) fn get_rewrite_method(&self) -> &RewriteMethodEnum {
+    &self.rewrite_method
+  }
+
   pub fn new<T>(field: &str, rewrite_method: T) -> Self
   where
     T: Into<RewriteMethodEnum>,
@@ -195,6 +199,10 @@ pub struct DumbPrefixQuery {
 }
 
 impl DumbPrefixQuery {
+  pub(crate) fn get_rewrite_method(&self) -> &RewriteMethodEnum {
+    &RewriteMethodEnum::Blended(ConstantScoreBlendedRewrite)
+  }
+
   pub fn new(term: Term) -> Self {
     Self {
       field: term.field,
@@ -351,6 +359,10 @@ pub struct DumbRegexpQuery {
 }
 
 impl DumbRegexpQuery {
+  pub(crate) fn get_rewrite_method(&self) -> &RewriteMethodEnum {
+    &RewriteMethodEnum::Blended(ConstantScoreBlendedRewrite)
+  }
+
   pub fn new(term: Term, flags: i32) -> Result<Self> {
     let re = RegExp::parse(term.text()?.into_owned(), flags, 0)?;
     let automaton = re.to_automaton()?;

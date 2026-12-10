@@ -248,6 +248,34 @@ impl FuzzyQuery {
     &self.term
   }
 
+  pub(crate) fn get_rewrite_method(&self) -> &RewriteMethodEnum {
+    &self.rewrite_method
+  }
+
+  /// Shares compiled automata across leaves for a single term-collecting rewrite.
+  pub(crate) fn rewrite_with<IRC, R, SIM>(
+    &self,
+    searcher: &IndexSearcher<IRC, SIM>,
+    rewrite_method: &R,
+  ) -> Result<Query>
+  where
+    IRC: IndexReaderContext + 'static,
+    R: RewriteMethod,
+    SIM: Similarity,
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    if self.max_edits == 0 {
+      return rewrite_method.rewrite(searcher, self);
+    }
+
+    let automata = OnceLock::new();
+    let query = FuzzyRewriteQuery {
+      query: self,
+      automata: &automata,
+    };
+    rewrite_method.rewrite(searcher, &query)
+  }
+
   pub fn float_to_edits(minimum_similarity: f32, term_len: usize) -> i32 {
     if minimum_similarity >= 1.0 {
       CoreHelper::min_f32(
@@ -325,12 +353,7 @@ impl QueryBase for FuzzyQuery {
           | RewriteMethodEnum::TopTermsScoringBoolean(_)
       )
     {
-      let automata = OnceLock::new();
-      let query = FuzzyRewriteQuery {
-        query: self,
-        automata: &automata,
-      };
-      self.rewrite_method.rewrite(searcher, &query).map(Some)
+      self.rewrite_with(searcher, &self.rewrite_method).map(Some)
     } else {
       self.rewrite_method.rewrite(searcher, self).map(Some)
     }

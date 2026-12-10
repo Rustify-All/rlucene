@@ -351,6 +351,17 @@ where
     )
   }
 
+  /// Adds an element, growing the heap if it is full and below the given limit.
+  pub(crate) fn add_with_growth(&mut self, element: T, limit: usize) -> Result<&T> {
+    if self.size == self.max_size && self.max_size < limit {
+      if self.size + 1 == self.heap.len() {
+        self.heap.push(None);
+      }
+      self.max_size += 1;
+    }
+    self.add(element)
+  }
+
   /// Adds an object to a priority queue in `O(log(size))` time. It returns
   /// the object (if any) that was dropped off the heap because it was
   /// full. This can be the given parameter (if it is smaller than the

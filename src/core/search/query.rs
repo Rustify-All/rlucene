@@ -77,6 +77,7 @@ use crate::core::util::accountable::Accountable;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::queries::span::span_first_query::SpanFirstQuery;
+use crate::queries::span::span_multi_term_query_wrapper::SpanMultiTermQueryWrapper;
 use crate::queries::span::span_near_query::{SpanGapQuery, SpanNearQuery};
 use crate::queries::span::span_not_query::SpanNotQuery;
 use crate::queries::span::span_or_query::SpanOrQuery;
@@ -184,6 +185,7 @@ impl_into_box_query!(
   SortedSetDocValuesRangeQuery,
   SpanFirstQuery,
   SpanGapQuery,
+  SpanMultiTermQueryWrapper,
   SpanNearQuery,
   SpanNotQuery,
   SpanOrQuery,
@@ -335,6 +337,7 @@ define_queries! {
     SortedSetDocValuesRange => SortedSetDocValuesRangeQuery,
     SpanFirst => SpanFirstQuery,
     SpanGap => SpanGapQuery,
+    SpanMultiTerm => SpanMultiTermQueryWrapper,
     SpanNear => SpanNearQuery,
     SpanNot => SpanNotQuery,
     SpanOr => SpanOrQuery,
@@ -494,6 +497,7 @@ impl QueryBase for Query {
       },
       Self::SpanFirst(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanGap(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::SpanMultiTerm(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanNear(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanNot(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanOr(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),

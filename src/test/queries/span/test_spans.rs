@@ -30,12 +30,15 @@ use crate::core::index::index_writer_config::IndexWriterConfig;
 use crate::core::index::leaf_reader::LRPosting;
 use crate::core::index::term::Term;
 use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, NO_MORE_DOCS};
+use crate::core::search::fuzzy_query::FuzzyQuery;
+use crate::core::search::prefix_query::PrefixQuery;
 use crate::core::search::query::Query;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::term_query::TermQuery;
 use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
+use crate::queries::span::span_multi_term_query_wrapper::SpanMultiTermQueryWrapper;
 use crate::queries::span::span_query::{SpanQueryEnum, SpanQuerySpans};
 use crate::queries::span::span_weight::Postings;
 use crate::queries::span::spans::{NO_MORE_POSITIONS, Spans};
@@ -576,10 +579,41 @@ fn test_npe_span_query() -> Result<()> {
   test.tear_down()
 }
 
-// TODO: Port this test after SpanMultiTermQueryWrapper is implemented.
 #[test]
-#[ignore = "requires SpanMultiTermQueryWrapper"]
-fn test_span_not_with_multiterm() {}
+fn test_span_not_with_multiterm() -> Result<()> {
+  let mut random = random();
+  let test = TestSpans::set_up(&mut random)?;
+
+  let query = span_not_query_with_pre_post(
+    span_term_query(FIELD, "r1"),
+    SpanMultiTermQueryWrapper::new(PrefixQuery::new(Term::from_text(FIELD, "s1"))?).into(),
+    3,
+    3,
+  )?;
+  test.check_hits(&mut random, query.into(), &[14])?;
+
+  let query = span_not_query_with_pre_post(
+    span_term_query(FIELD, "r1"),
+    SpanMultiTermQueryWrapper::new(FuzzyQuery::with_max_edits_and_prefix(
+      Term::from_text(FIELD, "s12"),
+      1,
+      2,
+    )?)
+    .into(),
+    3,
+    3,
+  )?;
+  test.check_hits(&mut random, query.into(), &[14])?;
+
+  let query = span_not_query_with_pre_post(
+    SpanMultiTermQueryWrapper::new(PrefixQuery::new(Term::from_text(FIELD, "r"))?).into(),
+    span_term_query(FIELD, "s21"),
+    3,
+    3,
+  )?;
+  test.check_hits(&mut random, query.into(), &[13])?;
+  test.tear_down()
+}
 
 #[test]
 fn test_span_nots() -> Result<()> {
