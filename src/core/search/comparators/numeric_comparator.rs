@@ -324,27 +324,35 @@ where
       self.encode_bottom(bottom, comparator);
     }
 
-    let result = DocIdSetBuilder::new(self.max_doc);
-
-    if self.point_tree.is_none() {
-      if let Some(ref mut pv) = self.point_values {
-        self.point_tree = Some(Box::new(pv.get_point_tree()?));
-      } else {
-        return Err(LuceneError::illegal_state(
-          "point_values is None but get_point_tree() was called",
-        ));
-      }
-    }
     let mut visitor = IntersectVisitorImpl::new(
-      result,
+      DocIdSetBuilder::new(self.max_doc),
       self.max_doc_visited,
       self.min_value_as_long,
       self.max_value_as_long,
       &self.convert,
     );
 
+    let points = self
+      .point_values
+      .as_ref()
+      .ok_or_else(|| LuceneError::illegal_state("point_values is not initialized"))?;
     let threshold = ((self.iterator_cost as u64) >> 3) as i64;
-    if self.point_values.is_some() {
+    // The root bounds are already available without constructing a tree cursor.
+    // A zero estimate still fails the selectivity check when the threshold is zero.
+    let outside = if self.point_tree.is_none()
+      && threshold > 0
+      && let (Some(min), Some(max)) = (
+        points.get_min_packed_value()?,
+        points.get_max_packed_value()?,
+      ) {
+      visitor.compare(&min, &max)? == Relation::CellOutsideQuery
+    } else {
+      false
+    };
+    if !outside {
+      if self.point_tree.is_none() {
+        self.point_tree = Some(Box::new(points.get_point_tree()?));
+      }
       let point_tree = self
         .point_tree
         .as_deref_mut()
@@ -373,13 +381,7 @@ where
         }
         return Ok(());
       }
-      self
-        .point_values
-        .as_ref()
-        .ok_or_else(|| LuceneError::illegal_state("point values are not initialized"))?
-        .intersect(&mut visitor)?;
-    } else {
-      return Err(LuceneError::illegal_state("point_values is None"));
+      points.intersect(&mut visitor)?;
     }
 
     let it = visitor.result.build_iterator()?;
