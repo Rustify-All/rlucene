@@ -76,6 +76,7 @@ use crate::core::search::wildcard_query::WildcardQuery;
 use crate::core::util::accountable::Accountable;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::queries::span::span_containing_query::SpanContainingQuery;
 use crate::queries::span::span_first_query::SpanFirstQuery;
 use crate::queries::span::span_multi_term_query_wrapper::SpanMultiTermQueryWrapper;
 use crate::queries::span::span_near_query::{SpanGapQuery, SpanNearQuery};
@@ -83,6 +84,7 @@ use crate::queries::span::span_not_query::SpanNotQuery;
 use crate::queries::span::span_or_query::SpanOrQuery;
 use crate::queries::span::span_position_range_query::SpanPositionRangeQuery;
 use crate::queries::span::span_term_query::SpanTermQuery;
+use crate::queries::span::span_within_query::SpanWithinQuery;
 use crate::sandbox::search::phrase_wildcard_query::PhraseWildcardQuery;
 use crate::sandbox::search::term_automaton_query::TermAutomatonQuery;
 #[cfg(test)]
@@ -185,6 +187,7 @@ impl_into_box_query!(
   SortedNumericDocValuesRangeQuery,
   SortedNumericDocValuesSetQuery,
   SortedSetDocValuesRangeQuery,
+  SpanContainingQuery,
   SpanFirstQuery,
   SpanGapQuery,
   SpanMultiTermQueryWrapper,
@@ -193,6 +196,7 @@ impl_into_box_query!(
   SpanOrQuery,
   SpanPositionRangeQuery,
   SpanTermQuery,
+  SpanWithinQuery,
   SynonymQuery,
   TermQuery,
   TermAutomatonQuery,
@@ -338,6 +342,7 @@ define_queries! {
     SortedNumericDocValuesRange => SortedNumericDocValuesRangeQuery,
     SortedNumericDocValuesSet => SortedNumericDocValuesSetQuery,
     SortedSetDocValuesRange => SortedSetDocValuesRangeQuery,
+    SpanContaining => SpanContainingQuery,
     SpanFirst => SpanFirstQuery,
     SpanGap => SpanGapQuery,
     SpanMultiTerm => SpanMultiTermQueryWrapper,
@@ -346,6 +351,7 @@ define_queries! {
     SpanOr => SpanOrQuery,
     SpanPositionRange => SpanPositionRangeQuery,
     SpanTerm => SpanTermQuery,
+    SpanWithin => SpanWithinQuery,
     Synonym => SynonymQuery,
     Term => TermQuery,
     TermAutomaton => TermAutomatonQuery,
@@ -499,6 +505,7 @@ impl QueryBase for Query {
       Self::SortedSetDocValuesRange(q) => {
         q.create_weight(searcher, score_mode, boost).map(Into::into)
       },
+      Self::SpanContaining(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanFirst(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanGap(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanMultiTerm(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
@@ -507,6 +514,7 @@ impl QueryBase for Query {
       Self::SpanOr(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanPositionRange(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanTerm(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::SpanWithin(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::Synonym(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::Term(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::TermAutomaton(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),

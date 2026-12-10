@@ -97,6 +97,8 @@ impl QueryBase for AssertingSpanQuery {
       SpanQueryEnum::MultiTerm(query) => query.rewrite(searcher)?,
       SpanQueryEnum::PositionRange(query) => query.rewrite(searcher)?,
       SpanQueryEnum::First(query) => query.rewrite(searcher)?,
+      SpanQueryEnum::Within(query) => query.rewrite(searcher)?,
+      SpanQueryEnum::Containing(query) => query.rewrite(searcher)?,
       SpanQueryEnum::Gap(query) => query.rewrite(searcher)?,
       SpanQueryEnum::Asserting(query) => query.rewrite(searcher)?,
     };
@@ -108,6 +110,8 @@ impl QueryBase for AssertingSpanQuery {
       Query::SpanMultiTerm(query) => Self::new(query.into()).into(),
       Query::SpanPositionRange(query) => Self::new(query.into()).into(),
       Query::SpanFirst(query) => Self::new(query.into()).into(),
+      Query::SpanWithin(query) => Self::new(query.into()).into(),
+      Query::SpanContaining(query) => Self::new(query.into()).into(),
       Query::SpanGap(query) => Self::new(SpanQueryEnum::Gap(query)).into(),
       Query::AssertingSpan(query) => Self::new(SpanQueryEnum::Asserting(query)).into(),
       other => other,

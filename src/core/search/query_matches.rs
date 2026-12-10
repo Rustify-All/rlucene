@@ -285,6 +285,7 @@ macro_rules! field_nodes {
 }
 field_nodes! {
  Term [IRC]: search::term_query::TermWeight<SIM> {},
+ SpanContaining [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_containing_query::SpanContainingWeight<SIM>, SIM> {},
  SpanGap [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_near_query::SpanGapWeight, SIM> {},
  SpanNear [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_near_query::SpanNearWeight<SIM>, SIM> {},
  SpanNot [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_not_query::SpanNotWeight<SIM>, SIM> {},
@@ -292,6 +293,7 @@ field_nodes! {
  SpanPositionRange [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_position_check_query::SpanPositionCheckWeight<crate::queries::span::span_position_range_query::SpanPositionRangeQuery, SIM>, SIM> {},
  SpanFirst [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_position_check_query::SpanPositionCheckWeight<crate::queries::span::span_first_query::SpanFirstQuery, SIM>, SIM> {},
  SpanTerm [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_term_query::SpanTermWeight, SIM> {},
+ SpanWithin [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_within_query::SpanWithinWeight<SIM>, SIM> {},
  #[cfg(test)] AssertingSpan [IRC]: crate::queries::span::span_weight::SpanWeight<crate::test::queries::span::asserting_span_weight::AssertingSpanWeightBase<SIM>, SIM> {},
  Phrase [IRC]: search::phrase_weight::PhraseWeight<search::phrase_query::PhraseQueryWeightBase<SIM>, SIM> {},
  MultiPhrase [IRC]: search::phrase_weight::PhraseWeight<search::multi_phrase_query::MultiPhraseQueryWeightBase<SIM>, SIM> {},

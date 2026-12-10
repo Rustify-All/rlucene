@@ -24,6 +24,7 @@ mod test_basics;
 mod test_filter_spans;
 mod test_near_spans_ordered;
 mod test_span_collection;
+mod test_span_contain_query;
 mod test_span_explanations;
 mod test_span_first_query;
 mod test_span_multi_term_query_wrapper;

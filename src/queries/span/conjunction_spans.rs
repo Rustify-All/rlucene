@@ -41,13 +41,15 @@ pub(super) struct ConjunctionSpans<P: PostingsEnum> {
   pub(super) match_cost: f32,
 }
 
-// Forward shared Near behavior while each variant implements position matching.
+// Forward shared document iteration while each variant implements position matching.
 macro_rules! impl_near_spans_base {
-  ($spans:ident) => {
-    impl<P: PostingsEnum> DocIdSetIteratorExtensions for $spans<P> {}
-    impl<P: PostingsEnum> BitSetIteratorAccess for $spans<P> {}
+  ($spans:ident $(, const $mode:ident: bool)?) => {
+    impl<P: PostingsEnum $(, const $mode: bool)?> DocIdSetIteratorExtensions
+      for $spans<P $(, $mode)?> {}
+    impl<P: PostingsEnum $(, const $mode: bool)?> BitSetIteratorAccess
+      for $spans<P $(, $mode)?> {}
 
-    impl<P: PostingsEnum> DocIdSetIterator for $spans<P> {
+    impl<P: PostingsEnum $(, const $mode: bool)?> DocIdSetIterator for $spans<P $(, $mode)?> {
       fn doc_id(&self) -> i32 {
         self.base.doc_id()
       }
@@ -74,7 +76,7 @@ macro_rules! impl_near_spans_base {
       }
     }
 
-    impl<P: PostingsEnum> ApproximationDISI for $spans<P> {
+    impl<P: PostingsEnum $(, const $mode: bool)?> ApproximationDISI for $spans<P $(, $mode)?> {
       fn approx_doc_id(&self) -> i32 {
         self.base.doc_id()
       }
@@ -98,7 +100,8 @@ macro_rules! impl_near_spans_base {
       }
     }
 
-    impl<P: PostingsEnum> ApproximationBitSetAccess for $spans<P> {
+    impl<P: PostingsEnum $(, const $mode: bool)?> ApproximationBitSetAccess
+      for $spans<P $(, $mode)?> {
       fn approx_is_bit_iter(&self) -> bool {
         self.is_bit_iter()
       }
@@ -116,7 +119,7 @@ macro_rules! impl_near_spans_base {
       }
     }
 
-    impl<P: PostingsEnum> TwoPhaseIterator for $spans<P> {
+    impl<P: PostingsEnum $(, const $mode: bool)?> TwoPhaseIterator for $spans<P $(, $mode)?> {
       fn matches(&mut self) -> Result<bool> {
         self.two_phase_current_doc_matches()
       }
@@ -178,6 +181,10 @@ impl<P: PostingsEnum> ConjunctionSpans<P> {
       two_phase_iterators,
       match_cost,
     })
+  }
+
+  pub(super) fn sub_spans(&self) -> &[SpanApproximation<P>] {
+    &self.conjunction.all_disi
   }
 
   pub(super) fn get_sub_spans(&mut self) -> &mut [SpanApproximation<P>] {

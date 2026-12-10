@@ -315,6 +315,8 @@ either_two_phase_iterator_gat!(
 either_two_phase_iterator_gat!(pub TwoPhaseIteratorEnum3 { A: A, B: B, C: C });
 either_two_phase_iterator_gat!(pub TwoPhaseIteratorEnum4 { A: A, B: B, C: C, D: D });
 either_two_phase_iterator_gat!(pub TwoPhaseIteratorEnum6 { A: A, B: B, C: C, D: D, E: E, F: F });
+#[cfg(not(test))]
+either_two_phase_iterator_gat!(pub(crate) TwoPhaseIteratorEnum8 { A: A, B: B, C: C, D: D, E: E, F: F, G: G, H: H });
 impl<T: TwoPhaseIterator + ?Sized> ApproximationDISI for &T {
   fn approx_doc_id(&self) -> i32 {
     (**self).approx_doc_id()

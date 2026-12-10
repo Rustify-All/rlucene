@@ -21,6 +21,7 @@ use crate::core::search::boolean_query::Builder as BooleanQueryBuilder;
 use crate::core::search::phrase_query::PhraseQuery;
 use crate::core::search::term_query::TermQuery;
 use crate::core::util::error::lucene_error::Result;
+use crate::queries::span::span_containing_query::SpanContainingQuery;
 use crate::queries::span::span_first_query::SpanFirstQuery;
 use crate::queries::span::span_near_query::SpanNearQuery;
 use crate::queries::span::span_not_query::SpanNotQuery;
@@ -28,6 +29,7 @@ use crate::queries::span::span_or_query::SpanOrQuery;
 use crate::queries::span::span_position_range_query::SpanPositionRangeQuery;
 use crate::queries::span::span_query::SpanQueryEnum;
 use crate::queries::span::span_term_query::SpanTermQuery;
+use crate::queries::span::span_within_query::SpanWithinQuery;
 use crate::test_framework::core::search::search_equivalence_test_base::{
   SearchEquivalenceTestBase, SearchEquivalenceTestBaseMeta,
 };
@@ -639,12 +641,41 @@ fn test_span_first_near_everything() -> Result<()> {
   case.assert_same_set(&mut random, &q1.into(), &q2.into())
 }
 
-// TODO: Port after SpanWithinQuery is implemented.
+/// SpanWithinQuery(A, B) is a subset of its clauses. This case checks the contained term B.
 #[test]
-#[ignore = "requires SpanWithinQuery"]
-fn test_span_within_vs_near() {}
+fn test_span_within_vs_near() -> Result<()> {
+  let mut random = random();
+  let case = &*CONTEXT;
+  let t1 = case.random_term(&mut random);
+  let t2 = case.random_term(&mut random);
+  let subquery = [
+    span_query(SpanTermQuery::new(t1).into()),
+    span_query(SpanTermQuery::new(t2).into()),
+  ];
+  let near_query = span_query(SpanNearQuery::new(subquery, 10, true)?.into());
 
-// TODO: Port after SpanWithinQuery and SpanContainingQuery are implemented.
+  let t3 = case.random_term(&mut random);
+  let term_query = span_query(SpanTermQuery::new(t3).into());
+  let q1 = span_query(SpanWithinQuery::new(near_query, term_query.clone())?.into());
+  case.assert_subset_of(&mut random, &q1.into(), &term_query.into())
+}
+
+/// SpanWithinQuery(A, B) = SpanContainingQuery(A, B) for matching documents.
 #[test]
-#[ignore = "requires SpanWithinQuery and SpanContainingQuery"]
-fn test_span_within_vs_containing() {}
+fn test_span_within_vs_containing() -> Result<()> {
+  let mut random = random();
+  let case = &*CONTEXT;
+  let t1 = case.random_term(&mut random);
+  let t2 = case.random_term(&mut random);
+  let subquery = [
+    span_query(SpanTermQuery::new(t1).into()),
+    span_query(SpanTermQuery::new(t2).into()),
+  ];
+  let near_query = span_query(SpanNearQuery::new(subquery, 10, true)?.into());
+
+  let t3 = case.random_term(&mut random);
+  let term_query = span_query(SpanTermQuery::new(t3).into());
+  let q1 = span_query(SpanWithinQuery::new(near_query.clone(), term_query.clone())?.into());
+  let q2 = span_query(SpanContainingQuery::new(near_query, term_query)?.into());
+  case.assert_same_set(&mut random, &q1.into(), &q2.into())
+}
