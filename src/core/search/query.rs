@@ -76,6 +76,7 @@ use crate::core::search::wildcard_query::WildcardQuery;
 use crate::core::util::accountable::Accountable;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::queries::mlt::more_like_this_query::MoreLikeThisQuery;
 use crate::queries::span::field_masking_span_query::FieldMaskingSpanQuery;
 use crate::queries::span::span_containing_query::SpanContainingQuery;
 use crate::queries::span::span_first_query::SpanFirstQuery;
@@ -177,6 +178,7 @@ impl_into_box_query!(
   LatLonPointQuery,
   MatchAllDocsQuery,
   MatchNoDocsQuery,
+  MoreLikeThisQuery,
   MultiTermQueryDocValuesWrapper,
   MultiTermQueryConstantScoreBlendedWrapper,
   MultiTermQueryConstantScoreWrapper,
@@ -330,6 +332,7 @@ define_queries! {
     LatLonPointDistanceFeature => LatLonPointDistanceFeatureQuery,
     MatchAllDocs => MatchAllDocsQuery,
     MatchNoDocs => MatchNoDocsQuery,
+    MoreLikeThis => MoreLikeThisQuery,
     Named => NamedQuery,
     MultiPhrase => MultiPhraseQuery,
     MultiTermQuery => MultiTermQuerySet,
@@ -482,6 +485,7 @@ impl QueryBase for Query {
       },
       Self::MatchAllDocs(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::MatchNoDocs(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::MoreLikeThis(q) => q.create_weight(searcher, score_mode, boost),
       Self::Named(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::MultiPhrase(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::MultiTermQuery(q) => q.create_weight(searcher, score_mode, boost),

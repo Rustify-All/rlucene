@@ -34,10 +34,12 @@ use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::io_utils::IOUtils;
 use crate::queries::mlt::more_like_this::MoreLikeThis;
+use crate::queries::mlt::more_like_this_query::MoreLikeThisQuery;
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::analysis::mock_token_filter::{EMPTY_STOPSET, MockTokenFilter};
 use crate::test_framework::core::analysis::mock_tokenizer::{KEYWORD, MockTokenizer, WHITESPACE};
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
+use crate::test_framework::core::search::query_utils::QueryUtils;
 use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_searcher, new_text_field, random, random_from_seed,
 };
@@ -58,8 +60,7 @@ const MIN_TERM_FREQ: i32 = 1;
 struct TestMoreLikeThis {
   directory: Arc<DirEnum>,
   reader: DefaultCRReaderShared,
-  // The Java fixture also constructs the searcher used by the wrapper test.
-  _searcher: DefaultIndexSearchCRShared,
+  searcher: DefaultIndexSearchCRShared,
   mlt: MoreLikeThis<DefaultCRReaderShared>,
   mlt_analyzer: MockAnalyzer,
   analyzer: MockAnalyzer,
@@ -128,7 +129,7 @@ impl TestMoreLikeThis {
     Ok(Self {
       directory,
       reader,
-      _searcher: searcher,
+      searcher,
       mlt,
       mlt_analyzer,
       analyzer,
@@ -569,8 +570,22 @@ fn test_seed_document_map_query_fields_set_should_build_query_from_specified_fie
 
 // Java checks the wrapper's equality and hashing through QueryUtils.check.
 #[test]
-#[ignore = "requires the MoreLikeThisQuery wrapper"]
-fn test_more_like_this_query() {}
+fn test_more_like_this_query() -> Result<()> {
+  let mut random = random();
+  let mut test = TestMoreLikeThis::set_up(&mut random)?;
+
+  // Supply the tokens from the Java test's example text directly.
+  let query = MoreLikeThisQuery::new(
+    ["this", "is", "a", "test"]
+      .into_iter()
+      .map(str::to_owned)
+      .collect(),
+    vec!["text".to_string()],
+    "text",
+  );
+  QueryUtils::check_from_searcher(&mut random, query, &test.searcher)?;
+  test.tear_down()
+}
 
 #[test]
 fn test_top_n() -> Result<()> {

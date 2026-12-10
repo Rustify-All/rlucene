@@ -18,3 +18,4 @@
 //! Document similarity query generators.
 
 pub mod more_like_this;
+pub mod more_like_this_query;

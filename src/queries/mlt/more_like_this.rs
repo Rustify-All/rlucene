@@ -41,7 +41,9 @@ use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
 use crate::core::util::io_utils::IOUtils;
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
+use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Maximum tokens parsed per source field value when no term vector is available.
@@ -172,7 +174,7 @@ type FieldTermFrequencies = HashMap<String, HashMap<String, i32>>;
 /// the recorded frequency for each term and field instead of a single
 /// occurrence. He also moved the shared filters to `is_noise_word` and added
 /// a tokenization limit for fields without term vectors.
-pub struct MoreLikeThis<R: IndexReader> {
+pub struct MoreLikeThis<R: IndexReader, Owner = R> {
   /// Current set of stop words, when configured.
   stop_words: Option<HashSet<String>>,
   /// Lower bound on a term's frequency in the source document.
@@ -196,12 +198,13 @@ pub struct MoreLikeThis<R: IndexReader> {
   /// Similarity used for IDF calculations. The default is ClassicSimilarity.
   similarity: TFIDFSimilarity,
   /// Index reader used to load source terms and collect index statistics.
-  reader: R,
+  reader: Owner,
   /// Factor used when boosting query terms.
   boost_factor: f32,
+  reader_type: PhantomData<fn() -> R>,
 }
 
-impl<R: IndexReader> MoreLikeThis<R> {
+impl<R: IndexReader, Owner: Borrow<R>> MoreLikeThis<R, Owner> {
   /// Returns the factor applied when boosting query terms.
   ///
   /// See [`Self::set_boost_factor`].
@@ -215,7 +218,9 @@ impl<R: IndexReader> MoreLikeThis<R> {
   pub fn set_boost_factor(&mut self, boost_factor: f32) {
     self.boost_factor = boost_factor;
   }
+}
 
+impl<R: IndexReader> MoreLikeThis<R> {
   /// Creates a generator that uses the reader and ClassicSimilarity's IDF.
   pub fn new(reader: R) -> Self {
     Self::with_similarity(reader, classic_similarity::new())
@@ -223,6 +228,19 @@ impl<R: IndexReader> MoreLikeThis<R> {
 
   /// Creates a generator with the supplied index reader and TF-IDF similarity.
   pub fn with_similarity(reader: R, similarity: TFIDFSimilarity) -> Self {
+    Self::with_reader(reader, similarity)
+  }
+}
+
+impl<'a, R: IndexReader> MoreLikeThis<R, &'a R> {
+  /// Borrows the searcher's reader while rewriting a `MoreLikeThisQuery`.
+  pub(crate) fn with_borrowed_reader(reader: &'a R) -> Self {
+    Self::with_reader(reader, classic_similarity::new())
+  }
+}
+
+impl<R: IndexReader, Owner: Borrow<R>> MoreLikeThis<R, Owner> {
+  fn with_reader(reader: Owner, similarity: TFIDFSimilarity) -> Self {
     Self {
       stop_words: DEFAULT_STOP_WORDS,
       min_term_freq: DEFAULT_MIN_TERM_FREQ,
@@ -237,6 +255,7 @@ impl<R: IndexReader> MoreLikeThis<R> {
       similarity,
       reader,
       boost_factor: 1.0,
+      reader_type: PhantomData,
     }
   }
 
@@ -295,7 +314,7 @@ impl<R: IndexReader> MoreLikeThis<R> {
   /// documents, and passes the cutoff to [`Self::set_max_doc_freq`]. Both
   /// setters therefore update the same setting.
   pub fn set_max_doc_freq_pct(&mut self, max_percentage: i32) -> Result<()> {
-    let cutoff = i64::from(max_percentage) * i64::from(self.reader.max_doc()?) / 100;
+    let cutoff = i64::from(max_percentage) * i64::from(self.reader.borrow().max_doc()?) / 100;
     self.set_max_doc_freq(
       i32::try_from(cutoff)
         .map_err(|_| LuceneError::number_overflow("maximum document frequency exceeds i32"))?,
@@ -412,7 +431,7 @@ impl<R: IndexReader> MoreLikeThis<R> {
   {
     if self.field_names.is_none() {
       // Discover the indexed fields when no explicit field list was provided.
-      let fields = field_infos::get_indexed_fields(self.reader.clone())?;
+      let fields = field_infos::get_indexed_fields(self.reader.borrow().clone())?;
       self.field_names = Some(fields.into_iter().collect());
     }
     self.create_query(self.retrieve_terms(doc_num, analyzer)?)
@@ -433,7 +452,7 @@ impl<R: IndexReader> MoreLikeThis<R> {
   {
     if self.field_names.is_none() {
       // Discover the indexed fields when no explicit field list was provided.
-      let fields = field_infos::get_indexed_fields(self.reader.clone())?;
+      let fields = field_infos::get_indexed_fields(self.reader.borrow().clone())?;
       self.field_names = Some(fields.into_iter().collect());
     }
     self.create_query(self.retrieve_terms_from_document(filtered_document, analyzer)?)
@@ -461,6 +480,25 @@ impl<R: IndexReader> MoreLikeThis<R> {
         field_name,
         analyzer,
       )?;
+    }
+    self.create_query(self.create_queue(&per_field_term_frequencies)?)
+  }
+
+  /// Builds a similarity query from the terms of one already tokenized field value.
+  ///
+  /// Each entry counts as one token toward the parse limit, including filtered terms.
+  pub(crate) fn like_terms(&self, field_name: &str, terms: &[String]) -> Result<Query> {
+    let mut per_field_term_frequencies = FieldTermFrequencies::new();
+    let term_frequencies = per_field_term_frequencies
+      .entry(field_name.to_owned())
+      .or_default();
+    let max_tokens = self.max_num_tokens_parsed.max(0) as usize;
+    for term in terms.iter().take(max_tokens) {
+      if self.is_noise_word(term) {
+        continue;
+      }
+      let count = term_frequencies.entry(term.clone()).or_default();
+      *count = count.wrapping_add(1);
     }
     self.create_query(self.create_queue(&per_field_term_frequencies)?)
   }
@@ -502,17 +540,18 @@ impl<R: IndexReader> MoreLikeThis<R> {
       .map_err(|_| LuceneError::illegal_argument("max query terms must be non-negative"))?
       .min(self.get_terms_count(per_field_term_frequencies));
     let mut queue = PriorityQueue::new(limit, ScoreTermOrder)?;
+    let reader = self.reader.borrow();
     for (field_name, per_word_term_frequencies) in per_field_term_frequencies {
-      let mut num_docs = self.reader.get_doc_count(field_name)?;
+      let mut num_docs = reader.get_doc_count(field_name)?;
       if num_docs == -1 {
-        num_docs = self.reader.num_docs()?;
+        num_docs = reader.num_docs()?;
       }
       for (word, &tf) in per_word_term_frequencies {
         // Skip words that occur too few times in the source.
         if self.min_term_freq > 0 && tf < self.min_term_freq {
           continue;
         }
-        let doc_freq = self.reader.doc_freq(&Term::from_text(field_name, word))?;
+        let doc_freq = reader.doc_freq(&Term::from_text(field_name, word))?;
         // Skip words that occur in too few indexed documents.
         if self.min_doc_freq > 0 && doc_freq < self.min_doc_freq {
           continue;
@@ -584,7 +623,8 @@ impl<R: IndexReader> MoreLikeThis<R> {
   /// ID `doc_num`.
   fn retrieve_terms<A: Analyzer>(&self, doc_num: i32, analyzer: Option<&A>) -> Result<FreqQ> {
     let mut field_term_frequencies = HashMap::new();
-    let mut term_vectors = self.reader.term_vectors()?;
+    let reader = self.reader.borrow();
+    let mut term_vectors = reader.term_vectors()?;
     let field_names = self
       .field_names
       .as_deref()
@@ -598,7 +638,7 @@ impl<R: IndexReader> MoreLikeThis<R> {
         self.add_term_frequencies_from_vector(&mut field_term_frequencies, &vector, field_name)?;
       } else {
         // Reanalyze stored values when the field has no term vector.
-        let document = self.reader.stored_fields()?.document(doc_num)?;
+        let document = reader.stored_fields()?.document(doc_num)?;
         for field in document.get_fields_with_name(field_name) {
           if let Some(string_value) = field.string_value()? {
             self.add_term_frequencies_from_reader(
