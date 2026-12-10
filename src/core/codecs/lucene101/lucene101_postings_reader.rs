@@ -1025,7 +1025,7 @@ where
     }
     Ok(())
   }
-  fn move_to_next_level0_block(&mut self) -> Result<()> {
+  fn move_to_next_level0_block(&mut self) -> Result<i32> {
     if self.doc == self.level1_last_doc_id {
       // advance level 1 skip data
       self.skip_level1_to(self.doc + 1)?;
@@ -1049,7 +1049,10 @@ where
     } else {
       self.do_move_to_next_level0_block()?;
     }
-    Ok(())
+    let doc = self.doc_buffer[self.doc_buffer_upto];
+    self.doc = doc;
+    self.doc_buffer_upto += 1;
+    Ok(doc)
   }
   #[allow(dead_code)]
   fn read_level0_pos_data(&mut self) -> Result<()> {
@@ -1587,10 +1590,9 @@ where
   fn next_doc(&mut self) -> Result<i32> {
     let doc = if let Some(&doc) = self.doc_buffer.get(self.doc_buffer_upto) {
       doc
+    } else if self.doc_buffer_upto == ForUtil::BLOCK_SIZE {
+      return self.move_to_next_level0_block();
     } else {
-      if self.doc_buffer_upto == ForUtil::BLOCK_SIZE {
-        self.move_to_next_level0_block()?;
-      }
       self.doc_buffer[self.doc_buffer_upto]
     };
     self.doc = doc;

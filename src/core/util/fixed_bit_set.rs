@@ -497,6 +497,7 @@ impl FixedBitSet {
     }
     self.bits[end_word] |= end_mask;
   }
+  #[inline(always)]
   fn next_set_bit_impl(&self, start: usize, upper_bound: usize) -> usize {
     // Depends on the ghost bits being clear!
     debug_assert!(
@@ -758,8 +759,10 @@ impl BitSet for FixedBitSet {
     None
   }
 
+  #[inline(always)]
   fn next_set_bit(&self, index: usize) -> usize {
-    self.next_set_bit_range(index, self.num_bits)
+    // The unused bits after num_bits are clear.
+    self.next_set_bit_impl(index, self.num_bits)
   }
 
   /// Returns the next set a bit in the specified range, but treats
