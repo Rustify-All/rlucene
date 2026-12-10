@@ -29,6 +29,7 @@ use crate::core::search::two_phase_iterator::{
   TwoPhaseIterator, TwoPhaseIteratorAsDocIdSetIterator,
 };
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::fixed_bit_set::FixedBitSet;
 
 /// A constant-scoring scorer whose iteration mode is fixed by its state type.
 pub struct ConstantScoreScorer<S: DocIdSetIterator> {
@@ -119,7 +120,11 @@ impl<S: ConstantScoreState> Scorable for ConstantScoreScorer<S> {
   }
 }
 impl<S: ConstantScoreState> FixedScore for ConstantScoreScorer<S> {}
-impl<S: DocIdSetIterator> DocIdSetIteratorExtensions for ConstantScoreScorer<S> {}
+impl<S: DocIdSetIterator> DocIdSetIteratorExtensions for ConstantScoreScorer<S> {
+  fn get_fixed_bit_set(&self) -> Option<&FixedBitSet> {
+    self.state.get_fixed_bit_set()
+  }
+}
 impl<S: DocIdSetIterator> BitSetIteratorAccess for ConstantScoreScorer<S> {
   fn is_bit_iter(&self) -> bool {
     self.state.is_bit_iter()
@@ -212,7 +217,11 @@ impl<S: ConstantScoreState> Scorer for ConstantScoreScorer<S> {
 
 #[doc(hidden)]
 pub struct DisiState<D>(D);
-impl<D: DocIdSetIterator> DocIdSetIteratorExtensions for DisiState<D> {}
+impl<D: DocIdSetIterator> DocIdSetIteratorExtensions for DisiState<D> {
+  fn get_fixed_bit_set(&self) -> Option<&FixedBitSet> {
+    self.0.get_fixed_bit_set()
+  }
+}
 impl<D: DocIdSetIterator> BitSetIteratorAccess for DisiState<D> {
   fn is_bit_iter(&self) -> bool {
     self.0.is_bit_iter()

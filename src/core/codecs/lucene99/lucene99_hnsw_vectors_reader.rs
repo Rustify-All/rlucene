@@ -305,8 +305,8 @@ where
         OrdinalTranslatedKnnCollector::new(knn_collector, |ord| scorer.ord_to_doc(ord));
       let mut graph = self.get_graph_from_entry(field_entry)?;
       // This disk graph has a fixed ordinal range. Keep dense visited words
-      // within 128 KiB; filtered and larger graphs retain sparse storage.
-      if accepted_ords.is_none() && field_entry.size() <= (1 << 20) {
+      // within 128 KiB; larger graphs retain sparse storage.
+      if field_entry.size() <= (1 << 20) {
         let size = get_graph_size(&graph);
         // Match the sparse bitset's physical 4096-bit block coverage while
         // keeping the original logical length and clearing all ghost words.

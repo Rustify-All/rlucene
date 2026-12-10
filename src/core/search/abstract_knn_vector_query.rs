@@ -63,6 +63,7 @@ use crate::core::util::bit_set_iterator::BitSetIterator;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::bits::Bits;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::fixed_bit_set::FixedBitSet;
 use crate::core::util::{CoreHelper, HasIdentity};
 use std::borrow::Borrow;
 use std::fmt::Debug;
@@ -426,7 +427,6 @@ where
   D: DocIdSetIterator,
   B: Bits,
 {
-  // TODO IMPORTANT 复用 Bitset 未实现
   let mut filter_iterator = FilteredDocIdSetIteratorImpl::new(live_docs, iterator);
   of(&mut filter_iterator, max_doc as usize)
 }
@@ -531,6 +531,13 @@ where
   B: Bits,
   D: DocIdSetIterator,
 {
+  fn get_fixed_bit_set(&self) -> Option<&FixedBitSet> {
+    if self.live_docs.is_none() && self.base.inner_iter.doc_id() == -1 {
+      self.base.inner_iter.get_fixed_bit_set()
+    } else {
+      None
+    }
+  }
 }
 impl<B, D> crate::core::search::doc_id_set_iterator::BitSetIteratorAccess
   for FilteredDocIdSetIteratorImpl<'_, B, D>
