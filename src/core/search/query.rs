@@ -76,6 +76,7 @@ use crate::core::search::wildcard_query::WildcardQuery;
 use crate::core::util::accountable::Accountable;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::queries::span::field_masking_span_query::FieldMaskingSpanQuery;
 use crate::queries::span::span_containing_query::SpanContainingQuery;
 use crate::queries::span::span_first_query::SpanFirstQuery;
 use crate::queries::span::span_multi_term_query_wrapper::SpanMultiTermQueryWrapper;
@@ -163,6 +164,7 @@ impl_into_box_query!(
   DocAndScoreQuery,
   DummyQuery,
   FieldExistsQuery,
+  FieldMaskingSpanQuery,
   FloatVectorSimilarityQuery,
   IndexOrDocValuesQuery,
   IndexSortSortedNumericDocValuesRangeQuery,
@@ -315,6 +317,7 @@ define_queries! {
     DocAndScore => DocAndScoreQuery,
     Dummy => DummyQuery,
     FieldExists => FieldExistsQuery,
+    FieldMaskingSpan => FieldMaskingSpanQuery,
     FloatVectorSimilarity => FloatVectorSimilarityQuery,
     IndexOrDocValues => IndexOrDocValuesQuery,
     IndexSortSortedNumericDocValuesRange => IndexSortSortedNumericDocValuesRangeQuery,
@@ -460,6 +463,7 @@ impl QueryBase for Query {
       Self::DocAndScore(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::Dummy(q) => q.create_weight(searcher, score_mode, boost),
       Self::FieldExists(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::FieldMaskingSpan(q) => q.create_weight(searcher, score_mode, boost),
       Self::FloatVectorSimilarity(q) => {
         q.create_weight(searcher, score_mode, boost).map(Into::into)
       },

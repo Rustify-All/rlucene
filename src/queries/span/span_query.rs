@@ -34,6 +34,7 @@ use crate::core::search::two_phase_iterator::TwoPhaseIterator;
 use crate::core::search::two_phase_iterator::TwoPhaseIteratorEnum8;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::queries::span::contain_spans::ContainSpans;
+use crate::queries::span::field_masking_span_query::FieldMaskingSpanQuery;
 use crate::queries::span::filter_spans::FilterSpans;
 use crate::queries::span::near_spans_ordered::NearSpansOrdered;
 use crate::queries::span::near_spans_unordered::NearSpansUnordered;
@@ -83,6 +84,7 @@ pub enum SpanQueryEnum {
   First(SpanFirstQuery),
   Within(SpanWithinQuery),
   Containing(SpanContainingQuery),
+  FieldMasking(FieldMaskingSpanQuery),
   #[doc(hidden)]
   Gap(SpanGapQuery),
   #[cfg(test)]
@@ -143,7 +145,12 @@ impl From<SpanContainingQuery> for SpanQueryEnum {
   }
 }
 
-#[cfg(test)]
+impl From<FieldMaskingSpanQuery> for SpanQueryEnum {
+  fn from(query: FieldMaskingSpanQuery) -> Self {
+    Self::FieldMasking(query)
+  }
+}
+
 impl From<SpanQueryEnum> for Query {
   fn from(query: SpanQueryEnum) -> Self {
     match query {
@@ -156,7 +163,9 @@ impl From<SpanQueryEnum> for Query {
       SpanQueryEnum::First(query) => Self::SpanFirst(query),
       SpanQueryEnum::Within(query) => Self::SpanWithin(query),
       SpanQueryEnum::Containing(query) => Self::SpanContaining(query),
+      SpanQueryEnum::FieldMasking(query) => Self::FieldMaskingSpan(query),
       SpanQueryEnum::Gap(query) => Self::SpanGap(query),
+      #[cfg(test)]
       SpanQueryEnum::Asserting(query) => Self::AssertingSpan(query),
     }
   }
@@ -175,6 +184,7 @@ impl SpanQueryEnum {
       Self::First(query) => query.get_field(),
       Self::Within(query) => query.get_field(),
       Self::Containing(query) => query.get_field(),
+      Self::FieldMasking(query) => query.get_field(),
       Self::Gap(query) => query.get_field(),
       #[cfg(test)]
       Self::Asserting(query) => query.get_field(),
@@ -220,6 +230,9 @@ impl SpanQueryEnum {
       Self::Containing(query) => query
         .create_weight(searcher, score_mode, boost)
         .map(SpanQueryWeight::Containing),
+      Self::FieldMasking(query) => query
+        .into_masked_query()
+        .create_weight(searcher, score_mode, boost),
       Self::Gap(query) => query
         .create_weight(searcher, score_mode, boost)
         .map(SpanQueryWeight::Gap),
@@ -246,6 +259,7 @@ impl SpanQueryEnum {
       Self::First(query) => query.rewrite(searcher)?,
       Self::Within(query) => query.rewrite(searcher)?,
       Self::Containing(query) => query.rewrite(searcher)?,
+      Self::FieldMasking(query) => query.rewrite(searcher)?,
       Self::Gap(query) => query.rewrite(searcher)?,
       #[cfg(test)]
       Self::Asserting(query) => query.rewrite(searcher)?,
@@ -262,6 +276,7 @@ impl SpanQueryEnum {
       Some(Query::SpanFirst(query)) => Ok(Some(query.into())),
       Some(Query::SpanWithin(query)) => Ok(Some(query.into())),
       Some(Query::SpanContaining(query)) => Ok(Some(query.into())),
+      Some(Query::FieldMaskingSpan(query)) => Ok(Some(query.into())),
       Some(Query::SpanGap(query)) => Ok(Some(Self::Gap(query))),
       #[cfg(test)]
       Some(Query::AssertingSpan(query)) => Ok(Some(Self::Asserting(query))),
@@ -282,6 +297,7 @@ impl SpanQueryEnum {
       Self::First(query) => query.visit(visitor),
       Self::Within(query) => query.visit(visitor),
       Self::Containing(query) => query.visit(visitor),
+      Self::FieldMasking(query) => query.visit(visitor),
       Self::Gap(query) => query.visit(visitor),
       #[cfg(test)]
       Self::Asserting(query) => query.visit(visitor),
@@ -299,6 +315,7 @@ impl SpanQueryEnum {
       Self::First(query) => query.to_string(field),
       Self::Within(query) => query.to_string(field),
       Self::Containing(query) => query.to_string(field),
+      Self::FieldMasking(query) => query.to_string(field),
       Self::Gap(query) => query.to_string(field),
       #[cfg(test)]
       Self::Asserting(query) => query.to_string(field),

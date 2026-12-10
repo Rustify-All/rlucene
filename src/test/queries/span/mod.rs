@@ -21,6 +21,7 @@ pub(crate) mod asserting_spans;
 mod base_span_explanation_test_case;
 mod span_test_util;
 mod test_basics;
+mod test_field_masking_span_query;
 mod test_filter_spans;
 mod test_near_spans_ordered;
 mod test_span_collection;

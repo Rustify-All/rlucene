@@ -16,6 +16,7 @@
  */
 mod conjunction_spans;
 mod contain_spans;
+pub mod field_masking_span_query;
 pub mod filter_spans;
 mod near_spans_ordered;
 mod near_spans_unordered;
