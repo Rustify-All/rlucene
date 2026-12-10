@@ -1616,50 +1616,7 @@ where
     let block = index >> self.shift;
 
     if self.block != Some(block) {
-      let mut bits_per_value;
-      loop {
-        if let Some(ref rank_slice) = self.rank_slice
-          && block != self.block.map_or(0, |block| block + 1)
-        {
-          self.block_end_offset = (rank_slice.read_long(block * BitUtil::LONG_BYTES)? as usize)
-            .checked_sub(self.values_offset)
-            .ok_or_else(|| LuceneError::illegal_state("underflow?"))?;
-          self.block = block.checked_sub(1);
-        }
-
-        self.offset = self.block_end_offset;
-        bits_per_value = self.slice.read_byte(self.offset)? as i32;
-        self.offset += 1;
-
-        self.delta = self.slice.read_long(self.offset)?;
-        self.offset += BitUtil::LONG_BYTES;
-
-        if bits_per_value == 0 {
-          self.block_end_offset = self.offset;
-        } else {
-          let length = self.slice.read_int(self.offset)? as usize;
-          self.offset += BitUtil::INT_BYTES;
-          self.block_end_offset = self.offset + length;
-        }
-
-        self.block = Some(self.block.map_or(0, |block| block + 1));
-        if self.block == Some(block) {
-          break;
-        }
-      }
-      let num_values = std::cmp::min(1 << self.shift, self.num_values - (block << self.shift));
-
-      self.values = if bits_per_value == 0 {
-        Some(DirectPackedEnum::Zeroes(Zeroes))
-      } else {
-        Some(get_direct_reader_instance(
-          self.merging,
-          None,
-          bits_per_value,
-          self.offset,
-          num_values,
-        )?)
-      };
+      self.load_block(block)?;
     }
     let v = self
       .values
@@ -1671,6 +1628,56 @@ where
         .wrapping_mul(v.read_from_slice(index & self.mask, Some(&self.slice))?)
         .wrapping_add(self.delta),
     )
+  }
+
+  #[cold]
+  #[inline(never)]
+  fn load_block(&mut self, block: usize) -> Result<()> {
+    let mut bits_per_value;
+    loop {
+      if let Some(ref rank_slice) = self.rank_slice
+        && block != self.block.map_or(0, |block| block + 1)
+      {
+        self.block_end_offset = (rank_slice.read_long(block * BitUtil::LONG_BYTES)? as usize)
+          .checked_sub(self.values_offset)
+          .ok_or_else(|| LuceneError::illegal_state("underflow?"))?;
+        self.block = block.checked_sub(1);
+      }
+
+      self.offset = self.block_end_offset;
+      bits_per_value = self.slice.read_byte(self.offset)? as i32;
+      self.offset += 1;
+
+      self.delta = self.slice.read_long(self.offset)?;
+      self.offset += BitUtil::LONG_BYTES;
+
+      if bits_per_value == 0 {
+        self.block_end_offset = self.offset;
+      } else {
+        let length = self.slice.read_int(self.offset)? as usize;
+        self.offset += BitUtil::INT_BYTES;
+        self.block_end_offset = self.offset + length;
+      }
+
+      self.block = Some(self.block.map_or(0, |block| block + 1));
+      if self.block == Some(block) {
+        break;
+      }
+    }
+    let num_values = std::cmp::min(1 << self.shift, self.num_values - (block << self.shift));
+
+    self.values = if bits_per_value == 0 {
+      Some(DirectPackedEnum::Zeroes(Zeroes))
+    } else {
+      Some(get_direct_reader_instance(
+        self.merging,
+        None,
+        bits_per_value,
+        self.offset,
+        num_values,
+      )?)
+    };
+    Ok(())
   }
 }
 
