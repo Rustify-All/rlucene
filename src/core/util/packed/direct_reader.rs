@@ -104,7 +104,7 @@ impl DirectReader {
 }
 
 pub struct LongValuesImpl<R> {
-  slice: Option<R>,
+  slice: Option<Box<R>>,
   bits_per_value: i32,
   num_values: usize,
   base_offset: usize,
@@ -119,7 +119,7 @@ impl<R> LongValuesImpl<R> {
     base_offset: usize,
   ) -> LongValuesImpl<R> {
     LongValuesImpl {
-      slice,
+      slice: slice.map(Box::new),
       bits_per_value,
       num_values,
       base_offset,
@@ -139,7 +139,7 @@ where
       Some(slice) => slice,
       None => self
         .slice
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("input is empty"))?,
     };
     let buffer_size = self.num_values.min(DirectReader::MERGE_BUFFER_SIZE);
@@ -268,12 +268,15 @@ where
 }
 
 pub struct DirectPackedReader1<R> {
-  input: Option<R>,
+  input: Option<Box<R>>,
   offset: usize,
 }
 impl<R> DirectPackedReader1<R> {
   pub fn new(input: Option<R>, offset: usize) -> DirectPackedReader1<R> {
-    DirectPackedReader1 { input, offset }
+    DirectPackedReader1 {
+      input: input.map(Box::new),
+      offset,
+    }
   }
 }
 impl<R> LongValues for DirectPackedReader1<R>
@@ -295,7 +298,7 @@ where
       Some(slice) => slice,
       None => self
         .input
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("input is empty"))?,
     };
     let result = (slice.read_byte(self.offset + (index >> 3))? >> shift) & 0x1;
@@ -312,13 +315,16 @@ where
 }
 
 pub struct DirectPackedReader2<R> {
-  input: Option<R>,
+  input: Option<Box<R>>,
   offset: usize,
 }
 
 impl<R> DirectPackedReader2<R> {
   pub fn new(input: Option<R>, offset: usize) -> Self {
-    DirectPackedReader2 { input, offset }
+    DirectPackedReader2 {
+      input: input.map(Box::new),
+      offset,
+    }
   }
 }
 
@@ -340,7 +346,7 @@ where
       Some(slice) => slice,
       None => self
         .input
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("input is empty"))?,
     };
     let byte = slice.read_byte(self.offset + (index >> 2))?;
@@ -358,13 +364,16 @@ where
 }
 
 pub struct DirectPackedReader4<R> {
-  input: Option<R>,
+  input: Option<Box<R>>,
   offset: usize,
 }
 
 impl<R> DirectPackedReader4<R> {
   pub fn new(input: Option<R>, offset: usize) -> Self {
-    DirectPackedReader4 { input, offset }
+    DirectPackedReader4 {
+      input: input.map(Box::new),
+      offset,
+    }
   }
 }
 
@@ -387,7 +396,7 @@ where
       Some(slice) => slice,
       None => self
         .input
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("input is empty"))?,
     };
     let byte = slice.read_byte(self.offset + (index >> 1))?;
@@ -405,13 +414,16 @@ where
 }
 
 pub struct DirectPackedReader8<R> {
-  input: Option<R>,
+  input: Option<Box<R>>,
   offset: usize,
 }
 
 impl<R> DirectPackedReader8<R> {
   pub fn new(input: Option<R>, offset: usize) -> Self {
-    DirectPackedReader8 { input, offset }
+    DirectPackedReader8 {
+      input: input.map(Box::new),
+      offset,
+    }
   }
 }
 
@@ -432,7 +444,7 @@ where
       Some(slice) => slice,
       None => self
         .input
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("input is empty"))?,
     };
     let byte = slice.read_byte(self.offset + index)?;
@@ -450,13 +462,16 @@ where
 }
 
 pub struct DirectPackedReader12<R> {
-  input: Option<R>,
+  input: Option<Box<R>>,
   offset: usize,
 }
 
 impl<R> DirectPackedReader12<R> {
   pub fn new(input: Option<R>, offset: usize) -> Self {
-    DirectPackedReader12 { input, offset }
+    DirectPackedReader12 {
+      input: input.map(Box::new),
+      offset,
+    }
   }
 }
 
@@ -480,7 +495,7 @@ where
       Some(slice) => slice,
       None => self
         .input
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("input is empty"))?,
     };
     let short_val = slice.read_short(self.offset + off)?;
@@ -498,13 +513,16 @@ where
 }
 
 pub struct DirectPackedReader16<R> {
-  input: Option<R>,
+  input: Option<Box<R>>,
   offset: usize,
 }
 
 impl<R> DirectPackedReader16<R> {
   pub fn new(input: Option<R>, offset: usize) -> Self {
-    DirectPackedReader16 { input, offset }
+    DirectPackedReader16 {
+      input: input.map(Box::new),
+      offset,
+    }
   }
 }
 
@@ -526,7 +544,7 @@ where
       Some(slice) => slice,
       None => self
         .input
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("input is empty"))?,
     };
     let result = slice.read_short(self.offset + (index << 1))? as u16;
@@ -542,13 +560,16 @@ where
   }
 }
 pub struct DirectPackedReader20<R> {
-  input: Option<R>,
+  input: Option<Box<R>>,
   offset: usize,
 }
 
 impl<R> DirectPackedReader20<R> {
   pub fn new(input: Option<R>, offset: usize) -> Self {
-    DirectPackedReader20 { input, offset }
+    DirectPackedReader20 {
+      input: input.map(Box::new),
+      offset,
+    }
   }
 }
 
@@ -572,7 +593,7 @@ where
       Some(slice) => slice,
       None => self
         .input
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("input is empty"))?,
     };
     let int_val = slice.read_int(self.offset + off)?;
@@ -590,13 +611,16 @@ where
 }
 
 pub struct DirectPackedReader24<R> {
-  input: Option<R>,
+  input: Option<Box<R>>,
   offset: usize,
 }
 
 impl<R> DirectPackedReader24<R> {
   pub fn new(input: Option<R>, offset: usize) -> Self {
-    DirectPackedReader24 { input, offset }
+    DirectPackedReader24 {
+      input: input.map(Box::new),
+      offset,
+    }
   }
 }
 
@@ -618,7 +642,7 @@ where
       Some(slice) => slice,
       None => self
         .input
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("input is empty"))?,
     };
     let int_val = slice.read_int(self.offset + index * 3)?;
@@ -636,13 +660,16 @@ where
 }
 
 pub struct DirectPackedReader28<R> {
-  input: Option<R>,
+  input: Option<Box<R>>,
   offset: usize,
 }
 
 impl<R> DirectPackedReader28<R> {
   pub fn new(input: Option<R>, offset: usize) -> Self {
-    DirectPackedReader28 { input, offset }
+    DirectPackedReader28 {
+      input: input.map(Box::new),
+      offset,
+    }
   }
 }
 
@@ -665,7 +692,7 @@ where
       Some(slice) => slice,
       None => self
         .input
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("input is empty"))?,
     };
     let int_val = slice.read_int(self.offset + off)?;
@@ -683,13 +710,16 @@ where
 }
 
 pub struct DirectPackedReader32<R> {
-  input: Option<R>,
+  input: Option<Box<R>>,
   offset: usize,
 }
 
 impl<R> DirectPackedReader32<R> {
   pub fn new(input: Option<R>, offset: usize) -> Self {
-    DirectPackedReader32 { input, offset }
+    DirectPackedReader32 {
+      input: input.map(Box::new),
+      offset,
+    }
   }
 }
 
@@ -712,7 +742,7 @@ where
       Some(slice) => slice,
       None => self
         .input
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("input is empty"))?,
     };
     let int_val = slice.read_int(self.offset + (index << 2))?;
@@ -730,13 +760,16 @@ where
 }
 
 pub struct DirectPackedReader40<R> {
-  input: Option<R>,
+  input: Option<Box<R>>,
   offset: usize,
 }
 
 impl<R> DirectPackedReader40<R> {
   pub fn new(input: Option<R>, offset: usize) -> Self {
-    DirectPackedReader40 { input, offset }
+    DirectPackedReader40 {
+      input: input.map(Box::new),
+      offset,
+    }
   }
 }
 
@@ -757,7 +790,7 @@ where
       Some(slice) => slice,
       None => self
         .input
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("input is empty"))?,
     };
     let long_val = slice.read_long(self.offset + index * 5)?;
@@ -775,13 +808,16 @@ where
 }
 
 pub struct DirectPackedReader48<R> {
-  input: Option<R>,
+  input: Option<Box<R>>,
   offset: usize,
 }
 
 impl<R> DirectPackedReader48<R> {
   pub fn new(input: Option<R>, offset: usize) -> Self {
-    DirectPackedReader48 { input, offset }
+    DirectPackedReader48 {
+      input: input.map(Box::new),
+      offset,
+    }
   }
 }
 
@@ -802,7 +838,7 @@ where
       Some(slice) => slice,
       None => self
         .input
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("input is empty"))?,
     };
     let long_val = slice.read_long(self.offset + index * 6)?;
@@ -820,13 +856,16 @@ where
 }
 
 pub struct DirectPackedReader56<R> {
-  input: Option<R>,
+  input: Option<Box<R>>,
   offset: usize,
 }
 
 impl<R> DirectPackedReader56<R> {
   pub fn new(input: Option<R>, offset: usize) -> Self {
-    DirectPackedReader56 { input, offset }
+    DirectPackedReader56 {
+      input: input.map(Box::new),
+      offset,
+    }
   }
 }
 
@@ -847,7 +886,7 @@ where
       Some(slice) => slice,
       None => self
         .input
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("input is empty"))?,
     };
     let long_val = slice.read_long(self.offset + index * 7)?;
@@ -865,13 +904,16 @@ where
 }
 
 pub struct DirectPackedReader64<R> {
-  input: Option<R>,
+  input: Option<Box<R>>,
   offset: usize,
 }
 
 impl<R> DirectPackedReader64<R> {
   pub fn new(input: Option<R>, offset: usize) -> Self {
-    DirectPackedReader64 { input, offset }
+    DirectPackedReader64 {
+      input: input.map(Box::new),
+      offset,
+    }
   }
 }
 
@@ -892,7 +934,7 @@ where
       Some(slice) => slice,
       None => self
         .input
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("input is empty"))?,
     };
     let result = slice.read_long(self.offset + (index << 3))?;
