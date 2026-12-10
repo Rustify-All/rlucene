@@ -16,3 +16,4 @@
  */
 pub(crate) mod mlt;
 pub(crate) mod span;
+pub(crate) mod test_common_terms_query;

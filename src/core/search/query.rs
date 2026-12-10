@@ -76,6 +76,7 @@ use crate::core::search::wildcard_query::WildcardQuery;
 use crate::core::util::accountable::Accountable;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::queries::common_terms_query::CommonTermsQuery;
 use crate::queries::mlt::more_like_this_query::MoreLikeThisQuery;
 use crate::queries::span::field_masking_span_query::FieldMaskingSpanQuery;
 use crate::queries::span::span_containing_query::SpanContainingQuery;
@@ -160,6 +161,7 @@ impl_into_box_query!(
   BooleanQuery,
   BoostQuery,
   ByteVectorSimilarityQuery,
+  CommonTermsQuery,
   ConstantScoreQuery,
   DisjunctionMaxQuery,
   DocAndScoreQuery,
@@ -314,6 +316,7 @@ define_queries! {
     Boolean => BooleanQuery,
     Boost => BoostQuery,
     ByteVectorSimilarity => ByteVectorSimilarityQuery,
+    CommonTerms => CommonTermsQuery,
     ConstantScore => ConstantScoreQuery,
     DisjunctionMax => DisjunctionMaxQuery,
     DocAndScore => DocAndScoreQuery,
@@ -461,6 +464,7 @@ impl QueryBase for Query {
       Self::Boolean(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::Boost(q) => q.create_weight(searcher, score_mode, boost),
       Self::ByteVectorSimilarity(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::CommonTerms(q) => q.create_weight(searcher, score_mode, boost),
       Self::ConstantScore(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::DisjunctionMax(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::DocAndScore(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
