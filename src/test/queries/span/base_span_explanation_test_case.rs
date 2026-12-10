@@ -16,8 +16,8 @@
  */
 
 use super::span_test_util::{
-  span_near_ordered_query_with_clauses, span_near_unordered_query_with_clauses, span_not_query,
-  span_or_query, span_or_query_with_clauses, span_term_query,
+  span_first_query, span_near_ordered_query_with_clauses, span_near_unordered_query_with_clauses,
+  span_not_query, span_or_query, span_or_query_with_clauses, span_term_query,
 };
 use crate::core::util::error::lucene_error::Result;
 use crate::queries::span::span_query::SpanQueryEnum;
@@ -71,5 +71,8 @@ pub(super) trait BaseSpanExplanationTestCase: BaseExplanationTestCase {
     }
   }
 
-  // TODO: Port sf when SpanFirstQuery is available.
+  /// Makes a span first query from a term in the explanation test field.
+  fn sf(&self, term: &str, end: i32) -> SpanQueryEnum {
+    span_first_query(self.st(term), end)
+  }
 }

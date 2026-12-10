@@ -21,9 +21,11 @@ use crate::core::search::boolean_query::Builder as BooleanQueryBuilder;
 use crate::core::search::phrase_query::PhraseQuery;
 use crate::core::search::term_query::TermQuery;
 use crate::core::util::error::lucene_error::Result;
+use crate::queries::span::span_first_query::SpanFirstQuery;
 use crate::queries::span::span_near_query::SpanNearQuery;
 use crate::queries::span::span_not_query::SpanNotQuery;
 use crate::queries::span::span_or_query::SpanOrQuery;
+use crate::queries::span::span_position_range_query::SpanPositionRangeQuery;
 use crate::queries::span::span_query::SpanQueryEnum;
 use crate::queries::span::span_term_query::SpanTermQuery;
 use crate::test_framework::core::search::search_equivalence_test_base::{
@@ -251,10 +253,17 @@ fn test_span_not_near_versus_span_near() -> Result<()> {
   case.assert_subset_of(&mut random, &not.into(), &near1.into())
 }
 
-// TODO: Port after SpanFirstQuery is implemented.
+/// SpanFirstQuery(A, 10) is a subset of SpanTermQuery(A).
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_span_first_versus_span_term() {}
+fn test_span_first_versus_span_term() -> Result<()> {
+  let mut random = random();
+  let case = &*CONTEXT;
+  let t1 = case.random_term(&mut random);
+  let first =
+    span_query(SpanFirstQuery::new(span_query(SpanTermQuery::new(t1.clone()).into()), 10).into());
+  let term = span_query(SpanTermQuery::new(t1).into());
+  case.assert_subset_of(&mut random, &first.into(), &term.into())
+}
 
 /// An ordered exact SpanNearQuery matches the exact phrase.
 #[test]
@@ -404,65 +413,231 @@ fn test_span_near_increasing_ordered_sloppiness_3() -> Result<()> {
   Ok(())
 }
 
-// TODO: Port after SpanPositionRangeQuery is implemented.
+/// SpanPositionRangeQuery(A, M, N) is a subset of TermQuery(A).
 #[test]
-#[ignore = "requires SpanPositionRangeQuery"]
-fn test_span_range_term() {}
+fn test_span_range_term() -> Result<()> {
+  let mut random = random();
+  let case = &*CONTEXT;
+  let t1 = case.random_term(&mut random);
+  for i in 0..5 {
+    for j in 0..5 {
+      let q1 = span_query(
+        SpanPositionRangeQuery::new(span_query(SpanTermQuery::new(t1.clone()).into()), i, i + j)
+          .into(),
+      );
+      let q2 = TermQuery::new(t1.clone());
+      case.assert_subset_of(&mut random, &q1.into(), &q2.into())?;
+    }
+  }
+  Ok(())
+}
 
-// TODO: Port after SpanPositionRangeQuery is implemented.
+/// Increasing the end of a term range preserves all existing matches.
 #[test]
-#[ignore = "requires SpanPositionRangeQuery"]
-fn test_span_range_term_increasing_end() {}
+fn test_span_range_term_increasing_end() -> Result<()> {
+  let mut random = random();
+  let case = &*CONTEXT;
+  let t1 = case.random_term(&mut random);
+  for i in 0..5 {
+    for j in 0..5 {
+      let q1 = span_query(
+        SpanPositionRangeQuery::new(span_query(SpanTermQuery::new(t1.clone()).into()), i, i + j)
+          .into(),
+      );
+      let q2 = span_query(
+        SpanPositionRangeQuery::new(
+          span_query(SpanTermQuery::new(t1.clone()).into()),
+          i,
+          i + j + 1,
+        )
+        .into(),
+      );
+      case.assert_subset_of(&mut random, &q1.into(), &q2.into())?;
+    }
+  }
+  Ok(())
+}
 
-// TODO: Port after SpanPositionRangeQuery is implemented.
+/// SpanPositionRangeQuery(A, 0, i32::MAX) = TermQuery(A).
 #[test]
-#[ignore = "requires SpanPositionRangeQuery"]
-fn test_span_range_term_everything() {}
+fn test_span_range_term_everything() -> Result<()> {
+  let mut random = random();
+  let case = &*CONTEXT;
+  let t1 = case.random_term(&mut random);
+  let q1 = span_query(
+    SpanPositionRangeQuery::new(
+      span_query(SpanTermQuery::new(t1.clone()).into()),
+      0,
+      i32::MAX,
+    )
+    .into(),
+  );
+  let q2 = TermQuery::new(t1);
+  case.assert_same_set(&mut random, &q1.into(), &q2.into())
+}
 
-// TODO: Port after SpanPositionRangeQuery is implemented.
+/// SpanPositionRangeQuery([A B], M, N) is a subset of SpanNearQuery([A B]).
 #[test]
-#[ignore = "requires SpanPositionRangeQuery"]
-fn test_span_range_near() {}
+fn test_span_range_near() -> Result<()> {
+  let mut random = random();
+  let case = &*CONTEXT;
+  let t1 = case.random_term(&mut random);
+  let t2 = case.random_term(&mut random);
+  let subquery = [
+    span_query(SpanTermQuery::new(t1).into()),
+    span_query(SpanTermQuery::new(t2).into()),
+  ];
+  let near_query = span_query(SpanNearQuery::new(subquery, 10, true)?.into());
+  for i in 0..5 {
+    for j in 0..5 {
+      let q1 = span_query(SpanPositionRangeQuery::new(near_query.clone(), i, i + j).into());
+      let q2 = near_query.clone();
+      case.assert_subset_of(&mut random, &q1.into(), &q2.into())?;
+    }
+  }
+  Ok(())
+}
 
-// TODO: Port after SpanPositionRangeQuery is implemented.
+/// Increasing the end of a near range preserves all existing matches.
 #[test]
-#[ignore = "requires SpanPositionRangeQuery"]
-fn test_span_range_near_increasing_end() {}
+fn test_span_range_near_increasing_end() -> Result<()> {
+  let mut random = random();
+  let case = &*CONTEXT;
+  let t1 = case.random_term(&mut random);
+  let t2 = case.random_term(&mut random);
+  let subquery = [
+    span_query(SpanTermQuery::new(t1).into()),
+    span_query(SpanTermQuery::new(t2).into()),
+  ];
+  let near_query = span_query(SpanNearQuery::new(subquery, 10, true)?.into());
+  for i in 0..5 {
+    for j in 0..5 {
+      let q1 = span_query(SpanPositionRangeQuery::new(near_query.clone(), i, i + j).into());
+      let q2 = span_query(SpanPositionRangeQuery::new(near_query.clone(), i, i + j + 1).into());
+      case.assert_subset_of(&mut random, &q1.into(), &q2.into())?;
+    }
+  }
+  Ok(())
+}
 
-// TODO: Port after SpanPositionRangeQuery is implemented.
+/// SpanPositionRangeQuery([A B], 0, i32::MAX) = SpanNearQuery([A B]).
 #[test]
-#[ignore = "requires SpanPositionRangeQuery"]
-fn test_span_range_near_everything() {}
+fn test_span_range_near_everything() -> Result<()> {
+  let mut random = random();
+  let case = &*CONTEXT;
+  let t1 = case.random_term(&mut random);
+  let t2 = case.random_term(&mut random);
+  let subquery = [
+    span_query(SpanTermQuery::new(t1).into()),
+    span_query(SpanTermQuery::new(t2).into()),
+  ];
+  let near_query = span_query(SpanNearQuery::new(subquery, 10, true)?.into());
+  let q1 = span_query(SpanPositionRangeQuery::new(near_query.clone(), 0, i32::MAX).into());
+  let q2 = near_query;
+  case.assert_same_set(&mut random, &q1.into(), &q2.into())
+}
 
-// TODO: Port after SpanFirstQuery is implemented.
+/// SpanFirstQuery(A, N) is a subset of TermQuery(A).
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_span_first_term() {}
+fn test_span_first_term() -> Result<()> {
+  let mut random = random();
+  let case = &*CONTEXT;
+  let t1 = case.random_term(&mut random);
+  for i in 0..10 {
+    let q1 =
+      span_query(SpanFirstQuery::new(span_query(SpanTermQuery::new(t1.clone()).into()), i).into());
+    let q2 = TermQuery::new(t1.clone());
+    case.assert_subset_of(&mut random, &q1.into(), &q2.into())?;
+  }
+  Ok(())
+}
 
-// TODO: Port after SpanFirstQuery is implemented.
+/// SpanFirstQuery(A, N) is a subset of SpanFirstQuery(A, N+1).
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_span_first_term_increasing() {}
+fn test_span_first_term_increasing() -> Result<()> {
+  let mut random = random();
+  let case = &*CONTEXT;
+  let t1 = case.random_term(&mut random);
+  for i in 0..10 {
+    let q1 =
+      span_query(SpanFirstQuery::new(span_query(SpanTermQuery::new(t1.clone()).into()), i).into());
+    let q2 = span_query(
+      SpanFirstQuery::new(span_query(SpanTermQuery::new(t1.clone()).into()), i + 1).into(),
+    );
+    case.assert_subset_of(&mut random, &q1.into(), &q2.into())?;
+  }
+  Ok(())
+}
 
-// TODO: Port after SpanFirstQuery is implemented.
+/// SpanFirstQuery(A, i32::MAX) = TermQuery(A).
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_span_first_term_everything() {}
+fn test_span_first_term_everything() -> Result<()> {
+  let mut random = random();
+  let case = &*CONTEXT;
+  let t1 = case.random_term(&mut random);
+  let q1 = span_query(
+    SpanFirstQuery::new(span_query(SpanTermQuery::new(t1.clone()).into()), i32::MAX).into(),
+  );
+  let q2 = TermQuery::new(t1);
+  case.assert_same_set(&mut random, &q1.into(), &q2.into())
+}
 
-// TODO: Port after SpanFirstQuery is implemented.
+/// SpanFirstQuery([A B], N) is a subset of SpanNearQuery([A B]).
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_span_first_near() {}
+fn test_span_first_near() -> Result<()> {
+  let mut random = random();
+  let case = &*CONTEXT;
+  let t1 = case.random_term(&mut random);
+  let t2 = case.random_term(&mut random);
+  let subquery = [
+    span_query(SpanTermQuery::new(t1).into()),
+    span_query(SpanTermQuery::new(t2).into()),
+  ];
+  let near_query = span_query(SpanNearQuery::new(subquery, 10, true)?.into());
+  for i in 0..10 {
+    let q1 = span_query(SpanFirstQuery::new(near_query.clone(), i).into());
+    let q2 = near_query.clone();
+    case.assert_subset_of(&mut random, &q1.into(), &q2.into())?;
+  }
+  Ok(())
+}
 
-// TODO: Port after SpanFirstQuery is implemented.
+/// SpanFirstQuery([A B], N) is a subset of SpanFirstQuery([A B], N+1).
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_span_first_near_increasing() {}
+fn test_span_first_near_increasing() -> Result<()> {
+  let mut random = random();
+  let case = &*CONTEXT;
+  let t1 = case.random_term(&mut random);
+  let t2 = case.random_term(&mut random);
+  let subquery = [
+    span_query(SpanTermQuery::new(t1).into()),
+    span_query(SpanTermQuery::new(t2).into()),
+  ];
+  let near_query = span_query(SpanNearQuery::new(subquery, 10, true)?.into());
+  for i in 0..10 {
+    let q1 = span_query(SpanFirstQuery::new(near_query.clone(), i).into());
+    let q2 = span_query(SpanFirstQuery::new(near_query.clone(), i + 1).into());
+    case.assert_subset_of(&mut random, &q1.into(), &q2.into())?;
+  }
+  Ok(())
+}
 
-// TODO: Port after SpanFirstQuery is implemented.
+/// SpanFirstQuery([A B], i32::MAX) = SpanNearQuery([A B]).
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_span_first_near_everything() {}
+fn test_span_first_near_everything() -> Result<()> {
+  let mut random = random();
+  let case = &*CONTEXT;
+  let t1 = case.random_term(&mut random);
+  let t2 = case.random_term(&mut random);
+  let subquery = [
+    span_query(SpanTermQuery::new(t1).into()),
+    span_query(SpanTermQuery::new(t2).into()),
+  ];
+  let near_query = span_query(SpanNearQuery::new(subquery, 10, true)?.into());
+  let q1 = span_query(SpanFirstQuery::new(near_query.clone(), i32::MAX).into());
+  let q2 = near_query;
+  case.assert_same_set(&mut random, &q1.into(), &q2.into())
+}
 
 // TODO: Port after SpanWithinQuery is implemented.
 #[test]

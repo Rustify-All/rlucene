@@ -23,9 +23,15 @@ use crate::core::index::directory_reader;
 use crate::core::index::index_reader::IndexReader;
 use crate::core::index::index_writer::IndexWriter;
 use crate::core::index::term::Term;
+use crate::core::search::boolean_clause::Occur;
+use crate::core::search::boolean_query::Builder as BooleanQueryBuilder;
 use crate::core::search::boost_query::BoostQuery;
+use crate::core::search::constant_score_query::ConstantScoreQuery;
+use crate::core::search::disjunction_max_query::DisjunctionMaxQuery;
+use crate::core::search::phrase_query::PhraseQuery;
 use crate::core::search::query::{Query, QueryBase};
 use crate::core::search::score_mode::ScoreMode;
+use crate::core::search::term_query::TermQuery;
 use crate::core::search::weight::Weight;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
@@ -33,7 +39,7 @@ use crate::core::util::number::Number;
 use crate::queries::span::span_near_query::SpanNearQuery;
 use crate::queries::span::span_term_query::SpanTermQuery;
 use crate::test_framework::core::search::base_explanation_test_case::{
-  BaseExplanationTestCase, BaseExplanationTestContext, before_class_test_explanations,
+  BaseExplanationTestCase, BaseExplanationTestContext, FIELD, before_class_test_explanations,
 };
 use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_index_writer_config_with_analyzer, new_searcher, new_text_field, random,
@@ -87,30 +93,42 @@ fn test_st5() -> Result<()> {
 
 // SpanFirstQueries.
 
-// TODO: Port TestSpanExplanations.testSF1 after implementing SpanFirstQuery.
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_sf1() {}
+fn test_sf1() -> Result<()> {
+  let test = TestSpanExplanations;
+  let q = test.sf("w1", 1);
+  test.q_test(&mut random(), &CONTEXT.searcher, q, &[0, 1, 2, 3])
+}
 
-// TODO: Port TestSpanExplanations.testSF2 after implementing SpanFirstQuery.
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_sf2() {}
+fn test_sf2() -> Result<()> {
+  let test = TestSpanExplanations;
+  let q = test.sf("w1", 1);
+  let q = BoostQuery::new(Query::from(q), 1000.0)?;
+  test.q_test(&mut random(), &CONTEXT.searcher, q, &[0, 1, 2, 3])
+}
 
-// TODO: Port TestSpanExplanations.testSF4 after implementing SpanFirstQuery.
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_sf4() {}
+fn test_sf4() -> Result<()> {
+  let test = TestSpanExplanations;
+  let q = test.sf("xx", 2);
+  test.q_test(&mut random(), &CONTEXT.searcher, q, &[2])
+}
 
-// TODO: Port TestSpanExplanations.testSF5 after implementing SpanFirstQuery.
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_sf5() {}
+fn test_sf5() -> Result<()> {
+  let test = TestSpanExplanations;
+  let q = test.sf("yy", 2);
+  test.q_test(&mut random(), &CONTEXT.searcher, q, &[])
+}
 
-// TODO: Port TestSpanExplanations.testSF6 after implementing SpanFirstQuery.
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_sf6() {}
+fn test_sf6() -> Result<()> {
+  let test = TestSpanExplanations;
+  let q = test.sf("yy", 4);
+  let q = BoostQuery::new(Query::from(q), 1000.0)?;
+  test.q_test(&mut random(), &CONTEXT.searcher, q, &[2])
+}
 
 // SpanOrQueries.
 
@@ -223,25 +241,35 @@ fn test_s_near11() -> Result<()> {
 
 // SpanNotQueries.
 
-// TODO: Port TestSpanExplanations.testSNot1 after implementing SpanFirstQuery.
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_s_not1() {}
+fn test_s_not1() -> Result<()> {
+  let test = TestSpanExplanations;
+  let q = test.snot(test.sf("w1", 10), test.st("QQ"))?;
+  test.q_test(&mut random(), &CONTEXT.searcher, q, &[0, 1, 2, 3])
+}
 
-// TODO: Port TestSpanExplanations.testSNot2 after implementing SpanFirstQuery.
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_s_not2() {}
+fn test_s_not2() -> Result<()> {
+  let test = TestSpanExplanations;
+  let q = test.snot(test.sf("w1", 10), test.st("QQ"))?;
+  let q = BoostQuery::new(Query::from(q), 1000.0)?;
+  test.q_test(&mut random(), &CONTEXT.searcher, q, &[0, 1, 2, 3])
+}
 
-// TODO: Port TestSpanExplanations.testSNot4 after implementing SpanFirstQuery.
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_s_not4() {}
+fn test_s_not4() -> Result<()> {
+  let test = TestSpanExplanations;
+  let q = test.snot(test.sf("w1", 10), test.st("xx"))?;
+  test.q_test(&mut random(), &CONTEXT.searcher, q, &[0, 1, 2, 3])
+}
 
-// TODO: Port TestSpanExplanations.testSNot5 after implementing SpanFirstQuery.
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_s_not5() {}
+fn test_s_not5() -> Result<()> {
+  let test = TestSpanExplanations;
+  let q = test.snot(test.sf("w1", 10), test.st("xx"))?;
+  let q = BoostQuery::new(Query::from(q), 1000.0)?;
+  test.q_test(&mut random(), &CONTEXT.searcher, q, &[0, 1, 2, 3])
+}
 
 #[test]
 fn test_s_not7() -> Result<()> {
@@ -301,12 +329,126 @@ fn test_explain_without_scoring() -> Result<()> {
   directory.close()
 }
 
-// TODO: Port TestSpanExplanations.test1 after implementing SpanFirstQuery.
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test1() {}
+fn test1() -> Result<()> {
+  let test = TestSpanExplanations;
+  let mut q = BooleanQueryBuilder::new();
 
-// TODO: Port TestSpanExplanations.test2 after implementing SpanFirstQuery.
+  let phrase_query = PhraseQuery::from_terms(1, FIELD, ["w1", "w2"])?;
+  q.add(phrase_query, Occur::Must)?;
+  q.add(
+    test.snear_with_clauses([test.st("w2"), test.sor(&["w5", "zz"])?], 4, true)?,
+    Occur::Should,
+  )?;
+  q.add(
+    test.snear_with_clauses([test.sf("w3", 2), test.st("w2"), test.st("w3")], 5, true)?,
+    Occur::Should,
+  )?;
+
+  let mut t = BooleanQueryBuilder::new();
+  t.add(TermQuery::new(Term::from_text(FIELD, "xx")), Occur::Must)?;
+  t.add(test.match_these_items(&[1, 3])?, Occur::Filter)?;
+  q.add(BoostQuery::new(t.build(), 1000.0)?, Occur::Should)?;
+
+  let t = ConstantScoreQuery::new(test.match_these_items(&[0, 2])?);
+  q.add(BoostQuery::new(t, 30.0)?, Occur::Should)?;
+
+  let mut disjuncts = vec![
+    test
+      .snear_with_clauses([test.st("w2"), test.sor(&["w5", "zz"])?], 4, true)?
+      .into(),
+    TermQuery::new(Term::from_text(FIELD, "QQ")).into(),
+  ];
+
+  let mut xx_yy_zz = BooleanQueryBuilder::new();
+  xx_yy_zz.add(TermQuery::new(Term::from_text(FIELD, "xx")), Occur::Should)?;
+  xx_yy_zz.add(TermQuery::new(Term::from_text(FIELD, "yy")), Occur::Should)?;
+  xx_yy_zz.add(TermQuery::new(Term::from_text(FIELD, "zz")), Occur::MustNot)?;
+  disjuncts.push(xx_yy_zz.build().into());
+
+  let mut xx_w1 = BooleanQueryBuilder::new();
+  xx_w1.add(TermQuery::new(Term::from_text(FIELD, "xx")), Occur::MustNot)?;
+  xx_w1.add(TermQuery::new(Term::from_text(FIELD, "w1")), Occur::MustNot)?;
+  disjuncts.push(xx_w1.build().into());
+
+  let disjuncts2 = [
+    TermQuery::new(Term::from_text(FIELD, "w1")).into(),
+    TermQuery::new(Term::from_text(FIELD, "w2")).into(),
+    TermQuery::new(Term::from_text(FIELD, "w3")).into(),
+  ];
+  disjuncts.push(DisjunctionMaxQuery::new(disjuncts2, 0.5)?.into());
+  q.add(DisjunctionMaxQuery::new(disjuncts, 0.2)?, Occur::Should)?;
+
+  let mut b = BooleanQueryBuilder::new();
+  b.set_minimum_number_should_match(2);
+  b.add(test.snear(["w1", "w2"], 1, true)?, Occur::Should)?;
+  b.add(test.snear(["w2", "w3"], 1, true)?, Occur::Should)?;
+  b.add(test.snear(["w1", "w3"], 3, true)?, Occur::Should)?;
+  q.add(b.build(), Occur::Should)?;
+
+  test.q_test(&mut random(), &CONTEXT.searcher, q.build(), &[0, 1, 2])
+}
+
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test2() {}
+fn test2() -> Result<()> {
+  let test = TestSpanExplanations;
+  let mut q = BooleanQueryBuilder::new();
+
+  let phrase_query = PhraseQuery::from_terms(1, FIELD, ["w1", "w2"])?;
+  q.add(phrase_query, Occur::Must)?;
+  q.add(
+    test.snear_with_clauses([test.st("w2"), test.sor(&["w5", "zz"])?], 4, true)?,
+    Occur::Should,
+  )?;
+  q.add(
+    test.snear_with_clauses([test.sf("w3", 2), test.st("w2"), test.st("w3")], 5, true)?,
+    Occur::Should,
+  )?;
+
+  let mut t = BooleanQueryBuilder::new();
+  t.add(TermQuery::new(Term::from_text(FIELD, "xx")), Occur::Must)?;
+  t.add(test.match_these_items(&[1, 3])?, Occur::Filter)?;
+  q.add(BoostQuery::new(t.build(), 1000.0)?, Occur::Should)?;
+
+  let t = ConstantScoreQuery::new(test.match_these_items(&[0, 2])?);
+  q.add(BoostQuery::new(t, 20.0)?, Occur::Should)?;
+
+  let mut disjuncts = vec![
+    test
+      .snear_with_clauses([test.st("w2"), test.sor(&["w5", "zz"])?], 4, true)?
+      .into(),
+    TermQuery::new(Term::from_text(FIELD, "QQ")).into(),
+  ];
+
+  let mut xx_yy_zz = BooleanQueryBuilder::new();
+  xx_yy_zz.add(TermQuery::new(Term::from_text(FIELD, "xx")), Occur::Should)?;
+  xx_yy_zz.add(TermQuery::new(Term::from_text(FIELD, "yy")), Occur::Should)?;
+  xx_yy_zz.add(TermQuery::new(Term::from_text(FIELD, "zz")), Occur::MustNot)?;
+  disjuncts.push(xx_yy_zz.build().into());
+
+  let mut xx_w1 = BooleanQueryBuilder::new();
+  xx_w1.add(TermQuery::new(Term::from_text(FIELD, "xx")), Occur::MustNot)?;
+  xx_w1.add(TermQuery::new(Term::from_text(FIELD, "w1")), Occur::MustNot)?;
+  disjuncts.push(xx_w1.build().into());
+
+  let dm2 = DisjunctionMaxQuery::new(
+    [
+      TermQuery::new(Term::from_text(FIELD, "w1")).into(),
+      TermQuery::new(Term::from_text(FIELD, "w2")).into(),
+      TermQuery::new(Term::from_text(FIELD, "w3")).into(),
+    ],
+    0.5,
+  )?;
+  disjuncts.push(dm2.into());
+  q.add(DisjunctionMaxQuery::new(disjuncts, 0.2)?, Occur::Should)?;
+
+  let mut builder = BooleanQueryBuilder::new();
+  builder.set_minimum_number_should_match(2);
+  builder.add(test.snear(["w1", "w2"], 1, true)?, Occur::Should)?;
+  builder.add(test.snear(["w2", "w3"], 1, true)?, Occur::Should)?;
+  builder.add(test.snear(["w1", "w3"], 3, true)?, Occur::Should)?;
+  let b = builder.build();
+  q.add(BoostQuery::new(b, 0.0)?, Occur::Should)?;
+
+  test.q_test(&mut random(), &CONTEXT.searcher, q.build(), &[0, 1, 2])
+}

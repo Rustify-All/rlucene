@@ -15,9 +15,9 @@
  * limitations under the License.
  */
 use super::span_test_util::{
-  span_near_ordered_query, span_near_ordered_query_with_clauses, span_near_unordered_query,
-  span_not_query, span_not_query_with_pre_post, span_or_query, span_or_query_with_clauses,
-  span_term_query,
+  span_first_query, span_near_ordered_query, span_near_ordered_query_with_clauses,
+  span_near_unordered_query, span_not_query, span_not_query_with_pre_post, span_or_query,
+  span_or_query_with_clauses, span_position_range_query, span_term_query,
 };
 use crate::core::document::document::Document;
 use crate::core::document::field::Store;
@@ -399,10 +399,32 @@ fn test_npe_in_span_near_with_span_not() -> Result<()> {
   assert_positive_explanations(searcher, &query, &[801, 891])
 }
 
-// TODO: Port this Java case after SpanFirstQuery is implemented.
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_npe_in_span_near_in_span_first_in_span_not() {}
+fn test_npe_in_span_near_in_span_first_in_span_not() -> Result<()> {
+  let mut random = random();
+  let searcher = &*CONTEXT;
+  let n = 5;
+  let include = span_first_query(span_term_query("field", "forty"), n);
+  let near = span_near_ordered_query("field", n - 1, &["hundred", "forty"])?;
+  let exclude = span_first_query(near, n - 1);
+  let query = span_not_query(include, exclude)?;
+
+  TestBasics::check_hits(
+    &mut random,
+    query.into(),
+    searcher,
+    &[
+      40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 1040, 1041, 1042, 1043, 1044, 1045, 1046, 1047, 1048,
+      1049, 1140, 1141, 1142, 1143, 1144, 1145, 1146, 1147, 1148, 1149, 1240, 1241, 1242, 1243,
+      1244, 1245, 1246, 1247, 1248, 1249, 1340, 1341, 1342, 1343, 1344, 1345, 1346, 1347, 1348,
+      1349, 1440, 1441, 1442, 1443, 1444, 1445, 1446, 1447, 1448, 1449, 1540, 1541, 1542, 1543,
+      1544, 1545, 1546, 1547, 1548, 1549, 1640, 1641, 1642, 1643, 1644, 1645, 1646, 1647, 1648,
+      1649, 1740, 1741, 1742, 1743, 1744, 1745, 1746, 1747, 1748, 1749, 1840, 1841, 1842, 1843,
+      1844, 1845, 1846, 1847, 1848, 1849, 1940, 1941, 1942, 1943, 1944, 1945, 1946, 1947, 1948,
+      1949,
+    ],
+  )
+}
 
 #[test]
 fn test_span_not_window_one() -> Result<()> {
@@ -514,15 +536,61 @@ fn test_span_not_window_double_excludes_before() -> Result<()> {
   assert_positive_explanations(searcher, &query, &[242, 942])
 }
 
-// TODO: Port this Java case after SpanFirstQuery is implemented.
 #[test]
-#[ignore = "requires SpanFirstQuery"]
-fn test_span_first() {}
+fn test_span_first() -> Result<()> {
+  let mut random = random();
+  let searcher = &*CONTEXT;
+  let query = span_first_query(span_term_query("field", "five"), 1);
 
-// TODO: Port this Java case after SpanPositionRangeQuery is implemented.
+  TestBasics::check_hits(
+    &mut random,
+    query.clone().into(),
+    searcher,
+    &[
+      5, 500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 514, 515, 516, 517,
+      518, 519, 520, 521, 522, 523, 524, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535,
+      536, 537, 538, 539, 540, 541, 542, 543, 544, 545, 546, 547, 548, 549, 550, 551, 552, 553,
+      554, 555, 556, 557, 558, 559, 560, 561, 562, 563, 564, 565, 566, 567, 568, 569, 570, 571,
+      572, 573, 574, 575, 576, 577, 578, 579, 580, 581, 582, 583, 584, 585, 586, 587, 588, 589,
+      590, 591, 592, 593, 594, 595, 596, 597, 598, 599,
+    ],
+  )?;
+  assert_positive_explanations(searcher, &query, &[5, 599])
+}
+
 #[test]
-#[ignore = "requires SpanPositionRangeQuery"]
-fn test_span_position_range() {}
+fn test_span_position_range() -> Result<()> {
+  let mut random = random();
+  let searcher = &*CONTEXT;
+  let term1 = span_term_query("field", "five");
+  let mut query = span_position_range_query(term1.clone(), 1, 2);
+
+  TestBasics::check_hits(
+    &mut random,
+    query.clone().into(),
+    searcher,
+    &[25, 35, 45, 55, 65, 75, 85, 95],
+  )?;
+  assert_positive_explanations(searcher, &query, &[25, 95])?;
+
+  query = span_position_range_query(term1.clone(), 0, 1);
+  TestBasics::check_hits(
+    &mut random,
+    query.into(),
+    searcher,
+    &[
+      5, 500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 514, 515, 516, 517,
+      518, 519, 520, 521, 522, 523, 524, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535,
+      536, 537, 538, 539, 540, 541, 542, 543, 544, 545, 546, 547, 548, 549, 550, 551, 552, 553,
+      554, 555, 556, 557, 558, 559, 560, 561, 562, 563, 564, 565, 566, 567, 568, 569, 570, 571,
+      572, 573, 574, 575, 576, 577, 578, 579, 580, 581, 582, 583, 584, 585, 586, 587, 588, 589,
+      590, 591, 592, 593, 594, 595, 596, 597, 598, 599,
+    ],
+  )?;
+
+  query = span_position_range_query(term1, 6, 7);
+  TestBasics::check_hits(&mut random, query.into(), searcher, &[])
+}
 
 #[test]
 fn test_span_or() -> Result<()> {

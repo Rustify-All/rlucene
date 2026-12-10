@@ -52,6 +52,8 @@ macro_rules! dispatch_span_weight {
       SpanQueryWeight::Or($inner) => $operation,
       SpanQueryWeight::Near($inner) => $operation,
       SpanQueryWeight::Not($inner) => $operation,
+      SpanQueryWeight::PositionRange($inner) => $operation,
+      SpanQueryWeight::First($inner) => $operation,
       SpanQueryWeight::Gap($inner) => $operation,
       SpanQueryWeight::Asserting($asserting) => $asserting_operation,
     }
@@ -112,6 +114,8 @@ impl<SIM: Similarity> SpanWeightBase for AssertingSpanWeightBase<SIM> {
       SpanQueryWeight::Or(inner) => inner.sub().get_field(),
       SpanQueryWeight::Near(inner) => inner.sub().get_field(),
       SpanQueryWeight::Not(inner) => inner.sub().get_field(),
+      SpanQueryWeight::PositionRange(inner) => inner.sub().get_field(),
+      SpanQueryWeight::First(inner) => inner.sub().get_field(),
       SpanQueryWeight::Gap(inner) => inner.sub().get_field(),
       SpanQueryWeight::Asserting(inner) => inner.weight.sub().get_field(),
     }

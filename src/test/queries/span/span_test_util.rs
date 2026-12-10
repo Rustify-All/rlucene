@@ -20,9 +20,11 @@ use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
 use crate::core::search::match_no_docs_query::MatchNoDocsQuery;
 use crate::core::search::query::Query;
 use crate::core::util::error::lucene_error::Result;
+use crate::queries::span::span_first_query::SpanFirstQuery;
 use crate::queries::span::span_near_query::SpanNearQuery;
 use crate::queries::span::span_not_query::SpanNotQuery;
 use crate::queries::span::span_or_query::SpanOrQuery;
+use crate::queries::span::span_position_range_query::SpanPositionRangeQuery;
 use crate::queries::span::span_query::SpanQueryEnum;
 use crate::queries::span::span_term_query::SpanTermQuery;
 use crate::queries::span::spans::{NO_MORE_POSITIONS, Spans};
@@ -75,6 +77,20 @@ pub(super) fn span_not_query_with_pre_post(
   Ok(span_query(
     SpanNotQuery::with_pre_post(include, exclude, pre, post)?.into(),
   ))
+}
+
+/// Makes a span first query with additional assertions.
+pub(super) fn span_first_query(query: SpanQueryEnum, end: i32) -> SpanQueryEnum {
+  span_query(SpanFirstQuery::new(query, end).into())
+}
+
+/// Makes a span position range query with additional assertions.
+pub(super) fn span_position_range_query(
+  query: SpanQueryEnum,
+  start: i32,
+  end: i32,
+) -> SpanQueryEnum {
+  span_query(SpanPositionRangeQuery::new(query, start, end).into())
 }
 
 /// Makes an ordered span near query with additional assertions from terms in the same field.

@@ -129,6 +129,8 @@ define_nodes! {
     SpanNear: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_near_query::SpanNearWeight<SIM>, SIM>,
     SpanNot: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_not_query::SpanNotWeight<SIM>, SIM>,
     SpanOr: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_or_query::SpanOrWeight<SIM>, SIM>,
+    SpanPositionRange: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_position_check_query::SpanPositionCheckWeight<crate::queries::span::span_position_range_query::SpanPositionRangeQuery, SIM>, SIM>,
+    SpanFirst: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_position_check_query::SpanPositionCheckWeight<crate::queries::span::span_first_query::SpanFirstQuery, SIM>, SIM>,
     SpanTerm: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_term_query::SpanTermWeight, SIM>,
     IndexOrDocValues: search::index_or_doc_values_query::IndexOrDocValuesQueryWeight<IRC, SIM>,
     Synonym: search::synonym_query::SynonymWeight<SIM>,

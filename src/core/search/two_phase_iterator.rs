@@ -246,7 +246,7 @@ where
 
 macro_rules! either_two_phase_iterator_gat {
     (
-        $vis:vis $name:ident, $iter:ident
+        $vis:vis $name:ident
         { $( $Variant:ident : $T:ident ),+ $(,)? }
     ) => {
         $vis enum $name<$( $T ),+> {
@@ -308,12 +308,13 @@ fn approx_bit_set_length(&self) -> Result<usize> { match self { $( Self::$Varian
     };
 }
 either_two_phase_iterator_gat!(
-    pub TwoPhaseIteratorEnum2, DocIdSetIteratorEnum2
+    pub TwoPhaseIteratorEnum2
     { A: A, B: B}
 );
 
-either_two_phase_iterator_gat!(pub TwoPhaseIteratorEnum3, DocIdSetIteratorEnum3 { A: A, B: B, C: C });
-either_two_phase_iterator_gat!(pub TwoPhaseIteratorEnum4, DocIdSetIteratorEnum4 { A: A, B: B, C: C, D: D });
+either_two_phase_iterator_gat!(pub TwoPhaseIteratorEnum3 { A: A, B: B, C: C });
+either_two_phase_iterator_gat!(pub TwoPhaseIteratorEnum4 { A: A, B: B, C: C, D: D });
+either_two_phase_iterator_gat!(pub TwoPhaseIteratorEnum6 { A: A, B: B, C: C, D: D, E: E, F: F });
 impl<T: TwoPhaseIterator + ?Sized> ApproximationDISI for &T {
   fn approx_doc_id(&self) -> i32 {
     (**self).approx_doc_id()

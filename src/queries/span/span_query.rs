@@ -31,17 +31,20 @@ use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::two_phase_iterator::TwoPhaseIterator;
 #[cfg(not(test))]
-use crate::core::search::two_phase_iterator::TwoPhaseIteratorEnum4;
+use crate::core::search::two_phase_iterator::TwoPhaseIteratorEnum6;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::queries::span::filter_spans::FilterSpans;
 use crate::queries::span::near_spans_ordered::NearSpansOrdered;
 use crate::queries::span::near_spans_unordered::NearSpansUnordered;
 use crate::queries::span::span_collector::SpanCollector;
+use crate::queries::span::span_first_query::SpanFirstQuery;
 use crate::queries::span::span_near_query::{
   GapSpans, SpanGapQuery, SpanGapWeight, SpanNearQuery, SpanNearWeight,
 };
 use crate::queries::span::span_not_query::{SpanNotAcceptor, SpanNotQuery, SpanNotWeight};
 use crate::queries::span::span_or_query::{SpanOrIterator, SpanOrQuery, SpanOrWeight};
+use crate::queries::span::span_position_check_query::SpanPositionCheckWeight;
+use crate::queries::span::span_position_range_query::SpanPositionRangeQuery;
 use crate::queries::span::span_term_query::{SpanTermQuery, SpanTermWeight};
 use crate::queries::span::span_weight::{Postings, SpanWeight};
 use crate::queries::span::spans::Spans;
@@ -71,6 +74,8 @@ pub enum SpanQueryEnum {
   Or(SpanOrQuery),
   Near(SpanNearQuery),
   Not(SpanNotQuery),
+  PositionRange(SpanPositionRangeQuery),
+  First(SpanFirstQuery),
   #[doc(hidden)]
   Gap(SpanGapQuery),
   #[cfg(test)]
@@ -101,6 +106,18 @@ impl From<SpanNotQuery> for SpanQueryEnum {
   }
 }
 
+impl From<SpanPositionRangeQuery> for SpanQueryEnum {
+  fn from(query: SpanPositionRangeQuery) -> Self {
+    Self::PositionRange(query)
+  }
+}
+
+impl From<SpanFirstQuery> for SpanQueryEnum {
+  fn from(query: SpanFirstQuery) -> Self {
+    Self::First(query)
+  }
+}
+
 #[cfg(test)]
 impl From<SpanQueryEnum> for Query {
   fn from(query: SpanQueryEnum) -> Self {
@@ -109,6 +126,8 @@ impl From<SpanQueryEnum> for Query {
       SpanQueryEnum::Or(query) => Self::SpanOr(query),
       SpanQueryEnum::Near(query) => Self::SpanNear(query),
       SpanQueryEnum::Not(query) => Self::SpanNot(query),
+      SpanQueryEnum::PositionRange(query) => Self::SpanPositionRange(query),
+      SpanQueryEnum::First(query) => Self::SpanFirst(query),
       SpanQueryEnum::Gap(query) => Self::SpanGap(query),
       SpanQueryEnum::Asserting(query) => Self::AssertingSpan(query),
     }
@@ -123,6 +142,8 @@ impl SpanQueryEnum {
       Self::Or(query) => query.get_field(),
       Self::Near(query) => query.get_field(),
       Self::Not(query) => query.get_field(),
+      Self::PositionRange(query) => query.get_field(),
+      Self::First(query) => query.get_field(),
       Self::Gap(query) => query.get_field(),
       #[cfg(test)]
       Self::Asserting(query) => query.get_field(),
@@ -153,6 +174,12 @@ impl SpanQueryEnum {
       Self::Not(query) => query
         .create_weight(searcher, score_mode, boost)
         .map(SpanQueryWeight::Not),
+      Self::PositionRange(query) => query
+        .create_weight(searcher, score_mode, boost)
+        .map(SpanQueryWeight::PositionRange),
+      Self::First(query) => query
+        .create_weight(searcher, score_mode, boost)
+        .map(SpanQueryWeight::First),
       Self::Gap(query) => query
         .create_weight(searcher, score_mode, boost)
         .map(SpanQueryWeight::Gap),
@@ -174,6 +201,8 @@ impl SpanQueryEnum {
       Self::Or(query) => query.rewrite(searcher)?,
       Self::Near(query) => query.rewrite(searcher)?,
       Self::Not(query) => query.rewrite(searcher)?,
+      Self::PositionRange(query) => query.rewrite(searcher)?,
+      Self::First(query) => query.rewrite(searcher)?,
       Self::Gap(query) => query.rewrite(searcher)?,
       #[cfg(test)]
       Self::Asserting(query) => query.rewrite(searcher)?,
@@ -185,6 +214,8 @@ impl SpanQueryEnum {
       Some(Query::SpanOr(query)) => Ok(Some(query.into())),
       Some(Query::SpanNear(query)) => Ok(Some(query.into())),
       Some(Query::SpanNot(query)) => Ok(Some(query.into())),
+      Some(Query::SpanPositionRange(query)) => Ok(Some(query.into())),
+      Some(Query::SpanFirst(query)) => Ok(Some(query.into())),
       Some(Query::SpanGap(query)) => Ok(Some(Self::Gap(query))),
       #[cfg(test)]
       Some(Query::AssertingSpan(query)) => Ok(Some(Self::Asserting(query))),
@@ -200,6 +231,8 @@ impl SpanQueryEnum {
       Self::Or(query) => query.visit(visitor),
       Self::Near(query) => query.visit(visitor),
       Self::Not(query) => query.visit(visitor),
+      Self::PositionRange(query) => query.visit(visitor),
+      Self::First(query) => query.visit(visitor),
       Self::Gap(query) => query.visit(visitor),
       #[cfg(test)]
       Self::Asserting(query) => query.visit(visitor),
@@ -212,6 +245,8 @@ impl SpanQueryEnum {
       Self::Or(query) => query.to_string(field),
       Self::Near(query) => query.to_string(field),
       Self::Not(query) => query.to_string(field),
+      Self::PositionRange(query) => query.to_string(field),
+      Self::First(query) => query.to_string(field),
       Self::Gap(query) => query.to_string(field),
       #[cfg(test)]
       Self::Asserting(query) => query.to_string(field),
@@ -238,6 +273,8 @@ pub(crate) enum SpanQueryWeight<SIM: Similarity> {
   Or(SpanWeight<SpanOrWeight<SIM>, SIM>),
   Near(SpanWeight<SpanNearWeight<SIM>, SIM>),
   Not(SpanWeight<SpanNotWeight<SIM>, SIM>),
+  PositionRange(SpanWeight<SpanPositionCheckWeight<SpanPositionRangeQuery, SIM>, SIM>),
+  First(SpanWeight<SpanPositionCheckWeight<SpanFirstQuery, SIM>, SIM>),
   Gap(SpanWeight<SpanGapWeight, SIM>),
   #[cfg(test)]
   Asserting(AssertingSpanWeight<SIM>),
@@ -253,6 +290,8 @@ impl<SIM: Similarity> SpanQueryWeight<SIM> {
       Self::Or(weight) => weight.is_leaf_cacheable(context),
       Self::Near(weight) => weight.is_leaf_cacheable(context),
       Self::Not(weight) => weight.is_leaf_cacheable(context),
+      Self::PositionRange(weight) => weight.is_leaf_cacheable(context),
+      Self::First(weight) => weight.is_leaf_cacheable(context),
       Self::Gap(weight) => weight.is_leaf_cacheable(context),
       #[cfg(test)]
       Self::Asserting(weight) => weight.is_leaf_cacheable(context),
@@ -265,6 +304,8 @@ impl<SIM: Similarity> SpanQueryWeight<SIM> {
       Self::Or(weight) => weight.extract_term_states(contexts),
       Self::Near(weight) => weight.extract_term_states(contexts),
       Self::Not(weight) => weight.extract_term_states(contexts),
+      Self::PositionRange(weight) => weight.extract_term_states(contexts),
+      Self::First(weight) => weight.extract_term_states(contexts),
       Self::Gap(weight) => weight.extract_term_states(contexts),
       #[cfg(test)]
       Self::Asserting(weight) => weight.extract_term_states(contexts),
@@ -283,6 +324,8 @@ impl<SIM: Similarity> SpanQueryWeight<SIM> {
       Self::Or(weight) => weight.get_spans(context, required_postings),
       Self::Near(weight) => weight.get_spans(context, required_postings),
       Self::Not(weight) => weight.get_spans(context, required_postings),
+      Self::PositionRange(weight) => weight.get_spans(context, required_postings),
+      Self::First(weight) => weight.get_spans(context, required_postings),
       Self::Gap(weight) => weight.get_spans(context, required_postings),
       #[cfg(test)]
       Self::Asserting(weight) => weight.get_spans(context, required_postings),
@@ -302,6 +345,8 @@ enum SpanQuerySpansKind<P: PostingsEnum> {
   NearOrdered(NearSpansOrdered<P>),
   NearUnordered(NearSpansUnordered<P>),
   Not(Box<FilterSpans<SpanQuerySpans<P>, SpanNotAcceptor<P>>>),
+  PositionRange(Box<FilterSpans<SpanQuerySpans<P>, SpanPositionRangeQuery>>),
+  First(Box<FilterSpans<SpanQuerySpans<P>, SpanFirstQuery>>),
   Gap(GapSpans),
   #[cfg(test)]
   Asserting(Box<AssertingSpans<SpanQuerySpans<P>>>),
@@ -344,6 +389,18 @@ impl<P: PostingsEnum> SpanQuerySpans<P> {
     }
   }
 
+  pub(super) fn from_position_range(spans: FilterSpans<Self, SpanPositionRangeQuery>) -> Self {
+    Self {
+      inner: SpanQuerySpansKind::PositionRange(Box::new(spans)),
+    }
+  }
+
+  pub(super) fn from_first(spans: FilterSpans<Self, SpanFirstQuery>) -> Self {
+    Self {
+      inner: SpanQuerySpansKind::First(Box::new(spans)),
+    }
+  }
+
   pub(super) fn from_gap(spans: GapSpans) -> Self {
     Self {
       inner: SpanQuerySpansKind::Gap(spans),
@@ -374,6 +431,8 @@ macro_rules! dispatch_span_query_spans {
       SpanQuerySpansKind::NearOrdered($spans) => $body,
       SpanQuerySpansKind::NearUnordered($spans) => $body,
       SpanQuerySpansKind::Not($spans) => $body,
+      SpanQuerySpansKind::PositionRange($spans) => $body,
+      SpanQuerySpansKind::First($spans) => $body,
       SpanQuerySpansKind::Gap($spans) => $body,
       #[cfg(test)]
       SpanQuerySpansKind::Asserting($spans) => $body,
@@ -465,7 +524,9 @@ impl<P: PostingsEnum> Spans for SpanQuerySpans<P> {
       SpanQuerySpansKind::OrTwoPhase(_)
       | SpanQuerySpansKind::NearOrdered(_)
       | SpanQuerySpansKind::NearUnordered(_)
-      | SpanQuerySpansKind::Not(_) => true,
+      | SpanQuerySpansKind::Not(_)
+      | SpanQuerySpansKind::PositionRange(_)
+      | SpanQuerySpansKind::First(_) => true,
       #[cfg(test)]
       SpanQuerySpansKind::Asserting(spans) => spans.has_two_phase_iterator(),
       _ => false,
@@ -475,10 +536,12 @@ impl<P: PostingsEnum> Spans for SpanQuerySpans<P> {
   #[cfg(not(test))]
   fn as_two_phase_iterator(&mut self) -> Option<impl TwoPhaseIterator + '_> {
     match &mut self.inner {
-      SpanQuerySpansKind::OrTwoPhase(spans) => Some(TwoPhaseIteratorEnum4::A(spans)),
-      SpanQuerySpansKind::NearOrdered(spans) => Some(TwoPhaseIteratorEnum4::B(spans)),
-      SpanQuerySpansKind::NearUnordered(spans) => Some(TwoPhaseIteratorEnum4::C(spans)),
-      SpanQuerySpansKind::Not(spans) => Some(TwoPhaseIteratorEnum4::D(spans.as_mut())),
+      SpanQuerySpansKind::OrTwoPhase(spans) => Some(TwoPhaseIteratorEnum6::A(spans)),
+      SpanQuerySpansKind::NearOrdered(spans) => Some(TwoPhaseIteratorEnum6::B(spans)),
+      SpanQuerySpansKind::NearUnordered(spans) => Some(TwoPhaseIteratorEnum6::C(spans)),
+      SpanQuerySpansKind::Not(spans) => Some(TwoPhaseIteratorEnum6::D(spans.as_mut())),
+      SpanQuerySpansKind::PositionRange(spans) => Some(TwoPhaseIteratorEnum6::E(spans.as_mut())),
+      SpanQuerySpansKind::First(spans) => Some(TwoPhaseIteratorEnum6::F(spans.as_mut())),
       _ => None,
     }
   }

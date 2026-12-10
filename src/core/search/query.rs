@@ -76,9 +76,11 @@ use crate::core::search::wildcard_query::WildcardQuery;
 use crate::core::util::accountable::Accountable;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::queries::span::span_first_query::SpanFirstQuery;
 use crate::queries::span::span_near_query::{SpanGapQuery, SpanNearQuery};
 use crate::queries::span::span_not_query::SpanNotQuery;
 use crate::queries::span::span_or_query::SpanOrQuery;
+use crate::queries::span::span_position_range_query::SpanPositionRangeQuery;
 use crate::queries::span::span_term_query::SpanTermQuery;
 use crate::sandbox::search::term_automaton_query::TermAutomatonQuery;
 #[cfg(test)]
@@ -180,10 +182,12 @@ impl_into_box_query!(
   SortedNumericDocValuesRangeQuery,
   SortedNumericDocValuesSetQuery,
   SortedSetDocValuesRangeQuery,
+  SpanFirstQuery,
   SpanGapQuery,
   SpanNearQuery,
   SpanNotQuery,
   SpanOrQuery,
+  SpanPositionRangeQuery,
   SpanTermQuery,
   SynonymQuery,
   TermQuery,
@@ -329,10 +333,12 @@ define_queries! {
     SortedNumericDocValuesRange => SortedNumericDocValuesRangeQuery,
     SortedNumericDocValuesSet => SortedNumericDocValuesSetQuery,
     SortedSetDocValuesRange => SortedSetDocValuesRangeQuery,
+    SpanFirst => SpanFirstQuery,
     SpanGap => SpanGapQuery,
     SpanNear => SpanNearQuery,
     SpanNot => SpanNotQuery,
     SpanOr => SpanOrQuery,
+    SpanPositionRange => SpanPositionRangeQuery,
     SpanTerm => SpanTermQuery,
     Synonym => SynonymQuery,
     Term => TermQuery,
@@ -486,10 +492,12 @@ impl QueryBase for Query {
       Self::SortedSetDocValuesRange(q) => {
         q.create_weight(searcher, score_mode, boost).map(Into::into)
       },
+      Self::SpanFirst(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanGap(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanNear(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanNot(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanOr(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::SpanPositionRange(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanTerm(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::Synonym(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::Term(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
