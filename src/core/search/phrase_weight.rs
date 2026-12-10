@@ -261,7 +261,10 @@ where
       score_explanation.value.clone(),
       format!(
         "weight({} in {}) [{}], result of:",
-        self.sub.get_query().to_string(&self.sub.base().field)?,
+        self
+          .sub
+          .get_query()
+          .to_string(self.sub.explanation_query_field())?,
         doc,
         self.sub.base().similarity
       ),
@@ -337,6 +340,15 @@ pub trait PhraseWeightBase<
   ) -> PhraseMatcherResult<Self::IE<LR>, Self::SimScorer, TOP_SCORES>;
   fn base(&self) -> &PhraseWeightMeta<SIM>;
   fn get_query(&self) -> QueryRef<'_>;
+
+  /// The default field passed to the query formatter in `explain`.
+  ///
+  /// Java's `PhraseWeight.explain` calls `Query.toString()` with no argument,
+  /// which uses an empty default field. `PhraseWildcardQuery` selects that
+  /// format here. The other Rust phrase weights use their indexed field.
+  fn explanation_query_field(&self) -> &str {
+    &self.base().field
+  }
 }
 pub struct PhraseWeightMeta<
   SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,

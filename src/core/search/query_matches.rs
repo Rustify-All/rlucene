@@ -295,6 +295,7 @@ field_nodes! {
  #[cfg(test)] AssertingSpan [IRC]: crate::queries::span::span_weight::SpanWeight<crate::test::queries::span::asserting_span_weight::AssertingSpanWeightBase<SIM>, SIM> {},
  Phrase [IRC]: search::phrase_weight::PhraseWeight<search::phrase_query::PhraseQueryWeightBase<SIM>, SIM> {},
  MultiPhrase [IRC]: search::phrase_weight::PhraseWeight<search::multi_phrase_query::MultiPhraseQueryWeightBase<SIM>, SIM> {},
+ PhraseWildcard [IRC]: search::phrase_weight::PhraseWeight<crate::sandbox::search::phrase_wildcard_query::PhraseWildcardQueryWeightBase<SIM>, SIM> {},
  DocValues [IRC, SIM]: search::doc_values_rewrite_method::MultiTermQueryDocValuesWeight {},
  Synonym [IRC]: search::synonym_query::SynonymWeight<SIM> {},
  RewriteAutomaton [IRC, SIM]: search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight<search::automaton_query::AutomatonQuery> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },

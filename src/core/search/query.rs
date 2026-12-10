@@ -83,6 +83,7 @@ use crate::queries::span::span_not_query::SpanNotQuery;
 use crate::queries::span::span_or_query::SpanOrQuery;
 use crate::queries::span::span_position_range_query::SpanPositionRangeQuery;
 use crate::queries::span::span_term_query::SpanTermQuery;
+use crate::sandbox::search::phrase_wildcard_query::PhraseWildcardQuery;
 use crate::sandbox::search::term_automaton_query::TermAutomatonQuery;
 #[cfg(test)]
 use crate::test::queries::span::asserting_span_query::AssertingSpanQuery;
@@ -177,6 +178,7 @@ impl_into_box_query!(
   MultiTermQueryConstantScoreWrapper,
   NGramPhraseQuery,
   PhraseQuery,
+  PhraseWildcardQuery,
   PointInSetQuery,
   PointRangeQuery,
   RangeFieldQuery,
@@ -329,6 +331,7 @@ define_queries! {
     MultiTermQueryConstantScoreWrapper => MultiTermQueryConstantScoreWrapper,
     NGramPhrase => NGramPhraseQuery,
     Phrase => PhraseQuery,
+    PhraseWildcard => PhraseWildcardQuery,
     PointInSet => PointInSetQuery,
     PointRange => PointRangeQuery,
     RangeField => RangeFieldQuery,
@@ -483,6 +486,7 @@ impl QueryBase for Query {
       },
       Self::NGramPhrase(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::Phrase(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::PhraseWildcard(q) => q.create_weight(searcher, score_mode, boost),
       Self::PointInSet(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::PointRange(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::RangeField(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),

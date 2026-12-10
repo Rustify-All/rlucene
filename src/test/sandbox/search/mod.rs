@@ -17,4 +17,5 @@
 pub mod test_large_num_hits_top_docs_collector;
 
 mod test_lat_lon_bounding_box_queries;
+mod test_phrase_wildcard_query;
 mod test_term_automaton_query;

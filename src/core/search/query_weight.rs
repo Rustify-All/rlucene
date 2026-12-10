@@ -125,6 +125,7 @@ define_nodes! {
     Constant: search::constant_score_query::ConstantScoreQueryWeight<IRC, SIM>,
     Phrase: search::phrase_weight::PhraseWeight<search::phrase_query::PhraseQueryWeightBase<SIM>, SIM>,
     MultiPhrase: search::phrase_weight::PhraseWeight<search::multi_phrase_query::MultiPhraseQueryWeightBase<SIM>, SIM>,
+    PhraseWildcard: search::phrase_weight::PhraseWeight<crate::sandbox::search::phrase_wildcard_query::PhraseWildcardQueryWeightBase<SIM>, SIM>,
     SpanGap: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_near_query::SpanGapWeight, SIM>,
     SpanNear: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_near_query::SpanNearWeight<SIM>, SIM>,
     SpanNot: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_not_query::SpanNotWeight<SIM>, SIM>,
@@ -180,6 +181,8 @@ define_nodes! {
   }
   native_inline {
     MatchNone: search::match_no_docs_query::MatchNoDocsWeight,
+    // The anonymous ConstantScoreWeight returned by PhraseWildcardQuery.noMatchWeight in Java.
+    PhraseWildcardNoMatch: crate::sandbox::search::phrase_wildcard_query::PhraseWildcardNoMatchWeight,
     SortedSetRange: document::sorted_set_doc_values_range_query::SortedSetDocValuesRangeQueryWeight,
     DocAndScore: search::abstract_knn_vector_query::DocAndScoreQueryWeight,
     MatchAll: search::match_all_docs_query::MatchAllWeight,
