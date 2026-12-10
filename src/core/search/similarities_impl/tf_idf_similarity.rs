@@ -344,6 +344,12 @@ impl TFIDFSimilarity {
       discount_overlaps,
     }
   }
+
+  /// Computes the inverse document frequency for a term in a field.
+  /// See [`TFIDFSimilarityBase::idf`] for the inputs and scoring contract.
+  pub fn idf(&self, doc_freq: i64, doc_count: i64) -> f32 {
+    self.sub.idf(doc_freq, doc_count)
+  }
 }
 
 impl Display for TFIDFSimilarity {
