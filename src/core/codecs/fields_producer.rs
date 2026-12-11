@@ -39,6 +39,19 @@ pub trait FieldsProducer: Fields + CloseableRef {
 }
 pub type DefaultFieldsProducer<I> = <DefaultPostingsFormat as PostingsFormat>::FieldsProducer<I>;
 
+pub(crate) enum FieldPositions {
+  Dense(Box<[u32]>),
+  Sparse(Box<[(i32, u32)]>),
+}
+
+/// Reuse a field already resolved by the segment reader.
+pub(crate) trait ResolvedTerms: Fields {
+  fn terms_for_field(
+    &self,
+    info: &crate::core::index::field_info::FieldInfo,
+  ) -> Result<Option<Self::Terms>>;
+}
+
 macro_rules! either_fields_producer {
     ($vis:vis $name:ident { $( $Variant:ident : $T:ident ),+ $(,)? }) => {
         $vis enum $name<$( $T ),+> {

@@ -22,7 +22,8 @@ use crate::core::index::index_reader::{Identity, IndexReader};
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
 use crate::core::index::knn_vector_values::KnnVectorValues;
 use crate::core::index::leaf_reader::{
-  IRCByteVectorIter, IRCFloatVectorIter, LRDisis, LRNormNumericDocValues, LeafReader,
+  FieldValueKind, FieldValues, IRCByteVectorIter, IRCFloatVectorIter, LRDisis,
+  LRNormNumericDocValues, LeafReader,
 };
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::point_values::PointValues;
@@ -179,8 +180,17 @@ impl QueryBase for FieldExistsQuery {
         // rewritten to MatchAllDocsQuery for doc values field, when that same field also indexes
         // terms or point values which do have index statistics, and those statistics confirm that
         // all documents in this segment have values terms or point values.
-        let terms = leaf.terms(&self.field)?;
-        let point_values = leaf.get_point_values(&self.field)?;
+        let field = field_info.name.as_str();
+        let FieldValues::Terms(terms) =
+          leaf.get_field_values(field, Some(field_info), FieldValueKind::Terms)?
+        else {
+          unreachable!()
+        };
+        let FieldValues::Points(point_values) =
+          leaf.get_field_values(field, Some(field_info), FieldValueKind::Points)?
+        else {
+          unreachable!()
+        };
 
         let mut terms_bad = true;
         if let Some(t) = terms.as_ref()
@@ -423,19 +433,21 @@ where
       // the field indexes doc values
       if !reader.has_deletions()? {
         if fi.get_point_dimension_count() > 0 {
-          if let Some(point_values) = reader.get_point_values(query.get_field())? {
-            return point_values.get_doc_count();
-          } else {
-            return Ok(0);
-          }
+          let FieldValues::Points(points) =
+            reader.get_field_values(fi.name.as_str(), Some(fi), FieldValueKind::Points)?
+          else {
+            unreachable!()
+          };
+          return points.map_or(Ok(0), |values| values.get_doc_count());
         }
 
         if *fi.get_index_options() != IndexOptions::None {
-          if let Some(terms) = reader.terms(query.get_field())? {
-            return terms.get_doc_count();
-          } else {
-            return Ok(0);
-          }
+          let FieldValues::Terms(terms) =
+            reader.get_field_values(fi.name.as_str(), Some(fi), FieldValueKind::Terms)?
+          else {
+            unreachable!()
+          };
+          return terms.map_or(Ok(0), |terms| terms.get_doc_count());
         }
       }
 

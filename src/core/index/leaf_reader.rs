@@ -18,6 +18,7 @@ use crate::core::index::binary_doc_values::BinaryDocValues;
 use crate::core::index::byte_vector_values::ByteVectorValues;
 use crate::core::index::doc_values::SortedDocValuesWithEmpty;
 use crate::core::index::doc_values_skipper::DocValuesSkipper;
+use crate::core::index::field_info::FieldInfo;
 use crate::core::index::field_infos::FieldInfos;
 use crate::core::index::float_vector_values::FloatVectorValues;
 use crate::core::index::index_reader::{CacheHelper, IndexReader, LeafReaderContextKind};
@@ -41,6 +42,19 @@ use crate::core::search::top_knn_collector::TopKnnCollector;
 use crate::core::util::bits::Bits;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::sync::Arc;
+
+/// Index data requested for a field whose metadata may already be available.
+#[derive(Clone, Copy)]
+pub enum FieldValueKind {
+  Terms,
+  Points,
+}
+
+/// Value of the kind requested from [`LeafReader::get_field_values`].
+pub enum FieldValues<T, P> {
+  Terms(Option<T>),
+  Points(Option<P>),
+}
 
 /// Provides a trait for accessing an index leaf.
 ///
@@ -143,6 +157,22 @@ pub trait LeafReader: IndexReader<ContextKind = LeafReaderContextKind> + Sized {
   type Terms: Terms;
   /// Returns the [`Terms`] index for this field, or `None` if it has none.
   fn terms(&self, field: &str) -> Result<Option<Self::Terms>>;
+
+  /// Looks up the requested field values, optionally reusing field metadata
+  /// from this reader. The result variant matches `kind`. Implementations that
+  /// cannot verify the supplied metadata must look up the field by name.
+  #[inline]
+  fn get_field_values(
+    &self,
+    field: &str,
+    _info: Option<&FieldInfo>,
+    kind: FieldValueKind,
+  ) -> Result<FieldValues<Self::Terms, Self::PointValues>> {
+    match kind {
+      FieldValueKind::Terms => self.terms(field).map(FieldValues::Terms),
+      FieldValueKind::Points => self.get_point_values(field).map(FieldValues::Points),
+    }
+  }
   /// Returns [`PostingsEnum`](crate::core::index::postings_enum::PostingsEnum) for the specified term.
   /// This will return `None` if either the field or term does not exist.
   ///
@@ -573,6 +603,16 @@ where
     (**self).terms(field)
   }
 
+  #[inline]
+  fn get_field_values(
+    &self,
+    field: &str,
+    info: Option<&FieldInfo>,
+    kind: FieldValueKind,
+  ) -> Result<FieldValues<Self::Terms, Self::PointValues>> {
+    (**self).get_field_values(field, info, kind)
+  }
+
   fn postings_with_flag(
     &self,
     term: &Term,
@@ -754,6 +794,16 @@ where
 
   fn terms(&self, field: &str) -> Result<Option<Self::Terms>> {
     (**self).terms(field)
+  }
+
+  #[inline]
+  fn get_field_values(
+    &self,
+    field: &str,
+    info: Option<&FieldInfo>,
+    kind: FieldValueKind,
+  ) -> Result<FieldValues<Self::Terms, Self::PointValues>> {
+    (**self).get_field_values(field, info, kind)
   }
 
   fn postings_with_flag(

@@ -446,7 +446,7 @@ impl QueryBase for BooleanQuery {
         let rewritten = match occur {
           Occur::Filter | Occur::MustNot if !matches!(query, Query::Term(_)) => {
             // Clauses that are not involved in scoring can get some extra simplifications.
-            let rewritten = ConstantScoreQuery::rewrite_inner(query, searcher)?;
+            let rewritten = ConstantScoreQuery::rewrite_inner(query, query.rewrite(searcher))?;
             match rewritten {
               Some(Query::ConstantScore(constant_score_query)) => {
                 Some(constant_score_query.into_inner())

@@ -52,7 +52,7 @@ use std::hash::{Hash, Hasher};
 /// It therefore simply strips of all scores and always returns 1.
 #[derive(Debug, Clone)]
 pub struct ConstantScoreQuery {
-  id: Identity,
+  pub(super) id: Identity,
   pub(super) query: Box<Query>,
 }
 impl ConstantScoreQuery {
@@ -76,16 +76,10 @@ impl ConstantScoreQuery {
     *self.query
   }
 
-  pub(crate) fn rewrite_inner<IRC, SIM>(
+  pub(crate) fn rewrite_inner(
     query: &Query,
-    searcher: &IndexSearcher<IRC, SIM>,
-  ) -> Result<Option<Query>>
-  where
-    SIM: Similarity,
-    IRC: IndexReaderContext + 'static,
-    IndexSearcher<IRC, SIM>: Sync,
-  {
-    let rewritten = query.rewrite(searcher);
+    rewritten: Result<Option<Query>>,
+  ) -> Result<Option<Query>> {
     // Inspect the borrowed result before moving its large Query payload.
     if matches!(&rewritten, Ok(None)) && matches!(query, Query::Term(_)) {
       return Ok(None);
@@ -213,7 +207,7 @@ impl QueryBase for ConstantScoreQuery {
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    Self::rewrite_inner(self.get_query(), searcher)
+    Self::rewrite_inner(self.get_query(), self.get_query().rewrite(searcher))
   }
 
   fn visit<QV>(&self, visitor: &mut QV) -> Result<()>

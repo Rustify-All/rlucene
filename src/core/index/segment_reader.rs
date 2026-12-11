@@ -17,6 +17,7 @@
 use crate::core::codecs::compound_directory::CompoundDirectory;
 use crate::core::codecs::doc_values_producer::DocValuesProducer;
 use crate::core::codecs::field_infos_format::FieldInfosFormat;
+use crate::core::codecs::fields_producer::ResolvedTerms;
 use crate::core::codecs::live_docs_format::LiveDocsFormat;
 use crate::core::codecs::norms_producer::NormsProducer;
 use crate::core::codecs::points_reader::PointsReader;
@@ -30,14 +31,15 @@ use crate::core::codecs::{
 };
 use crate::core::index::codec_reader::{CodecReader, StoredFieldsType, TermVectorsType};
 use crate::core::index::field_info::FieldInfo;
-use crate::core::index::field_infos::FieldInfos;
+use crate::core::index::field_infos::{FieldInfos, FieldInfosHook};
 use crate::core::index::fields::Fields;
+use crate::core::index::index_options::IndexOptions;
 use crate::core::index::index_reader::{
   CacheHelper, CacheKey, ClosedListener, IndexReader, IndexReaderBase, LeafReaderContextKind,
   ReaderClosedListenerList,
 };
 use crate::core::index::leaf_metadata::LeafMetaData;
-use crate::core::index::leaf_reader::LeafReader;
+use crate::core::index::leaf_reader::{FieldValueKind, FieldValues, LeafReader};
 use crate::core::index::pending_deletes::DocBits;
 use crate::core::index::segment_commit_info::SegmentCommitInfo;
 use crate::core::index::segment_core_readers::{
@@ -540,7 +542,67 @@ where
   type Terms = <<Self as CodecReader>::FieldsProducer as Fields>::Terms;
 
   fn terms(&self, field: &str) -> Result<Option<Self::Terms>> {
-    CodecReader::terms(self, field)
+    let FieldValues::Terms(terms) = self.get_field_values(field, None, FieldValueKind::Terms)?
+    else {
+      unreachable!()
+    };
+    Ok(terms)
+  }
+
+  #[inline(always)]
+  fn get_field_values(
+    &self,
+    field: &str,
+    info: Option<&FieldInfo>,
+    kind: FieldValueKind,
+  ) -> Result<FieldValues<Self::Terms, Self::PointValues>> {
+    // The public name lookups check the reader before resolving metadata.
+    self.ensure_open()?;
+    self.ensure_open()?;
+    let cached = if let Some(info) = info
+      && info.get_field_number() >= 0
+      && matches!(self.field_infos.hook, FieldInfosHook::Default)
+      && (std::ptr::eq(info.name.as_str(), field) || info.name == field)
+    {
+      self
+        .field_infos
+        .field_info_by_number(info.get_field_number())?
+        .filter(|candidate| std::ptr::eq(candidate.as_ref(), info))
+    } else {
+      None
+    };
+    let info = match cached {
+      Some(info) => Some(info),
+      None => self.field_infos.field_info_by_name(field)?,
+    };
+
+    match kind {
+      FieldValueKind::Terms => {
+        let Some(info) = info.filter(|value| *value.get_index_options() != IndexOptions::None)
+        else {
+          return Ok(FieldValues::Terms(None));
+        };
+        self.ensure_open()?;
+        let postings = self
+          .core
+          .fields
+          .as_deref()
+          .ok_or_else(|| LuceneError::illegal_state("postings reader is None"))?;
+        postings.terms_for_field(info).map(FieldValues::Terms)
+      },
+      FieldValueKind::Points => {
+        if info.is_none_or(|value| value.get_point_dimension_count() <= 0) {
+          return Ok(FieldValues::Points(None));
+        }
+        self.ensure_open()?;
+        let points = self
+          .core
+          .points_reader
+          .as_deref()
+          .ok_or_else(|| LuceneError::illegal_state("points reader is None"))?;
+        points.get_values(field).map(FieldValues::Points)
+      },
+    }
   }
 
   type NumericDocValues =
@@ -656,7 +718,11 @@ where
   type PointValues = <<Self as CodecReader>::PointsReader as PointsReader>::PointValuesType;
 
   fn get_point_values(&self, field: &str) -> Result<Option<Self::PointValues>> {
-    CodecReader::get_point_values(self, field)
+    let FieldValues::Points(points) = self.get_field_values(field, None, FieldValueKind::Points)?
+    else {
+      unreachable!()
+    };
+    Ok(points)
   }
 
   fn check_integrity(&self) -> Result<()> {

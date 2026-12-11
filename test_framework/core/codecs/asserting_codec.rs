@@ -22,7 +22,7 @@ use crate::core::codecs::Codec;
 use crate::core::codecs::doc_values_consumer::DocValuesConsumer;
 use crate::core::codecs::doc_values_format::DocValuesFormat;
 use crate::core::codecs::fields_consumer::FieldsConsumer;
-use crate::core::codecs::fields_producer::FieldsProducer;
+use crate::core::codecs::fields_producer::{FieldsProducer, ResolvedTerms};
 use crate::core::codecs::hnsw::hnsw_graph_provider::HnswGraphProvider;
 use crate::core::codecs::knn_field_vectors_writer::VectorInput;
 use crate::core::codecs::knn_vectors_format::KnnVectorsFormat;
@@ -311,6 +311,18 @@ where
 
   fn size(&self) -> Result<i32> {
     self.in_.size()
+  }
+}
+
+impl<I> ResolvedTerms for AssertingCodecFieldsProducer<I>
+where
+  I: IndexInput,
+{
+  fn terms_for_field(
+    &self,
+    info: &crate::core::index::field_info::FieldInfo,
+  ) -> Result<Option<Self::Terms>> {
+    self.terms(&info.name)
   }
 }
 

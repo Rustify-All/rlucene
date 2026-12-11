@@ -19,6 +19,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::io::Error;
 use std::string::FromUtf8Error;
+use std::sync::{Arc, LazyLock};
 
 use thiserror::Error;
 
@@ -246,14 +247,24 @@ impl fmt::Debug for ExceptionWithSuppressed {
   }
 }
 
-/// An owned Lucene error with its payload stored behind a single `Box`.
+/// An owned Lucene error with its payload stored behind a single pointer.
 ///
 /// Use the existing constructors or `From` conversions to create errors, and
 /// [`Self::kind`] to inspect them without consuming their payloads.
 #[derive(Error)]
 #[error(transparent)]
 #[repr(transparent)]
-pub struct LuceneError(Box<LuceneErrorKind>);
+pub struct LuceneError(Arc<LuceneErrorKind>);
+
+// Empty collection termination is a control signal used by all collectors.
+static EMPTY_COLLECTION_TERMINATION: LazyLock<Arc<LuceneErrorKind>> = LazyLock::new(|| {
+  Arc::new(LuceneErrorKind::CollectionTerminated(
+    CollectionTerminatedError {
+      message: String::new(),
+      source: None,
+    },
+  ))
+});
 
 /// The payload and classification of a [`LuceneError`].
 ///
@@ -478,12 +489,12 @@ impl LuceneError {
 
   /// Mutably borrows the concrete error payload while retaining its owner.
   pub fn kind_mut(&mut self) -> &mut LuceneErrorKind {
-    self.0.as_mut()
+    Arc::make_mut(&mut self.0)
   }
 
-  /// Consumes the error and moves its payload out of the box without cloning it.
+  /// Consumes the error and returns its concrete payload.
   pub fn into_kind(self) -> LuceneErrorKind {
-    *self.0
+    Arc::unwrap_or_clone(self.0)
   }
 }
 
@@ -501,7 +512,7 @@ impl Clone for LuceneError {
 
 impl From<LuceneErrorKind> for LuceneError {
   fn from(kind: LuceneErrorKind) -> Self {
-    Self(Box::new(kind))
+    Self(Arc::new(kind))
   }
 }
 
@@ -760,11 +771,16 @@ impl LuceneError {
     ArrayIndexOutOfBoundsError
   );
   error_ctor!(buffer_allocation, BufferAllocation, BufferAllocationError);
-  error_ctor!(
-    collection_terminated,
-    CollectionTerminated,
-    CollectionTerminatedError
-  );
+  pub fn collection_terminated<T>(err: T) -> Self
+  where
+    T: Into<CollectionTerminatedError>,
+  {
+    let err = err.into();
+    if err.message.is_empty() && err.source.is_none() {
+      return Self(Arc::clone(&EMPTY_COLLECTION_TERMINATION));
+    }
+    LuceneErrorKind::CollectionTerminated(err).into()
+  }
   error_ctor!(
     concurrent_modification,
     ConcurrentModification,

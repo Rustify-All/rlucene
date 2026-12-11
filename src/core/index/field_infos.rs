@@ -55,6 +55,7 @@ pub struct FieldInfos {
   by_number: Option<Box<[u32]>>,
   search_by_number: bool,
   by_name: HashMap<Box<str>, Arc<FieldInfo>>,
+  name_slots: Box<[u32]>,
   values: Box<[Arc<FieldInfo>]>,
   pub(crate) hook: FieldInfosHook,
 }
@@ -95,6 +96,26 @@ impl std::fmt::Display for AvailableFieldNames<'_> {
     }
     Ok(())
   }
+}
+
+// The immutable word table checks the full field name and falls back to
+// the normal map for short names and slots shared by more than one name.
+const NAME_SLOT_EMPTY: u32 = u32::MAX;
+const NAME_SLOT_COLLISION: u32 = u32::MAX - 1;
+
+macro_rules! field_name_slot {
+  ($name:expr, $mask:expr) => {{
+    let bytes = $name.as_bytes();
+    bytes
+      .first_chunk::<8>()
+      .zip(bytes.last_chunk::<8>())
+      .map(|(first, last)| {
+        let first = u64::from_le_bytes(*first);
+        let last = u64::from_le_bytes(*last);
+        let mixed = (first ^ last.rotate_left(23)).wrapping_mul(0x9e3779b97f4a7c15);
+        (((mixed ^ (mixed >> 32)) as usize) & $mask, first, last)
+      })
+  }};
 }
 
 struct FieldInfosDefaults;
@@ -144,10 +165,32 @@ impl FieldInfosDefaults {
     &in_.values
   }
 
+  #[inline(always)]
   fn field_info_by_name<'a>(
     in_: &'a FieldInfos,
     field_name: &str,
   ) -> Result<Option<&'a Arc<FieldInfo>>> {
+    if !in_.name_slots.is_empty()
+      && let Some((slot, first, last)) = field_name_slot!(field_name, in_.name_slots.len() - 1)
+    {
+      match in_.name_slots[slot] {
+        NAME_SLOT_EMPTY => return Ok(None),
+        NAME_SLOT_COLLISION => {},
+        index => {
+          let candidate = &in_.values[index as usize];
+          let bytes = candidate.name.as_bytes();
+          let same = bytes.len() == field_name.len()
+            && if bytes.len() <= 2 * size_of::<u64>() {
+              // The two machine words cover the full name, including any overlap.
+              bytes.first_chunk::<8>().copied().map(u64::from_le_bytes) == Some(first)
+                && bytes.last_chunk::<8>().copied().map(u64::from_le_bytes) == Some(last)
+            } else {
+              candidate.name == field_name
+            };
+          return Ok(same.then_some(candidate));
+        },
+      }
+    }
     Ok(
       in_
         .by_name
@@ -168,6 +211,7 @@ impl FieldInfosDefaults {
     )
   }
 
+  #[inline(always)]
   fn field_info_by_number(in_: &FieldInfos, field_number: i32) -> Result<Option<&Arc<FieldInfo>>> {
     if field_number < 0 {
       return Err(LuceneError::illegal_argument(format!(
@@ -278,6 +322,7 @@ impl FieldInfosHook {
     }
   }
 
+  #[cold]
   fn field_info_by_name<'a>(
     &'a self,
     in_: &'a FieldInfos,
@@ -298,6 +343,7 @@ impl FieldInfosHook {
     }
   }
 
+  #[cold]
   fn field_info_by_number<'a>(
     &'a self,
     in_: &'a FieldInfos,
@@ -511,6 +557,23 @@ impl FieldInfos {
       }
     }
 
+    let name_slots = if !by_name.is_empty() {
+      let mut slots = vec![NAME_SLOT_EMPTY; by_name.len().next_power_of_two() * 4];
+      let mask = slots.len() - 1;
+      for (index, info) in values.iter().enumerate() {
+        if let Some((slot, _, _)) = field_name_slot!(info.name, mask) {
+          slots[slot] = if slots[slot] == NAME_SLOT_EMPTY {
+            index as u32
+          } else {
+            NAME_SLOT_COLLISION
+          };
+        }
+      }
+      slots.into_boxed_slice()
+    } else {
+      Box::default()
+    };
+
     Ok(FieldInfos {
       has_freq,
       has_postings,
@@ -527,6 +590,7 @@ impl FieldInfos {
       by_number: by_number.map(Vec::into_boxed_slice),
       search_by_number,
       by_name,
+      name_slots,
       values: values.into_boxed_slice(),
       hook: FieldInfosHook::Default,
     })
@@ -608,15 +672,23 @@ impl FieldInfos {
   /// Return the FieldInfo object referenced by the field name.
   ///
   /// Returns None if the given field name doesn't exist.
+  #[inline(always)]
   pub fn field_info_by_name(&self, field_name: &str) -> Result<Option<&Arc<FieldInfo>>> {
-    self.hook.field_info_by_name(self, field_name)
+    match self.hook {
+      FieldInfosHook::Default => FieldInfosDefaults::field_info_by_name(self, field_name),
+      FieldInfosHook::Filter(_) => self.hook.field_info_by_name(self, field_name),
+    }
   }
 
   /// Return the FieldInfo object referenced by the field number.
   ///
   /// Returns None if the given field number doesn't exist.
+  #[inline(always)]
   pub fn field_info_by_number(&self, field_number: i32) -> Result<Option<&Arc<FieldInfo>>> {
-    self.hook.field_info_by_number(self, field_number)
+    match self.hook {
+      FieldInfosHook::Default => FieldInfosDefaults::field_info_by_number(self, field_number),
+      FieldInfosHook::Filter(_) => self.hook.field_info_by_number(self, field_number),
+    }
   }
 }
 pub(crate) static EMPTY: LazyLock<Arc<FieldInfos>> = LazyLock::new(|| {

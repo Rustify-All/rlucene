@@ -16,7 +16,7 @@
  */
 
 use crate::core::codecs::fields_consumer::FieldsConsumer;
-use crate::core::codecs::fields_producer::FieldsProducer;
+use crate::core::codecs::fields_producer::{FieldPositions, FieldsProducer, ResolvedTerms};
 use crate::core::codecs::norms_producer::NormsProducer;
 use crate::core::codecs::perfield::per_field_merge_state::{
   FilterFieldsIterator, PerFieldMergeState,
@@ -396,6 +396,7 @@ where
 
 pub struct FieldsReader<FP> {
   fields: Arc<[(Arc<FieldInfo>, u32)]>,
+  positions_by_number: Arc<FieldPositions>,
   formats: Vec<Arc<FP>>,
   segment: Arc<str>,
 }
@@ -418,6 +419,7 @@ where
     }
     Ok(FieldsReader {
       fields: self.fields,
+      positions_by_number: self.positions_by_number,
       formats,
       segment: self.segment,
     })
@@ -436,6 +438,7 @@ where
 
     Ok(Self {
       fields: Arc::clone(&other.fields),
+      positions_by_number: Arc::clone(&other.positions_by_number),
       formats,
       segment: other.segment.clone(),
     })
@@ -504,9 +507,30 @@ where
     }
     unwrap_caught_result!(result)?;
     fields.sort_unstable_by(|(left, _), (right, _)| left.name.cmp(&right.name));
+    let positions_by_number = if let Some(max) = fields
+      .iter()
+      .map(|(info, _)| info.get_field_number() as usize)
+      .max()
+      && max < fields.len().saturating_mul(8)
+    {
+      let mut positions = vec![u32::MAX; max + 1];
+      for (position, (info, _)) in fields.iter().enumerate() {
+        positions[info.get_field_number() as usize] = position as u32;
+      }
+      FieldPositions::Dense(positions.into_boxed_slice())
+    } else {
+      let mut positions: Vec<_> = fields
+        .iter()
+        .enumerate()
+        .map(|(position, (info, _))| (info.get_field_number(), position as u32))
+        .collect();
+      positions.sort_unstable_by_key(|&(number, _)| number);
+      FieldPositions::Sparse(positions.into_boxed_slice())
+    };
 
     Ok(Self {
       fields: fields.into(),
+      positions_by_number: Arc::new(positions_by_number),
       formats,
       segment: segment_info.name.clone(),
     })
@@ -580,6 +604,29 @@ where
 {
   fn close(&self) -> Result<()> {
     IOUtils::close_with(self.formats.iter(), |format| format.close())
+  }
+}
+
+impl<FP> ResolvedTerms for FieldsReader<FP>
+where
+  FP: FieldsProducer + ResolvedTerms,
+{
+  fn terms_for_field(&self, info: &FieldInfo) -> Result<Option<Self::Terms>> {
+    let number = info.get_field_number();
+    let position = match &*self.positions_by_number {
+      FieldPositions::Dense(positions) => positions.get(number as usize).copied(),
+      FieldPositions::Sparse(positions) => positions
+        .binary_search_by_key(&number, |&(number, _)| number)
+        .ok()
+        .map(|index| positions[index].1),
+    }
+    .unwrap_or(u32::MAX) as usize;
+    if let Some((routed, slot)) = self.fields.get(position)
+      && (std::ptr::eq(info, routed.as_ref()) || info.name == routed.name)
+    {
+      return self.formats[*slot as usize].as_ref().terms_for_field(info);
+    }
+    self.terms(&info.name)
   }
 }
 

@@ -14,7 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::core::index::index_reader::{IndexReader, IndexReaderContextType};
+use crate::core::index::index_reader::{Identity, IndexReader, IndexReaderContextType};
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
@@ -57,6 +57,7 @@ use crate::core::search::usage_tracking_query_caching_policy::UsageTrackingQuery
 use crate::core::search::weight::Weight;
 use crate::core::util::automation::byte_run_automaton::ByteRunAutomaton;
 use crate::core::util::bits::Bits;
+use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
 #[cfg(test)]
 use crate::test_framework::core::index::test_segment_to_thread_mapping::IntraSliceDocIdOrderWithPartitionsIndexSearcher;
@@ -608,17 +609,19 @@ where
   pub fn timeout(&self) -> bool {
     self.partial_result.load(Ordering::SeqCst)
   }
-  fn search_with_first_collector<CM>(
+  fn search_with_first_collector<CM, F>(
     &self,
     query: Query,
     score_mode: ScoreMode,
     collector_manager: &CM,
     first_collector: CM::C,
+    reduce_single: F,
   ) -> Result<CM::T>
   where
     Self: Sync,
     CM: CollectorManager,
     CM::C: Send,
+    F: FnOnce(CM::C) -> Result<CM::T>,
   {
     let weight = self.create_weight(query, score_mode, 1.0)?;
     let initialized_slices;
@@ -631,7 +634,22 @@ where
     };
     if leaf_slices.is_empty() {
       debug_assert!(self.reader_context.leaves()?.is_empty());
-      return collector_manager.reduce(vec![first_collector]);
+      return reduce_single(first_collector);
+    }
+
+    if let [slice] = leaf_slices.as_slice() {
+      // A sole slice runs on this thread with or without an executor.
+      let weight = weight.as_ref();
+      let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let mut collector = first_collector;
+        self.search_partitions(slice.partitions.as_slice(), weight, &mut collector)?;
+        Ok(collector)
+      }));
+      let collector = match outcome {
+        Ok(result) => result?,
+        failure => crate::core::util::IOUtils::rethrow_always(failure)?,
+      };
+      return reduce_single(collector);
     }
 
     let mut collectors = Vec::with_capacity(leaf_slices.len());
@@ -726,12 +744,38 @@ where
     Self: Sync,
   {
     if needs_scores {
-      self.rewrite(original)
-    } else {
-      // Take advantage of the few extra rewrite rules of ConstantScoreQuery.
-      let v = ConstantScoreQuery::new(original);
-      self.rewrite(v)
+      return self.rewrite(original);
     }
+    #[cfg(test)]
+    if !matches!(self.hook, IndexSearcherHook::Default) {
+      return self.rewrite(ConstantScoreQuery::new(original));
+    }
+
+    if let Query::ConstantScore(inner) = &original {
+      // The outer no-score wrapper is needed only if its rewrite leaves it unchanged.
+      let outer_id = Identity::new();
+      let rewritten = inner.rewrite(self);
+      if matches!(&rewritten, Ok(None))
+        && !matches!(inner.get_query(), Query::MatchNoDocs(_))
+        && inner.get_query().identity() != inner.identity()
+      {
+        let Query::ConstantScore(inner) = original else {
+          unreachable!()
+        };
+        return self.rewrite(ConstantScoreQuery::new(inner.query));
+      }
+      if let Some(rewritten) = ConstantScoreQuery::rewrite_inner(&original, rewritten)? {
+        return self.rewrite(rewritten);
+      }
+      let outer = ConstantScoreQuery {
+        id: outer_id,
+        query: Box::new(original),
+      };
+      outer.visit(&mut IndexSearcherDefaults::get_num_clauses_check_visitor())?;
+      return Ok(outer.into());
+    }
+
+    self.rewrite(ConstantScoreQuery::new(original))
   }
   /// Returns an Explanation that describes how `doc` scored against `query`.
   ///
@@ -1332,7 +1376,12 @@ where
     CM: CollectorManager,
     CM::C: Send,
   {
-    IndexSearcherDefaults::search_with_collector_manager(searcher, query, collector_manager)
+    IndexSearcherDefaults::search_with_collector_manager(
+      searcher,
+      query,
+      collector_manager,
+      |collector| collector_manager.reduce(vec![collector]),
+    )
   }
 
   fn search_partitions<W, C, SIM>(
@@ -1655,9 +1704,12 @@ where
     CM::C: Send,
   {
     match self {
-      Self::Default => {
-        IndexSearcherDefaults::search_with_collector_manager(searcher, query, collector_manager)
-      },
+      Self::Default => IndexSearcherDefaults::search_with_collector_manager(
+        searcher,
+        query,
+        collector_manager,
+        |collector| collector_manager.reduce(vec![collector]),
+      ),
       #[cfg(test)]
       Self::GetSlices(hook) => {
         hook.search_with_collector_manager(searcher, query, collector_manager)
@@ -2007,6 +2059,11 @@ impl IndexSearcherDefaults {
       Query::ConstantScore(csq) => ConstantScoreQuery::new(csq.query),
       query => ConstantScoreQuery::new(query),
     };
+    if matches!(&searcher.hook, IndexSearcherHook::Default) {
+      return Self::search_with_collector_manager(searcher, query.into(), &v, |collector| {
+        Ok(collector.get_total_hits())
+      });
+    }
     searcher.search_with_collector_manager(query, &v)
   }
 
@@ -2095,10 +2152,11 @@ impl IndexSearcherDefaults {
     searcher.search_after_field_with_score(None, query, n, sort, false)
   }
 
-  pub(crate) fn search_with_collector_manager<IRC, CM, SIM>(
+  pub(crate) fn search_with_collector_manager<IRC, CM, SIM, F>(
     searcher: &IndexSearcher<IRC, SIM>,
     mut query: Query,
     collector_manager: &CM,
+    reduce_single: F,
   ) -> Result<CM::T>
   where
     SIM: Similarity,
@@ -2106,13 +2164,20 @@ impl IndexSearcherDefaults {
     IndexSearcher<IRC, SIM>: Sync,
     CM: CollectorManager,
     CM::C: Send,
+    F: FnOnce(CM::C) -> Result<CM::T>,
   {
     let first_collector = collector_manager.new_collector()?;
     let needs_scores = first_collector.score_mode().needs_scores();
     query = searcher.rewrite_with_needs_scores(query, needs_scores)?;
     let score_mode = first_collector.score_mode();
 
-    searcher.search_with_first_collector(query, score_mode, collector_manager, first_collector)
+    searcher.search_with_first_collector(
+      query,
+      score_mode,
+      collector_manager,
+      first_collector,
+      reduce_single,
+    )
   }
 
   pub(crate) fn search_partitions<IRC, W, C, SIM>(

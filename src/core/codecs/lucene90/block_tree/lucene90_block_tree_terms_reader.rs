@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 use crate::core::codecs::CodecUtil;
-use crate::core::codecs::fields_producer::FieldsProducer;
+use crate::core::codecs::fields_producer::{FieldPositions, FieldsProducer, ResolvedTerms};
 use crate::core::codecs::lucene90::block_tree::field_reader::FieldReader;
 use crate::core::codecs::postings_reader_base::PostingsReaderBase;
 use crate::core::index::field_info::FieldInfo;
@@ -70,6 +70,7 @@ where
   // The readers use the same field-name order as field_list.
   field_readers: RwLock<FieldReaders<I, PR>>,
   field_list: Vec<Arc<FieldInfo>>,
+  positions_by_number: FieldPositions,
   field_infos: Arc<FieldInfos>,
 }
 pub struct TermsReader<I, PR>
@@ -323,10 +324,30 @@ where
       }
       field_readers
         .sort_unstable_by(|left, right| left.field_info.name.cmp(&right.field_info.name));
-      let field_list = field_readers
+      let field_list: Vec<_> = field_readers
         .iter()
         .map(|reader| Arc::clone(&reader.field_info))
         .collect();
+      let positions_by_number = if let Some(max) = field_list
+        .iter()
+        .map(|info| info.get_field_number() as usize)
+        .max()
+        && max < field_list.len().saturating_mul(8)
+      {
+        let mut positions = vec![u32::MAX; max + 1];
+        for (position, info) in field_list.iter().enumerate() {
+          positions[info.get_field_number() as usize] = position as u32;
+        }
+        FieldPositions::Dense(positions.into_boxed_slice())
+      } else {
+        let mut positions: Vec<_> = field_list
+          .iter()
+          .enumerate()
+          .map(|(position, info)| (info.get_field_number(), position as u32))
+          .collect();
+        positions.sort_unstable_by_key(|&(number, _)| number);
+        FieldPositions::Sparse(positions.into_boxed_slice())
+      };
       reader = Some(Lucene90BlockTreeTermsReader {
         terms_reader: terms_reader
           .take()
@@ -336,6 +357,7 @@ where
           .ok_or_else(|| LuceneError::illegal_state("terms index input is missing"))?,
         field_readers: RwLock::new(field_readers.into_boxed_slice()),
         field_list,
+        positions_by_number,
         field_infos: Arc::clone(&state.field_infos),
       });
       success = true;
@@ -427,6 +449,36 @@ where
     let fields = std::mem::take(&mut *self.field_readers.write());
     drop(fields);
     unwrap_caught_result!(close_result)
+  }
+}
+
+impl<I, PR> ResolvedTerms for Lucene90BlockTreeTermsReader<I, PR>
+where
+  I: IndexInput,
+  PR: PostingsReaderBase,
+{
+  fn terms_for_field(&self, info: &FieldInfo) -> Result<Option<Self::Terms>> {
+    let number = info.get_field_number();
+    let position = match &self.positions_by_number {
+      FieldPositions::Dense(positions) => positions.get(number as usize).copied(),
+      FieldPositions::Sparse(positions) => positions
+        .binary_search_by_key(&number, |&(number, _)| number)
+        .ok()
+        .map(|index| positions[index].1),
+    }
+    .unwrap_or(u32::MAX) as usize;
+    if let Some(routed) = self.field_list.get(position)
+      && (std::ptr::eq(info, routed.as_ref()) || info.name == routed.name)
+    {
+      return self
+        .field_readers
+        .read()
+        .get(position)
+        .map(TryClone::try_clone)
+        .transpose();
+    }
+    // The name path also performs the filtered FieldInfos check for a miss.
+    self.terms(&info.name)
   }
 }
 
