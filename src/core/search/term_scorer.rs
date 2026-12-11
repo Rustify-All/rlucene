@@ -78,6 +78,15 @@ impl<PE, SS> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtension
 where
   PE: PostingsEnum,
 {
+  #[inline]
+  fn or_into_bit_set(&mut self, up_to: i32, words: &mut [u64]) -> Result<Option<i32>> {
+    self
+      .max_score_cache
+      .impacts_source
+      .delegate
+      .or_into_bit_set(up_to, words)
+  }
+
   fn get_fixed_bit_set(&self) -> Option<&crate::core::util::fixed_bit_set::FixedBitSet> {
     self
       .max_score_cache
@@ -397,6 +406,11 @@ where
   S: TermScorerState,
   N: NumericDocValues,
 {
+  #[inline]
+  fn or_into_bit_set(&mut self, up_to: i32, words: &mut [u64]) -> Result<Option<i32>> {
+    self.state.or_into_bit_set(up_to, words)
+  }
+
   fn get_fixed_bit_set(&self) -> Option<&crate::core::util::fixed_bit_set::FixedBitSet> {
     self.state.get_fixed_bit_set()
   }

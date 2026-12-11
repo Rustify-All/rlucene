@@ -47,6 +47,17 @@ pub trait BitSetIteratorAccess {
 
 /// Rust-side specialization hooks for [`DocIdSetIterator`].
 pub trait DocIdSetIteratorExtensions {
+  /// OR the current and following document IDs below `up_to` into a bitmap window.
+  ///
+  /// The window has a power-of-two number of words. Document IDs are mapped modulo
+  /// its bit capacity. On success the iterator is positioned on the first document
+  /// at or above the limit, which is returned. Iterators without this specialization
+  /// return `None` without changing the bitmap or position.
+  #[doc(hidden)]
+  fn or_into_bit_set(&mut self, _up_to: i32, _words: &mut [u64]) -> Result<Option<i32>> {
+    Ok(None)
+  }
+
   /// Returns the wrapped fixed bit set when this iterator exposes that specialization.
   fn get_fixed_bit_set(&self) -> Option<&FixedBitSet> {
     None
@@ -298,6 +309,11 @@ where
   }
 }
 impl<T: DocIdSetIterator + ?Sized> DocIdSetIteratorExtensions for Box<T> {
+  #[inline]
+  fn or_into_bit_set(&mut self, up_to: i32, words: &mut [u64]) -> Result<Option<i32>> {
+    (**self).or_into_bit_set(up_to, words)
+  }
+
   fn get_fixed_bit_set(&self) -> Option<&FixedBitSet> {
     (**self).get_fixed_bit_set()
   }

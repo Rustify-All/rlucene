@@ -128,6 +128,13 @@ where
     if doc < min {
       doc = w.scorer.advance(min)?;
     }
+    if self.buckets.is_none()
+      && accept_docs.is_none()
+      && let Some(next) = w.scorer.or_into_bit_set(max, &mut self.matching)?
+    {
+      w.doc = next;
+      return Ok(());
+    }
     if self.buckets.is_none() && accept_docs.is_none() && w.cost >= self.word_cache_min_cost {
       while doc < max {
         let index = (doc as usize & MASK) >> 6;

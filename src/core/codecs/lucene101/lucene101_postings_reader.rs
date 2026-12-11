@@ -1025,7 +1025,7 @@ where
     }
     Ok(())
   }
-  fn move_to_next_level0_block(&mut self) -> Result<i32> {
+  fn move_to_next_level0_block(&mut self) -> Result<()> {
     if self.doc == self.level1_last_doc_id {
       // advance level 1 skip data
       self.skip_level1_to(self.doc + 1)?;
@@ -1052,7 +1052,7 @@ where
     let doc = self.doc_buffer[self.doc_buffer_upto];
     self.doc = doc;
     self.doc_buffer_upto += 1;
-    Ok(doc)
+    Ok(())
   }
   #[allow(dead_code)]
   fn read_level0_pos_data(&mut self) -> Result<()> {
@@ -1572,6 +1572,54 @@ impl<I> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions
 where
   I: IndexInput,
 {
+  #[inline]
+  fn or_into_bit_set(&mut self, up_to: i32, words: &mut [u64]) -> Result<Option<i32>> {
+    if self.doc < 0 || self.doc_buffer_upto > ForUtil::BLOCK_SIZE || !words.len().is_power_of_two()
+    {
+      return Ok(None);
+    }
+
+    let word_mask = words.len() - 1;
+    let last_doc = up_to.saturating_sub(1);
+    while self.doc < up_to {
+      let start = self.doc_buffer_upto;
+      let mut remaining = self.doc_buffer[start..].iter().copied();
+      let mut doc = self.doc;
+      loop {
+        let base = doc & !63;
+        let last_word_doc = (doc | 63).min(last_doc);
+        let mut bits = 1u64 << (doc as usize & 63);
+        // Postings advance in document order, so the next ID can only leave the
+        // active word at its upper bound.
+        let next = loop {
+          match remaining.next() {
+            Some(next) if next <= last_word_doc => {
+              bits |= 1u64 << (next as usize & 63);
+            },
+            next => break next,
+          }
+        };
+        words[((base as usize) >> 6) & word_mask] |= bits;
+        let Some(next) = next else {
+          break;
+        };
+        if next >= up_to {
+          self.doc = next;
+          self.doc_buffer_upto = ForUtil::BLOCK_SIZE - remaining.len();
+          return Ok(Some(next));
+        }
+        doc = next;
+      }
+
+      // Publish the same last document before the next fallible refill as next_doc.
+      if start < ForUtil::BLOCK_SIZE {
+        self.doc = self.doc_buffer[ForUtil::BLOCK_SIZE - 1];
+        self.doc_buffer_upto = ForUtil::BLOCK_SIZE;
+      }
+      self.move_to_next_level0_block()?;
+    }
+    Ok(Some(self.doc))
+  }
 }
 impl<I> crate::core::search::doc_id_set_iterator::BitSetIteratorAccess for BlockPostingsEnum<I> where
   I: IndexInput
@@ -1591,7 +1639,8 @@ where
     let doc = if let Some(&doc) = self.doc_buffer.get(self.doc_buffer_upto) {
       doc
     } else if self.doc_buffer_upto == ForUtil::BLOCK_SIZE {
-      return self.move_to_next_level0_block();
+      self.move_to_next_level0_block()?;
+      return Ok(self.doc);
     } else {
       self.doc_buffer[self.doc_buffer_upto]
     };

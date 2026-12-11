@@ -259,6 +259,11 @@ macro_rules! either_scorer {
         where
             $( $T: Scorer ),+
         {
+            #[inline]
+            fn or_into_bit_set(&mut self, up_to: i32, words: &mut [u64]) -> Result<Option<i32>> {
+                match self { $( Self::$Variant(inner) => crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions::or_into_bit_set(inner, up_to, words), )+ }
+            }
+
             fn get_fixed_bit_set(&self) -> Option<&crate::core::util::fixed_bit_set::FixedBitSet> {
                 match self { $( Self::$Variant(inner) => crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions::get_fixed_bit_set(inner), )+ }
             }
