@@ -131,6 +131,7 @@ define_nodes! {
     SpanNear: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_near_query::SpanNearWeight<SIM>, SIM>,
     SpanNot: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_not_query::SpanNotWeight<SIM>, SIM>,
     SpanOr: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_or_query::SpanOrWeight<SIM>, SIM>,
+    PayloadScore: crate::queries::payloads::payload_score_query::PayloadSpanWeight<SIM>,
     SpanPayloadCheck: crate::queries::payloads::span_payload_check_query::SpanPayloadCheckWeight<SIM>,
     SpanPositionRange: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_position_check_query::SpanPositionCheckWeight<crate::queries::span::span_position_range_query::SpanPositionRangeQuery, SIM>, SIM>,
     SpanFirst: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_position_check_query::SpanPositionCheckWeight<crate::queries::span::span_first_query::SpanFirstQuery, SIM>, SIM>,
@@ -370,6 +371,18 @@ where
 {
   fn from(
     value: crate::test_framework::core::search::base_vector_similarity_query_test_case::CountingWeight<IRC, SIM>,
+  ) -> Self {
+    Self::fixture(value)
+  }
+}
+
+#[cfg(test)]
+impl<IRC: IndexReaderContext + 'static, SIM: Similarity>
+  From<crate::test::queries::span::asserting_span_weight::AssertingSpanWeight<SIM>>
+  for BuiltinQueryWeight<IRC, SIM>
+{
+  fn from(
+    value: crate::test::queries::span::asserting_span_weight::AssertingSpanWeight<SIM>,
   ) -> Self {
     Self::fixture(value)
   }

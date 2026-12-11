@@ -95,6 +95,7 @@ impl QueryBase for AssertingSpanQuery {
       Query::SpanOr(query) => Self::new(query.into()).into(),
       Query::SpanNear(query) => Self::new(query.into()).into(),
       Query::SpanNot(query) => Self::new(query.into()).into(),
+      Query::PayloadScore(query) => Self::new(query.into()).into(),
       Query::SpanPayloadCheck(query) => Self::new(query.into()).into(),
       Query::SpanMultiTerm(query) => Self::new(query.into()).into(),
       Query::SpanPositionRange(query) => Self::new(query.into()).into(),

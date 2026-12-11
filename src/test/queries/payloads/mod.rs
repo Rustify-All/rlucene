@@ -15,3 +15,5 @@
  * limitations under the License.
  */
 mod test_payload_check_query;
+mod test_payload_explanations;
+mod test_payload_score_query;

@@ -53,6 +53,7 @@ macro_rules! dispatch_span_weight {
       SpanQueryWeight::Near($inner) => $operation,
       SpanQueryWeight::Not($inner) => $operation,
       SpanQueryWeight::PayloadCheck($inner) => $operation,
+      SpanQueryWeight::PayloadScore($inner) => $operation,
       SpanQueryWeight::PositionRange($inner) => $operation,
       SpanQueryWeight::First($inner) => $operation,
       SpanQueryWeight::Within($inner) => $operation,
@@ -92,8 +93,7 @@ impl<SIM: Similarity> AssertingSpanWeight<SIM> {
   }
 
   pub fn get_sim_scorer(&self) -> Option<&Arc<SimilaritySimScorer<SIM>>> {
-    dispatch_span_weight!(self.weight.sub().inner.as_ref(), |inner| inner
-      .get_sim_scorer())
+    self.weight.sub().inner.get_sim_scorer()
   }
 
   pub(crate) fn is_leaf_cacheable<LR: LeafReader>(
@@ -118,6 +118,7 @@ impl<SIM: Similarity> SpanWeightBase for AssertingSpanWeightBase<SIM> {
       SpanQueryWeight::Near(inner) => inner.sub().get_field(),
       SpanQueryWeight::Not(inner) => inner.sub().get_field(),
       SpanQueryWeight::PayloadCheck(inner) => inner.get_field(),
+      SpanQueryWeight::PayloadScore(inner) => inner.get_field(),
       SpanQueryWeight::PositionRange(inner) => inner.sub().get_field(),
       SpanQueryWeight::First(inner) => inner.sub().get_field(),
       SpanQueryWeight::Within(inner) => inner.sub().get_field(),
@@ -187,9 +188,7 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM>
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    dispatch_span_weight!(self.weight.sub().inner.as_ref(), |inner| {
-      Weight::<IRC, SIM>::explain(inner, context, doc, searcher)
-    })
+    self.weight.sub().inner.explain(context, doc, searcher)
   }
 
   fn matches<'a>(

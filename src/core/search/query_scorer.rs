@@ -79,6 +79,13 @@ use crate::core::util::bit_set_iterator::BitSetIterator;
 use crate::core::util::doc_id_set_builder::OwnedDocIdSetBuilderIterator;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::fixed_bit_set::FixedBitSet;
+use crate::queries::payloads::average_payload_function::AveragePayloadFunction;
+use crate::queries::payloads::max_payload_function::MaxPayloadFunction;
+use crate::queries::payloads::min_payload_function::MinPayloadFunction;
+use crate::queries::payloads::payload_decoder::{CustomPayloadDecoder, FloatPayloadDecoder};
+use crate::queries::payloads::payload_function::CustomPayloadFunction;
+use crate::queries::payloads::payload_score_query::PayloadSpanScorer;
+use crate::queries::payloads::sum_payload_function::SumPayloadFunction;
 use crate::sandbox::search::term_automaton_scorer::TermAutomatonScorer;
 use std::sync::Arc;
 
@@ -310,6 +317,14 @@ macro_rules! scorer_nodes {
   };
 }
 
+type PayloadSpanScorerFor<ST, D, F> = PayloadSpanScorer<
+  <ST as ScorerTypes>::Posting,
+  Arc<SimilaritySimScorer<<ST as ScorerTypes>::Similarity>>,
+  <ST as ScorerTypes>::Norm,
+  D,
+  F,
+>;
+
 type OwnedSortedNumeric<ST> = SortedNumericDocValuesEnum3WithEmpty<
   <ST as ScorerTypes>::SortedNumeric,
   SingletonSortedNumericDocValues<<ST as ScorerTypes>::Numeric>,
@@ -383,6 +398,16 @@ scorer_nodes! {
     MultiPhraseTopSloppy: PhraseScorer<SloppyPhraseMatcher<SlowImpactsEnum<MultiPhrasePostingsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>>, ST::Norm, true> => test,
     Span: crate::queries::span::span_scorer::SpanScorer<crate::queries::span::span_query::SpanQuerySpans<ST::Posting>, Arc<SimilaritySimScorer<ST::Similarity>>, ST::Norm> => test,
     SpanTerm: crate::queries::span::span_scorer::SpanScorer<crate::queries::span::term_spans::TermSpans<ST::Posting>, Arc<SimilaritySimScorer<ST::Similarity>>, ST::Norm> => test,
+    PayloadFloatAverage: PayloadSpanScorerFor<ST, FloatPayloadDecoder, AveragePayloadFunction> => test,
+    PayloadFloatMin: PayloadSpanScorerFor<ST, FloatPayloadDecoder, MinPayloadFunction> => test,
+    PayloadFloatMax: PayloadSpanScorerFor<ST, FloatPayloadDecoder, MaxPayloadFunction> => test,
+    PayloadFloatSum: PayloadSpanScorerFor<ST, FloatPayloadDecoder, SumPayloadFunction> => test,
+    PayloadFloatCustom: PayloadSpanScorerFor<ST, FloatPayloadDecoder, CustomPayloadFunction> => test,
+    PayloadCustomAverage: PayloadSpanScorerFor<ST, CustomPayloadDecoder, AveragePayloadFunction> => test,
+    PayloadCustomMin: PayloadSpanScorerFor<ST, CustomPayloadDecoder, MinPayloadFunction> => test,
+    PayloadCustomMax: PayloadSpanScorerFor<ST, CustomPayloadDecoder, MaxPayloadFunction> => test,
+    PayloadCustomSum: PayloadSpanScorerFor<ST, CustomPayloadDecoder, SumPayloadFunction> => test,
+    PayloadCustomDecoderAndFunction: PayloadSpanScorerFor<ST, CustomPayloadDecoder, CustomPayloadFunction> => test,
     SpatialSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<DocIdSetIteratorEnum2<EmptyDISI, BitSetIterator<FixedBitSet>>>> => test,
     SpatialSetTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<DocIdSetIteratorEnum2<EmptyDISI, BitSetIterator<FixedBitSet>>>> => test,
     CachedSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<lru_query_cache::CacheAndCountDISI>> => test,

@@ -14,7 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::core::index::index_reader_context::IndexReaderContext;
+use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
 use crate::core::index::leaf_reader::{LRPosting, LeafReader};
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::postings_enum::PostingsEnum;
@@ -24,15 +24,18 @@ use crate::core::search::approximation_disi::{ApproximationBitSetAccess, Approxi
 use crate::core::search::doc_id_set_iterator::{
   BitSetIteratorAccess, DocIdSetIterator, DocIdSetIteratorExtensions,
 };
+use crate::core::search::explanation::Explanation;
 use crate::core::search::index_searcher::IndexSearcher;
-use crate::core::search::query::{Query, QueryBase};
+use crate::core::search::query::{Query, QueryBase, QueryWeight};
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
-use crate::core::search::similarities_impl::similarities::Similarity;
+use crate::core::search::similarities_impl::similarities::{Similarity, SimilaritySimScorer};
 use crate::core::search::two_phase_iterator::TwoPhaseIterator;
 #[cfg(not(test))]
 use crate::core::search::two_phase_iterator::TwoPhaseIteratorEnum9;
+use crate::core::search::weight::Weight;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::queries::payloads::payload_score_query::{PayloadScoreQuery, PayloadSpanWeight};
 use crate::queries::payloads::span_payload_check_query::{
   PayloadChecker, SpanPayloadCheckQuery, SpanPayloadCheckWeight,
 };
@@ -83,6 +86,7 @@ pub enum SpanQueryEnum {
   Near(SpanNearQuery),
   Not(SpanNotQuery),
   PayloadCheck(SpanPayloadCheckQuery),
+  PayloadScore(PayloadScoreQuery),
   MultiTerm(SpanMultiTermQueryWrapper),
   PositionRange(SpanPositionRangeQuery),
   First(SpanFirstQuery),
@@ -122,6 +126,12 @@ impl From<SpanNotQuery> for SpanQueryEnum {
 impl From<SpanPayloadCheckQuery> for SpanQueryEnum {
   fn from(query: SpanPayloadCheckQuery) -> Self {
     Self::PayloadCheck(query)
+  }
+}
+
+impl From<PayloadScoreQuery> for SpanQueryEnum {
+  fn from(query: PayloadScoreQuery) -> Self {
+    Self::PayloadScore(query)
   }
 }
 
@@ -169,6 +179,7 @@ impl From<SpanQueryEnum> for Query {
       SpanQueryEnum::Near(query) => Self::SpanNear(query),
       SpanQueryEnum::Not(query) => Self::SpanNot(query),
       SpanQueryEnum::PayloadCheck(query) => Self::SpanPayloadCheck(query),
+      SpanQueryEnum::PayloadScore(query) => Self::PayloadScore(query),
       SpanQueryEnum::MultiTerm(query) => Self::SpanMultiTerm(query),
       SpanQueryEnum::PositionRange(query) => Self::SpanPositionRange(query),
       SpanQueryEnum::First(query) => Self::SpanFirst(query),
@@ -191,6 +202,7 @@ impl SpanQueryEnum {
       Self::Near(query) => query.get_field(),
       Self::Not(query) => query.get_field(),
       Self::PayloadCheck(query) => query.get_field(),
+      Self::PayloadScore(query) => query.get_field(),
       Self::MultiTerm(query) => query.get_field(),
       Self::PositionRange(query) => query.get_field(),
       Self::First(query) => query.get_field(),
@@ -230,6 +242,7 @@ impl SpanQueryEnum {
       Self::PayloadCheck(query) => query
         .create_weight(searcher, score_mode, boost)
         .map(SpanQueryWeight::PayloadCheck),
+      Self::PayloadScore(query) => query.create_span_weight(searcher, score_mode, boost),
       Self::MultiTerm(query) => query
         .create_weight(searcher, score_mode, boost)
         .map(SpanQueryWeight::Or),
@@ -288,6 +301,7 @@ impl SpanQueryEnum {
       Self::Near(query) => query.rewrite(searcher),
       Self::Not(query) => query.rewrite(searcher),
       Self::PayloadCheck(query) => query.rewrite(searcher),
+      Self::PayloadScore(query) => query.rewrite(searcher),
       Self::MultiTerm(query) => query.rewrite(searcher),
       Self::PositionRange(query) => query.rewrite(searcher),
       Self::First(query) => query.rewrite(searcher),
@@ -307,6 +321,7 @@ impl SpanQueryEnum {
       Query::SpanNear(query) => Some(query.into()),
       Query::SpanNot(query) => Some(query.into()),
       Query::SpanPayloadCheck(query) => Some(query.into()),
+      Query::PayloadScore(query) => Some(query.into()),
       Query::SpanMultiTerm(query) => Some(query.into()),
       Query::SpanPositionRange(query) => Some(query.into()),
       Query::SpanFirst(query) => Some(query.into()),
@@ -327,6 +342,7 @@ impl SpanQueryEnum {
       Self::Near(query) => query.visit(visitor),
       Self::Not(query) => query.visit(visitor),
       Self::PayloadCheck(query) => query.visit(visitor),
+      Self::PayloadScore(query) => query.visit(visitor),
       Self::MultiTerm(query) => query.visit(visitor),
       Self::PositionRange(query) => query.visit(visitor),
       Self::First(query) => query.visit(visitor),
@@ -346,6 +362,7 @@ impl SpanQueryEnum {
       Self::Near(query) => query.to_string(field),
       Self::Not(query) => query.to_string(field),
       Self::PayloadCheck(query) => query.to_string(field),
+      Self::PayloadScore(query) => query.to_string(field),
       Self::MultiTerm(query) => query.to_string(field),
       Self::PositionRange(query) => query.to_string(field),
       Self::First(query) => query.to_string(field),
@@ -379,6 +396,7 @@ pub(crate) enum SpanQueryWeight<SIM: Similarity> {
   Near(SpanWeight<SpanNearWeight<SIM>, SIM>),
   Not(SpanWeight<SpanNotWeight<SIM>, SIM>),
   PayloadCheck(SpanPayloadCheckWeight<SIM>),
+  PayloadScore(PayloadSpanWeight<SIM>),
   PositionRange(SpanWeight<SpanPositionCheckWeight<SpanPositionRangeQuery, SIM>, SIM>),
   First(SpanWeight<SpanPositionCheckWeight<SpanFirstQuery, SIM>, SIM>),
   Within(SpanWeight<SpanWithinWeight<SIM>, SIM>),
@@ -388,42 +406,60 @@ pub(crate) enum SpanQueryWeight<SIM: Similarity> {
   Asserting(AssertingSpanWeight<SIM>),
 }
 
+macro_rules! dispatch_span_query_weight {
+  ($weight:expr, |$inner:ident| $body:expr) => {
+    match $weight {
+      SpanQueryWeight::Term($inner) => $body,
+      SpanQueryWeight::Or($inner) => $body,
+      SpanQueryWeight::Near($inner) => $body,
+      SpanQueryWeight::Not($inner) => $body,
+      SpanQueryWeight::PayloadCheck($inner) => $body,
+      SpanQueryWeight::PayloadScore($inner) => $body,
+      SpanQueryWeight::PositionRange($inner) => $body,
+      SpanQueryWeight::First($inner) => $body,
+      SpanQueryWeight::Within($inner) => $body,
+      SpanQueryWeight::Containing($inner) => $body,
+      SpanQueryWeight::Gap($inner) => $body,
+      #[cfg(test)]
+      SpanQueryWeight::Asserting($inner) => $body,
+    }
+  };
+}
+
 impl<SIM: Similarity> SpanQueryWeight<SIM> {
+  pub(crate) fn into_query_weight<IRC: IndexReaderContext + 'static>(
+    self,
+  ) -> QueryWeight<IRC, SIM> {
+    dispatch_span_query_weight!(self, |weight| weight.into())
+  }
+
   pub(crate) fn is_cacheable<LR: LeafReader>(
     &self,
     context: &LeafReaderContext<LR>,
   ) -> Result<bool> {
-    match self {
-      Self::Term(weight) => weight.is_leaf_cacheable(context),
-      Self::Or(weight) => weight.is_leaf_cacheable(context),
-      Self::Near(weight) => weight.is_leaf_cacheable(context),
-      Self::Not(weight) => weight.is_leaf_cacheable(context),
-      Self::PayloadCheck(weight) => weight.is_leaf_cacheable(context),
-      Self::PositionRange(weight) => weight.is_leaf_cacheable(context),
-      Self::First(weight) => weight.is_leaf_cacheable(context),
-      Self::Within(weight) => weight.is_leaf_cacheable(context),
-      Self::Containing(weight) => weight.is_leaf_cacheable(context),
-      Self::Gap(weight) => weight.is_leaf_cacheable(context),
-      #[cfg(test)]
-      Self::Asserting(weight) => weight.is_leaf_cacheable(context),
-    }
+    dispatch_span_query_weight!(self, |weight| weight.is_leaf_cacheable(context))
   }
 
   pub(crate) fn extract_term_states(&self, contexts: &mut BTreeMap<Arc<Term>, Arc<TermStates>>) {
-    match self {
-      Self::Term(weight) => weight.extract_term_states(contexts),
-      Self::Or(weight) => weight.extract_term_states(contexts),
-      Self::Near(weight) => weight.extract_term_states(contexts),
-      Self::Not(weight) => weight.extract_term_states(contexts),
-      Self::PayloadCheck(weight) => weight.extract_term_states(contexts),
-      Self::PositionRange(weight) => weight.extract_term_states(contexts),
-      Self::First(weight) => weight.extract_term_states(contexts),
-      Self::Within(weight) => weight.extract_term_states(contexts),
-      Self::Containing(weight) => weight.extract_term_states(contexts),
-      Self::Gap(weight) => weight.extract_term_states(contexts),
-      #[cfg(test)]
-      Self::Asserting(weight) => weight.extract_term_states(contexts),
-    }
+    dispatch_span_query_weight!(self, |weight| weight.extract_term_states(contexts))
+  }
+
+  pub(crate) fn get_sim_scorer(&self) -> Option<&Arc<SimilaritySimScorer<SIM>>> {
+    dispatch_span_query_weight!(self, |weight| weight.get_sim_scorer())
+  }
+
+  pub(crate) fn explain<IRC: IndexReaderContext + 'static>(
+    &self,
+    context: &LeafReaderContext<IRCLeafReader<IRC>>,
+    doc: i32,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Explanation>
+  where
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    dispatch_span_query_weight!(self, |weight| {
+      Weight::<IRC, SIM>::explain(weight, context, doc, searcher)
+    })
   }
 
   pub(crate) fn get_spans<LR: LeafReader>(
@@ -439,6 +475,7 @@ impl<SIM: Similarity> SpanQueryWeight<SIM> {
       Self::Near(weight) => weight.get_spans(context, required_postings),
       Self::Not(weight) => weight.get_spans(context, required_postings),
       Self::PayloadCheck(weight) => weight.get_spans(context, required_postings),
+      Self::PayloadScore(weight) => weight.get_spans(context, required_postings),
       Self::PositionRange(weight) => weight.get_spans(context, required_postings),
       Self::First(weight) => weight.get_spans(context, required_postings),
       Self::Within(weight) => weight.get_spans(context, required_postings),

@@ -78,6 +78,7 @@ use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::queries::common_terms_query::CommonTermsQuery;
 use crate::queries::mlt::more_like_this_query::MoreLikeThisQuery;
+use crate::queries::payloads::payload_score_query::PayloadScoreQuery;
 use crate::queries::payloads::span_payload_check_query::SpanPayloadCheckQuery;
 use crate::queries::span::field_masking_span_query::FieldMaskingSpanQuery;
 use crate::queries::span::span_containing_query::SpanContainingQuery;
@@ -201,6 +202,7 @@ impl_into_box_query!(
   SpanNearQuery,
   SpanNotQuery,
   SpanOrQuery,
+  PayloadScoreQuery,
   SpanPayloadCheckQuery,
   SpanPositionRangeQuery,
   SpanTermQuery,
@@ -360,6 +362,7 @@ define_queries! {
     SpanNear => SpanNearQuery,
     SpanNot => SpanNotQuery,
     SpanOr => SpanOrQuery,
+    PayloadScore => PayloadScoreQuery,
     SpanPayloadCheck => SpanPayloadCheckQuery,
     SpanPositionRange => SpanPositionRangeQuery,
     SpanTerm => SpanTermQuery,
@@ -527,6 +530,7 @@ impl QueryBase for Query {
       Self::SpanNear(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanNot(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanOr(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::PayloadScore(q) => q.create_weight(searcher, score_mode, boost),
       Self::SpanPayloadCheck(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanPositionRange(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanTerm(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
@@ -541,9 +545,7 @@ impl QueryBase for Query {
       #[cfg(test)]
       Self::Asserting(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       #[cfg(test)]
-      Self::AssertingSpan(q) => q
-        .create_weight(searcher, score_mode, boost)
-        .map(QueryWeight::<IRC, SIM>::fixture),
+      Self::AssertingSpan(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       #[cfg(test)]
       Self::AssertNeedsScores(q) => q
         .create_weight(searcher, score_mode, boost)

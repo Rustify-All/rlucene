@@ -17,6 +17,13 @@
 
 //! Span queries that use payloads.
 
+pub mod average_payload_function;
+pub mod max_payload_function;
+pub mod min_payload_function;
+pub mod payload_decoder;
+pub mod payload_function;
 mod payload_matcher;
 mod payload_matcher_factory;
+pub mod payload_score_query;
 pub mod span_payload_check_query;
+pub mod sum_payload_function;
