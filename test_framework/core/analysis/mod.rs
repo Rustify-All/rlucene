@@ -30,5 +30,6 @@ pub mod mock_synonym_filter;
 pub mod mock_token_filter;
 pub mod mock_tokenizer;
 pub mod mock_variable_length_payload_filter;
+pub mod simple_payload_filter;
 pub mod standard;
 pub mod token;

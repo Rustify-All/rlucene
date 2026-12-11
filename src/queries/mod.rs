@@ -16,4 +16,5 @@
  */
 pub mod common_terms_query;
 pub mod mlt;
+pub mod payloads;
 pub mod span;

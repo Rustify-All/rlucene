@@ -176,7 +176,6 @@ where
     self.sim_scorer.as_ref()
   }
 
-  #[cfg(test)]
   pub(crate) fn sub(&self) -> &W {
     &self.sub
   }
@@ -267,7 +266,47 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    if let Some(mut scorer) = self.scorer(context, searcher)?
+    self.explain_with_scorer(context, doc, self.scorer(context, searcher)?)
+  }
+
+  fn matches<'a>(
+    &'a self,
+    context: &'a LeafReaderContext<IRCLeafReader<IRC>>,
+    doc: i32,
+    _searcher: &'a IndexSearcher<IRC, SIM>,
+  ) -> Result<Option<QueryWeightMatches<'a, IRC, SIM>>>
+  where
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    let Some(field) = self.field.as_ref() else {
+      return Ok(None);
+    };
+    for_field(field, (self, context, doc).into())
+  }
+}
+
+struct TermMatch {
+  term: Arc<Term>,
+  position: i32,
+  start_offset: i32,
+  end_offset: i32,
+}
+
+impl<W, SIM> SpanWeight<W, SIM>
+where
+  W: SpanWeightBase,
+  SIM: Similarity,
+{
+  pub(crate) fn explain_with_scorer<LR: LeafReader>(
+    &self,
+    context: &LeafReaderContext<LR>,
+    doc: i32,
+    scorer: Option<SpanWeightScorer<W, LR, SIM>>,
+  ) -> Result<Explanation>
+  where
+    W::Spans<LR>: 'static,
+  {
+    if let Some(mut scorer) = scorer
       && scorer.advance(doc)? == doc
     {
       if let Some(sim_scorer) = self.get_sim_scorer() {
@@ -308,34 +347,6 @@ where
     Ok(Explanation::no_match_no_details("no matching term"))
   }
 
-  fn matches<'a>(
-    &'a self,
-    context: &'a LeafReaderContext<IRCLeafReader<IRC>>,
-    doc: i32,
-    _searcher: &'a IndexSearcher<IRC, SIM>,
-  ) -> Result<Option<QueryWeightMatches<'a, IRC, SIM>>>
-  where
-    IndexSearcher<IRC, SIM>: Sync,
-  {
-    let Some(field) = self.field.as_ref() else {
-      return Ok(None);
-    };
-    for_field(field, (self, context, doc).into())
-  }
-}
-
-struct TermMatch {
-  term: Arc<Term>,
-  position: i32,
-  start_offset: i32,
-  end_offset: i32,
-}
-
-impl<W, SIM> SpanWeight<W, SIM>
-where
-  W: SpanWeightBase,
-  SIM: Similarity,
-{
   pub(crate) fn matches_iterator<'a, IRC: IndexReaderContext + 'static>(
     &'a self,
     context: &'a LeafReaderContext<IRCLeafReader<IRC>>,

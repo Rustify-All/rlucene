@@ -89,25 +89,13 @@ impl QueryBase for AssertingSpanQuery {
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let rewritten = match self.inner.as_ref() {
-      SpanQueryEnum::Term(query) => query.rewrite(searcher)?,
-      SpanQueryEnum::Or(query) => query.rewrite(searcher)?,
-      SpanQueryEnum::Near(query) => query.rewrite(searcher)?,
-      SpanQueryEnum::Not(query) => query.rewrite(searcher)?,
-      SpanQueryEnum::MultiTerm(query) => query.rewrite(searcher)?,
-      SpanQueryEnum::PositionRange(query) => query.rewrite(searcher)?,
-      SpanQueryEnum::First(query) => query.rewrite(searcher)?,
-      SpanQueryEnum::Within(query) => query.rewrite(searcher)?,
-      SpanQueryEnum::Containing(query) => query.rewrite(searcher)?,
-      SpanQueryEnum::FieldMasking(query) => query.rewrite(searcher)?,
-      SpanQueryEnum::Gap(query) => query.rewrite(searcher)?,
-      SpanQueryEnum::Asserting(query) => query.rewrite(searcher)?,
-    };
+    let rewritten = self.inner.rewrite_query(searcher)?;
     Ok(rewritten.map(|query| match query {
       Query::SpanTerm(query) => Self::new(query.into()).into(),
       Query::SpanOr(query) => Self::new(query.into()).into(),
       Query::SpanNear(query) => Self::new(query.into()).into(),
       Query::SpanNot(query) => Self::new(query.into()).into(),
+      Query::SpanPayloadCheck(query) => Self::new(query.into()).into(),
       Query::SpanMultiTerm(query) => Self::new(query.into()).into(),
       Query::SpanPositionRange(query) => Self::new(query.into()).into(),
       Query::SpanFirst(query) => Self::new(query.into()).into(),

@@ -78,6 +78,7 @@ use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::queries::common_terms_query::CommonTermsQuery;
 use crate::queries::mlt::more_like_this_query::MoreLikeThisQuery;
+use crate::queries::payloads::span_payload_check_query::SpanPayloadCheckQuery;
 use crate::queries::span::field_masking_span_query::FieldMaskingSpanQuery;
 use crate::queries::span::span_containing_query::SpanContainingQuery;
 use crate::queries::span::span_first_query::SpanFirstQuery;
@@ -200,6 +201,7 @@ impl_into_box_query!(
   SpanNearQuery,
   SpanNotQuery,
   SpanOrQuery,
+  SpanPayloadCheckQuery,
   SpanPositionRangeQuery,
   SpanTermQuery,
   SpanWithinQuery,
@@ -358,6 +360,7 @@ define_queries! {
     SpanNear => SpanNearQuery,
     SpanNot => SpanNotQuery,
     SpanOr => SpanOrQuery,
+    SpanPayloadCheck => SpanPayloadCheckQuery,
     SpanPositionRange => SpanPositionRangeQuery,
     SpanTerm => SpanTermQuery,
     SpanWithin => SpanWithinQuery,
@@ -524,6 +527,7 @@ impl QueryBase for Query {
       Self::SpanNear(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanNot(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanOr(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::SpanPayloadCheck(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanPositionRange(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanTerm(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SpanWithin(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),

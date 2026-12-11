@@ -290,6 +290,7 @@ field_nodes! {
  SpanNear [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_near_query::SpanNearWeight<SIM>, SIM> {},
  SpanNot [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_not_query::SpanNotWeight<SIM>, SIM> {},
  SpanOr [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_or_query::SpanOrWeight<SIM>, SIM> {},
+ SpanPayloadCheck [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::payloads::span_payload_check_query::SpanPayloadCheckWeightBase<SIM>, SIM> {},
  SpanPositionRange [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_position_check_query::SpanPositionCheckWeight<crate::queries::span::span_position_range_query::SpanPositionRangeQuery, SIM>, SIM> {},
  SpanFirst [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_position_check_query::SpanPositionCheckWeight<crate::queries::span::span_first_query::SpanFirstQuery, SIM>, SIM> {},
  SpanTerm [IRC]: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_term_query::SpanTermWeight, SIM> {},
