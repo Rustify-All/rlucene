@@ -14,7 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::core::index::doc_values::{DocValues, Numeric};
+use crate::core::index::doc_values::{DocValues, Numeric, NumericDocValuesWithEmpty};
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::numeric_doc_values::NumericDocValues;
@@ -491,6 +491,19 @@ impl<IRC: IndexReaderContext, D> SegmentCacheable<IRC> for FieldValuesSource<D> 
 pub struct FieldDoubleValues<N, D> {
   values: N,
   decoder: D,
+}
+
+impl<N, D> FieldDoubleValues<NumericDocValuesWithEmpty<N>, D> {
+  /// Selects the field-backed cursor before a scorer starts iterating documents.
+  pub(crate) fn into_present(self) -> Option<FieldDoubleValues<N, D>> {
+    match self.values {
+      NumericDocValuesWithEmpty::A(values) => Some(FieldDoubleValues {
+        values,
+        decoder: self.decoder,
+      }),
+      NumericDocValuesWithEmpty::B(_) => None,
+    }
+  }
 }
 
 impl<N: NumericDocValues, D: FieldValueDecoder> DoubleValues for FieldDoubleValues<N, D> {

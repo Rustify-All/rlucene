@@ -16,6 +16,7 @@
  */
 use crate::core::index::index_reader::{Identity, IndexReader};
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
+use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::search::approximation_disi::{ApproximationBitSetAccess, ApproximationDISI};
 use crate::core::search::constant_score_scorer::{
@@ -23,8 +24,11 @@ use crate::core::search::constant_score_scorer::{
 };
 use crate::core::search::constant_score_weight::ConstantScoreWeight;
 use crate::core::search::doc_id_set_iterator::{AllDISI, BitSetIteratorAccess, DocIdSetIterator};
-use crate::core::search::double_values::DoubleValues;
-use crate::core::search::double_values_source::{DoubleValuesSource, DoubleValuesSourceEnum};
+use crate::core::search::double_values::{DoubleValues, EmptyDoubleValues};
+use crate::core::search::double_values_source::{
+  DoubleValuesSource, DoubleValuesSourceEnum, FieldDoubleValues, FieldValueDecoder,
+  FieldValuesSource,
+};
 use crate::core::search::explanation::Explanation;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::query::{QueryBase, QueryRef, QueryWeightSsScorer};
@@ -181,16 +185,17 @@ where
     // Select the concrete values before constructing the leaf scorer.
     let scorer = match &self.source {
       DoubleValuesSourceEnum::DoubleField(source) => {
-        self.scorer_for_source::<IRC, SIM, _>(source, context)?
+        self.scorer_for_field::<IRC, SIM, _>(source, context)?
       },
       DoubleValuesSourceEnum::FloatField(source) => {
-        self.scorer_for_source::<IRC, SIM, _>(source, context)?
+        self.scorer_for_field::<IRC, SIM, _>(source, context)?
       },
       DoubleValuesSourceEnum::LongField(source) => {
-        self.scorer_for_source::<IRC, SIM, _>(source, context)?
+        self.scorer_for_field::<IRC, SIM, _>(source, context)?
       },
       DoubleValuesSourceEnum::Constant(source) => {
-        self.scorer_for_source::<IRC, SIM, _>(source, context)?
+        let values = DoubleValuesSource::<IRC>::get_values(source, context, None)?;
+        self.scorer_for_values::<IRC, SIM, _>(values, context.reader().max_doc()?)
       },
     };
     Ok(Some(DefaultScorerSupplier::new(scorer)))
@@ -224,27 +229,46 @@ impl<IRC: IndexReaderContext> SegmentCacheable<IRC> for FunctionMatchWeight {
 }
 
 impl FunctionMatchWeight {
-  fn scorer_for_source<IRC, SIM, S>(
+  fn scorer_for_field<IRC, SIM, D>(
     &self,
-    source: &S,
+    source: &FieldValuesSource<D>,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
   ) -> Result<QueryWeightSsScorer<IRC, SIM>>
   where
     IRC: IndexReaderContext + 'static,
     SIM: Similarity,
-    S: DoubleValuesSource<IRC>,
-    ConstantScoreTwoPhaseScorer<FunctionMatchTwoPhaseIterator<S::Values>>:
+    D: FieldValueDecoder,
+    ConstantScoreTwoPhaseScorer<
+      FunctionMatchTwoPhaseIterator<
+        FieldDoubleValues<<IRCLeafReader<IRC> as LeafReader>::NumericDocValues, D>,
+      >,
+    >: IntoQueryScorer<LeafScorerTypes<IRCLeafReader<IRC>, SIM>>,
+  {
+    let values = DoubleValuesSource::<IRC>::get_values(source, context, None)?;
+    let max_doc = context.reader().max_doc()?;
+    Ok(match values.into_present() {
+      Some(values) => self.scorer_for_values::<IRC, SIM, _>(values, max_doc),
+      // Keep the all-documents approximation and its cost on leaves without the field.
+      None => self.scorer_for_values::<IRC, SIM, EmptyDoubleValues>(EmptyDoubleValues, max_doc),
+    })
+  }
+
+  fn scorer_for_values<IRC, SIM, V>(&self, values: V, max_doc: i32) -> QueryWeightSsScorer<IRC, SIM>
+  where
+    IRC: IndexReaderContext + 'static,
+    SIM: Similarity,
+    V: DoubleValues,
+    ConstantScoreTwoPhaseScorer<FunctionMatchTwoPhaseIterator<V>>:
       IntoQueryScorer<LeafScorerTypes<IRCLeafReader<IRC>, SIM>>,
   {
-    let values = source.get_values(context, None)?;
     let two_phase = FunctionMatchTwoPhaseIterator {
-      approximation: AllDISI::new(context.reader().max_doc()?),
+      approximation: AllDISI::new(max_doc),
       values,
       filter: Arc::clone(&self.query.filter),
       match_cost: self.query.match_cost,
     };
     let scorer = ConstantScoreScorer::from_tpi(self.base.score(), self.score_mode, two_phase);
-    Ok(QueryWeightSsScorer::<IRC, SIM>::new(scorer))
+    QueryWeightSsScorer::<IRC, SIM>::new(scorer)
   }
 }
 
