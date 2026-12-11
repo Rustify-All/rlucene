@@ -1025,7 +1025,7 @@ where
     }
     Ok(())
   }
-  fn move_to_next_level0_block(&mut self) -> Result<()> {
+  fn move_to_next_level0_block(&mut self) -> Result<i32> {
     if self.doc == self.level1_last_doc_id {
       // advance level 1 skip data
       self.skip_level1_to(self.doc + 1)?;
@@ -1052,7 +1052,7 @@ where
     let doc = self.doc_buffer[self.doc_buffer_upto];
     self.doc = doc;
     self.doc_buffer_upto += 1;
-    Ok(())
+    Ok(doc)
   }
   #[allow(dead_code)]
   fn read_level0_pos_data(&mut self) -> Result<()> {
@@ -1639,8 +1639,7 @@ where
     let doc = if let Some(&doc) = self.doc_buffer.get(self.doc_buffer_upto) {
       doc
     } else if self.doc_buffer_upto == ForUtil::BLOCK_SIZE {
-      self.move_to_next_level0_block()?;
-      return Ok(self.doc);
+      return self.move_to_next_level0_block();
     } else {
       self.doc_buffer[self.doc_buffer_upto]
     };
@@ -1657,6 +1656,16 @@ where
       }
       self.refill_docs()?;
       self.needs_refilling = false;
+    }
+    // The next slot of a live cursor contains a posting or the tail sentinel.
+    // Keep the full search for a miss or a buffer with no readable next slot.
+    if !cfg!(debug_assertions)
+      && let Some(&doc) = self.doc_buffer.get(self.doc_buffer_upto)
+      && doc >= target
+    {
+      self.doc = doc;
+      self.doc_buffer_upto += 1;
+      return Ok(doc);
     }
     let next = VECTOR_UTIL.find_next_geq(
       &self.doc_buffer,
