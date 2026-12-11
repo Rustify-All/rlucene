@@ -77,6 +77,7 @@ use crate::core::util::accountable::Accountable;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::queries::common_terms_query::CommonTermsQuery;
+use crate::queries::function::function_match_query::FunctionMatchQuery;
 use crate::queries::mlt::more_like_this_query::MoreLikeThisQuery;
 use crate::queries::payloads::payload_score_query::PayloadScoreQuery;
 use crate::queries::payloads::span_payload_check_query::SpanPayloadCheckQuery;
@@ -171,6 +172,7 @@ impl_into_box_query!(
   FieldExistsQuery,
   FieldMaskingSpanQuery,
   FloatVectorSimilarityQuery,
+  FunctionMatchQuery,
   IndexOrDocValuesQuery,
   IndexSortSortedNumericDocValuesRangeQuery,
   KnnByteVectorQuery,
@@ -328,6 +330,7 @@ define_queries! {
     FieldExists => FieldExistsQuery,
     FieldMaskingSpan => FieldMaskingSpanQuery,
     FloatVectorSimilarity => FloatVectorSimilarityQuery,
+    FunctionMatch => FunctionMatchQuery,
     IndexOrDocValues => IndexOrDocValuesQuery,
     IndexSortSortedNumericDocValuesRange => IndexSortSortedNumericDocValuesRangeQuery,
     KnnByteVector => KnnByteVectorQuery,
@@ -480,6 +483,7 @@ impl QueryBase for Query {
       Self::FloatVectorSimilarity(q) => {
         q.create_weight(searcher, score_mode, boost).map(Into::into)
       },
+      Self::FunctionMatch(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::IndexOrDocValues(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::IndexSortSortedNumericDocValuesRange(q) => {
         q.create_weight(searcher, score_mode, boost).map(Into::into)

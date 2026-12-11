@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 pub mod common_terms_query;
+pub mod function;
 pub mod mlt;
 pub mod payloads;
 pub mod span;

@@ -27,7 +27,8 @@ use crate::core::geo::lat_lon_geometry::{LatLonGeometryEnumComponent2D, LatLonGe
 use crate::core::geo::xy_geometry::{XYGeometryEnum, XYGeometryType};
 use crate::core::index::doc_values::NumericDocValuesEnum3WithEmpty;
 use crate::core::index::doc_values::{
-  BinaryDocValuesWithEmpty, SortedDocValuesWithEmpty, SortedNumericDocValuesEnum3WithEmpty,
+  BinaryDocValuesWithEmpty, NumericDocValuesWithEmpty, SortedDocValuesWithEmpty,
+  SortedNumericDocValuesEnum3WithEmpty,
 };
 use crate::core::index::impacts_enum::ImpactsEnumEnum2;
 use crate::core::index::singleton_sorted_numeric_doc_values::SingletonSortedNumericDocValues;
@@ -53,6 +54,7 @@ use crate::core::search::doc_id_set_iterator::{
   DocIdSetIteratorEnum2, DocIdSetIteratorEnum4, DocIdSetIteratorEnum5,
 };
 use crate::core::search::doc_values_range_iterator::DocValuesRangeIterator;
+use crate::core::search::double_values_source::{FieldDoubleValues, FloatBitsDecoder};
 use crate::core::search::exact_phrase_matcher::ExactPhraseMatcher;
 use crate::core::search::multi_phrase_query::MultiPhrasePostingsEnum;
 use crate::core::search::phrase_scorer::PhraseScorer;
@@ -79,6 +81,7 @@ use crate::core::util::bit_set_iterator::BitSetIterator;
 use crate::core::util::doc_id_set_builder::OwnedDocIdSetBuilderIterator;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::fixed_bit_set::FixedBitSet;
+use crate::queries::function::function_match_query::FunctionMatchTwoPhaseIterator;
 use crate::queries::payloads::average_payload_function::AveragePayloadFunction;
 use crate::queries::payloads::max_payload_function::MaxPayloadFunction;
 use crate::queries::payloads::min_payload_function::MinPayloadFunction;
@@ -329,6 +332,9 @@ type OwnedSortedNumeric<ST> = SortedNumericDocValuesEnum3WithEmpty<
   <ST as ScorerTypes>::SortedNumeric,
   SingletonSortedNumericDocValues<<ST as ScorerTypes>::Numeric>,
 >;
+type FunctionMatchTwoPhase<ST> = FunctionMatchTwoPhaseIterator<
+  FieldDoubleValues<NumericDocValuesWithEmpty<<ST as ScorerTypes>::Numeric>, FloatBitsDecoder>,
+>;
 type OwnedSortedSet<ST> = SortedSetDocValuesEnum2<
   <ST as ScorerTypes>::SortedSet,
   SingletonSortedSetDocValues<SortedDocValuesWithEmpty<<ST as ScorerTypes>::Sorted>>,
@@ -425,6 +431,8 @@ scorer_nodes! {
     BlendedTermsTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<BlendedIterator<ST>>> => test,
     BinaryRange: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<binary_range_field_range_query::BinaryRangeFieldRangeTPI<BinaryDocValuesWithEmpty<ST::Binary>>>> => test,
     BinaryRangeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<binary_range_field_range_query::BinaryRangeFieldRangeTPI<BinaryDocValuesWithEmpty<ST::Binary>>>> => test,
+    FunctionMatch: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FunctionMatchTwoPhase<ST>>> => test,
+    FunctionMatchTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FunctionMatchTwoPhase<ST>>> => test,
     LatLonBox: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<lat_lon_doc_values_box_query::LatLonDocValuesBoxTwoPhaseIterator<ST::SortedNumeric>>> => test,
     LatLonBoxTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<lat_lon_doc_values_box_query::LatLonDocValuesBoxTwoPhaseIterator<ST::SortedNumeric>>> => test,
     LatLonShape: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<lat_lon_doc_values_query::LatLonDocValuesTwoPhaseIterator<ST::SortedNumeric, LatLonGeometryType<LatLonGeometryEnumComponent2D>>>> => test,
