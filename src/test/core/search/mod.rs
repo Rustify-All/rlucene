@@ -68,6 +68,7 @@ mod test_doc_id_set_iterator;
 mod test_doc_values_queries;
 pub mod test_doc_values_rewrite_method;
 mod test_double_range_field_queries;
+mod test_double_values_source;
 mod test_early_termination;
 mod test_field_cache_rewrite_method;
 mod test_filter_weight;

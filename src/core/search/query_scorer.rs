@@ -54,7 +54,9 @@ use crate::core::search::doc_id_set_iterator::{
   DocIdSetIteratorEnum2, DocIdSetIteratorEnum4, DocIdSetIteratorEnum5,
 };
 use crate::core::search::doc_values_range_iterator::DocValuesRangeIterator;
-use crate::core::search::double_values_source::{FieldDoubleValues, FloatBitsDecoder};
+use crate::core::search::double_values_source::{
+  ConstantDoubleValues, DoubleBitsDecoder, FieldDoubleValues, FloatBitsDecoder, LongToDoubleDecoder,
+};
 use crate::core::search::exact_phrase_matcher::ExactPhraseMatcher;
 use crate::core::search::multi_phrase_query::MultiPhrasePostingsEnum;
 use crate::core::search::phrase_scorer::PhraseScorer;
@@ -332,8 +334,8 @@ type OwnedSortedNumeric<ST> = SortedNumericDocValuesEnum3WithEmpty<
   <ST as ScorerTypes>::SortedNumeric,
   SingletonSortedNumericDocValues<<ST as ScorerTypes>::Numeric>,
 >;
-type FunctionMatchTwoPhase<ST> = FunctionMatchTwoPhaseIterator<
-  FieldDoubleValues<NumericDocValuesWithEmpty<<ST as ScorerTypes>::Numeric>, FloatBitsDecoder>,
+type FieldFunctionMatchTwoPhase<ST, D> = FunctionMatchTwoPhaseIterator<
+  FieldDoubleValues<NumericDocValuesWithEmpty<<ST as ScorerTypes>::Numeric>, D>,
 >;
 type OwnedSortedSet<ST> = SortedSetDocValuesEnum2<
   <ST as ScorerTypes>::SortedSet,
@@ -431,8 +433,14 @@ scorer_nodes! {
     BlendedTermsTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<BlendedIterator<ST>>> => test,
     BinaryRange: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<binary_range_field_range_query::BinaryRangeFieldRangeTPI<BinaryDocValuesWithEmpty<ST::Binary>>>> => test,
     BinaryRangeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<binary_range_field_range_query::BinaryRangeFieldRangeTPI<BinaryDocValuesWithEmpty<ST::Binary>>>> => test,
-    FunctionMatch: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FunctionMatchTwoPhase<ST>>> => test,
-    FunctionMatchTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FunctionMatchTwoPhase<ST>>> => test,
+    FunctionMatchDoubleField: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FieldFunctionMatchTwoPhase<ST, DoubleBitsDecoder>>> => test,
+    FunctionMatchDoubleFieldTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FieldFunctionMatchTwoPhase<ST, DoubleBitsDecoder>>> => test,
+    FunctionMatchFloatField: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FieldFunctionMatchTwoPhase<ST, FloatBitsDecoder>>> => test,
+    FunctionMatchFloatFieldTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FieldFunctionMatchTwoPhase<ST, FloatBitsDecoder>>> => test,
+    FunctionMatchLongField: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FieldFunctionMatchTwoPhase<ST, LongToDoubleDecoder>>> => test,
+    FunctionMatchLongFieldTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FieldFunctionMatchTwoPhase<ST, LongToDoubleDecoder>>> => test,
+    FunctionMatchConstant: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FunctionMatchTwoPhaseIterator<ConstantDoubleValues>>> => test,
+    FunctionMatchConstantTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FunctionMatchTwoPhaseIterator<ConstantDoubleValues>>> => test,
     LatLonBox: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<lat_lon_doc_values_box_query::LatLonDocValuesBoxTwoPhaseIterator<ST::SortedNumeric>>> => test,
     LatLonBoxTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<lat_lon_doc_values_box_query::LatLonDocValuesBoxTwoPhaseIterator<ST::SortedNumeric>>> => test,
     LatLonShape: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<lat_lon_doc_values_query::LatLonDocValuesTwoPhaseIterator<ST::SortedNumeric, LatLonGeometryType<LatLonGeometryEnumComponent2D>>>> => test,
