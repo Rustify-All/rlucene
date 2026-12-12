@@ -1583,32 +1583,51 @@ where
     let last_doc = up_to.saturating_sub(1);
     while self.doc < up_to {
       let start = self.doc_buffer_upto;
-      let mut remaining = self.doc_buffer[start..].iter().copied();
-      let mut doc = self.doc;
-      loop {
-        let base = doc & !63;
-        let last_word_doc = (doc | 63).min(last_doc);
-        let mut bits = 1u64 << (doc as usize & 63);
-        // Postings advance in document order, so the next ID can only leave the
-        // active word at its upper bound.
-        let next = loop {
-          match remaining.next() {
-            Some(next) if next <= last_word_doc => {
-              bits |= 1u64 << (next as usize & 63);
-            },
-            next => break next,
+      let buffered = &self.doc_buffer[start..];
+      // Fewer than four postings per 64 document IDs favors direct writes.
+      let sparse = buffered.last().is_some_and(|&last| {
+        i64::from(last) - i64::from(self.doc) > (buffered.len() as i64) * 16
+      });
+      if sparse {
+        let doc = self.doc as usize;
+        words[(doc >> 6) & word_mask] |= 1u64 << (doc & 63);
+        for (offset, &next) in buffered.iter().enumerate() {
+          if next >= up_to {
+            self.doc = next;
+            self.doc_buffer_upto = start + offset + 1;
+            return Ok(Some(next));
           }
-        };
-        words[((base as usize) >> 6) & word_mask] |= bits;
-        let Some(next) = next else {
-          break;
-        };
-        if next >= up_to {
-          self.doc = next;
-          self.doc_buffer_upto = ForUtil::BLOCK_SIZE - remaining.len();
-          return Ok(Some(next));
+          let doc = next as usize;
+          words[(doc >> 6) & word_mask] |= 1u64 << (doc & 63);
         }
-        doc = next;
+      } else {
+        let mut remaining = buffered.iter().copied();
+        let mut doc = self.doc;
+        loop {
+          let base = doc & !63;
+          let last_word_doc = (doc | 63).min(last_doc);
+          let mut bits = 1u64 << (doc as usize & 63);
+          // Postings advance in document order, so the next ID can only leave the
+          // active word at its upper bound.
+          let next = loop {
+            match remaining.next() {
+              Some(next) if next <= last_word_doc => {
+                bits |= 1u64 << (next as usize & 63);
+              },
+              next => break next,
+            }
+          };
+          words[((base as usize) >> 6) & word_mask] |= bits;
+          let Some(next) = next else {
+            break;
+          };
+          if next >= up_to {
+            self.doc = next;
+            self.doc_buffer_upto = ForUtil::BLOCK_SIZE - remaining.len();
+            return Ok(Some(next));
+          }
+          doc = next;
+        }
       }
 
       // Publish the same last document before the next fallible refill as next_doc.
