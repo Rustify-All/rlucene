@@ -550,6 +550,7 @@ impl MethodBehavior for SparseMethod {
     Ok(false)
   }
 
+  #[inline(always)]
   fn advance_exact_within_block<I, R>(
     &self,
     disi: &mut IndexedDISIImpl<I, R>,

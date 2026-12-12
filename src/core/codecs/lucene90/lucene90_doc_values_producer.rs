@@ -1612,6 +1612,7 @@ where
     }))
   }
 
+  #[inline(always)]
   fn get_long_value(&mut self, index: usize) -> Result<i64> {
     let block = index >> self.shift;
 

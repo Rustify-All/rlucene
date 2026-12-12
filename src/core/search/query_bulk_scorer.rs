@@ -37,7 +37,7 @@ use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::search::test_collector::TestLeafCollector;
 
 pub struct BuiltinQueryBulkScorer<ST: ScorerTypes> {
-  inner: BulkNode<ST>,
+  pub(crate) inner: BulkNode<ST>,
 }
 pub trait IntoQueryBulkScorer<ST: ScorerTypes> {
   fn into_query_bulk_scorer(self) -> BuiltinQueryBulkScorer<ST>;
@@ -54,7 +54,8 @@ pub trait IntoQueryBulkScorer<ST: ScorerTypes> {
 macro_rules! bulk_nodes {
   (boxed { $( $(#[$attrs:meta])* $variant:ident: $ty:ty, )+ }
    inline { $( $inline:ident: $inline_ty:ty, )+ }) => {
-    enum BulkNode<ST: ScorerTypes> {
+    pub(crate) enum BulkNode<ST: ScorerTypes> {
+      BooleanScoredTerm(Box<crate::core::search::boolean_scorer::BooleanScorer<Box<crate::core::search::term_scorer::TermScorer<crate::core::search::term_scorer::PostingsTermState<ST::Posting, std::sync::Arc<crate::core::search::term_query::TermQuerySimScorer<ST::Similarity>>>, ST::Norm>>>>),
       #[cfg(test)] Fixture(Box<dyn crate::test_framework::core::search::test_collector::TestBulkScorer>),
       Default(DefaultQueryBulkScorer<ST>),
       $( $(#[$attrs])* $variant(Box<$ty>), )+
@@ -91,6 +92,7 @@ macro_rules! bulk_nodes {
         overlay: CollectorOverlay,
       ) -> Result<i32> {
         match &mut self.inner {
+          BulkNode::BooleanScoredTerm(scorer) => overlay.score(scorer, collector, accept_docs, min, max),
           $( $(#[$attrs])* BulkNode::$variant(scorer) => overlay.score(scorer, collector, accept_docs, min, max), )+
           $( BulkNode::$inline(scorer) => overlay.score(scorer, collector, accept_docs, min, max), )+
           #[cfg(test)] BulkNode::Fixture(scorer) => scorer.score(&mut OverlayCollector { collector, overlay, fake: crate::core::search::score::Score::new(0.0) }, accept_docs, min, max),
@@ -130,6 +132,7 @@ macro_rules! bulk_nodes {
       }
       fn cost(&mut self) -> Result<i64> {
         match &mut self.inner {
+          BulkNode::BooleanScoredTerm(scorer) => scorer.cost(),
           $( $(#[$attrs])* BulkNode::$variant(scorer) => scorer.cost(), )+
           #[cfg(test)] BulkNode::Fixture(scorer) => scorer.cost(),
           $( BulkNode::$inline(scorer) => scorer.cost(), )+
@@ -142,6 +145,7 @@ macro_rules! bulk_nodes {
       fn kind(&self) -> crate::core::search::bulk_scorer::BulkScorerKind {
         #[allow(unreachable_patterns)]
         match &self.inner {
+          BulkNode::BooleanScoredTerm(_) => crate::core::search::bulk_scorer::BulkScorerKind::Default,
           BulkNode::Fixture(scorer) => scorer.kind(),
           $( $(#[$attrs])* BulkNode::$variant(_) => crate::core::search::bulk_scorer::BulkScorerKind::Default, )+
           $( BulkNode::$inline(_) => crate::core::search::bulk_scorer::BulkScorerKind::Default, )+

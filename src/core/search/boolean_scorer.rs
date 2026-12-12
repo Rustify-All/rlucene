@@ -41,7 +41,7 @@ pub(crate) const SET_MASK: usize = SET_SIZE - 1;
 pub struct BooleanScorer<S> {
   // One bucket per doc ID in the window, present if scores are needed or if frequencies need to be
   // counted
-  pub(crate) buckets: Option<Vec<Bucket>>,
+  pub(crate) buckets: Option<Box<[Bucket; SIZE]>>,
   // This is basically an inlined FixedBitSet... seems to help with bound checks
   pub(crate) matching: [u64; SET_SIZE],
   pub(crate) head: PriorityQueue<DisiWrapper<S>, HeadPriorityQueueCmp>,
@@ -77,7 +77,11 @@ where
     }
 
     let buckets = if needs_scores || min_should_match > 1 {
-      Some((0..SIZE).map(|_| Bucket::new()).collect())
+      let buckets: Vec<_> = (0..SIZE).map(|_| Bucket::new()).collect();
+      let Ok(buckets) = buckets.into_boxed_slice().try_into() else {
+        unreachable!("one bucket was allocated for each document in the window");
+      };
+      Some(buckets)
     } else {
       None
     };
@@ -145,6 +149,41 @@ where
           bits |= 1u64 << (doc as usize & 0x3f);
           // Commit before advancing so errors and panics retain every prior hit.
           *matching = bits;
+          doc = w.scorer.next_doc()?;
+        }
+      }
+      w.doc = doc;
+      return Ok(());
+    }
+    if accept_docs.is_none()
+      && self.needs_scores
+      && self.min_should_match == 1
+      && let Some(buckets) = self.buckets.as_deref_mut()
+    {
+      if w.cost >= self.word_cache_min_cost {
+        while doc < max {
+          let index = (doc as usize & MASK) >> 6;
+          let word_end = max.min((doc | 0x3f).saturating_add(1));
+          let matching = &mut self.matching[index];
+          let mut bits = *matching;
+          while doc < word_end {
+            let slot = doc as usize & MASK;
+            bits |= 1u64 << (slot & 0x3f);
+            *matching = bits;
+            let bucket = &mut buckets[slot];
+            // Replay only checks against the minimum and clears the bucket.
+            bucket.freq = 1;
+            bucket.score += w.scorer.score()? as f64;
+            doc = w.scorer.next_doc()?;
+          }
+        }
+      } else {
+        while doc < max {
+          let slot = doc as usize & MASK;
+          self.matching[slot >> 6] |= 1u64 << (slot & 0x3f);
+          let bucket = &mut buckets[slot];
+          bucket.freq = 1;
+          bucket.score += w.scorer.score()? as f64;
           doc = w.scorer.next_doc()?;
         }
       }

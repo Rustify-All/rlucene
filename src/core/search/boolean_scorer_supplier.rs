@@ -538,10 +538,30 @@ where
         };
         optional.push(Box::new(scorer));
       }
+      let min_should_match = std::cmp::max(1, self.min_should_match) as usize;
+      if self.score_mode.needs_scores()
+        && optional
+          .iter()
+          .all(|scorer| matches!(scorer.as_ref(), ScorerEnum2::A(_)))
+      {
+        let postings = optional
+          .into_iter()
+          .map(|scorer| {
+            let ScorerEnum2::A(postings) = *scorer else {
+              unreachable!("all optional scorers were checked to use postings");
+            };
+            Box::new(postings)
+          })
+          .collect();
+        let scorer = BooleanScorer::new(postings, min_should_match, true, self.max_doc)?;
+        return Ok(Some(QueryWeightSsBulkScorer::<IRC, SIM> {
+          inner: crate::core::search::query_bulk_scorer::BulkNode::BooleanScoredTerm(Box::new(scorer)),
+        }));
+      }
       return Ok(Some(QueryWeightSsBulkScorer::<IRC, SIM>::new(
         BooleanScorer::new(
           optional,
-          std::cmp::max(1, self.min_should_match) as usize,
+          min_should_match,
           self.score_mode.needs_scores(),
           self.max_doc,
         )?,

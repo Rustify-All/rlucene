@@ -192,7 +192,25 @@ impl Similarity for BM25Similarity {
       cache[i] = 1.0 / (self.k1 * ((1.0 - self.b) + self.b * length_table[i] / avgdl));
     }
 
-    BM25Scorer::new(boost, self.k1, self.b, idf, avgdl, cache)
+    let mut scorer = BM25Scorer::new(boost, self.k1, self.b, idf, avgdl, cache)?;
+    // Each occurrence beyond the first bounds one document with repeat occurrences.
+    let cache_frequency_one = match term_stats {
+      [term] => {
+        let docs = term.get_doc_freq();
+        let extra_occurrences = term.get_total_term_freq() - docs;
+        extra_occurrences <= docs / 64
+      },
+      // Term statistics alone cannot estimate how often a phrase matches exactly once.
+      _ => true,
+    };
+    if cache_frequency_one {
+      let weight = scorer.weight;
+      let frequency_one = cache.map(|inverse| weight - weight / (1.0 + inverse));
+      if frequency_one.iter().all(|score| score.is_finite()) {
+        scorer.frequency_one = Some(Box::new(frequency_one));
+      }
+    }
+    Ok(scorer)
   }
 }
 
@@ -225,15 +243,11 @@ pub struct BM25Scorer {
   /// The average document length
   avgdl: f32,
 
-  norms: Box<BM25NormScores>,
+  inverse: [f32; 256],
+  frequency_one: Option<Box<[f32; 256]>>,
 
   /// weight (idf * boost)
   weight: f32,
-}
-
-struct BM25NormScores {
-  inverse: [f32; 256],
-  frequency_one: [f32; 256],
 }
 
 impl BM25Scorer {
@@ -250,17 +264,14 @@ impl BM25Scorer {
     })?;
 
     let weight = boost * idf_value;
-    let norms = Box::new(BM25NormScores {
-      inverse: cache,
-      frequency_one: cache.map(|inverse| weight - weight / (1.0 + inverse)),
-    });
     Ok(Self {
       boost,
       k1,
       b,
       idf,
       avgdl,
-      norms,
+      inverse: cache,
+      frequency_one: None,
       weight,
     })
   }
@@ -328,13 +339,12 @@ impl SimScorer for BM25Scorer {
   /// `weight - weight / (1 + freq * 1/norm)`, which runs slightly faster.
   fn score(&self, freq: f32, encoded_norm: i64) -> f32 {
     let norm = usize::from(encoded_norm as u8);
-    if freq == 1.0 {
-      let score = self.norms.frequency_one[norm];
-      if score.is_finite() {
-        return score;
-      }
+    if let Some(scores) = &self.frequency_one
+      && freq == 1.0
+    {
+      return scores[norm];
     }
-    let norm_inverse = self.norms.inverse[norm];
+    let norm_inverse = self.inverse[norm];
     self.weight - self.weight / (1.0 + freq * norm_inverse)
   }
 
@@ -350,7 +360,7 @@ impl SimScorer for BM25Scorer {
     let tf_expl = self.explain_tf(freq, encoded_norm)?;
     subs.push(tf_expl);
 
-    let norm_inverse = self.norms.inverse[usize::from(encoded_norm as u8)];
+    let norm_inverse = self.inverse[usize::from(encoded_norm as u8)];
     let score_val = self.weight - self.weight / (1.0 + freq_value * norm_inverse);
     // not using "product of" since the rewrite that we do in score()
     // introduces a small rounding error that CheckHits complains about

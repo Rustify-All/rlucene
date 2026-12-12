@@ -895,6 +895,7 @@ impl<I, R: RandomAccessInput> DocValuesIterator for SparseNormsIterator<I, R>
 where
   I: IndexInput,
 {
+  #[inline(never)]
   fn advance_exact(&mut self, target: i32) -> Result<bool> {
     self.disi.advance_exact(target)
   }

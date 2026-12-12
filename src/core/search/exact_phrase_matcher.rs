@@ -233,8 +233,10 @@ where
   fn next_match(&mut self) -> Result<bool> {
     if self.postings[0].upto < self.postings[0].freq {
       let postings_idx = self.postings[0].postings_idx;
-      self.postings[0].pos = self.posting_mut(postings_idx).next_position()?;
-      self.postings[0].upto += 1;
+      let pos = self.posting_mut(postings_idx).next_position()?;
+      let lead = &mut self.postings[0];
+      lead.pos = pos;
+      lead.upto += 1;
     } else {
       return Ok(false);
     }
