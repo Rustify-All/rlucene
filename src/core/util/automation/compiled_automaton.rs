@@ -122,23 +122,6 @@ impl CompiledAutomaton {
     }
     Ok(())
   }
-  /// Returns sink state, if present, else -1.
-  fn find_sink_state(automaton: &Automaton) -> Result<i32> {
-    let num_states = automaton.get_num_states();
-    let mut t = Transition::default();
-    for s in 0..num_states {
-      if automaton.is_accept(s) {
-        let count = automaton.init_transition(s, &mut t);
-        for _ in 0..count {
-          automaton.get_next_transition(&mut t)?;
-          if t.dest == s && t.min == 0 && t.max == 0xff {
-            return Ok(s);
-          }
-        }
-      }
-    }
-    Ok(-1)
-  }
   /// Create this. If `simplify` is true, we run possibly expensive operations
   /// to determine if the automaton is one of the cases in
   /// [`AutomatonType`]. Set `finite` to `true` if the automaton is
@@ -282,7 +265,7 @@ impl CompiledAutomaton {
         Cow::Owned(o) => o,
       };
       let run_automaton = ByteRunAutomaton::with_bool(dfa, true)?;
-      let sink_state = Self::find_sink_state(&run_automaton.base.tables.automaton)?;
+      let sink_state = run_automaton.base.tables.sink_state;
 
       Ok(Self {
         type_: automaton_type,

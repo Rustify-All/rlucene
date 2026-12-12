@@ -556,7 +556,16 @@ where
         }
         match &mut self.automaton {
           AutomatonEnum::Byte(automaton) => {
-            scan_suffix!(automaton.base.step(state, suffix_bytes[idx] as i32));
+            let sink_state = automaton.base.tables.sink_state;
+            // An accepting state with a self-loop on all bytes preserves both DFA states.
+            // Keep the original per-byte reads if the suffix is outside the loaded block.
+            let can_skip_suffix = sink_state >= 0 && end <= suffix_bytes.len();
+            scan_suffix!({
+              if can_skip_suffix && state == sink_state {
+                break;
+              }
+              automaton.base.step(state, suffix_bytes[idx] as i32)
+            });
           },
           AutomatonEnum::NFA(automaton) => {
             scan_suffix!(automaton.step(state, suffix_bytes[idx] as i32)?);

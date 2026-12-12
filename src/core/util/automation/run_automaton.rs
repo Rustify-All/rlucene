@@ -20,6 +20,7 @@ use std::hash::{Hash, Hasher};
 use crate::core::util::accountable::Accountable;
 use crate::core::util::automation::automaton::Automaton;
 use crate::core::util::automation::transition::Transition;
+use crate::core::util::automation::transition_accessor::TransitionAccessor;
 use crate::core::util::bit_set::BitSet;
 use crate::core::util::bits::Bits;
 use crate::core::util::error::lucene_error::LuceneError;
@@ -37,6 +38,7 @@ pub struct RunAutomaton {
 
 pub(crate) struct RunAutomatonTables {
   pub(crate) automaton: Automaton,
+  pub(crate) sink_state: i32,
   accept: FixedBitSet,
   transitions: Box<[i32]>, // transitions[state * points.len() + get_char_class(c)]
   points: Box<[i32]>,
@@ -98,11 +100,29 @@ impl RunAutomaton {
       classmap.push(i as u16);
     }
 
+    let mut sink_state = -1;
+    if alphabet_size == 256 {
+      'states: for state in 0..automaton_states {
+        if !automaton.is_accept(state) {
+          continue;
+        }
+        let count = automaton.init_transition(state, &mut transition);
+        for _ in 0..count {
+          automaton.get_next_transition(&mut transition)?;
+          if transition.dest == state && transition.min == 0 && transition.max == 0xff {
+            sink_state = state;
+            break 'states;
+          }
+        }
+      }
+    }
+
     Ok(Self {
       alphabet_size,
       size,
       tables: Arc::new(RunAutomatonTables {
         automaton,
+        sink_state,
         accept,
         transitions: transitions.into_boxed_slice(),
         points: points.into_boxed_slice(),
