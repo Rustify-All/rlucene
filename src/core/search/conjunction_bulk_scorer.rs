@@ -17,6 +17,7 @@
 
 use crate::core::search::bulk_scorer::BulkScorer;
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
+use crate::core::search::leaf_collector::LeafCollector;
 use crate::core::search::scorable::{ChildScorable, Scorable};
 use crate::core::search::scorer::Scorer;
 use crate::core::util::bits::Bits;
@@ -78,16 +79,11 @@ where
       all_scores_input_idx,
     })
   }
-}
 
-impl<S> BulkScorer for ConjunctionBulkScorer<S>
-where
-  S: Scorer,
-{
-  fn score<CLC: crate::core::search::leaf_collector::LeafCollector, AB: Bits + ?Sized>(
+  fn score_with_accept_docs<CLC: LeafCollector>(
     &mut self,
     collector: &mut CLC,
-    accept_docs: Option<&AB>,
+    accepts: impl Fn(i32) -> Result<bool>,
     min: i32,
     max: i32,
   ) -> Result<i32> {
@@ -118,10 +114,7 @@ where
     // scoring window. So we treat this case separately here.
     if lead1_doc_id == lead2_doc_id {
       let doc = lead1_doc_id;
-      if match accept_docs {
-        None => true,
-        Some(bits) => bits.get(doc as usize)?,
-      } {
+      if accepts(doc)? {
         let mut matched = true;
         {
           let (first, rest) = self.all_scores.split_at_mut(1);
@@ -183,10 +176,7 @@ where
 
         debug_assert!(DocIdSetIterator::doc_id(&lead2) < doc);
 
-        if match accept_docs {
-          None => false,
-          Some(bits) => !bits.get(doc as usize)?,
-        } {
+        if !accepts(doc)? {
           doc = lead1.next_doc()?;
           continue;
         }
@@ -199,10 +189,7 @@ where
             continue;
           } else if doc >= max {
             break;
-          } else if match accept_docs {
-            None => false,
-            Some(bits) => !bits.get(doc as usize)?,
-          } {
+          } else if !accepts(doc)? {
             doc = lead1.next_doc()?;
             continue;
           }
@@ -243,6 +230,24 @@ where
     let (first, _) = self.all_scores.split_at_mut(1);
     let lead1 = &mut first[0];
     Ok(DocIdSetIterator::doc_id(&lead1))
+  }
+}
+
+impl<S> BulkScorer for ConjunctionBulkScorer<S>
+where
+  S: Scorer,
+{
+  fn score<CLC: LeafCollector, AB: Bits + ?Sized>(
+    &mut self,
+    collector: &mut CLC,
+    accept_docs: Option<&AB>,
+    min: i32,
+    max: i32,
+  ) -> Result<i32> {
+    match accept_docs {
+      Some(bits) => self.score_with_accept_docs(collector, |doc| bits.get(doc as usize), min, max),
+      None => self.score_with_accept_docs(collector, |_| Ok(true), min, max),
+    }
   }
 
   fn cost(&mut self) -> Result<i64> {

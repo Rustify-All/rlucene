@@ -648,7 +648,7 @@ impl QueryBase for BooleanQuery {
 
       if !should_indices.is_empty() && self.minimum_number_should_match <= 1 {
         #[cfg_attr(test, allow(clippy::mutable_key_type))]
-        let mut should_clauses = HashMap::new();
+        let mut should_clauses = HashMap::with_capacity(should_indices.len());
 
         for &idx in should_indices {
           let mut query = &self.clauses[idx].query;
