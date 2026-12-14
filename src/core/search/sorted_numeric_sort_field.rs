@@ -659,6 +659,7 @@ macro_rules! impl_sorted_numeric_comparator {
     impl FieldComparator for $name {
       type V = <$base as FieldComparator>::V;
 
+      #[inline]
       fn compare(&self, slot1: usize, slot2: usize) -> i32 {
         self.base.compare(slot1, slot2)
       }

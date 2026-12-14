@@ -486,11 +486,13 @@ where
       }
     }
 
-    self.update_competitive_iterator(comparator)?;
+    if comparator.hits_threshold_reached {
+      self.update_competitive_iterator(comparator)?;
+    }
     Ok(())
   }
 
-  #[inline]
+  #[inline(always)]
   fn compare_bottom<S>(
     &mut self,
     doc: i32,

@@ -26,6 +26,7 @@ pub(crate) fn down_heap_by<T>(
   compare: impl Fn(&T, &T) -> Result<bool>,
 ) -> Result<()> {
   let missing_node = || LuceneError::illegal_state("priority queue element should exist");
+  let heap = &mut heap[..=size];
   while position * 2 <= size {
     let left = position * 2;
     let right = left + 1;

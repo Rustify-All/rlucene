@@ -265,9 +265,12 @@ impl<ST: ScorerTypes, BS: IntoQueryBulkScorer<ST>, S: IntoQueryScorer<ST>> IntoQ
 
 /// Collapse recursive wrappers into state rather than growing the generic collector type.
 #[derive(Clone, Copy, Default)]
-struct CollectorOverlay {
-  fixed_score: Option<f32>,
-  disabled: bool,
+enum CollectorOverlay {
+  #[default]
+  Plain,
+  Constant(f32),
+  Disabled,
+  DisabledWithConstant(f32),
 }
 impl CollectorOverlay {
   #[inline]
@@ -279,7 +282,7 @@ impl CollectorOverlay {
     min: i32,
     max: i32,
   ) -> Result<i32> {
-    if !self.disabled && self.fixed_score.is_none() {
+    if matches!(self, Self::Plain) {
       return scorer.score(collector, accept_docs, min, max);
     }
     let mut collector = OverlayCollector {
@@ -290,15 +293,18 @@ impl CollectorOverlay {
     scorer.score(&mut collector, accept_docs, min, max)
   }
 
-  fn with_constant(mut self, score: f32) -> Self {
-    if self.fixed_score.is_none() && !self.disabled {
-      self.fixed_score = Some(score);
+  fn with_constant(self, score: f32) -> Self {
+    match self {
+      Self::Plain => Self::Constant(score),
+      _ => self,
     }
-    self
   }
-  fn with_disabled(mut self) -> Self {
-    self.disabled = true;
-    self
+  fn with_disabled(self) -> Self {
+    match self {
+      Self::Constant(score) => Self::DisabledWithConstant(score),
+      Self::Plain => Self::Disabled,
+      _ => self,
+    }
   }
 }
 struct OverlayCollector<'a, C: LeafCollector> {
@@ -312,27 +318,28 @@ impl<C: LeafCollector> LeafCollector for OverlayCollector<'_, C> {
   where
     Self: 'a;
   fn set_scorer<SC: Scorable + ?Sized>(&mut self, scorer: &mut SC) -> Result<()> {
-    match (self.overlay.disabled, self.overlay.fixed_score) {
-      (true, Some(score)) => self
+    match self.overlay {
+      CollectorOverlay::DisabledWithConstant(score) => self
         .collector
         .set_scorer(&mut FilterScorableImpl::new(score, &mut self.fake)),
-      (true, None) => self.collector.set_scorer(&mut self.fake),
-      (false, Some(score)) => self
+      CollectorOverlay::Disabled => self.collector.set_scorer(&mut self.fake),
+      CollectorOverlay::Constant(score) => self
         .collector
         .set_scorer(&mut FilterScorableImpl::new(score, scorer)),
-      (false, None) => self.collector.set_scorer(scorer),
+      CollectorOverlay::Plain => self.collector.set_scorer(scorer),
     }
   }
+  #[inline(always)]
   fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, scorer: &mut SC) -> Result<()> {
-    match (self.overlay.disabled, self.overlay.fixed_score) {
-      (true, Some(score)) => self
+    match self.overlay {
+      CollectorOverlay::DisabledWithConstant(score) => self
         .collector
         .collect(doc, &mut FilterScorableImpl::new(score, &mut self.fake)),
-      (true, None) => self.collector.collect(doc, &mut self.fake),
-      (false, Some(score)) => self
+      CollectorOverlay::Disabled => self.collector.collect(doc, &mut self.fake),
+      CollectorOverlay::Constant(score) => self
         .collector
         .collect(doc, &mut FilterScorableImpl::new(score, scorer)),
-      (false, None) => self.collector.collect(doc, scorer),
+      CollectorOverlay::Plain => self.collector.collect(doc, scorer),
     }
   }
   fn collect_stream<DS: DocIdStream + ?Sized, SC: Scorable + ?Sized>(
@@ -340,28 +347,26 @@ impl<C: LeafCollector> LeafCollector for OverlayCollector<'_, C> {
     stream: &mut DS,
     scorer: &mut SC,
   ) -> Result<()> {
-    if self.overlay.disabled {
-      return self.default_collect_stream(stream, scorer);
-    }
-    match self.overlay.fixed_score {
-      Some(score) => self
+    match self.overlay {
+      CollectorOverlay::Disabled | CollectorOverlay::DisabledWithConstant(_) => {
+        self.default_collect_stream(stream, scorer)
+      }
+      CollectorOverlay::Constant(score) => self
         .collector
         .collect_stream(stream, &mut FilterScorableImpl::new(score, scorer)),
-      None => self.collector.collect_stream(stream, scorer),
+      CollectorOverlay::Plain => self.collector.collect_stream(stream, scorer),
     }
   }
   fn competitive_iterator(&mut self) -> Result<Option<Self::CompetitiveIterator<'_>>> {
-    if self.overlay.disabled {
-      Ok(None)
-    } else {
-      self.collector.competitive_iterator()
+    match self.overlay {
+      CollectorOverlay::Disabled | CollectorOverlay::DisabledWithConstant(_) => Ok(None),
+      _ => self.collector.competitive_iterator(),
     }
   }
   fn finish(&mut self) -> Result<()> {
-    if self.overlay.disabled {
-      Ok(())
-    } else {
-      self.collector.finish()
+    match self.overlay {
+      CollectorOverlay::Disabled | CollectorOverlay::DisabledWithConstant(_) => Ok(()),
+      _ => self.collector.finish(),
     }
   }
 }

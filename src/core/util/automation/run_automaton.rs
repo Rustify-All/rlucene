@@ -173,6 +173,7 @@ impl RunAutomaton {
   /// (If the original [`Automaton`] had no dead states, then `-1` is returned
   /// here if and only if a dead state would be entered in an equivalent
   /// automaton with a total transition function.)
+  #[inline]
   pub fn step(&self, state: i32, c: i32) -> i32 {
     let char_index = c as usize;
     debug_assert!(char_index < self.alphabet_size);

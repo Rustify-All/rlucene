@@ -190,6 +190,7 @@ macro_rules! either_leaf_collector {
                 }
             }
 
+            #[inline(always)]
             fn competitive_iterator(&mut self) -> Result<Option<Self::CompetitiveIterator<'_>>> {
                 match self {
                     $( Self::$Variant(inner) => Ok(inner.competitive_iterator()?.map(crate::core::search::doc_id_set_iterator::$iter::$Variant)), )+
@@ -244,6 +245,7 @@ where
     (self.collect)(doc, self.scorer)
   }
 
+  #[inline(always)]
   fn accept_with_score(&mut self, doc: i32, score: f32) -> Result<()> {
     self.scorer.set_score(score)?;
     (self.collect)(doc, self.scorer)

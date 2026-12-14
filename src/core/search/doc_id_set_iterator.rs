@@ -359,6 +359,7 @@ impl<T: DocIdSetIterator + ?Sized> DocIdSetIterator for &mut T {
     (**self).next_doc()
   }
 
+  #[inline(always)]
   fn advance(&mut self, target: i32) -> Result<i32> {
     (**self).advance(target)
   }
@@ -483,6 +484,7 @@ macro_rules! either_docidsetiterator_named {
             }
 
 
+            #[inline(always)]
             fn advance(&mut self, target: i32) -> Result<i32> {
                 match self {
                     $( Self::$Variant(inner) => inner.advance(target), )+

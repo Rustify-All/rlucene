@@ -37,7 +37,9 @@ use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::match_all_docs_query::MatchAllDocsQuery;
 use crate::core::search::query::QueryRef;
 use crate::core::search::query::{Query, QueryBase, QueryWeightSsScorer};
-use crate::core::search::query_scorer::FieldExistsSortedSetIterator;
+use crate::core::search::query_scorer::{
+  FieldExistsSortedNumericIterator, FieldExistsSortedSetIterator,
+};
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::segment_cacheable::SegmentCacheable;
@@ -360,6 +362,16 @@ where
           .get_sorted_doc_values(field)?
           .map(|sorted| DocIdSetIteratorEnum4::D(DocIdSetIteratorEnum5::C(sorted))),
 
+        DocValuesType::SortedNumeric if self.score_mode != ScoreMode::TopScores => {
+          return Ok(reader.get_sorted_numeric_doc_values(field)?.map(|values| {
+            DefaultScorerSupplier::new(QueryWeightSsScorer::<IRC, SIM>::new(
+              ConstantScoreScorer::from_plain_disi(
+                self.score,
+                FieldExistsSortedNumericIterator::Cursor(values),
+              ),
+            ))
+          }));
+        },
         DocValuesType::SortedNumeric => reader
           .get_sorted_numeric_doc_values(field)?
           .map(|sorted_numeric| DocIdSetIteratorEnum4::D(DocIdSetIteratorEnum5::D(sorted_numeric))),

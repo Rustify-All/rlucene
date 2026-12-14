@@ -684,6 +684,7 @@ where
     Err(LuceneError::unsupported_operation("should not here"))
   }
 
+  #[inline(always)]
   fn competitive_iterator(&mut self) -> Result<Option<Self::CompetitiveIterator<'_>>> {
     if self.base.score_mode.is_exhaustive() {
       return Ok(None);
@@ -864,23 +865,26 @@ where
     }
     Ok(())
   }
+}
 
-  fn collect_primary_stream<const QUEUE_FULL: bool, DS, SC>(
+impl<LR: LeafReader> TopFieldLeafCollector<'_, LR> {
+  fn collect_primary_stream<const QUEUE_FULL: bool, const PAGING: bool, DS, SC>(
     &mut self,
     stream: &mut DS,
     scorer: &mut SC,
+    after_doc: i32,
   ) -> Option<Result<()>>
   where
     DS: DocIdStream + ?Sized,
     SC: Scorable + ?Sized,
   {
-    let base = &mut self.base.base;
+    let base = &mut self.base;
     let (heap, size, max_size, comparator) = base.base.pq.split_mut();
     let single = matches!(comparator, CompareEnum2::A(_));
     let (fields, directions) = comparator.get_comparators_and_reverse_mul();
     let (field, remaining_fields) = fields.split_first_mut()?;
     let (&heap_direction, remaining_directions) = directions.split_first()?;
-    let (leaf, direction, remaining_leaves) = self.base.comparator.split_first_mut();
+    let (leaf, direction, remaining_leaves) = self.comparator.split_first_mut();
     if remaining_fields.len() != remaining_leaves.len()
       || remaining_fields.len() != remaining_directions.len()
       || single != remaining_fields.is_empty()
@@ -908,16 +912,20 @@ where
     let result = dispatch_comparator_pair!(
       leaf,
       field,
-      |leaf, field| Some(collect_typed_exact_stream::<QUEUE_FULL, _, _, _, _>(
-        leaf, field, state, stream, scorer,
-      )),
+      |leaf, field| Some(
+        collect_typed_exact_stream::<QUEUE_FULL, PAGING, _, _, _, _>(
+          leaf, field, state, stream, scorer, after_doc,
+        )
+      ),
       // Let the original collector handle a mismatch at the first affected hit.
       None
     );
     base.base.total_hits = total_hits;
     result
   }
+}
 
+impl<LR: LeafReader> SimpleFieldLeafCollector<'_, LR> {
   fn collect_exact_stream<const QUEUE_FULL: bool, DS, SC>(
     &mut self,
     stream: &mut DS,
@@ -954,12 +962,13 @@ struct ExactSortStream<'a, LR: LeafReader> {
   remaining_directions: &'a [i32],
 }
 
-fn collect_typed_exact_stream<const QUEUE_FULL: bool, LR, L, DS, SC>(
+fn collect_typed_exact_stream<const QUEUE_FULL: bool, const PAGING: bool, LR, L, DS, SC>(
   leaf: &mut L,
   field: &mut L::FieldComparator,
   state: ExactSortStream<'_, LR>,
   stream: &mut DS,
   scorer: &mut SC,
+  after_doc: i32,
 ) -> Result<()>
 where
   LR: LeafReader,
@@ -998,6 +1007,19 @@ where
       }
       if cmp <= 0 {
         return Ok(());
+      }
+      // A full page still has to exclude hits on earlier pages.
+      if PAGING {
+        let mut top = direction * leaf.compare_top(doc, scorer, field)?;
+        for ((other, reverse), arg) in remaining_leaves.iter_mut().zip(&mut *remaining_fields) {
+          if top != 0 {
+            break;
+          }
+          top = *reverse * other.compare_top(doc, scorer, arg)?;
+        }
+        if top > 0 || (top == 0 && doc <= after_doc) {
+          return Ok(());
+        }
       }
       Some(
         heap[1]
@@ -1124,15 +1146,18 @@ where
     // A full queue stays full throughout the stream.
     if self.base.is_queue_full() {
       self
-        .collect_primary_stream::<true, _, _>(stream, scorer)
+        .base
+        .collect_primary_stream::<true, false, _, _>(stream, scorer, -1)
         .unwrap_or_else(|| self.collect_exact_stream::<true, _, _>(stream, scorer))
     } else {
       self
-        .collect_primary_stream::<false, _, _>(stream, scorer)
+        .base
+        .collect_primary_stream::<false, false, _, _>(stream, scorer, -1)
         .unwrap_or_else(|| self.collect_exact_stream::<false, _, _>(stream, scorer))
     }
   }
 
+  #[inline(always)]
   fn competitive_iterator(&mut self) -> Result<Option<Self::CompetitiveIterator<'_>>> {
     self.base.competitive_iterator()
   }
@@ -1356,6 +1381,28 @@ where
     Ok(())
   }
 
+  fn collect_stream<DS: DocIdStream + ?Sized, SC: Scorable + ?Sized>(
+    &mut self,
+    stream: &mut DS,
+    scorer: &mut SC,
+  ) -> Result<()> {
+    let base = &self.base.base;
+    // Once full, the page never needs a new slot or a collected_hits increment.
+    if base.queue_full
+      && base.score_mode.is_exhaustive()
+      && !base.can_set_min_score
+      && base.search_sort_part_of_index_sort == Some(false)
+      && let Some(result) =
+        self
+          .base
+          .collect_primary_stream::<true, true, _, _>(stream, scorer, self.after_doc)
+    {
+      return result;
+    }
+    self.default_collect_stream(stream, scorer)
+  }
+
+  #[inline(always)]
   fn competitive_iterator(&mut self) -> Result<Option<Self::CompetitiveIterator<'_>>> {
     self.base.competitive_iterator()
   }

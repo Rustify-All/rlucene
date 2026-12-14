@@ -677,6 +677,7 @@ where
   where
     LR: 'a;
 
+  #[inline(always)]
   fn competitive_iterator(
     &mut self,
     comparator: &mut Self::FieldComparator,

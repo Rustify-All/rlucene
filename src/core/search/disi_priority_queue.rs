@@ -256,6 +256,7 @@ impl DisiPriorityQueue {
     self.down_heap(i, wrappers);
     result
   }
+  #[inline]
   pub fn update_top<S>(&mut self, wrappers: &[DisiWrapper<S>]) -> usize
   where
     S: Scorer,

@@ -108,6 +108,7 @@ impl<S> MinValue<S>
 where
   S: SortedSetDocValues,
 {
+  #[inline(always)]
   fn set_ord(&mut self) -> Result<()> {
     if self.doc_id() != NO_MORE_DOCS {
       self.ord = self.inner.next_ord()? as i32

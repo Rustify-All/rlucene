@@ -271,6 +271,7 @@ where
     Ok(())
   }
 
+  #[inline(always)]
   pub(crate) fn competitive_iterator(
     &mut self,
     comparators: &mut [FieldComparatorEnum],

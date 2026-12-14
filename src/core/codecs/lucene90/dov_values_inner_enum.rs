@@ -141,7 +141,7 @@ where
   where
     Self: 'a;
 
-  #[inline(never)]
+  #[inline(always)]
   fn ord_value(&mut self) -> Result<i32> {
     match self {
       Self::Dense(sub) => sub.ord_value(),
@@ -241,6 +241,7 @@ where
   where
     Self: 'a;
 
+  #[inline(always)]
   fn next_ord(&mut self) -> Result<i64> {
     match self {
       Self::Dense(sub) => sub.next_ord(),
@@ -249,6 +250,7 @@ where
     }
   }
 
+  #[inline(always)]
   fn doc_value_count(&mut self) -> Result<i32> {
     match self {
       Self::Dense(sub) => sub.doc_value_count(),

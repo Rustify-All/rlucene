@@ -82,6 +82,7 @@ where
     self.delegate.next_doc()
   }
 
+  #[inline(always)]
   fn advance(&mut self, target: i32) -> Result<i32> {
     self.delegate.advance(target)
   }

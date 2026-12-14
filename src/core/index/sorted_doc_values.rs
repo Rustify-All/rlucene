@@ -195,6 +195,7 @@ macro_rules! either_sorted_docvalues {
             $( $T: DocIdSetIterator ),+
         {
 
+            #[inline(always)]
             fn doc_id(&self) -> i32 {
                 match self { $( Self::$Variant(inner) => inner.doc_id(), )+ }
             }

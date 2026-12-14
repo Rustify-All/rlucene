@@ -58,6 +58,7 @@ impl<D> ConjunctionDISIEnum<D> {
     }
   }
 
+  #[inline(always)]
   pub(crate) fn iterator_at_mut(&mut self, index: usize) -> &mut D {
     match self {
       Self::A(conjunction) => &mut conjunction.all_disi[index],
@@ -192,6 +193,8 @@ where
     Ok(v)
   }
   fn do_next(&mut self, mut doc: i32) -> Result<i32> {
+    // next_doc and advance move lead1 from a position shared by all iterators.
+    let mut others_behind = true;
     'advance_head: loop {
       debug_assert_eq!(doc, self.all_disi[self.lead1].doc_id());
       // find agreement between the two iterators with the lower costs
@@ -206,15 +209,12 @@ where
       }
       // then find agreement with other iterators
       for other_idx in self.others.iter() {
-        let other_doc = self.all_disi[*other_idx].doc_id();
-
-        // other.doc may already be equal to doc if we "continued advanceHead"
-        // on the previous iteration and the advance on the lead scorer exactly matched.
-        if other_doc < doc {
+        if others_behind || self.all_disi[*other_idx].doc_id() < doc {
           let next = self.all_disi[*other_idx].advance(doc)?;
 
           if next > doc {
-            // iterator beyond the current doc - advance lead and continue to the new highest doc.
+            // If lead1 lands on next, this iterator is already aligned on retry.
+            others_behind = false;
             doc = self.all_disi[self.lead1].advance(next)?;
             continue 'advance_head;
           }

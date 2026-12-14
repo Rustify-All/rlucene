@@ -95,6 +95,7 @@ macro_rules! define_impacts_enum_enum {
                 }
             }
 
+            #[inline(always)]
             fn advance(&mut self, target: i32) -> Result<i32> {
                 match self {
                     $(Self::$V(t) => t.advance(target),)+

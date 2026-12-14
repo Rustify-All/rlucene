@@ -150,20 +150,19 @@ where
   }
 
   fn advance(&mut self, target: i32) -> Result<i32> {
-    let mut top_idx = self.top_idx();
+    let top_idx = self.top_idx();
+    let mut top = &mut self.all_scores[top_idx];
     loop {
-      let top = &mut self.all_scores[top_idx];
       let v = top.scorer.approx_advance(target)?;
       top.doc = v;
-      top_idx = self.sub_iterators.update_top(&self.all_scores);
+      let top_idx = self.sub_iterators.update_top(&self.all_scores);
       #[cfg(debug_assertions)]
       self.debug_assert_structure_unchanged();
-      if self.all_scores[top_idx].doc >= target {
-        break;
+      top = &mut self.all_scores[top_idx];
+      if top.doc >= target {
+        return Ok(top.doc);
       }
     }
-
-    Ok(self.all_scores[top_idx].doc)
   }
 
   fn cost(&self) -> Result<i64> {

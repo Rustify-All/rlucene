@@ -69,10 +69,12 @@ where
     self.doc
   }
 
+  #[inline]
   fn next_doc(&mut self) -> Result<i32> {
     self.advance(self.doc + 1)
   }
 
+  #[inline]
   fn advance(&mut self, target: i32) -> Result<i32> {
     if target >= self.length {
       self.doc = NO_MORE_DOCS;

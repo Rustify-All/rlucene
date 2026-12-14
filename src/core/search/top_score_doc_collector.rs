@@ -194,6 +194,7 @@ impl<'a, const CHECK_AFTER: bool> TopScoreDocLeafCollector<'a, CHECK_AFTER> {
       after_score,
     }
   }
+  #[inline(never)]
   fn update_global_min_competitive_score<S>(&mut self, scorer: &mut S) -> Result<()>
   where
     S: Scorable + ?Sized,
@@ -238,6 +239,7 @@ impl<'a, const CHECK_AFTER: bool> TopScoreDocLeafCollector<'a, CHECK_AFTER> {
     Ok(())
   }
 
+  #[inline(never)]
   fn update_min_competitive_score<S>(&mut self, scorer: &mut S) -> Result<()>
   where
     S: Scorable + ?Sized,
@@ -286,6 +288,7 @@ impl<const CHECK_AFTER: bool> LeafCollector for TopScoreDocLeafCollector<'_, CHE
     Ok(())
   }
 
+  #[inline(always)]
   fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, scorer: &mut SC) -> Result<()> {
     let score = scorer.score()?;
     self.base.base.total_hits += 1;

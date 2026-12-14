@@ -166,6 +166,8 @@ where
     }
 
     let mut doc = lead1_doc_id;
+    // A new scoring window may start with an extra iterator already on doc.
+    let mut others_behind = false;
 
     'advance_head: while doc < max {
       {
@@ -202,9 +204,10 @@ where
           None
         };
         for it in other_scorers {
-          if DocIdSetIterator::doc_id(&it) < doc {
+          if others_behind || DocIdSetIterator::doc_id(&it) < doc {
             let next = it.advance(doc)?;
             if next != doc {
+              others_behind = false;
               doc = lead1.advance(next)?;
               continue 'advance_head;
             }
@@ -226,6 +229,8 @@ where
       let (first, _) = self.all_scores.split_at_mut(1);
       let lead1 = &mut first[0];
       doc = lead1.next_doc()?;
+      // All other scorers were on the collected document.
+      others_behind = true;
     }
     let (first, _) = self.all_scores.split_at_mut(1);
     let lead1 = &mut first[0];

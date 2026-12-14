@@ -593,6 +593,7 @@ where
     self.advance(self.doc_id + 1)
   }
 
+  #[inline(always)]
   fn advance(&mut self, target: i32) -> Result<i32> {
     self.doc_id = self.competitive_iterator.advance(target)?;
     Ok(self.doc_id)
@@ -692,6 +693,7 @@ impl<LR> DocValuesIterator for NumericLeafComparatorDocValues<LR>
 where
   LR: LeafReader,
 {
+  #[inline(always)]
   fn advance_exact(&mut self, target: i32) -> Result<bool> {
     match self {
       Self::A(values) => values.advance_exact(target),
@@ -757,6 +759,7 @@ impl<LR> NumericDocValues for NumericLeafComparatorDocValues<LR>
 where
   LR: LeafReader,
 {
+  #[inline(always)]
   fn long_value(&mut self) -> Result<i64> {
     match self {
       Self::A(values) => values.long_value(),

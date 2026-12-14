@@ -1216,6 +1216,7 @@ where
   where
     Self: 'a;
 
+  #[inline(always)]
   fn next_ord(&mut self) -> Result<i64> {
     match self {
       SortedSetDocValuesEnum2::A(t) => t.next_ord(),
@@ -1223,6 +1224,7 @@ where
     }
   }
 
+  #[inline(always)]
   fn doc_value_count(&mut self) -> Result<i32> {
     match self {
       SortedSetDocValuesEnum2::A(t) => t.doc_value_count(),
