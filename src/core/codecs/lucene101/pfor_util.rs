@@ -38,7 +38,7 @@ impl PForUtil {
   pub(crate) fn all_equal(arr: &[i32]) -> bool {
     if arr.len() >= ForUtil::BLOCK_SIZE {
       let expected = wide::i32x8::splat(arr[0]);
-      if !wide::i32x8::new(arr[..8].as_chunks::<8>().0[0])
+      if !wide::i32x8::from_array(arr[..8].as_chunks::<8>().0[0])
         .simd_eq(expected)
         .all()
       {
@@ -47,11 +47,11 @@ impl PForUtil {
       let (groups, tail) = arr[8..ForUtil::BLOCK_SIZE].as_chunks::<16>();
       let expected16 = wide::i32x16::splat(arr[0]);
       for &chunk in groups {
-        if !wide::i32x16::new(chunk).simd_eq(expected16).all() {
+        if !wide::i32x16::from_array(chunk).simd_eq(expected16).all() {
           return false;
         }
       }
-      wide::i32x8::new(tail.as_chunks::<8>().0[0])
+      wide::i32x8::from_array(tail.as_chunks::<8>().0[0])
         .simd_eq(expected)
         .all()
     } else {
@@ -91,7 +91,7 @@ impl PForUtil {
       .as_chunks::<8>()
       .0
     {
-      let values = wide::i32x8::new(*chunk);
+      let values = wide::i32x8::from_array(*chunk);
       if values.simd_gt(wide::i32x8::splat(top_value as i32)).any() {
         for &v in chunk {
           if v as i64 > top_value {
@@ -131,7 +131,7 @@ impl PForUtil {
           .iter_mut()
           .enumerate()
         {
-          let values = wide::i32x4::new([chunk[0], chunk[1], chunk[2], chunk[3]]);
+          let values = wide::i32x4::from_array([chunk[0], chunk[1], chunk[2], chunk[3]]);
           let mut mask = values.simd_gt(bound).to_bitmask();
           while mask != 0 {
             let lane = mask.trailing_zeros() as usize;

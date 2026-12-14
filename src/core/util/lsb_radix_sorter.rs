@@ -48,18 +48,18 @@ impl LSBRadixSorter {
 
     let mut accum = 0u64;
     for chunk in histogram.as_chunks_mut::<4>().0 {
-      let values = u64x4::new([
+      let values = u64x4::from_array([
         chunk[0] as u64,
         chunk[1] as u64,
         chunk[2] as u64,
         chunk[3] as u64,
       ]);
       let lanes = values.to_array();
-      let pairs = values + u64x4::new([0, lanes[0], lanes[1], lanes[2]]);
+      let pairs = values + u64x4::from_array([0, lanes[0], lanes[1], lanes[2]]);
       let lanes = pairs.to_array();
-      let inclusive = pairs + u64x4::new([0, 0, lanes[0], lanes[1]]);
+      let inclusive = pairs + u64x4::from_array([0, 0, lanes[0], lanes[1]]);
       let lanes = inclusive.to_array();
-      let exclusive = u64x4::new([0, lanes[0], lanes[1], lanes[2]]) + u64x4::splat(accum);
+      let exclusive = u64x4::from_array([0, lanes[0], lanes[1], lanes[2]]) + u64x4::splat(accum);
       let sums = exclusive.to_array();
       for (h, value) in chunk.iter_mut().zip(sums) {
         *h = value as usize;

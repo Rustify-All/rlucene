@@ -120,8 +120,8 @@ impl AbstractBlockPackedWriterBase for BlockPackedWriter {
 
           for (packed, group) in output.iter_mut().zip(values.as_chunks::<16>().0) {
             let [first, second]: [[i64; 8]; 2] = cast(*group);
-            let first = i16x8::new(first.map(|value| value as i16));
-            let second = i16x8::new(second.map(|value| value as i16));
+            let first = i16x8::from_array(first.map(|value| value as i16));
+            let second = i16x8::from_array(second.map(|value| value as i16));
             *packed = cast(i8x16::from_i16x16_truncate(cast([first, second])));
           }
         } else if bits_required == 16 {

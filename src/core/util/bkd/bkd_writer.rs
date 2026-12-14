@@ -367,15 +367,15 @@ where
             let input = &value.bytes[offset + start..offset + start + 16];
             let min = &mut min_packed_value[start..start + 16];
             let max = &mut max_packed_value[start..start + 16];
-            let current = u32x4::new(std::array::from_fn(|lane| {
+            let current = u32x4::from_array(std::array::from_fn(|lane| {
               let j = lane * 4;
               u32::from_be_bytes([input[j], input[j + 1], input[j + 2], input[j + 3]])
             }));
-            let old_min = u32x4::new(std::array::from_fn(|lane| {
+            let old_min = u32x4::from_array(std::array::from_fn(|lane| {
               let j = lane * 4;
               u32::from_be_bytes([min[j], min[j + 1], min[j + 2], min[j + 3]])
             }));
-            let old_max = u32x4::new(std::array::from_fn(|lane| {
+            let old_max = u32x4::from_array(std::array::from_fn(|lane| {
               let j = lane * 4;
               u32::from_be_bytes([max[j], max[j + 1], max[j + 2], max[j + 3]])
             }));

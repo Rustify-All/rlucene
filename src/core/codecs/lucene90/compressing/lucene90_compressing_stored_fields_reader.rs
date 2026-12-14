@@ -711,8 +711,8 @@ where
       let field_counts = num_stored_fields.as_chunks::<4>().0;
       let mut checked = 0;
       for ((start, end), counts) in starts.iter().zip(ends).zip(field_counts) {
-        let empty_docs = wide::i64x4::new(*start).simd_eq(wide::i64x4::new(*end));
-        let no_fields = wide::i64x4::new(*counts).simd_eq(wide::i64x4::ZERO);
+        let empty_docs = wide::i64x4::from_array(*start).simd_eq(wide::i64x4::from_array(*end));
+        let no_fields = wide::i64x4::from_array(*counts).simd_eq(wide::i64x4::ZERO);
         if (empty_docs ^ no_fields).to_bitmask() != 0 {
           break;
         }

@@ -79,8 +79,8 @@ impl PostingsUtil {
         let (docs, doc_tail) = doc_buffer[..num].as_chunks_mut::<4>();
         let (freqs, freq_tail) = freq_buffer[..num].as_chunks::<4>();
         for (docs, freqs) in docs.iter_mut().zip(freqs) {
-          let values = wide::i32x4::new(*docs);
-          let flags = wide::i32x4::new(*freqs).simd_eq(wide::i32x4::splat(1));
+          let values = wide::i32x4::from_array(*docs);
+          let flags = wide::i32x4::from_array(*freqs).simd_eq(wide::i32x4::splat(1));
           *docs = ((values << 1u32) - flags).to_array();
         }
         for (doc, &freq) in doc_tail.iter_mut().zip(freq_tail) {

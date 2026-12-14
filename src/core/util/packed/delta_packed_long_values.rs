@@ -122,7 +122,7 @@ impl DeltaPackedLongValuesBuilder {
       let base = i64x4::splat(min);
       let mut union = i64x4::ZERO;
       for group in groups {
-        let deltas = i64x4::new(*group) - base;
+        let deltas = i64x4::from_array(*group) - base;
         *group = deltas.to_array();
         union |= deltas;
       }

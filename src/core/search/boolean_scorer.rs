@@ -79,7 +79,9 @@ where
     let buckets = if needs_scores || min_should_match > 1 {
       let buckets: Vec<_> = (0..SIZE).map(|_| Bucket::new()).collect();
       let Ok(buckets) = buckets.into_boxed_slice().try_into() else {
-        unreachable!("one bucket was allocated for each document in the window");
+        return Err(LuceneError::illegal_state(
+          "bucket count does not match the document window size",
+        ));
       };
       Some(buckets)
     } else {

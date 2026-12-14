@@ -171,7 +171,7 @@ impl ForUtil {
       match bits_per_value {
         1 => {
           let input = ints[..32].as_chunks::<4>().0;
-          let lanes = |i: usize| wide::i32x4::new(input[i]);
+          let lanes = |i: usize| wide::i32x4::from_array(input[i]);
           let packed = (lanes(0) << 7u32)
             | (lanes(1) << 6u32)
             | (lanes(2) << 5u32)
@@ -186,7 +186,7 @@ impl ForUtil {
         },
         2 => {
           let input = ints[..32].as_chunks::<4>().0;
-          let lanes = |i: usize| wide::i32x4::new(input[i]);
+          let lanes = |i: usize| wide::i32x4::from_array(input[i]);
           for (i, packed) in tmp[..8].as_chunks_mut::<4>().0.iter_mut().enumerate() {
             *packed =
               ((lanes(i) << 6u32) | (lanes(2 + i) << 4u32) | (lanes(4 + i) << 2u32) | lanes(6 + i))
@@ -201,7 +201,8 @@ impl ForUtil {
           let low = low.as_chunks::<4>().0;
           let packed = tmp[..16].as_chunks_mut::<4>().0;
           for ((packed, &high), &low) in packed.iter_mut().zip(high).zip(low) {
-            *packed = ((wide::i32x4::new(high) << 4u32) | wide::i32x4::new(low)).to_array();
+            *packed =
+              ((wide::i32x4::from_array(high) << 4u32) | wide::i32x4::from_array(low)).to_array();
           }
           out.write_ints(&tmp[..16])?;
           return Ok(());
@@ -250,11 +251,17 @@ impl ForUtil {
         (32, 18) => {
           use wide::{bytemuck::cast, u32x4};
 
-          const LEFT_SHIFTS: [u32x4; 2] = [u32x4::new([0, 10, 6, 2]), u32x4::new([0, 12, 8, 4])];
-          const RIGHT_SHIFTS: [u32x4; 2] = [u32x4::new([4, 8, 12, 16]), u32x4::new([2, 6, 10, 14])];
+          const LEFT_SHIFTS: [u32x4; 2] = [
+            u32x4::from_array([0, 10, 6, 2]),
+            u32x4::from_array([0, 12, 8, 4]),
+          ];
+          const RIGHT_SHIFTS: [u32x4; 2] = [
+            u32x4::from_array([4, 8, 12, 16]),
+            u32x4::from_array([2, 6, 10, 14]),
+          ];
           const RIGHT_MASKS: [u32x4; 2] = [
-            u32x4::new([0x3fff, 0x03ff, 0x003f, 0x0003]),
-            u32x4::new([0x3fff, 0x0fff, 0x00ff, 0x000f]),
+            u32x4::from_array([0x3fff, 0x03ff, 0x003f, 0x0003]),
+            u32x4::from_array([0x3fff, 0x0fff, 0x00ff, 0x000f]),
           ];
           const TAIL_MASK: u32x4 = u32x4::splat(0x3fff);
 
@@ -283,15 +290,21 @@ impl ForUtil {
     {
       use wide::{bytemuck::cast, u32x4};
 
-      const LEFT_SHIFTS: [u32x4; 2] = [u32x4::new([0, 5, 3, 1]), u32x4::new([0, 6, 4, 2])];
-      const RIGHT_SHIFTS: [u32x4; 2] = [u32x4::new([2, 4, 6, 8]), u32x4::new([1, 3, 5, 7])];
+      const LEFT_SHIFTS: [u32x4; 2] = [
+        u32x4::from_array([0, 5, 3, 1]),
+        u32x4::from_array([0, 6, 4, 2]),
+      ];
+      const RIGHT_SHIFTS: [u32x4; 2] = [
+        u32x4::from_array([2, 4, 6, 8]),
+        u32x4::from_array([1, 3, 5, 7]),
+      ];
       const LEFT_MASKS: [u32x4; 2] = [
-        u32x4::new([0, 0x0003_0003, 0x000f_000f, 0x003f_003f]),
-        u32x4::new([0, 0x0001_0001, 0x0007_0007, 0x001f_001f]),
+        u32x4::from_array([0, 0x0003_0003, 0x000f_000f, 0x003f_003f]),
+        u32x4::from_array([0, 0x0001_0001, 0x0007_0007, 0x001f_001f]),
       ];
       const RIGHT_MASKS: [u32x4; 2] = [
-        u32x4::new([0x007f_007f, 0x001f_001f, 0x0007_0007, 0x0001_0001]),
-        u32x4::new([0x007f_007f, 0x003f_003f, 0x000f_000f, 0x0003_0003]),
+        u32x4::from_array([0x007f_007f, 0x001f_001f, 0x0007_0007, 0x0001_0001]),
+        u32x4::from_array([0x007f_007f, 0x003f_003f, 0x000f_000f, 0x0003_0003]),
       ];
 
       let groups = ints[idx..num_ints].as_chunks::<7>().0;
@@ -316,10 +329,11 @@ impl ForUtil {
     {
       use wide::{bytemuck::cast, u32x4};
 
-      const LEFT_MASKS: u32x4 = u32x4::new([0, 0x000f_000f, 0, 0x0003_0003]);
-      const LEFT_SHIFTS: u32x4 = u32x4::new([0, 2, 0, 4]);
-      const RIGHT_MASKS: u32x4 = u32x4::new([0x003f_003f, 0x0003_0003, 0x003f_003f, 0x000f_000f]);
-      const RIGHT_SHIFTS: u32x4 = u32x4::new([4, 8, 2, 6]);
+      const LEFT_MASKS: u32x4 = u32x4::from_array([0, 0x000f_000f, 0, 0x0003_0003]);
+      const LEFT_SHIFTS: u32x4 = u32x4::from_array([0, 2, 0, 4]);
+      const RIGHT_MASKS: u32x4 =
+        u32x4::from_array([0x003f_003f, 0x0003_0003, 0x003f_003f, 0x000f_000f]);
+      const RIGHT_SHIFTS: u32x4 = u32x4::from_array([4, 8, 2, 6]);
 
       let groups = ints[idx..num_ints].as_chunks::<3>().0;
       let packed = tmp[..num_ints_per_shift].as_chunks_mut::<5>().0;

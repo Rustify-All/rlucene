@@ -130,7 +130,7 @@ impl StoredFieldsInts {
       let step = offset + k;
       let columns = values[step..step + Self::BLOCK_SIZE].as_chunks::<4>().0;
       for i in 0..8 {
-        let row = |j: usize| wide::i32x4::new(columns[8 * j + i]);
+        let row = |j: usize| wide::i32x4::from_array(columns[8 * j + i]);
         let high = (row(0) << 16u32) | row(1);
         let low = (row(2) << 16u32) | row(3);
         for (high, low) in high.to_array().into_iter().zip(low.to_array()) {

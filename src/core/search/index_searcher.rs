@@ -760,7 +760,9 @@ where
         && inner.get_query().identity() != inner.identity()
       {
         let Query::ConstantScore(inner) = original else {
-          unreachable!()
+          return Err(LuceneError::illegal_state(
+            "expected a constant score query",
+          ));
         };
         return self.rewrite(ConstantScoreQuery::new(inner.query));
       }

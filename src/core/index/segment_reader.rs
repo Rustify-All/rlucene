@@ -544,7 +544,9 @@ where
   fn terms(&self, field: &str) -> Result<Option<Self::Terms>> {
     let FieldValues::Terms(terms) = self.get_field_values(field, None, FieldValueKind::Terms)?
     else {
-      unreachable!()
+      return Err(LuceneError::illegal_state(
+        "terms lookup returned point values",
+      ));
     };
     Ok(terms)
   }
@@ -591,7 +593,7 @@ where
         postings.terms_for_field(info).map(FieldValues::Terms)
       },
       FieldValueKind::Points => {
-        if info.is_none_or(|value| value.get_point_dimension_count() <= 0) {
+        if info.is_none_or(|value| value.get_point_dimension_count() == 0) {
           return Ok(FieldValues::Points(None));
         }
         self.ensure_open()?;
@@ -720,7 +722,9 @@ where
   fn get_point_values(&self, field: &str) -> Result<Option<Self::PointValues>> {
     let FieldValues::Points(points) = self.get_field_values(field, None, FieldValueKind::Points)?
     else {
-      unreachable!()
+      return Err(LuceneError::illegal_state(
+        "point values lookup returned terms",
+      ));
     };
     Ok(points)
   }

@@ -163,11 +163,11 @@ impl ForDeltaUtil {
     if arr.len() >= 32 {
       let mut carry = 0;
       for chunk in arr[..32].as_chunks_mut::<4>().0 {
-        let mut value = wide::i32x4::new(*chunk);
+        let mut value = wide::i32x4::from_array(*chunk);
         let lanes = value.to_array();
-        value += wide::i32x4::new([0, 0, lanes[0], lanes[1]]);
+        value += wide::i32x4::from_array([0, 0, lanes[0], lanes[1]]);
         let lanes = value.to_array();
-        value += wide::i32x4::new([0, lanes[0], lanes[1], lanes[2]]);
+        value += wide::i32x4::from_array([0, lanes[0], lanes[1], lanes[2]]);
         value += wide::i32x4::splat(carry);
         let lanes = value.to_array();
         carry = lanes[3];
@@ -212,11 +212,11 @@ impl ForDeltaUtil {
     if arr.len() >= 64 {
       let mut carry = 0;
       for chunk in arr[..64].as_chunks_mut::<4>().0 {
-        let mut value = wide::i32x4::new(*chunk);
+        let mut value = wide::i32x4::from_array(*chunk);
         let lanes = value.to_array();
-        value += wide::i32x4::new([0, 0, lanes[0], lanes[1]]);
+        value += wide::i32x4::from_array([0, 0, lanes[0], lanes[1]]);
         let lanes = value.to_array();
-        value += wide::i32x4::new([0, lanes[0], lanes[1], lanes[2]]);
+        value += wide::i32x4::from_array([0, lanes[0], lanes[1], lanes[2]]);
         value += wide::i32x4::splat(carry);
         let lanes = value.to_array();
         carry = lanes[3];

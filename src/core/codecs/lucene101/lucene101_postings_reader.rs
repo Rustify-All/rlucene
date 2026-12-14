@@ -1585,9 +1585,9 @@ where
       let start = self.doc_buffer_upto;
       let buffered = &self.doc_buffer[start..];
       // Fewer than four postings per 64 document IDs favors direct writes.
-      let sparse = buffered.last().is_some_and(|&last| {
-        i64::from(last) - i64::from(self.doc) > (buffered.len() as i64) * 16
-      });
+      let sparse = buffered
+        .last()
+        .is_some_and(|&last| i64::from(last) - i64::from(self.doc) > (buffered.len() as i64) * 16);
       if sparse {
         let doc = self.doc as usize;
         words[(doc >> 6) & word_mask] |= 1u64 << (doc & 63);

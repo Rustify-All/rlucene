@@ -1337,7 +1337,7 @@ where
   O: IndexOutput,
 {
   for (group, &words) in bits.as_chunks::<4>().0.iter().enumerate() {
-    let mut nonempty = wide::i64x4::new(words)
+    let mut nonempty = wide::i64x4::from_array(words)
       .simd_ne(wide::i64x4::ZERO)
       .to_bitmask();
     if nonempty == 0b1111 {
@@ -1394,7 +1394,8 @@ fn create_rank(buffer: &FixedBitSet, dense_rank_power: u8) -> ([u8; DENSE_BLOCK_
       entry[0] = (bit_count >> 8) as u8;
       entry[1] = (bit_count & 0xFF) as u8;
       let [a, b, c, d]: [[u8; 16]; 4] = wide::bytemuck::cast(*words);
-      let popcounts = |bytes: [u8; 16]| wide::u8x16::new(bytes.map(|byte| byte.count_ones() as u8));
+      let popcounts =
+        |bytes: [u8; 16]| wide::u8x16::from_array(bytes.map(|byte| byte.count_ones() as u8));
       // Each lane sums four byte counts, at most 32.
       let counts = popcounts(a) + popcounts(b) + popcounts(c) + popcounts(d);
       let totals = wide::u16x8::from_u8x16_low(counts) + wide::u16x8::from_u8x16_high(counts);
@@ -1412,7 +1413,7 @@ fn create_rank(buffer: &FixedBitSet, dense_rank_power: u8) -> ([u8; DENSE_BLOCK_
         let mut counts = wide::u8x16::ZERO;
         for &pair in group {
           let bytes: [u8; 16] = wide::bytemuck::cast(pair);
-          counts += wide::u8x16::new(bytes.map(|byte| byte.count_ones() as u8));
+          counts += wide::u8x16::from_array(bytes.map(|byte| byte.count_ones() as u8));
         }
         let totals = wide::u16x8::from_u8x16_low(counts) + wide::u16x8::from_u8x16_high(counts);
         bit_count += i32::from(totals.reduce_add());

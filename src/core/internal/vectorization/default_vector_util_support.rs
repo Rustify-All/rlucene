@@ -222,12 +222,12 @@ impl DefaultVectorUtilSupport {
     let (b_blocks, _) = b.as_chunks::<32>();
     let mut i = 0;
     for (a, b) in a_blocks.iter().zip(b_blocks) {
-      let va = wide::i8x32::new(a.map(|value| value as i8));
-      let vb = wide::i8x32::new(b.map(|value| value as i8));
+      let va = wide::i8x32::from_array(a.map(|value| value as i8));
+      let vb = wide::i8x32::from_array(b.map(|value| value as i8));
       let product = va.widening_mul(vb).to_array();
       let (products, _) = product.as_chunks::<16>();
-      sum += i32x16::new(products[0].map(i32::from));
-      sum2 += i32x16::new(products[1].map(i32::from));
+      sum += i32x16::from_array(products[0].map(i32::from));
+      sum2 += i32x16::from_array(products[1].map(i32::from));
       i += 32;
     }
     sum += sum2;
@@ -235,17 +235,17 @@ impl DefaultVectorUtilSupport {
     while i < vector_limit {
       let a = &a[i..i + 16];
       let b = &b[i..i + 16];
-      let va = i8x16::new(std::array::from_fn(|j| a[j] as i8));
-      let vb = i8x16::new(std::array::from_fn(|j| b[j] as i8));
+      let va = i8x16::from_array(std::array::from_fn(|j| a[j] as i8));
+      let vb = i8x16::from_array(std::array::from_fn(|j| b[j] as i8));
       let product = va.widening_mul(vb).to_array();
-      sum += i32x16::new(product.map(i32::from));
+      sum += i32x16::from_array(product.map(i32::from));
       i += 16;
     }
     if vector_limit < limit {
       let a = &a[vector_limit..vector_limit + 8];
       let b = &b[vector_limit..vector_limit + 8];
-      let va = i16x8::new(std::array::from_fn(|j| i16::from(a[j] as i8)));
-      let vb = i16x8::new(std::array::from_fn(|j| i16::from(b[j] as i8)));
+      let va = i16x8::from_array(std::array::from_fn(|j| i16::from(a[j] as i8)));
+      let vb = i16x8::from_array(std::array::from_fn(|j| i16::from(b[j] as i8)));
       sum += wide::bytemuck::cast::<[i32x8; 2], i32x16>([va.widening_mul(vb), i32x8::splat(0)]);
     }
     sum.reduce_add()
@@ -259,18 +259,18 @@ impl DefaultVectorUtilSupport {
     for i in (0..vector_limit).step_by(16) {
       let a = &a[i..i + 16];
       let b = &b[i..i + 16];
-      let va = i8x16::new(std::array::from_fn(|j| a[j] as i8));
-      let vb = i8x16::new(std::array::from_fn(|j| b[j] as i8));
-      sum += i32x16::new(va.widening_mul(vb).to_array().map(i32::from));
-      norm1 += i32x16::new(va.widening_mul(va).to_array().map(i32::from));
-      norm2 += i32x16::new(vb.widening_mul(vb).to_array().map(i32::from));
+      let va = i8x16::from_array(std::array::from_fn(|j| a[j] as i8));
+      let vb = i8x16::from_array(std::array::from_fn(|j| b[j] as i8));
+      sum += i32x16::from_array(va.widening_mul(vb).to_array().map(i32::from));
+      norm1 += i32x16::from_array(va.widening_mul(va).to_array().map(i32::from));
+      norm2 += i32x16::from_array(vb.widening_mul(vb).to_array().map(i32::from));
     }
     if vector_limit < limit {
       // These eight values belong to the vector body, before Java float rounding.
       let a = &a[vector_limit..vector_limit + 8];
       let b = &b[vector_limit..vector_limit + 8];
-      let va = i16x8::new(std::array::from_fn(|j| i16::from(a[j] as i8)));
-      let vb = i16x8::new(std::array::from_fn(|j| i16::from(b[j] as i8)));
+      let va = i16x8::from_array(std::array::from_fn(|j| i16::from(a[j] as i8)));
+      let vb = i16x8::from_array(std::array::from_fn(|j| i16::from(b[j] as i8)));
       sum += wide::bytemuck::cast::<[i32x8; 2], i32x16>([va.widening_mul(vb), i32x8::splat(0)]);
       norm1 += wide::bytemuck::cast::<[i32x8; 2], i32x16>([va.widening_mul(va), i32x8::splat(0)]);
       norm2 += wide::bytemuck::cast::<[i32x8; 2], i32x16>([vb.widening_mul(vb), i32x8::splat(0)]);
@@ -287,8 +287,8 @@ impl DefaultVectorUtilSupport {
     for i in (0..limit).step_by(8) {
       let a = &a[i..i + 8];
       let b = &b[i..i + 8];
-      let va = i32x8::new(std::array::from_fn(|j| i32::from(a[j] as i8)));
-      let vb = i32x8::new(std::array::from_fn(|j| i32::from(b[j] as i8)));
+      let va = i32x8::from_array(std::array::from_fn(|j| i32::from(a[j] as i8)));
+      let vb = i32x8::from_array(std::array::from_fn(|j| i32::from(b[j] as i8)));
       sum += va * vb;
     }
     sum.reduce_add()
@@ -301,8 +301,8 @@ impl DefaultVectorUtilSupport {
     for i in (0..limit).step_by(8) {
       let a = &a[i..i + 8];
       let b = &b[i..i + 8];
-      let va = i32x8::new(std::array::from_fn(|j| i32::from(a[j] as i8)));
-      let vb = i32x8::new(std::array::from_fn(|j| i32::from(b[j] as i8)));
+      let va = i32x8::from_array(std::array::from_fn(|j| i32::from(a[j] as i8)));
+      let vb = i32x8::from_array(std::array::from_fn(|j| i32::from(b[j] as i8)));
       sum += va * vb;
       norm1 += va * va;
       norm2 += vb * vb;
@@ -319,10 +319,10 @@ impl DefaultVectorUtilSupport {
     for i in (0..limit).step_by(16) {
       let a = &a[i..i + 16];
       let b = &b[i..i + 16];
-      let va = i16x16::new(std::array::from_fn(|j| i16::from(a[j] as i8)));
-      let vb = i16x16::new(std::array::from_fn(|j| i16::from(b[j] as i8)));
+      let va = i16x16::from_array(std::array::from_fn(|j| i16::from(a[j] as i8)));
+      let vb = i16x16::from_array(std::array::from_fn(|j| i16::from(b[j] as i8)));
       let product = (va * vb).to_array();
-      sum += i32x16::new(std::array::from_fn(|j| i32::from(product[j])));
+      sum += i32x16::from_array(std::array::from_fn(|j| i32::from(product[j])));
     }
     sum.reduce_add()
   }
@@ -334,14 +334,14 @@ impl DefaultVectorUtilSupport {
     for i in (0..limit).step_by(16) {
       let a = &a[i..i + 16];
       let b = &b[i..i + 16];
-      let va = i16x16::new(std::array::from_fn(|j| i16::from(a[j] as i8)));
-      let vb = i16x16::new(std::array::from_fn(|j| i16::from(b[j] as i8)));
+      let va = i16x16::from_array(std::array::from_fn(|j| i16::from(a[j] as i8)));
+      let vb = i16x16::from_array(std::array::from_fn(|j| i16::from(b[j] as i8)));
       let product = (va * vb).to_array();
-      sum += i32x16::new(std::array::from_fn(|j| i32::from(product[j])));
+      sum += i32x16::from_array(std::array::from_fn(|j| i32::from(product[j])));
       let product = (va * va).to_array();
-      norm1 += i32x16::new(std::array::from_fn(|j| i32::from(product[j])));
+      norm1 += i32x16::from_array(std::array::from_fn(|j| i32::from(product[j])));
       let product = (vb * vb).to_array();
-      norm2 += i32x16::new(std::array::from_fn(|j| i32::from(product[j])));
+      norm2 += i32x16::from_array(std::array::from_fn(|j| i32::from(product[j])));
     }
     [
       sum.reduce_add() as f32,
@@ -368,9 +368,9 @@ impl DefaultVectorUtilSupport {
       for ((packed_block, lower_block), upper_block) in
         packed_blocks.iter().zip(lower_blocks).zip(upper_blocks)
       {
-        let vb = u8x16::new(*packed_block);
-        let va = u8x16::new(*lower_block);
-        let vc = u8x16::new(*upper_block);
+        let vb = u8x16::from_array(*packed_block);
+        let va = u8x16::from_array(*lower_block);
+        let vc = u8x16::from_array(*upper_block);
         // Multiply bytes before zero-extending, including inputs outside the unsigned int4 range.
         let low_product = (vb & LOW_NIBBLE_MASK) * va;
         let high_product = (vb >> 4u32) * vc;
@@ -391,10 +391,10 @@ impl DefaultVectorUtilSupport {
       }
       let a = acc0.to_array();
       let b = acc1.to_array();
-      let int_acc0 = i32x4::new(std::array::from_fn(|j| i32::from(a[j])));
-      let int_acc1 = i32x4::new(std::array::from_fn(|j| i32::from(a[j + 4])));
-      let int_acc2 = i32x4::new(std::array::from_fn(|j| i32::from(b[j])));
-      let int_acc3 = i32x4::new(std::array::from_fn(|j| i32::from(b[j + 4])));
+      let int_acc0 = i32x4::from_array(std::array::from_fn(|j| i32::from(a[j])));
+      let int_acc1 = i32x4::from_array(std::array::from_fn(|j| i32::from(a[j + 4])));
+      let int_acc2 = i32x4::from_array(std::array::from_fn(|j| i32::from(b[j])));
+      let int_acc3 = i32x4::from_array(std::array::from_fn(|j| i32::from(b[j + 4])));
       sum = sum.wrapping_add((int_acc0 + int_acc1 + int_acc2 + int_acc3).reduce_add());
     }
     sum
@@ -410,9 +410,9 @@ impl DefaultVectorUtilSupport {
         let packed_block = &packed[i + j..i + j + 16];
         let lower = &unpacked[i + j + packed.len()..i + j + packed.len() + 16];
         let upper = &unpacked[i + j..i + j + 16];
-        let vb = i16x16::new(std::array::from_fn(|k| i16::from(packed_block[k])));
-        let va = i16x16::new(std::array::from_fn(|k| i16::from(lower[k] as i8)));
-        let vc = i16x16::new(std::array::from_fn(|k| i16::from(upper[k] as i8)));
+        let vb = i16x16::from_array(std::array::from_fn(|k| i16::from(packed_block[k])));
+        let va = i16x16::from_array(std::array::from_fn(|k| i16::from(lower[k] as i8)));
+        let vc = i16x16::from_array(std::array::from_fn(|k| i16::from(upper[k] as i8)));
         // Multiply bytes before zero-extending. Keep that truncation even for inputs
         // outside the usual unsigned 4-bit value range.
         acc0 += ((vb & i16x16::splat(0x0f)) * va) & i16x16::splat(0xff);
@@ -420,10 +420,10 @@ impl DefaultVectorUtilSupport {
       }
       let a = acc0.to_array();
       let b = acc1.to_array();
-      let int_acc0 = i32x8::new(std::array::from_fn(|j| i32::from(a[j])));
-      let int_acc1 = i32x8::new(std::array::from_fn(|j| i32::from(a[j + 8])));
-      let int_acc2 = i32x8::new(std::array::from_fn(|j| i32::from(b[j])));
-      let int_acc3 = i32x8::new(std::array::from_fn(|j| i32::from(b[j + 8])));
+      let int_acc0 = i32x8::from_array(std::array::from_fn(|j| i32::from(a[j])));
+      let int_acc1 = i32x8::from_array(std::array::from_fn(|j| i32::from(a[j + 8])));
+      let int_acc2 = i32x8::from_array(std::array::from_fn(|j| i32::from(b[j])));
+      let int_acc3 = i32x8::from_array(std::array::from_fn(|j| i32::from(b[j + 8])));
       sum = sum.wrapping_add((int_acc0 + int_acc1 + int_acc2 + int_acc3).reduce_add());
     }
     sum
@@ -439,9 +439,9 @@ impl DefaultVectorUtilSupport {
         let packed_block = &packed[i + j..i + j + 32];
         let lower = &unpacked[i + j + packed.len()..i + j + packed.len() + 32];
         let upper = &unpacked[i + j..i + j + 32];
-        let vb = i16x32::new(std::array::from_fn(|k| i16::from(packed_block[k])));
-        let va = i16x32::new(std::array::from_fn(|k| i16::from(lower[k] as i8)));
-        let vc = i16x32::new(std::array::from_fn(|k| i16::from(upper[k] as i8)));
+        let vb = i16x32::from_array(std::array::from_fn(|k| i16::from(packed_block[k])));
+        let va = i16x32::from_array(std::array::from_fn(|k| i16::from(lower[k] as i8)));
+        let vc = i16x32::from_array(std::array::from_fn(|k| i16::from(upper[k] as i8)));
         // Multiply bytes before zero-extending. Keep that truncation even for inputs
         // outside the usual unsigned 4-bit value range.
         acc0 += ((vb & i16x32::splat(0x0f)) * va) & i16x32::splat(0xff);
@@ -449,10 +449,10 @@ impl DefaultVectorUtilSupport {
       }
       let a = acc0.to_array();
       let b = acc1.to_array();
-      let int_acc0 = i32x16::new(std::array::from_fn(|j| i32::from(a[j])));
-      let int_acc1 = i32x16::new(std::array::from_fn(|j| i32::from(a[j + 16])));
-      let int_acc2 = i32x16::new(std::array::from_fn(|j| i32::from(b[j])));
-      let int_acc3 = i32x16::new(std::array::from_fn(|j| i32::from(b[j + 16])));
+      let int_acc0 = i32x16::from_array(std::array::from_fn(|j| i32::from(a[j])));
+      let int_acc1 = i32x16::from_array(std::array::from_fn(|j| i32::from(a[j + 16])));
+      let int_acc2 = i32x16::from_array(std::array::from_fn(|j| i32::from(b[j])));
+      let int_acc3 = i32x16::from_array(std::array::from_fn(|j| i32::from(b[j + 16])));
       sum = sum.wrapping_add((int_acc0 + int_acc1 + int_acc2 + int_acc3).reduce_add());
     }
     sum
@@ -470,8 +470,8 @@ impl DefaultVectorUtilSupport {
       let (a_blocks, _) = a[i..i + inner_limit].as_chunks::<32>();
       let (b_blocks, _) = b.get(i..).unwrap_or(&[]).as_chunks::<32>();
       for (a_block, b_block) in a_blocks.iter().zip(b_blocks) {
-        let va = wide::u8x32::new(*a_block);
-        let vb = wide::u8x32::new(*b_block);
+        let va = wide::u8x32::from_array(*a_block);
+        let vb = wide::u8x32::from_array(*b_block);
         // Preserve byte multiplication's low eight bits before zero-extension.
         let [first, second] = wide::bytemuck::cast::<wide::u8x32, [u8x16; 2]>(va * vb);
         acc0 += i16x8::from_u8x16_low(first);
@@ -490,10 +490,10 @@ impl DefaultVectorUtilSupport {
       }
       let a = (acc0 + acc2).to_array();
       let b = (acc1 + acc3).to_array();
-      let int_acc0 = i32x4::new(std::array::from_fn(|j| i32::from(a[j])));
-      let int_acc1 = i32x4::new(std::array::from_fn(|j| i32::from(a[j + 4])));
-      let int_acc2 = i32x4::new(std::array::from_fn(|j| i32::from(b[j])));
-      let int_acc3 = i32x4::new(std::array::from_fn(|j| i32::from(b[j + 4])));
+      let int_acc0 = i32x4::from_array(std::array::from_fn(|j| i32::from(a[j])));
+      let int_acc1 = i32x4::from_array(std::array::from_fn(|j| i32::from(a[j + 4])));
+      let int_acc2 = i32x4::from_array(std::array::from_fn(|j| i32::from(b[j])));
+      let int_acc3 = i32x4::from_array(std::array::from_fn(|j| i32::from(b[j + 4])));
       sum = sum.wrapping_add((int_acc0 + int_acc1 + int_acc2 + int_acc3).reduce_add());
     }
     sum
@@ -504,8 +504,8 @@ impl DefaultVectorUtilSupport {
     for i in (0..limit).step_by(Self::LANES) {
       let a = &a[i..i + Self::LANES];
       let b = &b[i..i + Self::LANES];
-      let va = IntVector::new(std::array::from_fn(|j| i32::from(a[j] as i8)));
-      let vb = IntVector::new(std::array::from_fn(|j| i32::from(b[j] as i8)));
+      let va = IntVector::from_array(std::array::from_fn(|j| i32::from(a[j] as i8)));
+      let vb = IntVector::from_array(std::array::from_fn(|j| i32::from(b[j] as i8)));
       let diff = va - vb;
       acc += diff * diff;
     }
@@ -521,12 +521,12 @@ impl DefaultVectorUtilSupport {
     let (b_blocks, _) = b.as_chunks::<32>();
     let mut i = 0;
     for (a, b) in a_blocks.iter().zip(b_blocks) {
-      let va = i16x32::new(a.map(|value| i16::from(value as i8)));
-      let vb = i16x32::new(b.map(|value| i16::from(value as i8)));
+      let va = i16x32::from_array(a.map(|value| i16::from(value as i8)));
+      let vb = i16x32::from_array(b.map(|value| i16::from(value as i8)));
       let diff = (va - vb).to_array();
       let (diffs, _) = diff.as_chunks::<16>();
-      let first = i16x16::new(diffs[0]);
-      let second = i16x16::new(diffs[1]);
+      let first = i16x16::from_array(diffs[0]);
+      let second = i16x16::from_array(diffs[1]);
       acc += first.widening_mul(first);
       acc2 += second.widening_mul(second);
       i += 32;
@@ -536,8 +536,8 @@ impl DefaultVectorUtilSupport {
     while i < vector_limit {
       let a = &a[i..i + 16];
       let b = &b[i..i + 16];
-      let va = i16x16::new(std::array::from_fn(|j| i16::from(a[j] as i8)));
-      let vb = i16x16::new(std::array::from_fn(|j| i16::from(b[j] as i8)));
+      let va = i16x16::from_array(std::array::from_fn(|j| i16::from(a[j] as i8)));
+      let vb = i16x16::from_array(std::array::from_fn(|j| i16::from(b[j] as i8)));
       let diff = va - vb;
       acc += diff.widening_mul(diff);
       i += 16;
@@ -545,8 +545,8 @@ impl DefaultVectorUtilSupport {
     if vector_limit < limit {
       let a = &a[vector_limit..vector_limit + 8];
       let b = &b[vector_limit..vector_limit + 8];
-      let va = i16x8::new(std::array::from_fn(|j| i16::from(a[j] as i8)));
-      let vb = i16x8::new(std::array::from_fn(|j| i16::from(b[j] as i8)));
+      let va = i16x8::from_array(std::array::from_fn(|j| i16::from(a[j] as i8)));
+      let vb = i16x8::from_array(std::array::from_fn(|j| i16::from(b[j] as i8)));
       let diff = va - vb;
       acc += wide::bytemuck::cast::<[i32x8; 2], i32x16>([diff.widening_mul(diff), i32x8::splat(0)]);
     }

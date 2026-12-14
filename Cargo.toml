@@ -51,7 +51,7 @@ strum_macros = "0.28.0"
 sysinfo = "0.39.6"
 thiserror = "2.0.20"
 thread_local = "1.1.10"
-wide = "1.6.1"
+wide = "1.8.0"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { features = ["Win32_Foundation", "Win32_Globalization"], version = "0.61.2" }

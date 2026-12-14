@@ -136,7 +136,8 @@ impl DocIdsWriter {
         let (low_groups, low_tail) = second[..first.len()].as_chunks::<4>();
         let base = wide::i32x4::splat(min);
         for (&high, &low) in high_groups.iter().zip(low_groups) {
-          let packed = ((wide::i32x4::new(high) - base) << 16u32) | (wide::i32x4::new(low) - base);
+          let packed = ((wide::i32x4::from_array(high) - base) << 16u32)
+            | (wide::i32x4::from_array(low) - base);
           out.write_ints(&packed.to_array())?;
         }
         (high_tail, low_tail)
@@ -160,14 +161,14 @@ impl DocIdsWriter {
           wide::bytemuck::cast([doc5.to_le(), doc6.to_le(), doc7.to_le(), doc8.to_le()]);
         // This safe API also supports the minimum wide dependency version.
         #[allow(deprecated)]
-        let first_two = first.swizzle(wide::i8x16::new([
+        let first_two = first.swizzle(wide::i8x16::from_array([
           9, 10, 4, 5, 6, 0, 1, 2, -1, -1, -1, -1, 12, 13, 14, 8,
         ]))
-          | second.swizzle(wide::i8x16::new([
+          | second.swizzle(wide::i8x16::from_array([
             -1, -1, -1, -1, -1, -1, -1, -1, 6, 0, 1, 2, -1, -1, -1, -1,
           ]));
         #[allow(deprecated)]
-        let last = second.swizzle(wide::i8x16::new([
+        let last = second.swizzle(wide::i8x16::from_array([
           12, 13, 14, 8, 9, 10, 4, 5, -1, -1, -1, -1, -1, -1, -1, -1,
         ]));
         let first_two: [u64; 2] = wide::bytemuck::cast(first_two);
@@ -244,8 +245,8 @@ impl DocIdsWriter {
       if let Some(&[first, second, third, fourth]) = remaining.first_chunk::<4>()
         && (first >> 6) == (fourth >> 6)
       {
-        let first_pair = wide::u64x2::new([first as u32 as u64, second as u32 as u64]);
-        let second_pair = wide::u64x2::new([third as u32 as u64, fourth as u32 as u64]);
+        let first_pair = wide::u64x2::from_array([first as u32 as u64, second as u32 as u64]);
+        let second_pair = wide::u64x2::from_array([third as u32 as u64, fourth as u32 as u64]);
         let bits = (wide::u64x2::ONE << first_pair) | (wide::u64x2::ONE << second_pair);
         let [low, high] = bits.to_array();
         current_word |= (low | high) as i64;

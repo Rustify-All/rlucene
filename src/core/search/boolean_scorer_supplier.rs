@@ -546,16 +546,18 @@ where
       {
         let postings = optional
           .into_iter()
-          .map(|scorer| {
-            let ScorerEnum2::A(postings) = *scorer else {
-              unreachable!("all optional scorers were checked to use postings");
-            };
-            Box::new(postings)
+          .map(|scorer| match *scorer {
+            ScorerEnum2::A(postings) => Ok(Box::new(postings)),
+            ScorerEnum2::B(_) => Err(LuceneError::illegal_state(
+              "all optional scorers were checked to use postings",
+            )),
           })
-          .collect();
+          .collect::<Result<Vec<_>>>()?;
         let scorer = BooleanScorer::new(postings, min_should_match, true, self.max_doc)?;
         return Ok(Some(QueryWeightSsBulkScorer::<IRC, SIM> {
-          inner: crate::core::search::query_bulk_scorer::BulkNode::BooleanScoredTerm(Box::new(scorer)),
+          inner: crate::core::search::query_bulk_scorer::BulkNode::BooleanScoredTerm(Box::new(
+            scorer,
+          )),
         }));
       }
       return Ok(Some(QueryWeightSsBulkScorer::<IRC, SIM>::new(

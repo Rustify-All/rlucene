@@ -154,7 +154,7 @@ impl ScalarQuantizer {
     let scale = f32x4::splat(self.scale);
     let half = f32x4::HALF;
     let quantize = |values: [f32; 4]| {
-      let values = f32x4::new(values);
+      let values = f32x4::from_array(values);
       let clipped = min.max(max.min(values));
       let scaled = (clipped - min) * scale;
       // Below one half, adding one half can round up to one in f32.

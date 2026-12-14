@@ -235,7 +235,7 @@ impl StringReader {
         .as_chunks::<16>()
         .0
         .iter()
-        .take_while(|&&block| wide::u8x16::new(block).to_bitmask() == 0)
+        .take_while(|&&block| wide::u8x16::from_array(block).to_bitmask() == 0)
         .count()
         * 16
     } else {
@@ -282,7 +282,7 @@ impl StringReader {
         break;
       }
       if let Some(&bytes) = rest.as_bytes().first_chunk::<16>()
-        && wide::u8x16::new(bytes).to_bitmask() == 0
+        && wide::u8x16::from_array(bytes).to_bitmask() == 0
       {
         *group = bytes.map(char::from);
         chars = rest[16..].chars();

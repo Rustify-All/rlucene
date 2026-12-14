@@ -370,7 +370,7 @@ impl GroupVIntUtil {
         // The scalar stores also write the last value's three high bytes into
         // scratch, even though the output only consumes the first five bytes.
         let bytes: wide::u8x16 = wide::bytemuck::cast(group.map(i32::to_le));
-        let order = wide::u8x16::new([
+        let order = wide::u8x16::from_array([
           255, 0, 4, 8, 12, 13, 14, 15, 255, 255, 255, 255, 255, 255, 255, 255,
         ]);
         // This shuffle is available in the minimum supported wide version.

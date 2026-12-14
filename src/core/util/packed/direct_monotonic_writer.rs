@@ -120,13 +120,13 @@ where
 
       // Block indices are at most 2^22, so adding four stays exact in f32.
       let (groups, tail) = self.buffer.as_chunks_mut::<4>();
-      let mut indices = f32x4::new([0.0, 1.0, 2.0, 3.0]);
-      const STRIDE: f32x4 = f32x4::new([4.0; 4]);
+      let mut indices = f32x4::from_array([0.0, 1.0, 2.0, 3.0]);
+      const STRIDE: f32x4 = f32x4::from_array([4.0; 4]);
       let slope = f32x4::splat(avg_inc);
       let mut minimum = i64x4::splat(i64::MAX);
       for group in groups {
         let expected = (slope * indices).to_array().map(|value| value as i64);
-        let residuals = i64x4::new(*group) - i64x4::new(expected);
+        let residuals = i64x4::from_array(*group) - i64x4::from_array(expected);
         *group = residuals.to_array();
         minimum = minimum.min(residuals);
         indices += STRIDE;

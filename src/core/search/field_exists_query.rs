@@ -184,12 +184,16 @@ impl QueryBase for FieldExistsQuery {
         let FieldValues::Terms(terms) =
           leaf.get_field_values(field, Some(field_info), FieldValueKind::Terms)?
         else {
-          unreachable!()
+          return Err(LuceneError::illegal_state(
+            "terms lookup returned point values",
+          ));
         };
         let FieldValues::Points(point_values) =
           leaf.get_field_values(field, Some(field_info), FieldValueKind::Points)?
         else {
-          unreachable!()
+          return Err(LuceneError::illegal_state(
+            "point values lookup returned terms",
+          ));
         };
 
         let mut terms_bad = true;
@@ -436,7 +440,9 @@ where
           let FieldValues::Points(points) =
             reader.get_field_values(fi.name.as_str(), Some(fi), FieldValueKind::Points)?
           else {
-            unreachable!()
+            return Err(LuceneError::illegal_state(
+              "point values lookup returned terms",
+            ));
           };
           return points.map_or(Ok(0), |values| values.get_doc_count());
         }
@@ -445,7 +451,9 @@ where
           let FieldValues::Terms(terms) =
             reader.get_field_values(fi.name.as_str(), Some(fi), FieldValueKind::Terms)?
           else {
-            unreachable!()
+            return Err(LuceneError::illegal_state(
+              "terms lookup returned point values",
+            ));
           };
           return terms.map_or(Ok(0), |terms| terms.get_doc_count());
         }

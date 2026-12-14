@@ -120,7 +120,7 @@ impl LowercaseAsciiCompression {
       const CLASS_MASK: u8x16 = u8x16::splat(0xA0);
       const COMPRESSIBLE: u8x16 = u8x16::splat(0x20);
       let block_masks = blocks.iter().map(|&block| {
-        let bad = ((u8x16::new(block) + ONE) & CLASS_MASK).simd_ne(COMPRESSIBLE);
+        let bad = ((u8x16::from_array(block) + ONE) & CLASS_MASK).simd_ne(COMPRESSIBLE);
         if bad.any() { bad.to_bitmask() } else { 0 }
       });
       let tail_mask = tail.iter().enumerate().fold(0, |mask, (lane, &byte)| {
