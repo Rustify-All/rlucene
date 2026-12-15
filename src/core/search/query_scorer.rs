@@ -53,9 +53,10 @@ use crate::core::search::doc_id_set_iterator::{
   DocIdSetIteratorEnum2, DocIdSetIteratorEnum4, DocIdSetIteratorEnum5,
 };
 use crate::core::search::doc_values_range_iterator::DocValuesRangeIterator;
-use crate::core::search::double_values::EmptyDoubleValues;
+use crate::core::search::double_values::{DoubleValues, EmptyDoubleValues};
 use crate::core::search::double_values_source::{
-  ConstantDoubleValues, DoubleBitsDecoder, FieldDoubleValues, FloatBitsDecoder, LongToDoubleDecoder,
+  ConstantDoubleValues, DoubleBitsDecoder, FieldDoubleValues, FloatBitsDecoder,
+  LongToDoubleDecoder, QueryDoubleValues, ScoresDoubleValues, TwoPhaseQueryDoubleValues,
 };
 use crate::core::search::exact_phrase_matcher::ExactPhraseMatcher;
 use crate::core::search::multi_phrase_query::MultiPhrasePostingsEnum;
@@ -84,6 +85,9 @@ use crate::core::util::doc_id_set_builder::OwnedDocIdSetBuilderIterator;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::fixed_bit_set::FixedBitSet;
 use crate::queries::function::function_match_query::FunctionMatchTwoPhaseIterator;
+use crate::queries::function::function_score_query::{
+  FunctionScoreScorer, MultiplicativeBoostValues, QueryBoostValues,
+};
 use crate::queries::payloads::average_payload_function::AveragePayloadFunction;
 use crate::queries::payloads::max_payload_function::MaxPayloadFunction;
 use crate::queries::payloads::min_payload_function::MinPayloadFunction;
@@ -336,6 +340,16 @@ type OwnedSortedNumeric<ST> = SortedNumericDocValuesEnum3WithEmpty<
 >;
 type FieldFunctionMatchTwoPhase<ST, D> =
   FunctionMatchTwoPhaseIterator<FieldDoubleValues<<ST as ScorerTypes>::Numeric, D>>;
+type QueryFunctionMatch<ST> =
+  FunctionMatchTwoPhaseIterator<QueryDoubleValues<BuiltinQueryScorer<ST>>>;
+type TwoPhaseQueryFunctionMatch<ST> =
+  FunctionMatchTwoPhaseIterator<TwoPhaseQueryDoubleValues<BuiltinQueryScorer<ST>>>;
+type QueryBoostFunctionMatch<V> = FunctionMatchTwoPhaseIterator<QueryBoostValues<V>>;
+type QueryFunctionScore<ST, V> = FunctionScoreScorer<BuiltinQueryScorer<ST>, V>;
+type BoostFunctionScore<ST, V> = QueryFunctionScore<ST, MultiplicativeBoostValues<V>>;
+type ScoreField<ST, D> = FieldDoubleValues<<ST as ScorerTypes>::Numeric, D>;
+type ScoreQuery<ST> = QueryDoubleValues<BuiltinQueryScorer<ST>>;
+type ScoreTwoPhaseQuery<ST> = TwoPhaseQueryDoubleValues<BuiltinQueryScorer<ST>>;
 type OwnedSortedSet<ST> = SortedSetDocValuesEnum2<
   <ST as ScorerTypes>::SortedSet,
   SingletonSortedSetDocValues<SortedDocValuesWithEmpty<<ST as ScorerTypes>::Sorted>>,
@@ -442,6 +456,40 @@ scorer_nodes! {
     FunctionMatchConstantTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FunctionMatchTwoPhaseIterator<ConstantDoubleValues>>> => test,
     FunctionMatchEmpty: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FunctionMatchTwoPhaseIterator<EmptyDoubleValues>>> => test,
     FunctionMatchEmptyTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FunctionMatchTwoPhaseIterator<EmptyDoubleValues>>> => test,
+    FunctionMatchQuery: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<QueryFunctionMatch<ST>>> => test,
+    FunctionMatchQueryTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<QueryFunctionMatch<ST>>> => test,
+    FunctionMatchTwoPhaseQuery: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<TwoPhaseQueryFunctionMatch<ST>>> => test,
+    FunctionMatchTwoPhaseQueryTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<TwoPhaseQueryFunctionMatch<ST>>> => test,
+    FunctionMatchQueryBoost: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<QueryBoostFunctionMatch<ScoreQuery<ST>>>> => test,
+    FunctionMatchQueryBoostTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<QueryBoostFunctionMatch<ScoreQuery<ST>>>> => test,
+    FunctionMatchTwoPhaseQueryBoost: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<QueryBoostFunctionMatch<ScoreTwoPhaseQuery<ST>>>> => test,
+    FunctionMatchTwoPhaseQueryBoostTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<QueryBoostFunctionMatch<ScoreTwoPhaseQuery<ST>>>> => test,
+    FunctionMatchEmptyQueryBoost: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<QueryBoostFunctionMatch<EmptyDoubleValues>>> => test,
+    FunctionMatchEmptyQueryBoostTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<QueryBoostFunctionMatch<EmptyDoubleValues>>> => test,
+    FunctionScoreDoubleField: QueryFunctionScore<ST, ScoreField<ST, DoubleBitsDecoder>> => test,
+    BoostDoubleField: BoostFunctionScore<ST, ScoreField<ST, DoubleBitsDecoder>> => test,
+    FunctionScoreFloatField: QueryFunctionScore<ST, ScoreField<ST, FloatBitsDecoder>> => test,
+    BoostFloatField: BoostFunctionScore<ST, ScoreField<ST, FloatBitsDecoder>> => test,
+    FunctionScoreLongField: QueryFunctionScore<ST, ScoreField<ST, LongToDoubleDecoder>> => test,
+    BoostLongField: BoostFunctionScore<ST, ScoreField<ST, LongToDoubleDecoder>> => test,
+    FunctionScoreConstant: QueryFunctionScore<ST, ConstantDoubleValues> => test,
+    BoostConstant: BoostFunctionScore<ST, ConstantDoubleValues> => test,
+    FunctionScoreScores: QueryFunctionScore<ST, ScoresDoubleValues> => test,
+    BoostScores: BoostFunctionScore<ST, ScoresDoubleValues> => test,
+    FunctionScoreQuery: QueryFunctionScore<ST, ScoreQuery<ST>> => test,
+    BoostQuery: BoostFunctionScore<ST, ScoreQuery<ST>> => test,
+    FunctionScoreTwoPhaseQuery: QueryFunctionScore<ST, ScoreTwoPhaseQuery<ST>> => test,
+    BoostTwoPhaseQuery: BoostFunctionScore<ST, ScoreTwoPhaseQuery<ST>> => test,
+    FunctionScoreEmpty: QueryFunctionScore<ST, EmptyDoubleValues> => test,
+    BoostEmpty: BoostFunctionScore<ST, EmptyDoubleValues> => test,
+    FunctionScoreQueryBoost: QueryFunctionScore<ST, QueryBoostValues<ScoreQuery<ST>>> => test,
+    BoostQueryBoost: BoostFunctionScore<ST, QueryBoostValues<ScoreQuery<ST>>> => test,
+    FunctionScoreTwoPhaseQueryBoost: QueryFunctionScore<ST, QueryBoostValues<ScoreTwoPhaseQuery<ST>>> => test,
+    BoostTwoPhaseQueryBoost: BoostFunctionScore<ST, QueryBoostValues<ScoreTwoPhaseQuery<ST>>> => test,
+    FunctionScoreEmptyQueryBoost: QueryFunctionScore<ST, QueryBoostValues<EmptyDoubleValues>> => test,
+    BoostEmptyQueryBoost: BoostFunctionScore<ST, QueryBoostValues<EmptyDoubleValues>> => test,
+    NestedBoost: BoostFunctionScore<ST, MultiplicativeBoostValues<Box<dyn DoubleValues>>> => test,
+
     LatLonBox: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<lat_lon_doc_values_box_query::LatLonDocValuesBoxTwoPhaseIterator<ST::SortedNumeric>>> => test,
     LatLonBoxTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<lat_lon_doc_values_box_query::LatLonDocValuesBoxTwoPhaseIterator<ST::SortedNumeric>>> => test,
     LatLonShape: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<lat_lon_doc_values_query::LatLonDocValuesTwoPhaseIterator<ST::SortedNumeric, LatLonGeometryType<LatLonGeometryEnumComponent2D>>>> => test,

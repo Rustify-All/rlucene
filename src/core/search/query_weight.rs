@@ -147,7 +147,6 @@ define_nodes! {
     RewriteTermRange: search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight<search::term_range_query::TermRangeQuery>,
     RewriteTermSet: search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight<search::term_in_set_query::TermInSetQuery>,
     BinaryRange: document::binary_range_field_range_query::BinaryRangeFieldRangeWeight,
-    FunctionMatch: crate::queries::function::function_match_query::FunctionMatchWeight,
     NumericSet: document::sorted_numeric_doc_values_set_query::SortedNumericDocValuesSetQueryWeight,
     LatLonDocValues: document::lat_lon_doc_values_query::LatLonDocValuesQueryWeight,
     LatLonBox: document::lat_lon_doc_values_box_query::LatLonDocValuesBoxQueryWeight,
@@ -174,6 +173,8 @@ define_nodes! {
     #[cfg(test)] RewriteDumbRegexpQuery: search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight<crate::test_framework::core::search::multi_term::DumbRegexpQuery>,
   }
   unified {
+    FunctionMatch: crate::queries::function::function_match_query::FunctionMatchWeight<IRC, SIM>,
+    FunctionScore: crate::queries::function::function_score_query::FunctionScoreWeight<IRC, SIM>,
     DisjunctionMax: search::disjunction_max_query::DisjunctionMaxWeight<IRC, SIM>,
     IndexSortRange: search::index_sort_sorted_numeric_doc_values_range_query::IndexSortSortedNumericDocValuesRangeQueryWeight<IRC, SIM>,
     PointRange: search::point_range_query::PointRangeWeight,

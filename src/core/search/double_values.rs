@@ -20,7 +20,11 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 /// search-time.
 pub trait DoubleValues {
   /// Get the `f64` value for the current document.
-  fn double_value(&mut self) -> Result<f64>;
+  ///
+  /// Java can retain the scores passed to getValues. Borrow them here instead
+  /// so the scorer can own its values without borrowing itself.
+  /// Pass `None` when the source does not need scores.
+  fn double_value(&mut self, scores: Option<&mut dyn DoubleValues>) -> Result<f64>;
 
   /// Advance this instance to the given document id.
   ///
@@ -33,8 +37,8 @@ impl<T> DoubleValues for Box<T>
 where
   T: DoubleValues + ?Sized,
 {
-  fn double_value(&mut self) -> Result<f64> {
-    self.as_mut().double_value()
+  fn double_value(&mut self, scores: Option<&mut dyn DoubleValues>) -> Result<f64> {
+    self.as_mut().double_value(scores)
   }
 
   fn advance_exact(&mut self, doc: i32) -> Result<bool> {
@@ -65,9 +69,9 @@ impl<T> DoubleValues for WithDefaultDoubleValues<T>
 where
   T: DoubleValues,
 {
-  fn double_value(&mut self) -> Result<f64> {
+  fn double_value(&mut self, scores: Option<&mut dyn DoubleValues>) -> Result<f64> {
     if self.has_value {
-      self.in_.double_value()
+      self.in_.double_value(scores)
     } else {
       Ok(self.missing_value)
     }
@@ -85,7 +89,7 @@ where
 pub struct EmptyDoubleValues;
 
 impl DoubleValues for EmptyDoubleValues {
-  fn double_value(&mut self) -> Result<f64> {
+  fn double_value(&mut self, _scores: Option<&mut dyn DoubleValues>) -> Result<f64> {
     Err(LuceneError::unsupported_operation(""))
   }
 

@@ -26,11 +26,13 @@ use crate::core::search::boolean_query::Builder;
 use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, NO_MORE_DOCS};
 use crate::core::search::double_values::DoubleValues;
 use crate::core::search::double_values_source::{
-  DoubleValuesSource, DoubleValuesSourceEnum, constant, from_double_field, from_float_field,
-  from_int_field, from_long_field,
+  DoubleValuesSourceEnum, SCORES, constant, from_double_field, from_float_field, from_int_field,
+  from_long_field, from_query, from_scorer,
 };
 use crate::core::search::match_all_docs_query::MatchAllDocsQuery;
+use crate::core::search::phrase_query::PhraseQuery;
 use crate::core::search::query::Query;
+use crate::core::search::scorable::Scorable;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::term_query::TermQuery;
 use crate::core::search::weight::Weight;
@@ -38,18 +40,23 @@ use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::check_hits::CheckHits;
+use crate::test_framework::core::util::DefaultIndexSearchCR;
 use crate::test_framework::core::util::english::English;
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, is_night_mode, new_directory_shared, new_searcher, new_text_field, random,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
-use crate::test_framework::core::util::{DefaultIRCRC, DefaultIndexSearchCR};
 use rand::RngExt;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 const LEAST_DOUBLE_VALUE: f64 = 45.72;
 
 struct TestDoubleValuesSource;
+
+static SEARCHER: LazyLock<DefaultIndexSearchCR> = LazyLock::new(|| {
+  TestDoubleValuesSource::before_class().expect("create the DoubleValuesSource test index")
+});
 
 impl TestDoubleValuesSource {
   fn before_class() -> Result<DefaultIndexSearchCR> {
@@ -127,16 +134,18 @@ fn test_hash_code_and_equals() {
   );
   assert_ne!(constant(5.0), constant(6.0));
 
-  // The SCORES equality assertions require the scorer-backed value source.
+  let scores = SCORES;
+  assert_eq!(scores, SCORES);
+  assert_ne!(DoubleValuesSourceEnum::from(constant(5.0)), scores);
 }
 
 #[test]
-#[ignore = "requires DoubleValuesSource sorting and the SCORES source"]
+#[ignore = "requires DoubleValuesSource sorting"]
 fn test_simple_field_sortables() {}
 
 #[test]
 fn test_explanations() -> Result<()> {
-  let searcher = TestDoubleValuesSource::before_class()?;
+  let searcher = &*SEARCHER;
   let mut conjunction = Builder::new();
   conjunction.add(
     TermQuery::new(Term::from_text("english", "one")),
@@ -153,29 +162,36 @@ fn test_explanations() -> Result<()> {
   ];
 
   for query in &test_queries {
-    // The query-backed source case requires DoubleValuesSource::from_query.
-    check_explanations(&searcher, query, from_int_field("int"))?;
-    check_explanations(&searcher, query, from_long_field("long"))?;
-    check_explanations(&searcher, query, from_float_field("float"))?;
-    check_explanations(&searcher, query, from_double_field("double"))?;
-    check_explanations(&searcher, query, from_double_field("onefield"))?;
-    check_explanations(&searcher, query, constant(5.45))?;
+    let source = from_query(TermQuery::new(Term::from_text("english", "one")).into());
+    check_explanations(searcher, query, source.into())?;
+    check_explanations(searcher, query, from_int_field("int").into())?;
+    check_explanations(searcher, query, from_long_field("long").into())?;
+    check_explanations(searcher, query, from_float_field("float").into())?;
+    check_explanations(searcher, query, from_double_field("double").into())?;
+    check_explanations(searcher, query, from_double_field("onefield").into())?;
+    check_explanations(searcher, query, constant(5.45).into())?;
   }
   Ok(())
 }
 
-fn check_explanations<S>(searcher: &DefaultIndexSearchCR, query: &Query, source: S) -> Result<()>
-where
-  S: DoubleValuesSource<DefaultIRCRC>,
-{
+fn check_explanations(
+  searcher: &DefaultIndexSearchCR,
+  query: &Query,
+  source: DoubleValuesSourceEnum,
+) -> Result<()> {
   let rewritten = source.rewrite(searcher)?;
+  let score_mode = if source.needs_scores() {
+    ScoreMode::Complete
+  } else {
+    ScoreMode::CompleteNoScores
+  };
   let rewritten_query = searcher.rewrite(query.clone())?;
-  let weight = searcher.create_weight(rewritten_query, ScoreMode::CompleteNoScores, 1.0)?;
+  let weight = searcher.create_weight(rewritten_query, score_mode, 1.0)?;
   for context in searcher.get_leaf_contexts()? {
     let Some(mut scorer) = weight.scorer(context, searcher)? else {
       continue;
     };
-    let mut values = rewritten.get_values(context, None)?;
+    let mut values: Box<dyn DoubleValues> = rewritten.get_values(context, searcher)?.into();
     loop {
       let doc = scorer.next_doc()?;
       if doc == NO_MORE_DOCS {
@@ -186,14 +202,14 @@ where
         CheckHits::verify_explanation(
           "",
           doc,
-          values.double_value()? as f32,
+          values.double_value(Some(&mut from_scorer(&mut scorer)))? as f32,
           true,
-          &rewritten.explain(context, doc, score_explanation)?,
+          &rewritten.explain(context, doc, searcher, score_explanation)?,
         )?;
       } else {
         assert!(
           !rewritten
-            .explain(context, doc, score_explanation)?
+            .explain(context, doc, searcher, score_explanation)?
             .is_match()
         );
       }
@@ -203,9 +219,44 @@ where
 }
 
 #[test]
-#[ignore = "requires DoubleValuesSource::from_query"]
-fn test_query_double_values_source() {}
+fn test_query_double_values_source() -> Result<()> {
+  let searcher = &*SEARCHER;
+  let iterating_query = TermQuery::new(Term::from_text("english", "two"));
+  let approximating_query = PhraseQuery::from_terms_no_slop("english", ["hundred", "one"])?;
+
+  do_test_query_double_values_sources(searcher, iterating_query.into())?;
+  do_test_query_double_values_sources(searcher, approximating_query.into())
+}
 
 #[test]
 #[ignore = "requires DoubleValuesSource sorting"]
 fn test_rewrite_same() {}
+
+fn do_test_query_double_values_sources(
+  searcher: &DefaultIndexSearchCR,
+  query: Query,
+) -> Result<()> {
+  let source = from_query(query.clone()).rewrite(searcher)?;
+  let query = searcher.rewrite(query)?;
+  let weight = searcher.create_weight(query, ScoreMode::Complete, 1.0)?;
+  for context in searcher.get_leaf_contexts()? {
+    let Some(mut scorer) = weight.scorer(context, searcher)? else {
+      continue;
+    };
+    let mut values = source.get_values(context, searcher)?;
+    loop {
+      let doc = scorer.next_doc()?;
+      if doc == NO_MORE_DOCS {
+        break;
+      }
+      assert!(values.advance_exact(doc)?);
+      let score = f64::from(scorer.score()?);
+      let value = values.double_value(None)?;
+      assert!(
+        (score - value).abs() <= 0.00001,
+        "score {score} differs from value {value} for document {doc}"
+      );
+    }
+  }
+  Ok(())
+}

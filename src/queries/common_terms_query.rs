@@ -37,6 +37,7 @@ use crate::core::util::accountable::Accountable;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::number::format_java_float;
 use crate::core::util::ram_usage_estimator::QUERY_DEFAULT_RAM_BYTES_USED;
 use std::any::TypeId;
 use std::fmt::{Debug, Formatter};
@@ -425,41 +426,11 @@ impl CommonTermsQuery {
     let high = self.get_high_freq_minimum_number_should_match();
     if low > 0.0 || high > 0.0 {
       buffer.push_str("~(");
-      buffer.push_str(&Self::format_min_should_match(low));
-      buffer.push_str(&Self::format_min_should_match(high));
+      buffer.push_str(&format_java_float(low));
+      buffer.push_str(&format_java_float(high));
       buffer.push(')');
     }
     Ok(buffer)
-  }
-
-  fn format_min_should_match(value: f32) -> String {
-    if value.is_infinite() {
-      return if value.is_sign_positive() {
-        "Infinity".to_owned()
-      } else {
-        "-Infinity".to_owned()
-      };
-    }
-    if value.is_nan() || value == 0.0 {
-      return format!("{value:?}");
-    }
-    // Use the shortest precision, then format at that precision to break ties
-    // toward an even last digit as Java does.
-    if (1e-3..1e7).contains(&value.abs()) {
-      let decimal = format!("{value:?}");
-      let precision = decimal
-        .split_once('.')
-        .map_or(1, |(_, fraction)| fraction.len());
-      return format!("{value:.precision$}");
-    }
-    // Java uses scientific notation outside this range and retains at least
-    // one digit after the decimal point.
-    let scientific = format!("{value:E}");
-    let precision = scientific
-      .split_once('E')
-      .and_then(|(significand, _)| significand.split_once('.'))
-      .map_or(1, |(_, fraction)| fraction.len());
-    format!("{value:.precision$E}")
   }
 }
 

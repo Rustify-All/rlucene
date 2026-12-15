@@ -15,3 +15,4 @@
  * limitations under the License.
  */
 pub mod function_match_query;
+pub mod function_score_query;

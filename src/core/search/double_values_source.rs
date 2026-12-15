@@ -16,16 +16,25 @@
  */
 use crate::core::index::doc_values::{DocValues, Numeric, NumericDocValuesWithEmpty};
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
+use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::numeric_doc_values::NumericDocValues;
-use crate::core::search::double_values::DoubleValues;
+use crate::core::search::double_values::{DoubleValues, EmptyDoubleValues};
 use crate::core::search::explanation::Explanation;
 use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::query::{Query, QueryBase, QueryWeight, QueryWeightSsScorer};
+use crate::core::search::scorable::Scorable;
+use crate::core::search::score_mode::ScoreMode;
+use crate::core::search::scorer::{Scorer, TwoPhaseState};
 use crate::core::search::segment_cacheable::SegmentCacheable;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::sort_field_enum::SortFieldEnum;
+use crate::core::search::weight::Weight;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::queries::function::function_score_query::{
+  MultiplicativeBoostValuesSource, QueryBoostValues, QueryBoostValuesSource,
+};
 use std::fmt::{self, Display};
 use std::hash::{Hash, Hasher};
 
@@ -40,10 +49,8 @@ use std::hash::{Hash, Hasher};
 /// [`from_int_field`] for [`NumericDocValues`] fields with the corresponding
 /// encoding.
 ///
-/// Scores may be used as a source for value calculations by wrapping a scorer
-/// as [`DoubleValues`] and passing the resulting values to
-/// [`DoubleValuesSource::get_values`]. The scores can then be accessed by
-/// implementations that require them.
+/// Use [`SCORES`] to select the wrapped query's current score. Pass the
+/// values from [`from_scorer`] to [`DoubleValues::double_value`] when reading it.
 pub trait DoubleValuesSource<IRC>: SegmentCacheable<IRC> + Display
 where
   IRC: IndexReaderContext,
@@ -55,11 +62,12 @@ where
   ///
   /// If scores are not needed to calculate the values (i.e.,
   /// [`DoubleValuesSource::needs_scores`] returns `false`), callers may safely
-  /// pass `None` for the `scores` parameter.
+  /// pass `None` for the `scores` parameter. The source may borrow scores during
+  /// construction. Values that need the current score borrow it again when read.
   fn get_values(
     &self,
     ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
-    scores: Option<Box<dyn DoubleValues>>,
+    scores: Option<&mut dyn DoubleValues>,
   ) -> Result<Self::Values>;
 
   /// Return `true` if document scores are needed to calculate values.
@@ -89,7 +97,7 @@ where
   /// IndexReader-independent implementations can just return themselves.
   ///
   /// Queries that use [`DoubleValuesSource`] objects should call `rewrite`
-  /// during [`QueryBase::create_weight`](crate::core::search::query::QueryBase::create_weight) rather than during [`QueryBase::rewrite`](crate::core::search::query::QueryBase::rewrite) to
+  /// during [`QueryBase::create_weight`] rather than during [`QueryBase::rewrite`] to
   /// avoid IndexReader reference leakage.
   ///
   /// For the same reason, implementations that cache references to the
@@ -119,7 +127,7 @@ where
   fn get_values(
     &self,
     ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
-    scores: Option<Box<dyn DoubleValues>>,
+    scores: Option<&mut dyn DoubleValues>,
   ) -> Result<Self::Values> {
     self.as_ref().get_values(ctx, scores)
   }
@@ -154,29 +162,73 @@ where
 
 /// Built-in sources for queries that take a [`DoubleValuesSource`].
 ///
-/// Queries select a concrete source before they build a scorer, so document
-/// iteration can use that source's [`DoubleValues`] directly.
+/// Resolve the source once per leaf so scoring does not have to match this enum per document.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub enum DoubleValuesSourceEnum {
+pub enum DoubleValuesSourceEnum<Q = QueryDoubleValuesSource> {
   DoubleField(DoubleFieldDoubleValuesSource),
   FloatField(FloatFieldDoubleValuesSource),
   LongField(LongFieldDoubleValuesSource),
   Constant(ConstantValuesSource),
+  Scores,
+  Query(Q),
+  MultiplicativeBoost(MultiplicativeBoostValuesSource<Q>),
+  // Only FunctionScoreQuery::boost_by_query constructs this source.
+  #[doc(hidden)]
+  QueryBoost(QueryBoostValuesSource<Q>),
 }
 
+/// Rewriting replaces each query source with its weight for this searcher.
+pub(crate) type RewrittenDoubleValuesSource<IRC, SIM> =
+  DoubleValuesSourceEnum<WeightDoubleValuesSource<IRC, SIM>>;
+
 impl DoubleValuesSourceEnum {
+  /// Returns whether computing values requires the wrapped query's scores.
+  pub fn needs_scores(&self) -> bool {
+    match self {
+      Self::DoubleField(_)
+      | Self::FloatField(_)
+      | Self::LongField(_)
+      | Self::Constant(_)
+      | Self::Query(_) => false,
+      Self::Scores => true,
+      Self::MultiplicativeBoost(source) => source.needs_scores(),
+      Self::QueryBoost(source) => source.needs_scores(),
+    }
+  }
+
   /// Returns the source specialized for the given searcher.
-  pub(crate) fn rewrite<IRC, SIM>(&self, searcher: &IndexSearcher<IRC, SIM>) -> Result<Self>
+  pub(crate) fn rewrite<IRC, SIM>(
+    &self,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<RewrittenDoubleValuesSource<IRC, SIM>>
   where
-    IRC: IndexReaderContext,
+    IRC: IndexReaderContext + 'static,
     SIM: Similarity,
     IndexSearcher<IRC, SIM>: Sync,
   {
     match self {
-      Self::DoubleField(source) => Ok(Self::DoubleField(source.rewrite(searcher)?)),
-      Self::FloatField(source) => Ok(Self::FloatField(source.rewrite(searcher)?)),
-      Self::LongField(source) => Ok(Self::LongField(source.rewrite(searcher)?)),
-      Self::Constant(source) => Ok(Self::Constant(source.rewrite(searcher)?)),
+      Self::DoubleField(source) => source
+        .rewrite(searcher)
+        .map(RewrittenDoubleValuesSource::DoubleField),
+      Self::FloatField(source) => source
+        .rewrite(searcher)
+        .map(RewrittenDoubleValuesSource::FloatField),
+      Self::LongField(source) => source
+        .rewrite(searcher)
+        .map(RewrittenDoubleValuesSource::LongField),
+      Self::Constant(source) => source
+        .rewrite(searcher)
+        .map(RewrittenDoubleValuesSource::Constant),
+      Self::Scores => Ok(RewrittenDoubleValuesSource::Scores),
+      Self::Query(source) => source
+        .rewrite(searcher)
+        .map(RewrittenDoubleValuesSource::Query),
+      Self::MultiplicativeBoost(source) => source
+        .rewrite(searcher)
+        .map(RewrittenDoubleValuesSource::MultiplicativeBoost),
+      Self::QueryBoost(source) => source
+        .rewrite(searcher)
+        .map(RewrittenDoubleValuesSource::QueryBoost),
     }
   }
 }
@@ -205,24 +257,147 @@ impl From<ConstantValuesSource> for DoubleValuesSourceEnum {
   }
 }
 
-impl Display for DoubleValuesSourceEnum {
+impl From<QueryDoubleValuesSource> for DoubleValuesSourceEnum {
+  fn from(source: QueryDoubleValuesSource) -> Self {
+    Self::Query(source)
+  }
+}
+
+impl<Q: Display> Display for DoubleValuesSourceEnum<Q> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::DoubleField(source) => Display::fmt(source, f),
       Self::FloatField(source) => Display::fmt(source, f),
       Self::LongField(source) => Display::fmt(source, f),
       Self::Constant(source) => Display::fmt(source, f),
+      Self::Scores => f.write_str("scores"),
+      Self::Query(source) => Display::fmt(source, f),
+      Self::MultiplicativeBoost(source) => Display::fmt(source, f),
+      Self::QueryBoost(source) => Display::fmt(source, f),
     }
   }
 }
 
-impl<IRC: IndexReaderContext> SegmentCacheable<IRC> for DoubleValuesSourceEnum {
+impl<IRC: IndexReaderContext, Q: SegmentCacheable<IRC>> SegmentCacheable<IRC>
+  for DoubleValuesSourceEnum<Q>
+{
   fn is_cacheable(&self, ctx: &LeafReaderContext<IRCLeafReader<IRC>>) -> Result<bool> {
     match self {
       Self::DoubleField(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::FloatField(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::LongField(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::Constant(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
+      Self::Scores => Ok(false),
+      Self::Query(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
+      Self::MultiplicativeBoost(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
+      Self::QueryBoost(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
+    }
+  }
+}
+
+/// The concrete values selected for a leaf. Consumed before scoring starts.
+pub(crate) enum LeafDoubleValues<N, S> {
+  DoubleField(FieldDoubleValues<N, DoubleBitsDecoder>),
+  FloatField(FieldDoubleValues<N, FloatBitsDecoder>),
+  LongField(FieldDoubleValues<N, LongToDoubleDecoder>),
+  Constant(ConstantDoubleValues),
+  Scores(ScoresDoubleValues),
+  Query(QueryDoubleValues<S>),
+  TwoPhaseQuery(TwoPhaseQueryDoubleValues<S>),
+  Empty(EmptyDoubleValues),
+  QueryBoost(QueryBoostValues<QueryDoubleValues<S>>),
+  TwoPhaseQueryBoost(QueryBoostValues<TwoPhaseQueryDoubleValues<S>>),
+  EmptyQueryBoost(QueryBoostValues<EmptyDoubleValues>),
+  MultiplicativeBoost(Box<Self>),
+}
+
+pub(crate) type LeafValues<IRC, SIM> = LeafDoubleValues<
+  <IRCLeafReader<IRC> as LeafReader>::NumericDocValues,
+  QueryWeightSsScorer<IRC, SIM>,
+>;
+
+// Select the concrete type once per leaf. The caller handles the two sources
+// that need the wrapped query's score.
+macro_rules! dispatch_leaf_values {
+  ($values:expr, |$v:ident| $body:expr, $($pattern:pat => $other:expr),+ $(,)?) => {
+    match $values {
+      LeafDoubleValues::DoubleField($v) => $body,
+      LeafDoubleValues::FloatField($v) => $body,
+      LeafDoubleValues::LongField($v) => $body,
+      LeafDoubleValues::Constant($v) => $body,
+      LeafDoubleValues::Query($v) => $body,
+      LeafDoubleValues::TwoPhaseQuery($v) => $body,
+      LeafDoubleValues::Empty($v) => $body,
+      LeafDoubleValues::QueryBoost($v) => $body,
+      LeafDoubleValues::TwoPhaseQueryBoost($v) => $body,
+      LeafDoubleValues::EmptyQueryBoost($v) => $body,
+      $($pattern => $other,)+
+    }
+  };
+}
+pub(crate) use dispatch_leaf_values;
+
+impl<IRC: IndexReaderContext + 'static, SIM: Similarity> RewrittenDoubleValuesSource<IRC, SIM> {
+  pub(crate) fn get_values(
+    &self,
+    ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<LeafValues<IRC, SIM>>
+  where
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    use LeafDoubleValues as Values;
+    Ok(match self {
+      Self::DoubleField(source) => DoubleValuesSource::<IRC>::get_values(source, ctx, None)?
+        .into_present()
+        .map_or(Values::Empty(EmptyDoubleValues), Values::DoubleField),
+      Self::FloatField(source) => DoubleValuesSource::<IRC>::get_values(source, ctx, None)?
+        .into_present()
+        .map_or(Values::Empty(EmptyDoubleValues), Values::FloatField),
+      Self::LongField(source) => DoubleValuesSource::<IRC>::get_values(source, ctx, None)?
+        .into_present()
+        .map_or(Values::Empty(EmptyDoubleValues), Values::LongField),
+      Self::Constant(source) => {
+        Values::Constant(DoubleValuesSource::<IRC>::get_values(source, ctx, None)?)
+      },
+      Self::Scores => Values::Scores(ScoresDoubleValues),
+      Self::Query(source) => match source.get_values(ctx, searcher)? {
+        QueryDoubleValuesWithEmpty::Values(values) => Values::Query(values),
+        QueryDoubleValuesWithEmpty::TwoPhase(values) => Values::TwoPhaseQuery(values),
+        QueryDoubleValuesWithEmpty::Empty(values) => Values::Empty(values),
+      },
+      Self::MultiplicativeBoost(source) => source.get_values(ctx, searcher)?,
+      Self::QueryBoost(source) => source.get_values(ctx, searcher)?,
+    })
+  }
+
+  pub(crate) fn explain(
+    &self,
+    ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
+    doc_id: i32,
+    searcher: &IndexSearcher<IRC, SIM>,
+    score_explanation: Explanation,
+  ) -> Result<Explanation>
+  where
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    match self {
+      Self::DoubleField(source) => {
+        DoubleValuesSource::<IRC>::explain(source, ctx, doc_id, score_explanation)
+      },
+      Self::FloatField(source) => {
+        DoubleValuesSource::<IRC>::explain(source, ctx, doc_id, score_explanation)
+      },
+      Self::LongField(source) => {
+        DoubleValuesSource::<IRC>::explain(source, ctx, doc_id, score_explanation)
+      },
+      Self::Constant(source) => {
+        DoubleValuesSource::<IRC>::explain(source, ctx, doc_id, score_explanation)
+      },
+      Self::Scores => Ok(score_explanation),
+      Self::Query(source) => source.explain(ctx, doc_id, searcher, score_explanation),
+      Self::MultiplicativeBoost(source) => source.explain(ctx, doc_id, searcher, score_explanation),
+      Self::QueryBoost(source) => source.explain(ctx, doc_id, searcher, score_explanation),
     }
   }
 }
@@ -253,6 +428,25 @@ pub fn from_long_field<F: Into<String>>(field: F) -> LongFieldDoubleValuesSource
 /// Creates a [`DoubleValuesSource`] that wraps an int-valued field.
 pub fn from_int_field<F: Into<String>>(field: F) -> LongFieldDoubleValuesSource {
   from_long_field(field)
+}
+
+/// A value source that exposes the current document's score.
+///
+/// Evaluating this source requires the wrapped query to provide scores.
+pub const SCORES: DoubleValuesSourceEnum = DoubleValuesSourceEnum::Scores;
+
+pub(crate) struct ScoresDoubleValues;
+
+impl DoubleValues for ScoresDoubleValues {
+  #[inline]
+  fn double_value(&mut self, scores: Option<&mut dyn DoubleValues>) -> Result<f64> {
+    let scores = scores.ok_or_else(|| LuceneError::illegal_state("SCORES requires scores"))?;
+    scores.double_value(None)
+  }
+
+  fn advance_exact(&mut self, _doc: i32) -> Result<bool> {
+    Ok(true)
+  }
 }
 
 /// Creates a [`DoubleValuesSource`] that always returns a constant value.
@@ -325,7 +519,7 @@ impl<IRC: IndexReaderContext> DoubleValuesSource<IRC> for ConstantValuesSource {
   fn get_values(
     &self,
     _ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
-    _scores: Option<Box<dyn DoubleValues>>,
+    _scores: Option<&mut dyn DoubleValues>,
   ) -> Result<Self::Values> {
     Ok(ConstantDoubleValues { value: self.value })
   }
@@ -404,8 +598,32 @@ pub struct ConstantDoubleValues {
 }
 
 impl DoubleValues for ConstantDoubleValues {
-  fn double_value(&mut self) -> Result<f64> {
+  fn double_value(&mut self, _scores: Option<&mut dyn DoubleValues>) -> Result<f64> {
     Ok(self.value)
+  }
+
+  fn advance_exact(&mut self, _doc: i32) -> Result<bool> {
+    Ok(true)
+  }
+}
+
+/// Returns values that wrap the scores from a [`Scorable`].
+///
+/// The caller positions the scorer. Each call to [`DoubleValues::double_value`]
+/// reads its current score. Use a score-caching scorer when separate consumers
+/// repeatedly request the same score.
+pub fn from_scorer<S: Scorable>(scorer: S) -> ScorerDoubleValues<S> {
+  ScorerDoubleValues { scorer }
+}
+
+/// Values backed by a scorer at its current document.
+pub struct ScorerDoubleValues<S> {
+  scorer: S,
+}
+
+impl<S: Scorable> DoubleValues for ScorerDoubleValues<S> {
+  fn double_value(&mut self, _scores: Option<&mut dyn DoubleValues>) -> Result<f64> {
+    self.scorer.score().map(f64::from)
   }
 
   fn advance_exact(&mut self, _doc: i32) -> Result<bool> {
@@ -434,7 +652,7 @@ impl<IRC: IndexReaderContext, D: FieldValueDecoder> DoubleValuesSource<IRC>
   fn get_values(
     &self,
     ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
-    _scores: Option<Box<dyn DoubleValues>>,
+    _scores: Option<&mut dyn DoubleValues>,
   ) -> Result<Self::Values> {
     let values = DocValues::get_numeric(ctx.reader(), &self.field)?;
     Ok(FieldDoubleValues {
@@ -456,7 +674,7 @@ impl<IRC: IndexReaderContext, D: FieldValueDecoder> DoubleValuesSource<IRC>
     let mut values = <Self as DoubleValuesSource<IRC>>::get_values(self, ctx, None)?;
     if values.advance_exact(doc_id)? {
       Ok(Explanation::match_no_details(
-        values.double_value()?,
+        values.double_value(None)?,
         self.to_string(),
       ))
     } else {
@@ -507,12 +725,192 @@ impl<N, D> FieldDoubleValues<NumericDocValuesWithEmpty<N>, D> {
 }
 
 impl<N: NumericDocValues, D: FieldValueDecoder> DoubleValues for FieldDoubleValues<N, D> {
-  fn double_value(&mut self) -> Result<f64> {
+  fn double_value(&mut self, _scores: Option<&mut dyn DoubleValues>) -> Result<f64> {
     let raw = self.values.long_value()?;
     Ok(self.decoder.decode(raw))
   }
 
   fn advance_exact(&mut self, doc: i32) -> Result<bool> {
     self.values.advance_exact(doc)
+  }
+}
+
+/// Creates a value source that returns scores from a query.
+pub fn from_query(query: Query) -> QueryDoubleValuesSource {
+  QueryDoubleValuesSource {
+    query: Box::new(query),
+  }
+}
+
+/// A query whose scores can be used as values after rewriting against a searcher.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct QueryDoubleValuesSource {
+  query: Box<Query>,
+}
+
+impl QueryDoubleValuesSource {
+  /// Rewrites the query and creates a weight that supplies its scores.
+  pub fn rewrite<IRC, SIM>(
+    &self,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<WeightDoubleValuesSource<IRC, SIM>>
+  where
+    IRC: IndexReaderContext + 'static,
+    SIM: Similarity,
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    let query = searcher.rewrite(self.query.as_ref().clone())?;
+    let weight = query.create_weight(searcher, &ScoreMode::Complete, 1.0)?;
+    Ok(WeightDoubleValuesSource { weight })
+  }
+}
+
+impl Display for QueryDoubleValuesSource {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let query = self.query.to_string("").map_err(|_| fmt::Error)?;
+    write!(f, "score({query})")
+  }
+}
+
+impl<IRC: IndexReaderContext> SegmentCacheable<IRC> for QueryDoubleValuesSource {
+  fn is_cacheable(&self, _ctx: &LeafReaderContext<IRCLeafReader<IRC>>) -> Result<bool> {
+    Ok(false)
+  }
+}
+
+/// A rewritten query value source that creates a scorer for each leaf.
+pub struct WeightDoubleValuesSource<IRC: IndexReaderContext + 'static, SIM: Similarity> {
+  weight: QueryWeight<IRC, SIM>,
+}
+
+impl<IRC: IndexReaderContext + 'static, SIM: Similarity> WeightDoubleValuesSource<IRC, SIM> {
+  /// Returns the scores for a leaf, or empty values if its weight has no scorer.
+  pub fn get_values(
+    &self,
+    ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<QueryDoubleValuesWithEmpty<QueryWeightSsScorer<IRC, SIM>>>
+  where
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    let Some(scorer) = self.weight.scorer(ctx, searcher)? else {
+      return Ok(QueryDoubleValuesWithEmpty::Empty(EmptyDoubleValues));
+    };
+    Ok(match scorer.has_two_phase_iterator() {
+      TwoPhaseState::No => QueryDoubleValuesWithEmpty::Values(QueryDoubleValues { scorer }),
+      TwoPhaseState::Yes => QueryDoubleValuesWithEmpty::TwoPhase(TwoPhaseQueryDoubleValues {
+        scorer,
+        two_phase_match: None,
+      }),
+    })
+  }
+
+  /// Explains the wrapped query's score for the given document.
+  pub fn explain(
+    &self,
+    ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
+    doc_id: i32,
+    searcher: &IndexSearcher<IRC, SIM>,
+    _score_explanation: Explanation,
+  ) -> Result<Explanation>
+  where
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    self.weight.explain(ctx, doc_id, searcher)
+  }
+}
+
+impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Display
+  for WeightDoubleValuesSource<IRC, SIM>
+{
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let query = self
+      .weight
+      .get_query()
+      .to_string("")
+      .map_err(|_| fmt::Error)?;
+    write!(f, "score({query})")
+  }
+}
+
+impl<IRC: IndexReaderContext + 'static, SIM: Similarity> SegmentCacheable<IRC>
+  for WeightDoubleValuesSource<IRC, SIM>
+{
+  fn is_cacheable(&self, _ctx: &LeafReaderContext<IRCLeafReader<IRC>>) -> Result<bool> {
+    Ok(false)
+  }
+}
+
+/// A query's values, including leaves where the weight has no scorer.
+pub enum QueryDoubleValuesWithEmpty<S> {
+  Values(QueryDoubleValues<S>),
+  TwoPhase(TwoPhaseQueryDoubleValues<S>),
+  Empty(EmptyDoubleValues),
+}
+
+impl<S: Scorer> DoubleValues for QueryDoubleValuesWithEmpty<S> {
+  fn double_value(&mut self, scores: Option<&mut dyn DoubleValues>) -> Result<f64> {
+    match self {
+      Self::Values(values) => values.double_value(scores),
+      Self::TwoPhase(values) => values.double_value(scores),
+      Self::Empty(values) => values.double_value(scores),
+    }
+  }
+
+  fn advance_exact(&mut self, doc: i32) -> Result<bool> {
+    match self {
+      Self::Values(values) => values.advance_exact(doc),
+      Self::TwoPhase(values) => values.advance_exact(doc),
+      Self::Empty(values) => values.advance_exact(doc),
+    }
+  }
+}
+
+/// Values from a query whose iterator only visits matching documents.
+pub struct QueryDoubleValues<S> {
+  scorer: S,
+}
+
+impl<S: Scorer> DoubleValues for QueryDoubleValues<S> {
+  fn double_value(&mut self, _scores: Option<&mut dyn DoubleValues>) -> Result<f64> {
+    self.scorer.score().map(f64::from)
+  }
+
+  fn advance_exact(&mut self, doc: i32) -> Result<bool> {
+    let mut current = self.scorer.doc_id();
+    if current < doc {
+      current = self.scorer.advance(doc)?;
+    }
+    Ok(current == doc)
+  }
+}
+
+/// Values from a query that must verify its approximation before scoring.
+pub struct TwoPhaseQueryDoubleValues<S> {
+  scorer: S,
+  // Cache matches() for repeated score requests on the same candidate.
+  two_phase_match: Option<bool>,
+}
+
+impl<S: Scorer> DoubleValues for TwoPhaseQueryDoubleValues<S> {
+  fn double_value(&mut self, _scores: Option<&mut dyn DoubleValues>) -> Result<f64> {
+    self.scorer.score().map(f64::from)
+  }
+
+  fn advance_exact(&mut self, doc: i32) -> Result<bool> {
+    let mut current = self.scorer.approx_doc_id();
+    if current < doc {
+      current = self.scorer.approx_advance(doc)?;
+      self.two_phase_match = None;
+    }
+    if current != doc {
+      return Ok(false);
+    }
+    if let Some(matched) = self.two_phase_match {
+      return Ok(matched);
+    }
+    let matched = self.scorer.matches()?;
+    self.two_phase_match = Some(matched);
+    Ok(matched)
   }
 }

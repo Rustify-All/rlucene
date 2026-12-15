@@ -23,6 +23,38 @@ use crate::impl_from_for_enum;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
+/// Formats a float using the decimal and exponent conventions of Java's `Float.toString`.
+pub(crate) fn format_java_float(value: f32) -> String {
+  if value.is_infinite() {
+    return if value.is_sign_positive() {
+      "Infinity".to_owned()
+    } else {
+      "-Infinity".to_owned()
+    };
+  }
+  if value.is_nan() || value == 0.0 {
+    return format!("{value:?}");
+  }
+  // Use the shortest precision, then format at that precision to break ties
+  // toward an even last digit as Java does.
+  if (1e-3..1e7).contains(&value.abs()) {
+    let decimal = format!("{value:?}");
+    let precision = decimal
+      .split_once('.')
+      .map_or(1, |(_, fraction)| fraction.len());
+    return format!("{value:.precision$}");
+  }
+
+  // Java uses scientific notation outside this range and retains at least
+  // one digit after the decimal point.
+  let scientific = format!("{value:E}");
+  let precision = scientific
+    .split_once('E')
+    .and_then(|(significand, _)| significand.split_once('.'))
+    .map_or(1, |(_, fraction)| fraction.len());
+  format!("{value:.precision$E}")
+}
+
 #[derive(Debug, Clone)]
 pub enum Number {
   U8(u8),

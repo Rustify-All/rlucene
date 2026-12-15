@@ -16,33 +16,27 @@
  */
 use crate::core::index::index_reader::{Identity, IndexReader};
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
-use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::search::approximation_disi::{ApproximationBitSetAccess, ApproximationDISI};
-use crate::core::search::constant_score_scorer::{
-  ConstantScoreScorer, ConstantScoreTwoPhaseScorer,
-};
+use crate::core::search::constant_score_scorer::ConstantScoreScorer;
 use crate::core::search::constant_score_weight::ConstantScoreWeight;
 use crate::core::search::doc_id_set_iterator::{AllDISI, BitSetIteratorAccess, DocIdSetIterator};
-use crate::core::search::double_values::{DoubleValues, EmptyDoubleValues};
+use crate::core::search::double_values::DoubleValues;
 use crate::core::search::double_values_source::{
-  DoubleValuesSource, DoubleValuesSourceEnum, FieldDoubleValues, FieldValueDecoder,
-  FieldValuesSource,
+  DoubleValuesSourceEnum, LeafDoubleValues, RewrittenDoubleValuesSource, dispatch_leaf_values,
 };
 use crate::core::search::explanation::Explanation;
 use crate::core::search::index_searcher::IndexSearcher;
-use crate::core::search::query::{QueryBase, QueryRef, QueryWeightSsScorer};
-use crate::core::search::query_scorer::IntoQueryScorer;
+use crate::core::search::query::{QueryBase, QueryRef, QueryWeightSs};
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
-use crate::core::search::scorer_types::LeafScorerTypes;
 use crate::core::search::segment_cacheable::SegmentCacheable;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::two_phase_iterator::TwoPhaseIterator;
 use crate::core::search::weight::{DefaultScorerSupplier, Weight};
 use crate::core::util::accountable::Accountable;
 use crate::core::util::core_helper::HasIdentity;
-use crate::core::util::error::lucene_error::Result;
+use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::ram_usage_estimator::QUERY_DEFAULT_RAM_BYTES_USED;
 use std::fmt::{self, Debug, Formatter};
 use std::hash::{Hash, Hasher};
@@ -92,7 +86,7 @@ impl FunctionMatchQuery {
 
 impl QueryBase for FunctionMatchQuery {
   type Weight<IRC, SIM>
-    = FunctionMatchWeight
+    = FunctionMatchWeight<IRC, SIM>
   where
     IRC: IndexReaderContext + 'static,
     SIM: Similarity;
@@ -160,45 +154,48 @@ impl Accountable for FunctionMatchQuery {
 }
 
 /// The constant-score weight created by [`FunctionMatchQuery`].
-pub struct FunctionMatchWeight {
+pub struct FunctionMatchWeight<IRC: IndexReaderContext + 'static, SIM: Similarity> {
   base: ConstantScoreWeight,
   query: FunctionMatchQuery,
-  source: DoubleValuesSourceEnum,
+  source: RewrittenDoubleValuesSource<IRC, SIM>,
   score_mode: ScoreMode,
 }
 
-impl<IRC, SIM> Weight<IRC, SIM> for FunctionMatchWeight
+impl<IRC, SIM> Weight<IRC, SIM> for FunctionMatchWeight<IRC, SIM>
 where
   IRC: IndexReaderContext + 'static,
   SIM: Similarity,
 {
-  type ScorerSupplier = DefaultScorerSupplier<QueryWeightSsScorer<IRC, SIM>>;
+  type ScorerSupplier = QueryWeightSs<IRC, SIM>;
 
   fn scorer_supplier(
     &self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
-    _searcher: &IndexSearcher<IRC, SIM>,
+    searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<Option<Self::ScorerSupplier>>
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    // Select the concrete values before constructing the leaf scorer.
-    let scorer = match &self.source {
-      DoubleValuesSourceEnum::DoubleField(source) => {
-        self.scorer_for_field::<IRC, SIM, _>(source, context)?
-      },
-      DoubleValuesSourceEnum::FloatField(source) => {
-        self.scorer_for_field::<IRC, SIM, _>(source, context)?
-      },
-      DoubleValuesSourceEnum::LongField(source) => {
-        self.scorer_for_field::<IRC, SIM, _>(source, context)?
-      },
-      DoubleValuesSourceEnum::Constant(source) => {
-        let values = DoubleValuesSource::<IRC>::get_values(source, context, None)?;
-        self.scorer_for_values::<IRC, SIM, _>(values, context.reader().max_doc()?)
-      },
-    };
-    Ok(Some(DefaultScorerSupplier::new(scorer)))
+    if self.query.source.needs_scores() {
+      return Err(LuceneError::illegal_argument(
+        "FunctionMatchQuery requires a value source that does not need scores",
+      ));
+    }
+    let values = self.source.get_values(context, searcher)?;
+    let approximation = AllDISI::new(context.reader().max_doc()?);
+    let supplier = dispatch_leaf_values!(values, |values| {
+      let two_phase = FunctionMatchTwoPhaseIterator {
+        approximation,
+        values,
+        filter: Arc::clone(&self.query.filter),
+        match_cost: self.query.match_cost,
+      };
+      let scorer = ConstantScoreScorer::from_tpi(self.base.score(), self.score_mode, two_phase);
+      DefaultScorerSupplier::new(scorer).into()
+    }, LeafDoubleValues::Scores(_) | LeafDoubleValues::MultiplicativeBoost(_) => {
+      return Err(LuceneError::illegal_state("Unexpected score-dependent values"));
+    });
+    Ok(Some(supplier))
   }
 
   fn explain(
@@ -222,53 +219,11 @@ where
   }
 }
 
-impl<IRC: IndexReaderContext> SegmentCacheable<IRC> for FunctionMatchWeight {
+impl<IRC: IndexReaderContext + 'static, SIM: Similarity> SegmentCacheable<IRC>
+  for FunctionMatchWeight<IRC, SIM>
+{
   fn is_cacheable(&self, context: &LeafReaderContext<IRCLeafReader<IRC>>) -> Result<bool> {
     SegmentCacheable::<IRC>::is_cacheable(&self.query.source, context)
-  }
-}
-
-impl FunctionMatchWeight {
-  fn scorer_for_field<IRC, SIM, D>(
-    &self,
-    source: &FieldValuesSource<D>,
-    context: &LeafReaderContext<IRCLeafReader<IRC>>,
-  ) -> Result<QueryWeightSsScorer<IRC, SIM>>
-  where
-    IRC: IndexReaderContext + 'static,
-    SIM: Similarity,
-    D: FieldValueDecoder,
-    ConstantScoreTwoPhaseScorer<
-      FunctionMatchTwoPhaseIterator<
-        FieldDoubleValues<<IRCLeafReader<IRC> as LeafReader>::NumericDocValues, D>,
-      >,
-    >: IntoQueryScorer<LeafScorerTypes<IRCLeafReader<IRC>, SIM>>,
-  {
-    let values = DoubleValuesSource::<IRC>::get_values(source, context, None)?;
-    let max_doc = context.reader().max_doc()?;
-    Ok(match values.into_present() {
-      Some(values) => self.scorer_for_values::<IRC, SIM, _>(values, max_doc),
-      // Keep the all-documents approximation and its cost on leaves without the field.
-      None => self.scorer_for_values::<IRC, SIM, EmptyDoubleValues>(EmptyDoubleValues, max_doc),
-    })
-  }
-
-  fn scorer_for_values<IRC, SIM, V>(&self, values: V, max_doc: i32) -> QueryWeightSsScorer<IRC, SIM>
-  where
-    IRC: IndexReaderContext + 'static,
-    SIM: Similarity,
-    V: DoubleValues,
-    ConstantScoreTwoPhaseScorer<FunctionMatchTwoPhaseIterator<V>>:
-      IntoQueryScorer<LeafScorerTypes<IRCLeafReader<IRC>, SIM>>,
-  {
-    let two_phase = FunctionMatchTwoPhaseIterator {
-      approximation: AllDISI::new(max_doc),
-      values,
-      filter: Arc::clone(&self.query.filter),
-      match_cost: self.query.match_cost,
-    };
-    let scorer = ConstantScoreScorer::from_tpi(self.base.score(), self.score_mode, two_phase);
-    QueryWeightSsScorer::<IRC, SIM>::new(scorer)
   }
 }
 
@@ -284,7 +239,7 @@ impl<V: DoubleValues> TwoPhaseIterator for FunctionMatchTwoPhaseIterator<V> {
   fn matches(&mut self) -> Result<bool> {
     Ok(
       self.values.advance_exact(self.approximation.doc_id())?
-        && (self.filter)(self.values.double_value()?),
+        && (self.filter)(self.values.double_value(None)?),
     )
   }
 
