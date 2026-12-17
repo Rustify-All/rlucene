@@ -816,28 +816,27 @@ impl MemorySegmentIndexInput {
     if N == 1 {
       return Err(Self::eof());
     }
+    self.read_absolute_multi(index, offset)
+  }
+  #[cold]
+  fn read_absolute_multi<const N: usize>(
+    &self,
+    index: usize,
+    mut position: usize,
+  ) -> Result<[u8; N]> {
     let range = (self.start, self.length, self.power);
     let last = ((self.start & ((1usize << self.power) - 1)) + self.length) >> self.power;
     if index > last {
       return Err(Self::eof());
     }
     let mut state = self.state.lock();
-    let mut position = offset;
-    let result = Self::read_absolute_multi(&self.file, range, &mut state, &mut position, index);
+    let result = Self::load_segment(&self.file, range, &mut state, index).and_then(|()| {
+      state.index = index;
+      Self::read_scalar(&self.file, range, &mut state, &mut position)
+    });
+    // Preserve the cursor even when the read reached EOF partway through.
     self.position.store(position, Ordering::Relaxed);
     result
-  }
-  #[cold]
-  fn read_absolute_multi<const N: usize>(
-    file: &MappedFile,
-    range: (usize, usize, u32),
-    state: &mut SegmentState,
-    position: &mut usize,
-    index: usize,
-  ) -> Result<[u8; N]> {
-    Self::load_segment(file, range, state, index)?;
-    state.index = index;
-    Self::read_scalar(file, range, state, position)
   }
   #[cfg(unix)]
   fn advise_first<F>(&self, pos: usize, length: usize, advice: F) -> Result<()>

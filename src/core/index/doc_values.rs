@@ -1146,6 +1146,7 @@ impl<A> DocValuesIterator for SortedDocValuesWithEmpty<A>
 where
   A: DocValuesIterator,
 {
+  #[inline(always)]
   fn advance_exact(&mut self, target: i32) -> Result<bool> {
     match self {
       Self::A(inner) => inner.advance_exact(target),

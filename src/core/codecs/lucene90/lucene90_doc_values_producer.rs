@@ -2313,6 +2313,7 @@ impl<I> DocValuesIterator for BaseSortedDocValuesOrdinals<I>
 where
   I: IndexInput,
 {
+  #[inline(always)]
   fn advance_exact(&mut self, target: i32) -> Result<bool> {
     self.ords.advance_exact(target)
   }

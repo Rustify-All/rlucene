@@ -60,6 +60,7 @@ impl<T: ApproximationDISI + ?Sized> ApproximationDISI for Box<T> {
   fn approx_doc_id(&self) -> i32 {
     (**self).approx_doc_id()
   }
+  #[inline(always)]
   fn approx_next_doc(&mut self) -> Result<i32> {
     (**self).approx_next_doc()
   }

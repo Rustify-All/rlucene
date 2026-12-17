@@ -477,6 +477,7 @@ where
     self.singleton.doc_id()
   }
 
+  #[inline(always)]
   fn approx_next_doc(&mut self) -> Result<i32> {
     self.singleton.next_doc()
   }
@@ -519,6 +520,7 @@ impl<S> TwoPhaseIterator for SingletonTermSetTwoPhaseIterator<S>
 where
   S: SortedDocValues,
 {
+  #[inline(always)]
   fn matches(&mut self) -> Result<bool> {
     Ok(self.term_set.get(self.singleton.ord_value()? as usize))
   }
@@ -594,6 +596,7 @@ impl<S> TwoPhaseIterator for SortedSetTermSetTwoPhaseIterator<S>
 where
   S: SortedSetDocValues,
 {
+  #[inline(always)]
   fn matches(&mut self) -> Result<bool> {
     for _ in 0..self.values.doc_value_count()? {
       let value = self.values.next_ord()?;

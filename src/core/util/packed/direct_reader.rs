@@ -1065,6 +1065,7 @@ impl<R> FromSliceShared<R> for DirectPackedEnum<R>
 where
   R: RandomAccessInput,
 {
+  #[inline(always)]
   fn read_from_slice_shared(&self, index: usize, slice: Option<&R>) -> Result<i64> {
     match self {
       DirectPackedEnum::Direct1(reader) => reader.read_from_slice_shared(index, slice),

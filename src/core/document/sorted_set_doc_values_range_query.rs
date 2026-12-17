@@ -552,6 +552,7 @@ where
     self.singleton.doc_id()
   }
 
+  #[inline(always)]
   fn approx_next_doc(&mut self) -> Result<i32> {
     self.singleton.next_doc()
   }
@@ -594,9 +595,13 @@ impl<S> TwoPhaseIterator for TwoPhaseIterator5<S>
 where
   S: SortedDocValues,
 {
+  #[inline(always)]
   fn matches(&mut self) -> Result<bool> {
     let ord = self.singleton.ord_value()? as i64;
-    Ok(ord >= self.min_ord && ord <= self.max_ord)
+    // In a non-empty range, ordinals below the lower bound wrap past its width.
+    let offset = ord.wrapping_sub(self.min_ord) as u64;
+    let width = self.max_ord.wrapping_sub(self.min_ord) as u64;
+    Ok(self.min_ord <= self.max_ord && offset <= width)
   }
 
   fn match_cost(&self) -> f32 {
@@ -670,6 +675,7 @@ impl<S> TwoPhaseIterator for TwoPhaseIterator6<S>
 where
   S: SortedSetDocValues,
 {
+  #[inline(always)]
   fn matches(&mut self) -> Result<bool> {
     let count = self.values.doc_value_count()?;
     for _ in 0..count {

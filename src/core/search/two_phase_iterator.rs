@@ -157,7 +157,7 @@ impl<T> TwoPhaseIterator for Box<T>
 where
   T: TwoPhaseIterator + ?Sized,
 {
-  #[inline]
+  #[inline(always)]
   fn matches(&mut self) -> Result<bool> {
     (**self).matches()
   }
@@ -259,6 +259,7 @@ macro_rules! either_two_phase_iterator_gat {
         {
 fn approx_doc_id(&self) -> i32 { match self { $( Self::$Variant(inner) => inner.approx_doc_id(), )+ } }
 
+#[inline(always)]
 fn approx_next_doc(&mut self) -> Result<i32> { match self { $( Self::$Variant(inner) => inner.approx_next_doc(), )+ } }
 
 fn approx_advance(&mut self, target: i32) -> Result<i32> { match self { $( Self::$Variant(inner) => inner.approx_advance(target), )+ } }
@@ -290,7 +291,7 @@ fn approx_bit_set_length(&self) -> Result<usize> { match self { $( Self::$Varian
 
 
 
-            #[inline]
+            #[inline(always)]
             fn matches(&mut self) -> Result<bool> {
                 match self {
                     $( Self::$Variant(inner) => inner.matches(), )+

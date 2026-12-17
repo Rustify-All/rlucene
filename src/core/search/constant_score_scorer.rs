@@ -160,6 +160,7 @@ impl<S: ConstantScoreState> ApproximationDISI for ConstantScoreScorer<S> {
   fn approx_doc_id(&self) -> i32 {
     self.state.approx_doc_id()
   }
+  #[inline(always)]
   fn approx_next_doc(&mut self) -> Result<i32> {
     self.state.approx_next_doc()
   }
@@ -189,6 +190,7 @@ impl<S: ConstantScoreState> ApproximationBitSetAccess for ConstantScoreScorer<S>
 }
 
 impl<S: ConstantScoreState> TwoPhaseIterator for ConstantScoreScorer<S> {
+  #[inline(always)]
   fn matches(&mut self) -> Result<bool> {
     self.state.matches()
   }
@@ -427,6 +429,7 @@ impl<T: TwoPhaseIterator> ApproximationDISI for TpiState<T> {
   fn approx_doc_id(&self) -> i32 {
     self.0.two_phase_iterator.approx_doc_id()
   }
+  #[inline(always)]
   fn approx_next_doc(&mut self) -> Result<i32> {
     self.0.two_phase_iterator.approx_next_doc()
   }
@@ -459,6 +462,7 @@ impl<T: TwoPhaseIterator + 'static> ConstantScoreState for TpiState<T> {
     self.0.two_phase_iterator.match_cost()
   }
 
+  #[inline(always)]
   fn matches(&mut self) -> Result<bool> {
     self.0.two_phase_iterator.matches()
   }
