@@ -119,6 +119,13 @@ pub trait IntoQueryScorer<ST: ScorerTypes> {
 // Scorer's GATs remain on the concrete implementations. This private vtable
 // exposes their operations while public borrowed views retain the same owner.
 trait ScorerDispatch<ST: ScorerTypes>: DocIdSetIterator {
+  // Widen only across the vtable so the result can travel in registers on ARM64.
+  fn next_doc_i64(&mut self) -> Result<i64> {
+    self.next_doc().map(i64::from)
+  }
+  fn advance_i64(&mut self, target: i32) -> Result<i64> {
+    self.advance(target).map(i64::from)
+  }
   fn score(&mut self) -> Result<f32>;
   fn smoothing_score(&mut self, doc: i32) -> Result<f32>;
   fn set_min_competitive_score(&mut self, min: f32) -> Result<()>;
@@ -630,10 +637,10 @@ impl<ST: ScorerTypes> DocIdSetIterator for BuiltinQueryScorer<ST> {
     self.inner.doc_id()
   }
   fn next_doc(&mut self) -> Result<i32> {
-    self.inner.next_doc()
+    self.inner.next_doc_i64().map(|doc| doc as i32)
   }
   fn advance(&mut self, target: i32) -> Result<i32> {
-    self.inner.advance(target)
+    self.inner.advance_i64(target).map(|doc| doc as i32)
   }
   fn slow_advance(&mut self, target: i32) -> Result<i32> {
     self.inner.slow_advance(target)
