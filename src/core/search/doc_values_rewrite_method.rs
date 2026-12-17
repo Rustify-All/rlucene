@@ -758,7 +758,10 @@ where
   }
   fn lookup_ord(&mut self, ord: i64) -> Result<Self::OrdValue<'_>> {
     let values: &RefCell<S> = self.values.borrow();
-    Ok(values.borrow_mut().lookup_ord(ord)?.into_owned())
+    match values.borrow_mut().lookup_ord(ord)?.into_value() {
+      BytesRefValueEnum::Buffer(std::borrow::Cow::Borrowed(term)) => BytesRef::deep_copy_of(term),
+      value => Ok(value.into_owned()),
+    }
   }
   fn get_value_count(&self) -> Result<i64> {
     let values: &RefCell<S> = self.values.borrow();

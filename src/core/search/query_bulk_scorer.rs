@@ -350,7 +350,7 @@ impl<C: LeafCollector> LeafCollector for OverlayCollector<'_, C> {
     match self.overlay {
       CollectorOverlay::Disabled | CollectorOverlay::DisabledWithConstant(_) => {
         self.default_collect_stream(stream, scorer)
-      }
+      },
       CollectorOverlay::Constant(score) => self
         .collector
         .collect_stream(stream, &mut FilterScorableImpl::new(score, scorer)),
