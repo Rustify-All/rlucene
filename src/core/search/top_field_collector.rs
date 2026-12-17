@@ -991,22 +991,27 @@ where
     remaining_directions,
   } = state;
   let multi = !remaining_fields.is_empty();
+  // A tie on the first key can only win if another key breaks it.
+  let min_competitive_cmp = if multi { 0 } else { 1 };
   collect_doc_stream(stream, scorer, |doc, scorer| {
     *total_hits += 1;
     debug_assert!(*total_hits <= i32::MAX as usize);
 
     let bottom = if QUEUE_FULL || *queue_full {
-      let mut cmp = direction * leaf.compare_bottom(doc, scorer, field)?;
-      if cmp == 0 && multi {
-        cmp = MultiLeafFieldComparator::compare_remaining_bottom(
+      let cmp = direction * leaf.compare_bottom(doc, scorer, field)?;
+      if cmp < min_competitive_cmp {
+        return Ok(());
+      }
+      if cmp == 0 {
+        let tie_break = MultiLeafFieldComparator::compare_remaining_bottom(
           remaining_leaves,
           doc,
           scorer,
           remaining_fields,
         )?;
-      }
-      if cmp <= 0 {
-        return Ok(());
+        if tie_break <= 0 {
+          return Ok(());
+        }
       }
       // A full page still has to exclude hits on earlier pages.
       if PAGING {

@@ -440,6 +440,7 @@ impl<R> FromSliceShared<R> for DirectPackedReader8<R>
 where
   R: RandomAccessInput,
 {
+  #[inline(always)]
   fn read_from_slice_shared(&self, index: usize, slice: Option<&R>) -> Result<i64> {
     let slice = match slice {
       Some(slice) => slice,
