@@ -23,3 +23,4 @@ pub mod function_score_query;
 pub mod function_values;
 pub mod value_source;
 pub mod value_source_scorer;
+pub mod valuesource;
