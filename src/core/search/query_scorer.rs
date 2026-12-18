@@ -56,7 +56,8 @@ use crate::core::search::doc_values_range_iterator::DocValuesRangeIterator;
 use crate::core::search::double_values::{DoubleValues, EmptyDoubleValues};
 use crate::core::search::double_values_source::{
   ConstantDoubleValues, DoubleBitsDecoder, FieldDoubleValues, FloatBitsDecoder,
-  LongToDoubleDecoder, QueryDoubleValues, ScoresDoubleValues, TwoPhaseQueryDoubleValues,
+  LongToDoubleDecoder, LongToDoubleFunction, QueryDoubleValues, ScoresDoubleValues,
+  TwoPhaseQueryDoubleValues,
 };
 use crate::core::search::exact_phrase_matcher::ExactPhraseMatcher;
 use crate::core::search::multi_phrase_query::MultiPhrasePostingsEnum;
@@ -461,6 +462,8 @@ scorer_nodes! {
     FunctionMatchFloatFieldTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FieldFunctionMatchTwoPhase<ST, FloatBitsDecoder>>> => test,
     FunctionMatchLongField: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FieldFunctionMatchTwoPhase<ST, LongToDoubleDecoder>>> => test,
     FunctionMatchLongFieldTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FieldFunctionMatchTwoPhase<ST, LongToDoubleDecoder>>> => test,
+    FunctionMatchCustomField: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FieldFunctionMatchTwoPhase<ST, LongToDoubleFunction>>> => test,
+    FunctionMatchCustomFieldTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FieldFunctionMatchTwoPhase<ST, LongToDoubleFunction>>> => test,
     FunctionMatchConstant: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FunctionMatchTwoPhaseIterator<ConstantDoubleValues>>> => test,
     FunctionMatchConstantTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FunctionMatchTwoPhaseIterator<ConstantDoubleValues>>> => test,
     FunctionMatchEmpty: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FunctionMatchTwoPhaseIterator<EmptyDoubleValues>>> => test,
@@ -481,6 +484,8 @@ scorer_nodes! {
     BoostFloatField: BoostFunctionScore<ST, ScoreField<ST, FloatBitsDecoder>> => test,
     FunctionScoreLongField: QueryFunctionScore<ST, ScoreField<ST, LongToDoubleDecoder>> => test,
     BoostLongField: BoostFunctionScore<ST, ScoreField<ST, LongToDoubleDecoder>> => test,
+    FunctionScoreCustomField: QueryFunctionScore<ST, ScoreField<ST, LongToDoubleFunction>> => test,
+    BoostCustomField: BoostFunctionScore<ST, ScoreField<ST, LongToDoubleFunction>> => test,
     FunctionScoreConstant: QueryFunctionScore<ST, ConstantDoubleValues> => test,
     BoostConstant: BoostFunctionScore<ST, ConstantDoubleValues> => test,
     FunctionScoreScores: QueryFunctionScore<ST, ScoresDoubleValues> => test,

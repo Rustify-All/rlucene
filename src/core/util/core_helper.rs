@@ -562,30 +562,44 @@ impl HashCode for Arc<i64> {
   }
 }
 
-#[derive(Clone)]
-pub struct IdentityArc<T> {
+pub struct IdentityArc<T: ?Sized> {
   pub object: Arc<T>,
 }
-impl<T> IdentityArc<T> {
+
+impl<T: ?Sized> IdentityArc<T> {
   pub fn new(object: Arc<T>) -> Self {
     Self { object }
   }
 }
-impl<T> PartialEq for IdentityArc<T> {
-  fn eq(&self, other: &Self) -> bool {
-    Arc::as_ptr(&self.object) == Arc::as_ptr(&other.object)
-  }
-}
-impl<T> Eq for IdentityArc<T> {}
 
-impl<T> Hash for IdentityArc<T> {
-  fn hash<H>(&self, state: &mut H)
-  where
-    H: Hasher,
-  {
-    Arc::as_ptr(&self.object).hash(state)
+impl<T: ?Sized> Clone for IdentityArc<T> {
+  fn clone(&self) -> Self {
+    Self::new(Arc::clone(&self.object))
   }
 }
+
+impl<T: ?Sized> std::fmt::Debug for IdentityArc<T> {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_tuple("IdentityArc")
+      .field(&Arc::as_ptr(&self.object))
+      .finish()
+  }
+}
+
+impl<T: ?Sized> PartialEq for IdentityArc<T> {
+  fn eq(&self, other: &Self) -> bool {
+    Arc::ptr_eq(&self.object, &other.object)
+  }
+}
+
+impl<T: ?Sized> Eq for IdentityArc<T> {}
+
+impl<T: ?Sized> Hash for IdentityArc<T> {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    Arc::as_ptr(&self.object).cast::<()>().hash(state)
+  }
+}
+
 pub trait TryIntoInt<T> {
   fn try_convert(self) -> Result<T>;
 }

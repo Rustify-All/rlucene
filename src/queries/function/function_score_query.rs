@@ -16,8 +16,8 @@
  */
 use crate::core::index::index_reader::Identity;
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
+use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
-use crate::core::index::numeric_doc_values::NumericDocValues;
 use crate::core::search::approximation_disi::{ApproximationBitSetAccess, ApproximationDISI};
 use crate::core::search::boolean_clause::Occur;
 use crate::core::search::doc_id_set_iterator::{
@@ -244,10 +244,10 @@ macro_rules! dispatch_score_values {
   };
 }
 
-impl<N: NumericDocValues + 'static, S: Scorer + 'static> From<LeafDoubleValues<N, S>>
+impl<LR: LeafReader + 'static, S: Scorer + 'static> From<LeafDoubleValues<LR, S>>
   for Box<dyn DoubleValues>
 {
-  fn from(values: LeafDoubleValues<N, S>) -> Self {
+  fn from(values: LeafDoubleValues<LR, S>) -> Self {
     dispatch_score_values!(values, |v| Box::new(v), |inner| {
       let inner: Box<dyn DoubleValues> = (*inner).into();
       Box::new(MultiplicativeBoostValues::new(inner))

@@ -31,12 +31,15 @@ use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::sort_field_enum::SortFieldEnum;
 use crate::core::search::weight::Weight;
 use crate::core::util::bit_util::BitUtil;
+use crate::core::util::core_helper::IdentityArc;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::impl_from_for_enum;
 use crate::queries::function::function_score_query::{
   MultiplicativeBoostValuesSource, QueryBoostValues, QueryBoostValuesSource,
 };
 use std::fmt::{self, Display};
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 /// Base trait for producing [`DoubleValues`].
 ///
@@ -47,15 +50,12 @@ use std::hash::{Hash, Hasher};
 ///
 /// Use [`from_double_field`], [`from_float_field`], [`from_long_field`], or
 /// [`from_int_field`] for [`NumericDocValues`] fields with the corresponding
-/// encoding.
+/// encoding. Use [`from_field`] for a custom long-to-double decoder.
 ///
 /// Use [`SCORES`] to select the wrapped query's current score. Pass the
 /// values from [`from_scorer`] to [`DoubleValues::double_value`] when reading it.
-pub trait DoubleValuesSource<IRC>: SegmentCacheable<IRC> + Display
-where
-  IRC: IndexReaderContext,
-{
-  type Values: DoubleValues;
+pub trait DoubleValuesSource: Clone + Display {
+  type Values<LR: LeafReader>: DoubleValues;
 
   /// Returns a [`DoubleValues`] instance for the passed-in
   /// [`LeafReaderContext`] and scores.
@@ -64,11 +64,11 @@ where
   /// [`DoubleValuesSource::needs_scores`] returns `false`), callers may safely
   /// pass `None` for the `scores` parameter. The source may borrow scores during
   /// construction. Values that need the current score borrow it again when read.
-  fn get_values(
+  fn get_values<LR: LeafReader>(
     &self,
-    ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
+    ctx: &LeafReaderContext<LR>,
     scores: Option<&mut dyn DoubleValues>,
-  ) -> Result<Self::Values>;
+  ) -> Result<Self::Values<LR>>;
 
   /// Return `true` if document scores are needed to calculate values.
   fn needs_scores(&self) -> bool;
@@ -81,13 +81,26 @@ where
   ///
   /// # Returns
   /// An [`Explanation`] for the value.
-  fn explain(
+  fn explain<LR: LeafReader>(
     &self,
-    _ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
-    _doc_id: i32,
-    _score_explanation: Explanation,
+    ctx: &LeafReaderContext<LR>,
+    doc_id: i32,
+    score_explanation: Explanation,
   ) -> Result<Explanation> {
-    todo!()
+    let score = score_explanation
+      .get_value()
+      .to_f64()
+      .ok_or_else(|| LuceneError::illegal_state("Expected a numeric score"))?;
+    let mut scores = constant(score).get_values(ctx, None)?;
+    let mut values = self.get_values(ctx, Some(&mut scores))?;
+    if values.advance_exact(doc_id)? {
+      Ok(Explanation::match_no_details(
+        values.double_value(Some(&mut scores))?,
+        self.to_string(),
+      ))
+    } else {
+      Ok(Explanation::no_match_no_details(self.to_string()))
+    }
   }
 
   /// Return a [`DoubleValuesSource`] specialized for the given
@@ -102,8 +115,11 @@ where
   ///
   /// For the same reason, implementations that cache references to the
   /// [`IndexSearcher`] should return a new object from this method.
-  type Rewritten: DoubleValuesSource<IRC>;
-  fn rewrite<SIM>(&self, reader: &IndexSearcher<IRC, SIM>) -> Result<Self::Rewritten>
+  type Rewritten: DoubleValuesSource;
+  fn rewrite<IRC: IndexReaderContext, SIM>(
+    &self,
+    reader: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Self::Rewritten>
   where
     SIM: Similarity,
     IndexSearcher<IRC, SIM>: Sync;
@@ -113,22 +129,20 @@ where
   /// # Parameters
   /// - `reverse`: `true` if the sort should be decreasing.
   fn get_sort_field(&self, _reverse: bool) -> Result<SortFieldEnum> {
-    todo!()
+    Err(LuceneError::unsupported_operation(
+      "sorting by a DoubleValuesSource is not implemented",
+    ))
   }
 }
 
-impl<IRC, T> DoubleValuesSource<IRC> for Box<T>
-where
-  IRC: IndexReaderContext,
-  T: DoubleValuesSource<IRC> + ?Sized,
-{
-  type Values = T::Values;
+impl<T: DoubleValuesSource> DoubleValuesSource for Box<T> {
+  type Values<LR: LeafReader> = T::Values<LR>;
 
-  fn get_values(
+  fn get_values<LR: LeafReader>(
     &self,
-    ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
+    ctx: &LeafReaderContext<LR>,
     scores: Option<&mut dyn DoubleValues>,
-  ) -> Result<Self::Values> {
+  ) -> Result<Self::Values<LR>> {
     self.as_ref().get_values(ctx, scores)
   }
 
@@ -136,9 +150,9 @@ where
     self.as_ref().needs_scores()
   }
 
-  fn explain(
+  fn explain<LR: LeafReader>(
     &self,
-    ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
+    ctx: &LeafReaderContext<LR>,
     doc_id: i32,
     score_explanation: Explanation,
   ) -> Result<Explanation> {
@@ -147,7 +161,10 @@ where
 
   type Rewritten = T::Rewritten;
 
-  fn rewrite<SIM>(&self, reader: &IndexSearcher<IRC, SIM>) -> Result<Self::Rewritten>
+  fn rewrite<IRC: IndexReaderContext, SIM>(
+    &self,
+    reader: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Self::Rewritten>
   where
     SIM: Similarity,
     IndexSearcher<IRC, SIM>: Sync,
@@ -168,6 +185,7 @@ pub enum DoubleValuesSourceEnum<Q = QueryDoubleValuesSource> {
   DoubleField(DoubleFieldDoubleValuesSource),
   FloatField(FloatFieldDoubleValuesSource),
   LongField(LongFieldDoubleValuesSource),
+  CustomField(FieldValuesSource<LongToDoubleFunction>),
   Constant(ConstantValuesSource),
   Scores,
   Query(Q),
@@ -188,6 +206,7 @@ impl DoubleValuesSourceEnum {
       Self::DoubleField(_)
       | Self::FloatField(_)
       | Self::LongField(_)
+      | Self::CustomField(_)
       | Self::Constant(_)
       | Self::Query(_) => false,
       Self::Scores => true,
@@ -216,6 +235,9 @@ impl DoubleValuesSourceEnum {
       Self::LongField(source) => source
         .rewrite(searcher)
         .map(RewrittenDoubleValuesSource::LongField),
+      Self::CustomField(source) => source
+        .rewrite(searcher)
+        .map(RewrittenDoubleValuesSource::CustomField),
       Self::Constant(source) => source
         .rewrite(searcher)
         .map(RewrittenDoubleValuesSource::Constant),
@@ -233,33 +255,22 @@ impl DoubleValuesSourceEnum {
   }
 }
 
-impl From<DoubleFieldDoubleValuesSource> for DoubleValuesSourceEnum {
-  fn from(source: DoubleFieldDoubleValuesSource) -> Self {
-    Self::DoubleField(source)
-  }
-}
+impl_from_for_enum!(
+  DoubleValuesSourceEnum,
+  DoubleFieldDoubleValuesSource => DoubleField,
+  FloatFieldDoubleValuesSource => FloatField,
+  LongFieldDoubleValuesSource => LongField,
+  FieldValuesSource<LongToDoubleFunction> => CustomField,
+  ConstantValuesSource => Constant,
+  QueryDoubleValuesSource => Query,
+);
 
-impl From<FloatFieldDoubleValuesSource> for DoubleValuesSourceEnum {
-  fn from(source: FloatFieldDoubleValuesSource) -> Self {
-    Self::FloatField(source)
-  }
-}
-
-impl From<LongFieldDoubleValuesSource> for DoubleValuesSourceEnum {
-  fn from(source: LongFieldDoubleValuesSource) -> Self {
-    Self::LongField(source)
-  }
-}
-
-impl From<ConstantValuesSource> for DoubleValuesSourceEnum {
-  fn from(source: ConstantValuesSource) -> Self {
-    Self::Constant(source)
-  }
-}
-
-impl From<QueryDoubleValuesSource> for DoubleValuesSourceEnum {
-  fn from(source: QueryDoubleValuesSource) -> Self {
-    Self::Query(source)
+impl<F: Fn(i64) -> f64 + Send + Sync + 'static> From<FieldValuesSource<LongToDoubleFunction<F>>>
+  for DoubleValuesSourceEnum
+{
+  fn from(source: FieldValuesSource<LongToDoubleFunction<F>>) -> Self {
+    let decoder: LongToDoubleFunction = IdentityArc::new(source.decoder.object);
+    Self::CustomField(FieldValuesSource::new(source.field, decoder))
   }
 }
 
@@ -269,6 +280,7 @@ impl<Q: Display> Display for DoubleValuesSourceEnum<Q> {
       Self::DoubleField(source) => Display::fmt(source, f),
       Self::FloatField(source) => Display::fmt(source, f),
       Self::LongField(source) => Display::fmt(source, f),
+      Self::CustomField(source) => Display::fmt(source, f),
       Self::Constant(source) => Display::fmt(source, f),
       Self::Scores => f.write_str("scores"),
       Self::Query(source) => Display::fmt(source, f),
@@ -286,6 +298,7 @@ impl<IRC: IndexReaderContext, Q: SegmentCacheable<IRC>> SegmentCacheable<IRC>
       Self::DoubleField(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::FloatField(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::LongField(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
+      Self::CustomField(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::Constant(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::Scores => Ok(false),
       Self::Query(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
@@ -296,10 +309,11 @@ impl<IRC: IndexReaderContext, Q: SegmentCacheable<IRC>> SegmentCacheable<IRC>
 }
 
 /// The concrete values selected for a leaf. Consumed before scoring starts.
-pub(crate) enum LeafDoubleValues<N, S> {
-  DoubleField(FieldDoubleValues<N, DoubleBitsDecoder>),
-  FloatField(FieldDoubleValues<N, FloatBitsDecoder>),
-  LongField(FieldDoubleValues<N, LongToDoubleDecoder>),
+pub(crate) enum LeafDoubleValues<LR: LeafReader, S> {
+  DoubleField(FieldDoubleValues<LR::NumericDocValues, DoubleBitsDecoder>),
+  FloatField(FieldDoubleValues<LR::NumericDocValues, FloatBitsDecoder>),
+  LongField(FieldDoubleValues<LR::NumericDocValues, LongToDoubleDecoder>),
+  CustomField(FieldDoubleValues<LR::NumericDocValues, LongToDoubleFunction>),
   Constant(ConstantDoubleValues),
   Scores(ScoresDoubleValues),
   Query(QueryDoubleValues<S>),
@@ -311,10 +325,8 @@ pub(crate) enum LeafDoubleValues<N, S> {
   MultiplicativeBoost(Box<Self>),
 }
 
-pub(crate) type LeafValues<IRC, SIM> = LeafDoubleValues<
-  <IRCLeafReader<IRC> as LeafReader>::NumericDocValues,
-  QueryWeightSsScorer<IRC, SIM>,
->;
+pub(crate) type LeafValues<IRC, SIM> =
+  LeafDoubleValues<IRCLeafReader<IRC>, QueryWeightSsScorer<IRC, SIM>>;
 
 // Select the concrete type once per leaf. The caller handles the two sources
 // that need the wrapped query's score.
@@ -324,6 +336,7 @@ macro_rules! dispatch_leaf_values {
       LeafDoubleValues::DoubleField($v) => $body,
       LeafDoubleValues::FloatField($v) => $body,
       LeafDoubleValues::LongField($v) => $body,
+      LeafDoubleValues::CustomField($v) => $body,
       LeafDoubleValues::Constant($v) => $body,
       LeafDoubleValues::Query($v) => $body,
       LeafDoubleValues::TwoPhaseQuery($v) => $body,
@@ -348,18 +361,23 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> RewrittenDoubleValuesSo
   {
     use LeafDoubleValues as Values;
     Ok(match self {
-      Self::DoubleField(source) => DoubleValuesSource::<IRC>::get_values(source, ctx, None)?
+      Self::DoubleField(source) => source
+        .get_values(ctx, None)?
         .into_present()
         .map_or(Values::Empty(EmptyDoubleValues), Values::DoubleField),
-      Self::FloatField(source) => DoubleValuesSource::<IRC>::get_values(source, ctx, None)?
+      Self::FloatField(source) => source
+        .get_values(ctx, None)?
         .into_present()
         .map_or(Values::Empty(EmptyDoubleValues), Values::FloatField),
-      Self::LongField(source) => DoubleValuesSource::<IRC>::get_values(source, ctx, None)?
+      Self::LongField(source) => source
+        .get_values(ctx, None)?
         .into_present()
         .map_or(Values::Empty(EmptyDoubleValues), Values::LongField),
-      Self::Constant(source) => {
-        Values::Constant(DoubleValuesSource::<IRC>::get_values(source, ctx, None)?)
-      },
+      Self::CustomField(source) => source
+        .get_values(ctx, None)?
+        .into_present()
+        .map_or(Values::Empty(EmptyDoubleValues), Values::CustomField),
+      Self::Constant(source) => Values::Constant(source.get_values(ctx, None)?),
       Self::Scores => Values::Scores(ScoresDoubleValues),
       Self::Query(source) => match source.get_values(ctx, searcher)? {
         QueryDoubleValuesWithEmpty::Values(values) => Values::Query(values),
@@ -382,18 +400,11 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> RewrittenDoubleValuesSo
     IndexSearcher<IRC, SIM>: Sync,
   {
     match self {
-      Self::DoubleField(source) => {
-        DoubleValuesSource::<IRC>::explain(source, ctx, doc_id, score_explanation)
-      },
-      Self::FloatField(source) => {
-        DoubleValuesSource::<IRC>::explain(source, ctx, doc_id, score_explanation)
-      },
-      Self::LongField(source) => {
-        DoubleValuesSource::<IRC>::explain(source, ctx, doc_id, score_explanation)
-      },
-      Self::Constant(source) => {
-        DoubleValuesSource::<IRC>::explain(source, ctx, doc_id, score_explanation)
-      },
+      Self::DoubleField(source) => source.explain(ctx, doc_id, score_explanation),
+      Self::FloatField(source) => source.explain(ctx, doc_id, score_explanation),
+      Self::LongField(source) => source.explain(ctx, doc_id, score_explanation),
+      Self::CustomField(source) => source.explain(ctx, doc_id, score_explanation),
+      Self::Constant(source) => source.explain(ctx, doc_id, score_explanation),
       Self::Scores => Ok(score_explanation),
       Self::Query(source) => source.explain(ctx, doc_id, searcher, score_explanation),
       Self::MultiplicativeBoost(source) => source.explain(ctx, doc_id, searcher, score_explanation),
@@ -402,27 +413,33 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> RewrittenDoubleValuesSo
   }
 }
 
-/// Creates a source for a NumericDocValues field with the given decoder.
-fn from_field<F: Into<String>, D: FieldValueDecoder>(field: F, decoder: D) -> FieldValuesSource<D> {
-  FieldValuesSource {
-    field: field.into(),
-    decoder,
-  }
+/// Creates a [`DoubleValuesSource`] that wraps a generic NumericDocValues field.
+///
+/// `field` must have numeric doc values. The decoder converts each stored
+/// long value to a double, for example `from_field("cents", |v| v as f64 / 100.0)`.
+/// Queries and sorts share the decoder across leaves and require it to be
+/// `Send + Sync + 'static`.
+pub fn from_field<F, D>(field: F, decoder: D) -> FieldValuesSource<LongToDoubleFunction<D>>
+where
+  F: Into<String>,
+  D: Fn(i64) -> f64,
+{
+  FieldValuesSource::new(field, LongToDoubleFunction::new(Arc::new(decoder)))
 }
 
 /// Creates a [`DoubleValuesSource`] that wraps a double-valued field.
 pub fn from_double_field<F: Into<String>>(field: F) -> DoubleFieldDoubleValuesSource {
-  from_field(field, DoubleBitsDecoder)
+  FieldValuesSource::new(field, DoubleBitsDecoder)
 }
 
 /// Creates a [`DoubleValuesSource`] that wraps a float-valued field.
 pub fn from_float_field<F: Into<String>>(field: F) -> FloatFieldDoubleValuesSource {
-  from_field(field, FloatBitsDecoder)
+  FieldValuesSource::new(field, FloatBitsDecoder)
 }
 
 /// Creates a [`DoubleValuesSource`] that wraps a long-valued field.
 pub fn from_long_field<F: Into<String>>(field: F) -> LongFieldDoubleValuesSource {
-  from_field(field, LongToDoubleDecoder)
+  FieldValuesSource::new(field, LongToDoubleDecoder)
 }
 
 /// Creates a [`DoubleValuesSource`] that wraps an int-valued field.
@@ -457,6 +474,17 @@ pub fn constant(value: f64) -> ConstantValuesSource {
 /// Converts a stored NumericDocValues value to a double.
 pub trait FieldValueDecoder: Clone {
   fn decode(&self, raw: i64) -> f64;
+}
+
+/// The decoder supplied to [`from_field`]. Clones retain the same function
+/// identity when a query or sort erases its concrete type.
+pub type LongToDoubleFunction<F = dyn Fn(i64) -> f64 + Send + Sync> = IdentityArc<F>;
+
+impl<F: Fn(i64) -> f64 + ?Sized> FieldValueDecoder for LongToDoubleFunction<F> {
+  #[inline]
+  fn decode(&self, raw: i64) -> f64 {
+    (self.object)(raw)
+  }
 }
 
 /// Decodes the raw bits stored by a [`DoubleDocValuesField`](crate::core::document::double_doc_values_field::DoubleDocValuesField).
@@ -504,11 +532,14 @@ pub struct ConstantValuesSource {
   value: f64,
 }
 
-impl<IRC: IndexReaderContext> DoubleValuesSource<IRC> for ConstantValuesSource {
-  type Values = ConstantDoubleValues;
+impl DoubleValuesSource for ConstantValuesSource {
+  type Values<LR: LeafReader> = ConstantDoubleValues;
   type Rewritten = Self;
 
-  fn rewrite<SIM>(&self, _searcher: &IndexSearcher<IRC, SIM>) -> Result<Self::Rewritten>
+  fn rewrite<IRC: IndexReaderContext, SIM>(
+    &self,
+    _searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Self::Rewritten>
   where
     SIM: Similarity,
     IndexSearcher<IRC, SIM>: Sync,
@@ -516,11 +547,11 @@ impl<IRC: IndexReaderContext> DoubleValuesSource<IRC> for ConstantValuesSource {
     Ok(*self)
   }
 
-  fn get_values(
+  fn get_values<LR: LeafReader>(
     &self,
-    _ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
+    _ctx: &LeafReaderContext<LR>,
     _scores: Option<&mut dyn DoubleValues>,
-  ) -> Result<Self::Values> {
+  ) -> Result<Self::Values<LR>> {
     Ok(ConstantDoubleValues { value: self.value })
   }
 
@@ -528,19 +559,13 @@ impl<IRC: IndexReaderContext> DoubleValuesSource<IRC> for ConstantValuesSource {
     false
   }
 
-  fn explain(
+  fn explain<LR: LeafReader>(
     &self,
-    _ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
+    _ctx: &LeafReaderContext<LR>,
     _doc_id: i32,
     _score_explanation: Explanation,
   ) -> Result<Explanation> {
     Ok(Explanation::match_no_details(self.value, self.to_string()))
-  }
-
-  fn get_sort_field(&self, _reverse: bool) -> Result<SortFieldEnum> {
-    Err(LuceneError::unsupported_operation(
-      "sorting by a DoubleValuesSource is not implemented",
-    ))
   }
 }
 
@@ -638,40 +663,44 @@ pub struct FieldValuesSource<D> {
   decoder: D,
 }
 
+impl<D> FieldValuesSource<D> {
+  fn new<F: Into<String>>(field: F, decoder: D) -> Self {
+    Self {
+      field: field.into(),
+      decoder,
+    }
+  }
+}
+
 impl<D> Display for FieldValuesSource<D> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     write!(f, "double({})", self.field)
   }
 }
 
-impl<IRC: IndexReaderContext, D: FieldValueDecoder> DoubleValuesSource<IRC>
-  for FieldValuesSource<D>
-{
-  type Values = FieldDoubleValues<Numeric<IRCLeafReader<IRC>>, D>;
+impl<D: FieldValueDecoder> DoubleValuesSource for FieldValuesSource<D> {
+  type Values<LR: LeafReader> = FieldDoubleValues<Numeric<LR>, D>;
 
-  fn get_values(
+  fn get_values<LR: LeafReader>(
     &self,
-    ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
+    ctx: &LeafReaderContext<LR>,
     _scores: Option<&mut dyn DoubleValues>,
-  ) -> Result<Self::Values> {
+  ) -> Result<Self::Values<LR>> {
     let values = DocValues::get_numeric(ctx.reader(), &self.field)?;
-    Ok(FieldDoubleValues {
-      values,
-      decoder: self.decoder.clone(),
-    })
+    Ok(FieldDoubleValues::new(values, self.decoder.clone()))
   }
 
   fn needs_scores(&self) -> bool {
     false
   }
 
-  fn explain(
+  fn explain<LR: LeafReader>(
     &self,
-    ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
+    ctx: &LeafReaderContext<LR>,
     doc_id: i32,
     _score_explanation: Explanation,
   ) -> Result<Explanation> {
-    let mut values = <Self as DoubleValuesSource<IRC>>::get_values(self, ctx, None)?;
+    let mut values = self.get_values(ctx, None)?;
     if values.advance_exact(doc_id)? {
       Ok(Explanation::match_no_details(
         values.double_value(None)?,
@@ -684,18 +713,15 @@ impl<IRC: IndexReaderContext, D: FieldValueDecoder> DoubleValuesSource<IRC>
 
   type Rewritten = Self;
 
-  fn rewrite<SIM>(&self, _searcher: &IndexSearcher<IRC, SIM>) -> Result<Self::Rewritten>
+  fn rewrite<IRC: IndexReaderContext, SIM>(
+    &self,
+    _searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Self::Rewritten>
   where
     SIM: Similarity,
     IndexSearcher<IRC, SIM>: Sync,
   {
     Ok(self.clone())
-  }
-
-  fn get_sort_field(&self, _reverse: bool) -> Result<SortFieldEnum> {
-    Err(LuceneError::unsupported_operation(
-      "sorting by a DoubleValuesSource is not implemented",
-    ))
   }
 }
 
@@ -711,14 +737,17 @@ pub struct FieldDoubleValues<N, D> {
   decoder: D,
 }
 
+impl<N, D> FieldDoubleValues<N, D> {
+  pub(crate) fn new(values: N, decoder: D) -> Self {
+    Self { values, decoder }
+  }
+}
+
 impl<N, D> FieldDoubleValues<NumericDocValuesWithEmpty<N>, D> {
   /// Selects the field-backed cursor before a scorer starts iterating documents.
   pub(crate) fn into_present(self) -> Option<FieldDoubleValues<N, D>> {
     match self.values {
-      NumericDocValuesWithEmpty::A(values) => Some(FieldDoubleValues {
-        values,
-        decoder: self.decoder,
-      }),
+      NumericDocValuesWithEmpty::A(values) => Some(FieldDoubleValues::new(values, self.decoder)),
       NumericDocValuesWithEmpty::B(_) => None,
     }
   }
