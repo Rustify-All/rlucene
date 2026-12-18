@@ -28,6 +28,7 @@ mod test_document;
 mod test_double_range;
 mod test_feature_double_values;
 mod test_feature_field;
+mod test_feature_sort;
 mod test_field_type;
 mod test_float_range;
 mod test_inet_address_point;

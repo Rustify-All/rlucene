@@ -19,6 +19,7 @@ use crate::core::analysis::reader::ReaderEnum;
 use crate::core::analysis::token_stream::TokenStream;
 use crate::core::document::feature_double_values_source::FeatureDoubleValuesSource;
 use crate::core::document::feature_query::FeatureQuery;
+use crate::core::document::feature_sort_field::FeatureSortField;
 use crate::core::document::field::{Field, FieldBase, FieldDataEnum, IndexingTokenStreamEnum3};
 use crate::core::document::field_type::FieldType;
 use crate::core::document::invertable_field::InvertableType;
@@ -840,6 +841,15 @@ impl FeatureField {
     }
     let avg_freq = (states.total_term_freq()? as f64 / f64::from(states.doc_freq()?)) as f32;
     Ok(Self::decode_feature_value(avg_freq))
+  }
+
+  /// Sorts by the value of a feature in descending order. Each hit's FieldDoc
+  /// contains the feature value as an f32. Missing values are treated as zero.
+  pub fn new_feature_sort<F: Into<String>, N: Into<String>>(
+    field: F,
+    feature_name: N,
+  ) -> Result<FeatureSortField> {
+    FeatureSortField::new(field.into(), feature_name.into())
   }
 
   /// Creates a value source for reading a feature from this field.

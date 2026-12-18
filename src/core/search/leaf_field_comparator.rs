@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 use crate::core::document::feature_double_values_source::FeatureDoubleValues;
+use crate::core::document::feature_sort_field::FeatureLeafComparator;
 use crate::core::document::lat_lon_point_distance_comparator::LatLonPointDistanceLeafComparator;
 use crate::core::document::xy_point_distance_comparator::XYPointDistanceLeafComparator;
 use crate::core::index::doc_values::{
@@ -304,6 +305,7 @@ where
   IntSelectedEmpty(IntLeafComparator<LR, EmptyNumeric>),
   IntSelectedMin(IntLeafComparator<LR, NumericMin<LR::SortedNumericDocValues>>),
   IntSelectedMax(IntLeafComparator<LR, NumericMax<LR::SortedNumericDocValues>>),
+  FeatureSort(FeatureLeafComparator<TermsPosting<LR::Terms>>),
   LatLonPointDistance(LatLonPointDistanceLeafComparator<SortedNumeric<LR>>),
   Long(LongLeafComparator<LR>),
   LongConstant(LongLeafComparator<LR, ConstantLongValues>),
@@ -433,6 +435,7 @@ macro_rules! dispatch_comparator_pair {
       TermOrdSetMax => SortedDocValuesTermOrdVal.base,
       TermOrdSetMiddleMin => SortedDocValuesTermOrdVal.base,
       TermOrdSetMiddleMax => SortedDocValuesTermOrdVal.base,
+      FeatureSort => Feature,
       LatLonPointDistance => LatLonPointDistance,
       XYPointDistance => XYPointDistance,
     }

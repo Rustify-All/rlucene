@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::core::document::feature_sort_field::FeatureComparator;
 use crate::core::document::lat_lon_point_distance_comparator::LatLonPointDistanceComparator;
 use crate::core::document::xy_point_distance_comparator::XYPointDistanceComparator;
 use crate::core::index::binary_doc_values::BinaryDocValues;
@@ -476,6 +477,7 @@ pub enum FieldComparatorEnum {
   Double(DoubleComparator),
   Float(FloatComparator),
   Int(IntComparator),
+  Feature(FeatureComparator),
   LatLonPointDistance(LatLonPointDistanceComparator),
   Long(LongComparator),
   TermVal(TermValComparator),
@@ -509,6 +511,7 @@ impl_from_for_enum!(
     SortedNumericFloatComparator => SortedNumericFloat,
     SortedNumericDoubleComparator => SortedNumericDouble,
     SortedDocValuesTermOrdValComparator => SortedDocValuesTermOrdVal,
+    FeatureComparator => Feature,
     LatLonPointDistanceComparator => LatLonPointDistance,
     XYPointDistanceComparator => XYPointDistance,
     DummyFieldComparator => Dummy,
@@ -596,6 +599,7 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::Relevance(comparator) => comparator.compare(slot1, slot2),
       FieldComparatorEnum::Doc(comparator) => comparator.compare(slot1, slot2),
       FieldComparatorEnum::Double(comparator) => comparator.compare(slot1, slot2),
+      FieldComparatorEnum::Feature(comparator) => comparator.compare(slot1, slot2),
       FieldComparatorEnum::Float(comparator) => comparator.compare(slot1, slot2),
       FieldComparatorEnum::Int(comparator) => comparator.compare(slot1, slot2),
       FieldComparatorEnum::Long(comparator) => comparator.compare(slot1, slot2),
@@ -632,6 +636,12 @@ impl FieldComparator for FieldComparatorEnum {
         let v = value
           .into_f64()
           .ok_or_else(|| LuceneError::illegal_state("expected double comparator value"))?;
+        comparator.set_top_value(v)?;
+      },
+      FieldComparatorEnum::Feature(comparator) => {
+        let v = value
+          .into_f32()
+          .ok_or_else(|| LuceneError::illegal_state("expected float comparator value"))?;
         comparator.set_top_value(v)?;
       },
       FieldComparatorEnum::Float(comparator) => {
@@ -721,6 +731,9 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::Doc(comparator) => comparator.value(slot).map(FieldComparatorValue::Int),
       FieldComparatorEnum::Double(comparator) => {
         comparator.value(slot).map(FieldComparatorValue::Double)
+      },
+      FieldComparatorEnum::Feature(comparator) => {
+        comparator.value(slot).map(FieldComparatorValue::Float)
       },
       FieldComparatorEnum::Float(comparator) => {
         comparator.value(slot).map(FieldComparatorValue::Float)
@@ -843,6 +856,9 @@ impl FieldComparator for FieldComparatorEnum {
           .get_leaf_comparator(context)
           .map(LeafFieldComparatorEnum::Double),
       },
+      FieldComparatorEnum::Feature(comparator) => comparator
+        .get_leaf_comparator(context)
+        .map(LeafFieldComparatorEnum::FeatureSort),
       FieldComparatorEnum::Float(comparator) => comparator
         .get_leaf_comparator(context)
         .map(LeafFieldComparatorEnum::Float),
@@ -907,6 +923,10 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::Double(comparator) => comparator.compare_values(
         first.and_then(FieldComparatorValue::as_f64),
         second.and_then(FieldComparatorValue::as_f64),
+      ),
+      FieldComparatorEnum::Feature(comparator) => comparator.compare_values(
+        first.and_then(FieldComparatorValue::as_f32),
+        second.and_then(FieldComparatorValue::as_f32),
       ),
       FieldComparatorEnum::Float(comparator) => comparator.compare_values(
         first.and_then(FieldComparatorValue::as_f32),
@@ -1009,6 +1029,7 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::Relevance(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::Doc(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::Double(comparator) => comparator.set_single_sort(),
+      FieldComparatorEnum::Feature(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::Float(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::Int(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::Long(comparator) => comparator.set_single_sort(),
@@ -1030,6 +1051,7 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::Relevance(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::Doc(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::Double(comparator) => comparator.disable_skipping(),
+      FieldComparatorEnum::Feature(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::Float(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::Int(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::Long(comparator) => comparator.disable_skipping(),

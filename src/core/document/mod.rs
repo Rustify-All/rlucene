@@ -33,6 +33,7 @@ pub mod dummy;
 pub mod feature_double_values_source;
 pub mod feature_field;
 pub mod feature_query;
+pub mod feature_sort_field;
 pub mod field;
 pub mod field_type;
 pub mod fields;

@@ -249,6 +249,7 @@ impl TopFieldCollector {
         FieldComparatorEnum::Relevance(cmp) => update!(cmp),
         FieldComparatorEnum::Doc(cmp) => update!(cmp),
         FieldComparatorEnum::Double(cmp) => update!(cmp),
+        FieldComparatorEnum::Feature(cmp) => update!(cmp),
         FieldComparatorEnum::Float(cmp) => update!(cmp),
         FieldComparatorEnum::Int(cmp) => update!(cmp),
         FieldComparatorEnum::LatLonPointDistance(cmp) => update!(cmp),

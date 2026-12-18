@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::core::document::feature_sort_field::FeatureSortField;
 use crate::core::document::lat_lon_point_sort_field::LatLonPointSortField;
 use crate::core::document::xy_point_sort_field::XYPointSortField;
 use crate::core::index::doc_values::SortedSet;
@@ -51,6 +52,7 @@ pub enum SortFieldEnum {
   SortedSet(SortedSetSortField),
   Sorter(SortField),
   XYPoint(XYPointSortField),
+  Feature(FeatureSortField),
   LatLonPoint(LatLonPointSortField),
   DoubleValues(DoubleValuesSortField),
   LongValues(LongValuesSortField),
@@ -63,6 +65,7 @@ macro_rules! dispatch_sort_field {
       SortFieldEnum::SortedSet($sort_field) => $body,
       SortFieldEnum::Sorter($sort_field) => $body,
       SortFieldEnum::XYPoint($sort_field) => $body,
+      SortFieldEnum::Feature($sort_field) => $body,
       SortFieldEnum::LatLonPoint($sort_field) => $body,
       SortFieldEnum::DoubleValues($sort_field) => $body,
       SortFieldEnum::LongValues($sort_field) => $body,
@@ -91,6 +94,10 @@ macro_rules! dispatch_sort_field_base {
         $body
       },
       SortFieldEnum::LongValues(sort_field) => {
+        let $sort_field = &sort_field.base;
+        $body
+      },
+      SortFieldEnum::Feature(sort_field) => {
         let $sort_field = &sort_field.base;
         $body
       },
@@ -123,6 +130,10 @@ macro_rules! dispatch_sort_field_base_mut {
         $body
       },
       SortFieldEnum::LongValues(sort_field) => {
+        let $sort_field = &mut sort_field.base;
+        $body
+      },
+      SortFieldEnum::Feature(sort_field) => {
         let $sort_field = &mut sort_field.base;
         $body
       },
@@ -206,6 +217,10 @@ impl SortFiledBase for SortFieldEnum {
       SortFieldEnum::LongValues(sort_field) => {
         Ok(sort_field.get_index_sorter()?.map(IndexSortEnum::Sorter))
       },
+      SortFieldEnum::Feature(sort_field) => {
+        let sorter = sort_field.get_index_sorter()?;
+        Ok(sorter.map(IndexSortEnum::Sorter))
+      },
       SortFieldEnum::LatLonPoint(sort_field) => {
         let sorter = sort_field.get_index_sorter()?;
         Ok(sorter.map(IndexSortEnum::Sorter))
@@ -242,6 +257,10 @@ impl SortFiledBase for SortFieldEnum {
       },
       SortFieldEnum::DoubleValues(sort_field) => sort_field.get_comparator(num_hits, pruning),
       SortFieldEnum::LongValues(sort_field) => sort_field.get_comparator(num_hits, pruning),
+      SortFieldEnum::Feature(sort_field) => {
+        let comparator = sort_field.get_comparator(num_hits, pruning)?;
+        Ok(comparator.into())
+      },
       SortFieldEnum::LatLonPoint(sort_field) => {
         let comparator = sort_field.get_comparator(num_hits, pruning)?;
         Ok(comparator.into())
@@ -273,6 +292,7 @@ impl_from_for_enum!(
     SortedNumericSortField => SortedNumeric,
     SortedSetSortField => SortedSet,
     XYPointSortField=> XYPoint,
+    FeatureSortField=> Feature,
     LatLonPointSortField=> LatLonPoint,
 );
 pub enum CPType<LR>
