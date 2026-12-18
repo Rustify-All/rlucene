@@ -21,6 +21,7 @@ use crate::core::search::scorer_types::LeafScorerTypes;
 use crate::core::search::similarities_impl::similarities::Similarity;
 
 use crate::core::document::binary_range_field_range_query::BinaryRangeFieldRangeQuery;
+use crate::core::document::feature_query::FeatureQuery;
 use crate::core::document::lat_lon_doc_values_box_query::LatLonDocValuesBoxQuery;
 use crate::core::document::lat_lon_doc_values_query::LatLonDocValuesQuery;
 use crate::core::document::lat_lon_point_distance_feature_query::LatLonPointDistanceFeatureQuery;
@@ -170,6 +171,7 @@ impl_into_box_query!(
   DisjunctionMaxQuery,
   DocAndScoreQuery,
   DummyQuery,
+  FeatureQuery,
   FieldExistsQuery,
   FieldMaskingSpanQuery,
   FloatVectorSimilarityQuery,
@@ -329,6 +331,7 @@ define_queries! {
     DisjunctionMax => DisjunctionMaxQuery,
     DocAndScore => DocAndScoreQuery,
     Dummy => DummyQuery,
+    Feature => FeatureQuery,
     FieldExists => FieldExistsQuery,
     FieldMaskingSpan => FieldMaskingSpanQuery,
     FloatVectorSimilarity => FloatVectorSimilarityQuery,
@@ -481,6 +484,7 @@ impl QueryBase for Query {
       Self::DisjunctionMax(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::DocAndScore(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::Dummy(q) => q.create_weight(searcher, score_mode, boost),
+      Self::Feature(q) => q.create_weight(searcher, score_mode, boost),
       Self::FieldExists(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::FieldMaskingSpan(q) => q.create_weight(searcher, score_mode, boost),
       Self::FloatVectorSimilarity(q) => {

@@ -120,6 +120,7 @@ macro_rules! define_nodes {
 define_nodes! {
   native {
     NumericRange: document::sorted_numeric_doc_values_range_query::SortedNumericDocValuesRangeQueryWeight,
+    Feature: document::feature_query::FeatureWeight,
     Term: search::term_query::TermWeight<SIM>,
     Boolean: search::boolean_weight::BooleanWeight<IRC, SIM>,
     Constant: search::constant_score_query::ConstantScoreQueryWeight<IRC, SIM>,

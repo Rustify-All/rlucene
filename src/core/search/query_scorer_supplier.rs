@@ -84,6 +84,7 @@ macro_rules! define_nodes {
 }
 define_nodes! {
   boxed {
+    Feature: document::feature_query::FeatureScorerSupplier<IRCLeafReader<IRC>>,
     Term: search::term_query::TermScorerSupplier<IRCLeafReader<IRC>, SIM>,
     Boolean: search::boolean_scorer_supplier::BooleanScorerSupplier<IRC, SIM>,
     Constant: search::constant_score_query::ScorerSupplierImpl<IRC, SIM>,

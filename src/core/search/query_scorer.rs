@@ -17,6 +17,9 @@
 
 //! Built-in scorer owners dispatch directly to concrete implementations through a vtable.
 use crate::core::document::feature_double_values_source::FeatureDoubleValues;
+use crate::core::document::feature_field::{
+  LinearScorer, LogScorer, SaturationScorer, SigmoidScorer,
+};
 use crate::core::document::{
   binary_range_field_range_query, lat_lon_doc_values_box_query, lat_lon_doc_values_query,
   lat_lon_point_distance_feature_query, sorted_numeric_doc_values_range_query,
@@ -539,6 +542,14 @@ scorer_nodes! {
     FilteredVectors: abstract_vector_similarity_query::ScorerImpl<abstract_vector_similarity_query::FilteredDocIdSetIteratorImpl1<crate::core::search::vector_scorer::VectorScorerEnum2<ST::ByteScorer, ST::FloatScorer>, crate::core::util::bit_set::SparseFixedBitSetBitSet>>,
     VectorScores: abstract_vector_similarity_query::ScorerImpl<abstract_vector_similarity_query::DocsIteratorImpl>,
     TermAutomaton: TermAutomatonScorer<ST::Posting, SimilaritySimScorer<ST::Similarity>, ST::Norm>,
+    FeatureLinear: TermScorer<ImpactsTermState<ST::Impacts, LinearScorer>, ST::Norm> => test,
+    FeatureLinearCompetitive: TermScorer<crate::core::search::impacts_disi::SourceImpactsDISI<ST::Impacts, LinearScorer>, ST::Norm> => test,
+    FeatureLog: TermScorer<ImpactsTermState<ST::Impacts, LogScorer>, ST::Norm> => test,
+    FeatureLogCompetitive: TermScorer<crate::core::search::impacts_disi::SourceImpactsDISI<ST::Impacts, LogScorer>, ST::Norm> => test,
+    FeatureSaturation: TermScorer<ImpactsTermState<ST::Impacts, SaturationScorer>, ST::Norm> => test,
+    FeatureSaturationCompetitive: TermScorer<crate::core::search::impacts_disi::SourceImpactsDISI<ST::Impacts, SaturationScorer>, ST::Norm> => test,
+    FeatureSigmoid: TermScorer<ImpactsTermState<ST::Impacts, SigmoidScorer>, ST::Norm> => test,
+    FeatureSigmoidCompetitive: TermScorer<crate::core::search::impacts_disi::SourceImpactsDISI<ST::Impacts, SigmoidScorer>, ST::Norm> => test,
     TermPostings: TermScorer<PostingsTermState<ST::Posting, Arc<TermQuerySimScorer<ST::Similarity>>>, ST::Norm>,
     TermImpacts: TermScorer<ImpactsTermState<ST::Impacts, Arc<TermQuerySimScorer<ST::Similarity>>>, ST::Norm>,
     TermCompetitive: TermScorer<crate::core::search::impacts_disi::SourceImpactsDISI<ST::Impacts, Arc<TermQuerySimScorer<ST::Similarity>>>, ST::Norm>,
