@@ -27,7 +27,6 @@ use crate::queries::function::function_values::{FunctionValues, ValueFiller};
 use crate::queries::function::value_source::ValueSource;
 use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use crate::queries::function::valuesource::field_cache_source::FieldCacheSource;
-use std::borrow::Borrow;
 use std::fmt::{self, Display, Formatter};
 use std::sync::Arc;
 
@@ -101,7 +100,7 @@ impl<S, D> LongFieldValues<S, D> {
   }
 }
 
-impl<S: ValueSource + Borrow<LongFieldSource>, D: NumericDocValues> LongDocValues
+impl<S: ValueSource + AsRef<LongFieldSource>, D: NumericDocValues> LongDocValues
   for LongFieldValues<S, D>
 {
   fn long_val(values: &mut Self, doc: i32) -> Result<i64> {
@@ -113,11 +112,11 @@ impl<S: ValueSource + Borrow<LongFieldSource>, D: NumericDocValues> LongDocValue
   }
 
   fn external_to_long(&self, ext_val: &str) -> Result<i64> {
-    self.vs.borrow().external_to_long(ext_val)
+    self.vs.as_ref().external_to_long(ext_val)
   }
 }
 
-impl<S: ValueSource + Borrow<LongFieldSource>, D: NumericDocValues> FunctionValues
+impl<S: ValueSource + AsRef<LongFieldSource>, D: NumericDocValues> FunctionValues
   for LongFieldValues<S, D>
 {
   type Value = MutableValueLong;
@@ -168,7 +167,7 @@ impl<S: ValueSource + Borrow<LongFieldSource>, D: NumericDocValues> FunctionValu
   fn object_val(&mut self, doc: i32) -> Result<Option<i64>> {
     if self.exists(doc)? {
       let value = self.long_val(doc)?;
-      Ok(Some(self.vs.borrow().long_to_object(value)))
+      Ok(Some(self.vs.as_ref().long_to_object(value)))
     } else {
       Ok(None)
     }
@@ -177,7 +176,7 @@ impl<S: ValueSource + Borrow<LongFieldSource>, D: NumericDocValues> FunctionValu
   fn str_val(&mut self, doc: i32) -> Result<Option<String>> {
     if self.exists(doc)? {
       let value = self.long_val(doc)?;
-      Ok(Some(self.vs.borrow().long_to_string(value)))
+      Ok(Some(self.vs.as_ref().long_to_string(value)))
     } else {
       Ok(None)
     }
@@ -221,6 +220,12 @@ impl LongFieldSource {
     reader_context: &LeafReaderContext<LR>,
   ) -> Result<Numeric<LR>> {
     DocValues::get_numeric(reader_context.reader(), self.get_field())
+  }
+}
+
+impl AsRef<LongFieldSource> for LongFieldSource {
+  fn as_ref(&self) -> &LongFieldSource {
+    self
   }
 }
 
