@@ -27,6 +27,8 @@ use crate::core::util::error::lucene_error::Result;
 /// # Lucene Experimental
 /// This API is experimental and may change in future versions.
 pub trait FieldComparatorSource: Display + Clone {
+  type Comparator: FieldComparator;
+
   /// Creates a comparator for the field in the given index.
   ///
   /// # Arguments
@@ -41,15 +43,13 @@ pub trait FieldComparatorSource: Display + Clone {
   /// # Errors
   /// Returns an error if the comparator could not be created due to I/O
   /// issues or invalid parameters.
-  fn new_comparator<F>(
+  fn new_comparator(
     &self,
     field_name: &str,
     num_hits: usize,
     pruning: Pruning,
     reversed: bool,
-  ) -> Result<F>
-  where
-    F: FieldComparator;
+  ) -> Result<Self::Comparator>;
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]

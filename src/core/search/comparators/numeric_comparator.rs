@@ -178,7 +178,6 @@ where
 impl<PV, N, T, C> NumericLeafComparator<PV, N, T, C>
 where
   PV: PointValues,
-  N: NumericDocValues,
   C: NumericDocValues,
   T: ToLong,
 {
