@@ -22,6 +22,7 @@ use crate::core::index::doc_values::{
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::sorted_numeric_doc_values::SortedNumericDocValues;
 use crate::core::index::sorted_set_doc_values::SortedSetDocValues;
+use crate::core::index::terms::TermsPosting;
 use crate::core::search::comparators::doc_comparator::{DocComparatorIterator, DocLeafComparator};
 use crate::core::search::comparators::double_comparator::DoubleLeafComparator;
 use crate::core::search::comparators::float_comparator::FloatLeafComparator;
@@ -51,6 +52,7 @@ use crate::core::search::sorted_set_selector::{
   MaxValue, MiddleMaxValue, MiddleMinValue, MinValue,
 };
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::queries::function::index_reader_functions::TermFreqDoubleValues;
 
 /// Expert: comparator that gets instantiated on each leaf from a top-level
 /// [`FieldComparator`]
@@ -244,6 +246,7 @@ type SortableCastFieldLeaf<LR, D> = LongLeafComparator<
   LR,
   SortableLongDoubleValues<FieldDoubleValues<<LR as LeafReader>::NumericDocValues, D>>,
 >;
+type TermFreqValues<LR> = TermFreqDoubleValues<TermsPosting<<LR as LeafReader>::Terms>>;
 
 pub enum LeafFieldComparatorEnum<LR>
 where
@@ -256,6 +259,7 @@ where
   FloatField(DoubleFieldLeaf<LR, FloatBitsDecoder>),
   LongField(DoubleFieldLeaf<LR, LongToDoubleDecoder>),
   CustomField(DoubleFieldLeaf<LR, LongToDoubleFunction>),
+  TermFreq(DoubleValuesLeaf<LR, TermFreqValues<LR>>),
   Constant(DoubleValuesLeaf<LR, ConstantDoubleValues>),
   Scores(DoubleValuesLeaf<LR, ScoresDoubleValues>),
   EmptyDouble(DoubleValuesLeaf<LR, EmptyDoubleValues>),
@@ -304,6 +308,7 @@ where
   CastFloatField(CastFieldLeaf<LR, FloatBitsDecoder>),
   CastLongField(CastFieldLeaf<LR, LongToDoubleDecoder>),
   CastCustomField(CastFieldLeaf<LR, LongToDoubleFunction>),
+  CastTermFreq(LongLeafComparator<LR, LongDoubleValues<TermFreqValues<LR>>>),
   CastConstant(LongLeafComparator<LR, LongDoubleValues<ConstantDoubleValues>>),
   CastScores(LongLeafComparator<LR, LongDoubleValues<ScoresDoubleValues>>),
   CastEmpty(LongLeafComparator<LR, LongDoubleValues<EmptyDoubleValues>>),
@@ -311,6 +316,7 @@ where
   SortableCastFloatField(SortableCastFieldLeaf<LR, FloatBitsDecoder>),
   SortableCastLongField(SortableCastFieldLeaf<LR, LongToDoubleDecoder>),
   SortableCastCustomField(SortableCastFieldLeaf<LR, LongToDoubleFunction>),
+  SortableCastTermFreq(LongLeafComparator<LR, SortableLongDoubleValues<TermFreqValues<LR>>>),
   SortableCastConstant(LongLeafComparator<LR, SortableLongDoubleValues<ConstantDoubleValues>>),
   SortableCastScores(LongLeafComparator<LR, SortableLongDoubleValues<ScoresDoubleValues>>),
   SortableCastEmpty(LongLeafComparator<LR, SortableLongDoubleValues<EmptyDoubleValues>>),
@@ -359,6 +365,7 @@ macro_rules! dispatch_comparator_pair {
       FloatField => Double,
       LongField => Double,
       CustomField => Double,
+      TermFreq => Double,
       Constant => Double,
       Scores => Double,
       EmptyDouble => Double,
@@ -389,6 +396,7 @@ macro_rules! dispatch_comparator_pair {
       CastFloatField => Long,
       CastLongField => Long,
       CastCustomField => Long,
+      CastTermFreq => Long,
       CastConstant => Long,
       CastScores => Long,
       CastEmpty => Long,
@@ -396,6 +404,7 @@ macro_rules! dispatch_comparator_pair {
       SortableCastFloatField => Long,
       SortableCastLongField => Long,
       SortableCastCustomField => Long,
+      SortableCastTermFreq => Long,
       SortableCastConstant => Long,
       SortableCastScores => Long,
       SortableCastEmpty => Long,
@@ -523,6 +532,7 @@ where
         | Self::FloatField(_)
         | Self::LongField(_)
         | Self::CustomField(_)
+        | Self::TermFreq(_)
         | Self::Constant(_)
         | Self::Scores(_)
         | Self::EmptyDouble(_)
@@ -614,6 +624,7 @@ where
         | Self::CastFloatField(_)
         | Self::CastLongField(_)
         | Self::CastCustomField(_)
+        | Self::CastTermFreq(_)
         | Self::CastConstant(_)
         | Self::CastScores(_)
         | Self::CastEmpty(_)
@@ -621,6 +632,7 @@ where
         | Self::SortableCastFloatField(_)
         | Self::SortableCastLongField(_)
         | Self::SortableCastCustomField(_)
+        | Self::SortableCastTermFreq(_)
         | Self::SortableCastConstant(_)
         | Self::SortableCastScores(_)
         | Self::SortableCastEmpty(_)

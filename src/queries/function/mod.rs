@@ -21,6 +21,7 @@ pub mod docvalues;
 pub mod function_match_query;
 pub mod function_score_query;
 pub mod function_values;
+pub mod index_reader_functions;
 pub mod value_source;
 pub mod value_source_scorer;
 pub mod valuesource;

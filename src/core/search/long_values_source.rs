@@ -43,6 +43,9 @@ use crate::core::store::DataOutput;
 use crate::core::util::core_helper::IdentityArc;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::impl_from_for_enum;
+use crate::queries::function::index_reader_functions::{
+  NoCacheConstantLongValuesSource, SumTotalTermFreqValuesSource,
+};
 use std::any::Any;
 use std::fmt::{self, Display};
 use std::sync::Arc;
@@ -221,7 +224,7 @@ impl LongValuesSource for ConstantLongValuesSource {
 }
 
 pub struct ConstantLongValues {
-  value: i64,
+  pub(crate) value: i64,
 }
 
 impl LongValues for ConstantLongValues {
@@ -300,6 +303,8 @@ impl<IRC: IndexReaderContext> SegmentCacheable<IRC> for FieldValuesSource {
 pub enum LongValuesSourceEnum {
   Field(FieldValuesSource),
   Constant(ConstantLongValuesSource),
+  SumTotalTermFreq(SumTotalTermFreqValuesSource),
+  NoCacheConstant(NoCacheConstantLongValuesSource),
   Double(LongDoubleValuesSource<DoubleValuesSourceEnum>),
   SortableDouble(SortableLongDoubleValuesSource<DoubleValuesSourceEnum>),
 }
@@ -308,6 +313,8 @@ impl_from_for_enum!(
   LongValuesSourceEnum,
   FieldValuesSource => Field,
   ConstantLongValuesSource => Constant,
+  SumTotalTermFreqValuesSource => SumTotalTermFreq,
+  NoCacheConstantLongValuesSource => NoCacheConstant,
 );
 
 impl<S: Into<DoubleValuesSourceEnum>> From<LongDoubleValuesSource<S>> for LongValuesSourceEnum {
@@ -333,6 +340,8 @@ impl LongValuesSourceEnum {
     match self {
       Self::Field(source) => source.needs_scores(),
       Self::Constant(source) => source.needs_scores(),
+      Self::SumTotalTermFreq(source) => source.needs_scores(),
+      Self::NoCacheConstant(source) => source.needs_scores(),
       Self::Double(source) => source.needs_scores(),
       Self::SortableDouble(source) => source.needs_scores(),
     }
@@ -344,6 +353,8 @@ impl Display for LongValuesSourceEnum {
     match self {
       Self::Field(source) => Display::fmt(source, f),
       Self::Constant(source) => Display::fmt(source, f),
+      Self::SumTotalTermFreq(source) => Display::fmt(source, f),
+      Self::NoCacheConstant(source) => Display::fmt(source, f),
       Self::Double(source) => Display::fmt(source, f),
       Self::SortableDouble(source) => Display::fmt(source, f),
     }
@@ -402,30 +413,44 @@ impl SortFiledBase for LongValuesSortField {
     SIM: Similarity,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let inner = match self.producer.as_ref() {
-      LongValuesSourceEnum::Field(_) | LongValuesSourceEnum::Constant(_) => return Ok(None),
-      LongValuesSourceEnum::Double(LongDoubleValuesSource { inner })
-      | LongValuesSourceEnum::SortableDouble(SortableLongDoubleValuesSource { inner }) => inner,
-    };
     if let Some(FieldComparatorSourceEnum::LongValues(source)) = &self.base.comparator_source
       && source.object.rewritten.is_some()
     {
       return Ok(None);
     }
-    // Both conversions rewrite to toLongValuesSource in Lucene 10.1.
-    let source = inner.rewrite(searcher)?;
-    let mut rewritten = Self::new(
-      inner.clone().to_long_values_source().into(),
-      self.base.get_reverse(),
-    )?;
-    if matches!(
-      source,
-      RewrittenDoubleValuesSource::Query(_)
-        | RewrittenDoubleValuesSource::MultiplicativeBoost(_)
-        | RewrittenDoubleValuesSource::QueryBoost(_)
-    ) {
-      rewritten.comparator_source_mut()?.rewritten = Some(Arc::new(source));
-    }
+    let reverse = self.base.get_reverse();
+    let mut rewritten = match self.producer.as_ref() {
+      LongValuesSourceEnum::Field(_)
+      | LongValuesSourceEnum::Constant(_)
+      | LongValuesSourceEnum::NoCacheConstant(_) => return Ok(None),
+      LongValuesSourceEnum::SumTotalTermFreq(source) => {
+        Self::new(source.rewrite(searcher)?.into(), reverse)?
+      },
+      LongValuesSourceEnum::Double(LongDoubleValuesSource { inner })
+      | LongValuesSourceEnum::SortableDouble(SortableLongDoubleValuesSource { inner }) => {
+        // Both conversions rewrite to toLongValuesSource in Lucene 10.1.
+        match inner.rewrite(searcher)? {
+          RewrittenDoubleValuesSource::NoCacheConstant(source) => {
+            Self::new(source.to_long_values_source().into(), reverse)?
+          },
+          RewrittenDoubleValuesSource::DoubleLongNoCacheConstant(source) => {
+            Self::new(source.to_long_values_source().into(), reverse)?
+          },
+          source => {
+            let mut field = Self::new(inner.clone().to_long_values_source().into(), reverse)?;
+            if matches!(
+              source,
+              RewrittenDoubleValuesSource::Query(_)
+                | RewrittenDoubleValuesSource::MultiplicativeBoost(_)
+                | RewrittenDoubleValuesSource::QueryBoost(_)
+            ) {
+              field.comparator_source_mut()?.rewritten = Some(Arc::new(source));
+            }
+            field
+          },
+        }
+      },
+    };
     if let Some(missing) = self.base.get_missing_value() {
       rewritten.set_missing_value(missing.clone())?;
     }
@@ -498,6 +523,14 @@ impl LongValuesComparatorSource {
         let values = source.get_values(context, None)?;
         LongLeafComparator::from_source(comparator, context, values).map(Leaf::LongConstant)
       },
+      LongValuesSourceEnum::SumTotalTermFreq(source) => {
+        let values = source.get_values(context, None)?;
+        LongLeafComparator::from_source(comparator, context, values).map(Leaf::LongConstant)
+      },
+      LongValuesSourceEnum::NoCacheConstant(source) => {
+        let values = source.get_values(context, None)?;
+        LongLeafComparator::from_source(comparator, context, values).map(Leaf::LongConstant)
+      },
       LongValuesSourceEnum::Double(source) => {
         match source.inner.get_field_values::<_, ()>(context, None)? {
           Values::DoubleField(values) => {
@@ -515,6 +548,10 @@ impl LongValuesComparatorSource {
           Values::CustomField(values) => {
             LongLeafComparator::from_source(comparator, context, LongDoubleValues { values })
               .map(Leaf::CastCustomField)
+          },
+          Values::TermFreq(values) => {
+            LongLeafComparator::from_source(comparator, context, LongDoubleValues { values })
+              .map(Leaf::CastTermFreq)
           },
           Values::Constant(values) => {
             LongLeafComparator::from_source(comparator, context, LongDoubleValues { values })
@@ -559,6 +596,12 @@ impl LongValuesComparatorSource {
             SortableLongDoubleValues { values },
           )
           .map(Leaf::SortableCastCustomField),
+          Values::TermFreq(values) => LongLeafComparator::from_source(
+            comparator,
+            context,
+            SortableLongDoubleValues { values },
+          )
+          .map(Leaf::SortableCastTermFreq),
           Values::Constant(values) => LongLeafComparator::from_source(
             comparator,
             context,

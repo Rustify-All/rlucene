@@ -20,4 +20,5 @@ mod test_doc_values_field_sources;
 mod test_function_match_query;
 mod test_function_score_explanations;
 mod test_function_score_query;
+mod test_index_reader_functions;
 mod test_sorted_set_field_source;

@@ -89,6 +89,7 @@ use crate::queries::function::function_match_query::FunctionMatchTwoPhaseIterato
 use crate::queries::function::function_score_query::{
   FunctionScoreScorer, MultiplicativeBoostValues, QueryBoostValues,
 };
+use crate::queries::function::index_reader_functions::TermFreqDoubleValues;
 use crate::queries::payloads::average_payload_function::AveragePayloadFunction;
 use crate::queries::payloads::max_payload_function::MaxPayloadFunction;
 use crate::queries::payloads::min_payload_function::MinPayloadFunction;
@@ -464,6 +465,8 @@ scorer_nodes! {
     FunctionMatchLongFieldTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FieldFunctionMatchTwoPhase<ST, LongToDoubleDecoder>>> => test,
     FunctionMatchCustomField: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FieldFunctionMatchTwoPhase<ST, LongToDoubleFunction>>> => test,
     FunctionMatchCustomFieldTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FieldFunctionMatchTwoPhase<ST, LongToDoubleFunction>>> => test,
+    FunctionMatchTermFreq: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FunctionMatchTwoPhaseIterator<TermFreqDoubleValues<ST::Posting>>>> => test,
+    FunctionMatchTermFreqTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FunctionMatchTwoPhaseIterator<TermFreqDoubleValues<ST::Posting>>>> => test,
     FunctionMatchConstant: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FunctionMatchTwoPhaseIterator<ConstantDoubleValues>>> => test,
     FunctionMatchConstantTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FunctionMatchTwoPhaseIterator<ConstantDoubleValues>>> => test,
     FunctionMatchEmpty: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FunctionMatchTwoPhaseIterator<EmptyDoubleValues>>> => test,
@@ -486,6 +489,8 @@ scorer_nodes! {
     BoostLongField: BoostFunctionScore<ST, ScoreField<ST, LongToDoubleDecoder>> => test,
     FunctionScoreCustomField: QueryFunctionScore<ST, ScoreField<ST, LongToDoubleFunction>> => test,
     BoostCustomField: BoostFunctionScore<ST, ScoreField<ST, LongToDoubleFunction>> => test,
+    FunctionScoreTermFreq: QueryFunctionScore<ST, TermFreqDoubleValues<ST::Posting>> => test,
+    BoostTermFreq: BoostFunctionScore<ST, TermFreqDoubleValues<ST::Posting>> => test,
     FunctionScoreConstant: QueryFunctionScore<ST, ConstantDoubleValues> => test,
     BoostConstant: BoostFunctionScore<ST, ConstantDoubleValues> => test,
     FunctionScoreScores: QueryFunctionScore<ST, ScoresDoubleValues> => test,

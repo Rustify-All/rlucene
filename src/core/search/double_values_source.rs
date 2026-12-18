@@ -19,6 +19,7 @@ use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::numeric_doc_values::NumericDocValues;
+use crate::core::index::terms::TermsPosting;
 use crate::core::index::vector_encoding::VectorEncoding;
 use crate::core::search::byte_vector_similarity_values_source::ByteVectorSimilarityValuesSource;
 use crate::core::search::comparators::double_comparator::{DoubleComparator, DoubleLeafComparator};
@@ -56,6 +57,11 @@ use crate::core::util::numeric_utils::NumericUtils;
 use crate::impl_from_for_enum;
 use crate::queries::function::function_score_query::{
   MultiplicativeBoostValuesSource, QueryBoostValues, QueryBoostValuesSource,
+};
+use crate::queries::function::index_reader_functions::{
+  IndexReaderDoubleValuesSource, NoCacheConstantDoubleValuesSource,
+  NoCacheConstantLongValuesSource, SumTotalTermFreqValuesSource, TermFreqDoubleValues,
+  TermFreqDoubleValuesSource,
 };
 use std::any::Any;
 use std::fmt::{self, Display};
@@ -401,6 +407,11 @@ pub enum DoubleValuesSourceEnum<Q = QueryDoubleValuesSource> {
   CustomField(FieldValuesSource<LongToDoubleFunction>),
   DoubleLongField(DoubleLongValuesSource<LongFieldValuesSource>),
   DoubleLongConstant(DoubleLongValuesSource<ConstantLongValuesSource>),
+  IndexReader(IndexReaderDoubleValuesSource),
+  NoCacheConstant(NoCacheConstantDoubleValuesSource),
+  TermFreq(TermFreqDoubleValuesSource),
+  DoubleLongSumTotalTermFreq(DoubleLongValuesSource<SumTotalTermFreqValuesSource>),
+  DoubleLongNoCacheConstant(DoubleLongValuesSource<NoCacheConstantLongValuesSource>),
   Constant(ConstantValuesSource),
   Scores,
   Query(Q),
@@ -435,6 +446,11 @@ impl DoubleValuesSourceEnum {
       | Self::FloatField(_)
       | Self::LongField(_)
       | Self::CustomField(_)
+      | Self::IndexReader(_)
+      | Self::NoCacheConstant(_)
+      | Self::TermFreq(_)
+      | Self::DoubleLongSumTotalTermFreq(_)
+      | Self::DoubleLongNoCacheConstant(_)
       | Self::Constant(_)
       | Self::Query(_) => false,
       Self::DoubleLongField(source) => source.needs_scores(),
@@ -474,6 +490,21 @@ impl DoubleValuesSourceEnum {
       Self::DoubleLongConstant(source) => source
         .rewrite(searcher)
         .map(RewrittenDoubleValuesSource::DoubleLongConstant),
+      Self::IndexReader(source) => source
+        .rewrite(searcher)
+        .map(RewrittenDoubleValuesSource::NoCacheConstant),
+      Self::NoCacheConstant(source) => source
+        .rewrite(searcher)
+        .map(RewrittenDoubleValuesSource::NoCacheConstant),
+      Self::TermFreq(source) => source
+        .rewrite(searcher)
+        .map(RewrittenDoubleValuesSource::TermFreq),
+      Self::DoubleLongSumTotalTermFreq(source) => source
+        .rewrite(searcher)
+        .map(RewrittenDoubleValuesSource::DoubleLongNoCacheConstant),
+      Self::DoubleLongNoCacheConstant(source) => source
+        .rewrite(searcher)
+        .map(RewrittenDoubleValuesSource::DoubleLongNoCacheConstant),
       Self::Constant(source) => source
         .rewrite(searcher)
         .map(RewrittenDoubleValuesSource::Constant),
@@ -499,6 +530,11 @@ impl_from_for_enum!(
   FieldValuesSource<LongToDoubleFunction> => CustomField,
   DoubleLongValuesSource<LongFieldValuesSource> => DoubleLongField,
   DoubleLongValuesSource<ConstantLongValuesSource> => DoubleLongConstant,
+  IndexReaderDoubleValuesSource => IndexReader,
+  NoCacheConstantDoubleValuesSource => NoCacheConstant,
+  TermFreqDoubleValuesSource => TermFreq,
+  DoubleLongValuesSource<SumTotalTermFreqValuesSource> => DoubleLongSumTotalTermFreq,
+  DoubleLongValuesSource<NoCacheConstantLongValuesSource> => DoubleLongNoCacheConstant,
   ConstantValuesSource => Constant,
   QueryDoubleValuesSource => Query,
 );
@@ -521,6 +557,11 @@ impl<Q: Display> Display for DoubleValuesSourceEnum<Q> {
       Self::CustomField(source) => Display::fmt(source, f),
       Self::DoubleLongField(source) => Display::fmt(source, f),
       Self::DoubleLongConstant(source) => Display::fmt(source, f),
+      Self::IndexReader(source) => Display::fmt(source, f),
+      Self::NoCacheConstant(source) => Display::fmt(source, f),
+      Self::TermFreq(source) => Display::fmt(source, f),
+      Self::DoubleLongSumTotalTermFreq(source) => Display::fmt(source, f),
+      Self::DoubleLongNoCacheConstant(source) => Display::fmt(source, f),
       Self::Constant(source) => Display::fmt(source, f),
       Self::Scores => f.write_str("scores"),
       Self::Query(source) => Display::fmt(source, f),
@@ -541,6 +582,13 @@ impl<IRC: IndexReaderContext, Q: SegmentCacheable<IRC>> SegmentCacheable<IRC>
       Self::CustomField(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::DoubleLongField(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::DoubleLongConstant(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
+      Self::IndexReader(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
+      Self::NoCacheConstant(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
+      Self::TermFreq(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
+      Self::DoubleLongSumTotalTermFreq(source) => {
+        SegmentCacheable::<IRC>::is_cacheable(source, ctx)
+      },
+      Self::DoubleLongNoCacheConstant(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::Constant(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::Scores => Ok(false),
       Self::Query(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
@@ -556,6 +604,7 @@ pub(crate) enum LeafDoubleValues<LR: LeafReader, S> {
   FloatField(FieldDoubleValues<LR::NumericDocValues, FloatBitsDecoder>),
   LongField(FieldDoubleValues<LR::NumericDocValues, LongToDoubleDecoder>),
   CustomField(FieldDoubleValues<LR::NumericDocValues, LongToDoubleFunction>),
+  TermFreq(TermFreqDoubleValues<TermsPosting<LR::Terms>>),
   Constant(ConstantDoubleValues),
   Scores(ScoresDoubleValues),
   Query(QueryDoubleValues<S>),
@@ -579,6 +628,7 @@ macro_rules! dispatch_leaf_values {
       LeafDoubleValues::FloatField($v) => $body,
       LeafDoubleValues::LongField($v) => $body,
       LeafDoubleValues::CustomField($v) => $body,
+      LeafDoubleValues::TermFreq($v) => $body,
       LeafDoubleValues::Constant($v) => $body,
       LeafDoubleValues::Query($v) => $body,
       LeafDoubleValues::TwoPhaseQuery($v) => $body,
@@ -621,6 +671,17 @@ impl<Q> DoubleValuesSourceEnum<Q> {
         .into_present()
         .map_or(Values::Empty(EmptyDoubleValues), Values::LongField),
       Self::DoubleLongConstant(source) => Values::Constant(source.get_values(ctx, scores)?.into()),
+      Self::IndexReader(source) => Values::Constant(source.get_values(ctx, scores)?),
+      Self::NoCacheConstant(source) => Values::Constant(source.get_values(ctx, scores)?),
+      Self::TermFreq(source) => source
+        .get_values(ctx, scores)?
+        .map_or(Values::Empty(EmptyDoubleValues), Values::TermFreq),
+      Self::DoubleLongSumTotalTermFreq(source) => {
+        Values::Constant(source.get_values(ctx, scores)?.into())
+      },
+      Self::DoubleLongNoCacheConstant(source) => {
+        Values::Constant(source.get_values(ctx, scores)?.into())
+      },
       Self::Constant(source) => Values::Constant(source.get_values(ctx, scores)?),
       Self::Scores => Values::Scores(ScoresDoubleValues),
       _ => {
@@ -644,6 +705,7 @@ impl DoubleValuesSourceEnum {
       Values::FloatField(values) => Box::new(values),
       Values::LongField(values) => Box::new(values),
       Values::CustomField(values) => Box::new(values),
+      Values::TermFreq(values) => Box::new(values),
       Values::Constant(values) => Box::new(values),
       Values::Scores(values) => Box::new(values),
       Values::Empty(values) => Box::new(values),
@@ -695,6 +757,11 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> RewrittenDoubleValuesSo
       Self::CustomField(source) => source.explain(ctx, doc_id, score_explanation),
       Self::DoubleLongField(source) => source.explain(ctx, doc_id, score_explanation),
       Self::DoubleLongConstant(source) => source.explain(ctx, doc_id, score_explanation),
+      Self::IndexReader(source) => source.explain(ctx, doc_id, score_explanation),
+      Self::NoCacheConstant(source) => source.explain(ctx, doc_id, score_explanation),
+      Self::TermFreq(source) => source.explain(ctx, doc_id, score_explanation),
+      Self::DoubleLongSumTotalTermFreq(source) => source.explain(ctx, doc_id, score_explanation),
+      Self::DoubleLongNoCacheConstant(source) => source.explain(ctx, doc_id, score_explanation),
       Self::Constant(source) => source.explain(ctx, doc_id, score_explanation),
       Self::Scores => Ok(score_explanation),
       Self::Query(source) => source.explain(ctx, doc_id, searcher, score_explanation),
@@ -1166,6 +1233,8 @@ impl SortFiledBase for DoubleValuesSortField {
         | DoubleValuesSourceEnum::FloatField(_)
         | DoubleValuesSourceEnum::LongField(_)
         | DoubleValuesSourceEnum::CustomField(_)
+        | DoubleValuesSourceEnum::TermFreq(_)
+        | DoubleValuesSourceEnum::NoCacheConstant(_)
         | DoubleValuesSourceEnum::Constant(_)
         | DoubleValuesSourceEnum::Scores
     ) {
@@ -1180,6 +1249,10 @@ impl SortFiledBase for DoubleValuesSortField {
     let mut rewritten = match self.producer.rewrite(searcher)? {
       RewrittenDoubleValuesSource::DoubleLongField(source) => Self::new(source.into(), reverse)?,
       RewrittenDoubleValuesSource::DoubleLongConstant(source) => Self::new(source.into(), reverse)?,
+      RewrittenDoubleValuesSource::NoCacheConstant(source) => Self::new(source.into(), reverse)?,
+      RewrittenDoubleValuesSource::DoubleLongNoCacheConstant(source) => {
+        Self::new(source.into(), reverse)?
+      },
       source => {
         let mut field = Self::new(self.producer.as_ref().clone(), reverse)?;
         field.comparator_source_mut()?.rewritten = Some(Arc::new(source));
@@ -1279,6 +1352,9 @@ impl DoubleValuesComparatorSource {
       },
       Values::CustomField(values) => {
         DoubleLeafComparator::from_source(comparator, context, values).map(Leaf::CustomField)
+      },
+      Values::TermFreq(values) => {
+        DoubleLeafComparator::from_source(comparator, context, values).map(Leaf::TermFreq)
       },
       Values::Constant(values) => {
         DoubleLeafComparator::from_source(comparator, context, values).map(Leaf::Constant)
