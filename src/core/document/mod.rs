@@ -30,6 +30,8 @@ pub mod double_range;
 pub mod double_range_doc_values_field;
 pub mod double_range_slow_range_query;
 pub mod dummy;
+pub mod feature_double_values_source;
+pub mod feature_field;
 pub mod field;
 pub mod field_type;
 pub mod fields;

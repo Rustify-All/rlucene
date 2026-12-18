@@ -553,6 +553,10 @@ impl LongValuesComparatorSource {
             LongLeafComparator::from_source(comparator, context, LongDoubleValues { values })
               .map(Leaf::CastTermFreq)
           },
+          Values::Feature(values) => {
+            LongLeafComparator::from_source(comparator, context, LongDoubleValues { values })
+              .map(Leaf::CastFeature)
+          },
           Values::Constant(values) => {
             LongLeafComparator::from_source(comparator, context, LongDoubleValues { values })
               .map(Leaf::CastConstant)
@@ -602,6 +606,12 @@ impl LongValuesComparatorSource {
             SortableLongDoubleValues { values },
           )
           .map(Leaf::SortableCastTermFreq),
+          Values::Feature(values) => LongLeafComparator::from_source(
+            comparator,
+            context,
+            SortableLongDoubleValues { values },
+          )
+          .map(Leaf::SortableCastFeature),
           Values::Constant(values) => LongLeafComparator::from_source(
             comparator,
             context,

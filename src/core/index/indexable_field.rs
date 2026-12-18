@@ -17,10 +17,11 @@
 
 use crate::core::analysis::analyzer::Analyzer;
 use crate::core::analysis::reader::ReaderEnum;
+use crate::core::analysis::token_stream::AnalyzerTokenStreams;
 #[cfg(not(test))]
 use crate::core::analysis::token_stream::TokenStreamVisitor;
-use crate::core::analysis::token_stream::{AnalyzerTokenStreams, TokenStreamEnum2};
-use crate::core::document::field::{BinaryTokenStream, StringTokenStream};
+use crate::core::document::feature_field::FeatureTokenStream;
+use crate::core::document::field::{BinaryTokenStream, ReusedTokenStream, StringTokenStream};
 use crate::core::document::field::{FieldDataEnum, IndexingTokenStreamEnum3};
 use crate::core::document::fields::FieldTokenStreamEnum;
 use crate::core::document::invertable_field::InvertableType;
@@ -147,7 +148,8 @@ pub type IndexingTokenStream<'a> = Option<
     &'a mut FieldTokenStreamEnum,
   >,
 >;
-pub type ReusedIndexingTokenStream = TokenStreamEnum2<BinaryTokenStream, StringTokenStream>;
+pub type ReusedIndexingTokenStream =
+  ReusedTokenStream<BinaryTokenStream, StringTokenStream, FeatureTokenStream>;
 
 #[cfg(not(test))]
 impl<'a>
@@ -161,8 +163,9 @@ impl<'a>
     match self {
       Self::AnalyzerTokenStream(stream) => stream.visit_after_reset(visitor),
       Self::Reused(stream) => match &mut **stream {
-        ReusedIndexingTokenStream::A(stream) => visitor.visit(stream),
-        ReusedIndexingTokenStream::B(stream) => visitor.visit(stream),
+        ReusedIndexingTokenStream::Binary(stream) => visitor.visit(stream),
+        ReusedIndexingTokenStream::String(stream) => visitor.visit(stream),
+        ReusedIndexingTokenStream::Feature(stream) => visitor.visit(stream),
       },
       Self::FieldTokenStream(stream) => match &mut **stream {
         FieldTokenStreamEnum::Dummy(stream) => visitor.visit(stream),

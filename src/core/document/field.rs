@@ -590,42 +590,38 @@ impl<FT: Borrow<FieldType>> IndexableField for Field<FT> {
     if !self.field_type().tokenized() {
       if let Some(string_value) = self.string_value()? {
         if !matches!(
-          reuse_token_stream.as_ref(),
-          Some(ReusedIndexingTokenStream::B(_))
+          reuse_token_stream,
+          Some(ReusedIndexingTokenStream::String(_))
         ) {
-          *reuse_token_stream = Some(ReusedIndexingTokenStream::B(StringTokenStream::new()));
+          *reuse_token_stream = Some(ReusedIndexingTokenStream::String(StringTokenStream::new()));
         }
-
-        let stream = reuse_token_stream
-          .as_mut()
-          .ok_or_else(|| LuceneError::illegal_state("should StringTokenStream here"))?;
-        match stream {
-          ReusedIndexingTokenStream::B(s) => s.set_value(string_value.as_ref())?,
-          ReusedIndexingTokenStream::A(_) => {
-            return Err(LuceneError::illegal_state("should StringTokenStream here"));
-          },
-        }
-
-        return Ok(Some(IndexingTokenStreamEnum3::Reused(stream)));
+        let Some(ReusedIndexingTokenStream::String(s)) = reuse_token_stream else {
+          return Err(LuceneError::illegal_state("expected a StringTokenStream"));
+        };
+        s.set_value(string_value.as_ref())?;
+        return Ok(
+          reuse_token_stream
+            .as_mut()
+            .map(IndexingTokenStreamEnum3::Reused),
+        );
       }
 
       if let Some(binary_value) = self.binary_value()?.map(|v| v.into_owned()) {
         if !matches!(
-          reuse_token_stream.as_ref(),
-          Some(ReusedIndexingTokenStream::A(_))
+          reuse_token_stream,
+          Some(ReusedIndexingTokenStream::Binary(_))
         ) {
-          *reuse_token_stream = Some(ReusedIndexingTokenStream::A(BinaryTokenStream::new()));
+          *reuse_token_stream = Some(ReusedIndexingTokenStream::Binary(BinaryTokenStream::new()));
         }
-        let stream = reuse_token_stream
-          .as_mut()
-          .ok_or_else(|| LuceneError::illegal_state("should BinaryTokenStream here"))?;
-        match stream {
-          ReusedIndexingTokenStream::A(s) => s.set_value(binary_value),
-          ReusedIndexingTokenStream::B(_) => {
-            return Err(LuceneError::illegal_state("should BinaryTokenStream here"));
-          },
-        }
-        return Ok(Some(IndexingTokenStreamEnum3::Reused(stream)));
+        let Some(ReusedIndexingTokenStream::Binary(s)) = reuse_token_stream else {
+          return Err(LuceneError::illegal_state("expected a BinaryTokenStream"));
+        };
+        s.set_value(binary_value);
+        return Ok(
+          reuse_token_stream
+            .as_mut()
+            .map(IndexingTokenStreamEnum3::Reused),
+        );
       }
       debug_assert!(reuse_token_stream.is_none());
     }
@@ -1162,4 +1158,5 @@ impl TokenStream for StringTokenStream {
     &mut self.token_stream_base.att
   }
 }
+either_token_stream!(pub ReusedTokenStream { Binary: A, String: B, Feature: C });
 either_token_stream!(pub IndexingTokenStreamEnum3 { AnalyzerTokenStream: A, Reused: B,FieldTokenStream:C });

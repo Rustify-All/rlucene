@@ -16,6 +16,7 @@
  */
 
 //! Built-in scorer owners dispatch directly to concrete implementations through a vtable.
+use crate::core::document::feature_double_values_source::FeatureDoubleValues;
 use crate::core::document::{
   binary_range_field_range_query, lat_lon_doc_values_box_query, lat_lon_doc_values_query,
   lat_lon_point_distance_feature_query, sorted_numeric_doc_values_range_query,
@@ -467,6 +468,8 @@ scorer_nodes! {
     FunctionMatchCustomFieldTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FieldFunctionMatchTwoPhase<ST, LongToDoubleFunction>>> => test,
     FunctionMatchTermFreq: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FunctionMatchTwoPhaseIterator<TermFreqDoubleValues<ST::Posting>>>> => test,
     FunctionMatchTermFreqTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FunctionMatchTwoPhaseIterator<TermFreqDoubleValues<ST::Posting>>>> => test,
+    FunctionMatchFeature: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FunctionMatchTwoPhaseIterator<FeatureDoubleValues<ST::Posting>>>> => test,
+    FunctionMatchFeatureTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FunctionMatchTwoPhaseIterator<FeatureDoubleValues<ST::Posting>>>> => test,
     FunctionMatchConstant: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FunctionMatchTwoPhaseIterator<ConstantDoubleValues>>> => test,
     FunctionMatchConstantTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FunctionMatchTwoPhaseIterator<ConstantDoubleValues>>> => test,
     FunctionMatchEmpty: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FunctionMatchTwoPhaseIterator<EmptyDoubleValues>>> => test,
@@ -491,6 +494,8 @@ scorer_nodes! {
     BoostCustomField: BoostFunctionScore<ST, ScoreField<ST, LongToDoubleFunction>> => test,
     FunctionScoreTermFreq: QueryFunctionScore<ST, TermFreqDoubleValues<ST::Posting>> => test,
     BoostTermFreq: BoostFunctionScore<ST, TermFreqDoubleValues<ST::Posting>> => test,
+    FunctionScoreFeature: QueryFunctionScore<ST, FeatureDoubleValues<ST::Posting>> => test,
+    BoostFeature: BoostFunctionScore<ST, FeatureDoubleValues<ST::Posting>> => test,
     FunctionScoreConstant: QueryFunctionScore<ST, ConstantDoubleValues> => test,
     BoostConstant: BoostFunctionScore<ST, ConstantDoubleValues> => test,
     FunctionScoreScores: QueryFunctionScore<ST, ScoresDoubleValues> => test,

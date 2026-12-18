@@ -25,6 +25,7 @@ use crate::core::document::double_field::DoubleField;
 use crate::core::document::double_point::DoublePoint;
 use crate::core::document::double_range::DoubleRange;
 use crate::core::document::double_range_doc_values_field::DoubleRangeDocValuesField;
+use crate::core::document::feature_field::FeatureField;
 use crate::core::document::field::Field;
 use crate::core::document::float_doc_values_field::FloatDocValuesField;
 use crate::core::document::float_field::FloatField;
@@ -90,6 +91,7 @@ pub enum Fields {
   DoublePoint(DoublePoint),
   DoubleRange(DoubleRange),
   DoubleRangeDocValues(DoubleRangeDocValuesField),
+  Feature(FeatureField),
   Field(Field),
   #[cfg(test)]
   FieldImpl(FieldImpl),
@@ -145,6 +147,7 @@ macro_rules! dispatch_fields {
       Fields::DoublePoint($inner) => $body,
       Fields::DoubleRange($inner) => $body,
       Fields::DoubleRangeDocValues($inner) => $body,
+      Fields::Feature($inner) => $body,
       Fields::Field($inner) => $body,
       #[cfg(test)]
       Fields::FieldImpl($inner) => $body,
@@ -203,6 +206,7 @@ impl_from_for_enum!(
     DoublePoint => DoublePoint,
     DoubleRange => DoubleRange,
     DoubleRangeDocValuesField => DoubleRangeDocValues,
+    FeatureField => Feature,
     Field => Field,
     FloatDocValuesField => FloatDocValues,
     FloatField => FloatField,
