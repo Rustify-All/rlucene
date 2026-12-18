@@ -61,7 +61,6 @@ impl MultiValuedIntFieldSource {
 }
 
 impl ValueSource for MultiValuedIntFieldSource {
-  type Context = ();
   type Values<LR: LeafReader> = IntFieldValues<Self, SelectedNumericDocValues<SortedNumeric<LR>>>;
 
   fn description(&self) -> String {
@@ -74,10 +73,9 @@ impl ValueSource for MultiValuedIntFieldSource {
 
   fn get_values<LR: LeafReader>(
     &self,
-    context: Option<&Self::Context>,
     reader_context: &LeafReaderContext<LR>,
   ) -> Result<Self::Values<LR>> {
-    let arr = self.get_numeric_doc_values(context, reader_context)?;
+    let arr = self.get_numeric_doc_values(reader_context)?;
     Ok(IntFieldValues::new(self.clone(), arr))
   }
 }
@@ -85,7 +83,6 @@ impl ValueSource for MultiValuedIntFieldSource {
 impl MultiValuedIntFieldSource {
   fn get_numeric_doc_values<LR: LeafReader>(
     &self,
-    _context: Option<&()>,
     reader_context: &LeafReaderContext<LR>,
   ) -> Result<SelectedNumericDocValues<SortedNumeric<LR>>> {
     let sorted_dv = DocValues::get_sorted_numeric(reader_context.reader(), self.get_field())?;

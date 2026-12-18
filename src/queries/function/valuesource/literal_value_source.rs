@@ -48,12 +48,10 @@ impl LiteralValueSource {
 }
 
 impl ValueSource for LiteralValueSource {
-  type Context = ();
   type Values<LR: LeafReader> = LiteralValues;
 
   fn get_values<LR: LeafReader>(
     &self,
-    _context: Option<&()>,
     _reader_context: &LeafReaderContext<LR>,
   ) -> Result<Self::Values<LR>> {
     Ok(LiteralValues(self.clone()))

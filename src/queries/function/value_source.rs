@@ -27,16 +27,12 @@ use std::hash::Hash;
 /// Instantiates [`FunctionValues`] for a particular reader.
 /// Often used when creating a `FunctionQuery`.
 pub trait ValueSource: Display + Eq + Hash {
-  /// Per-search state shared by [`Self::create_weight`] and [`Self::get_values`].
-  type Context;
   type Values<LR: LeafReader>: FunctionValues;
 
-  /// Gets the values for this reader and the context previously passed to
-  /// [`Self::create_weight`]. Values must be consumed in nondecreasing document
-  /// ID order. Call this method again to restart iteration.
+  /// Gets the values for this reader. Values must be consumed in nondecreasing
+  /// document ID order. Call this method again to restart iteration.
   fn get_values<LR: LeafReader>(
     &self,
-    context: Option<&Self::Context>,
     reader_context: &LeafReaderContext<LR>,
   ) -> Result<Self::Values<LR>>;
 
@@ -44,12 +40,9 @@ pub trait ValueSource: Display + Eq + Hash {
   /// [`Display`] should use the same description.
   fn description(&self) -> String;
 
-  /// Implementations should propagate this call to their child value sources,
-  /// which may store weight information in the context. The same context is
-  /// passed to [`Self::get_values`], where they can retrieve that information.
+  /// Implementations should propagate this call to their child value sources.
   fn create_weight<IRC: IndexReaderContext, SIM: Similarity>(
     &self,
-    _context: &mut Self::Context,
     _searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<()> {
     Ok(())

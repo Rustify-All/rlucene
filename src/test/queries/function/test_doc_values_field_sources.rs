@@ -113,14 +113,14 @@ fn test_type(ty: DocValuesType) -> Result<()> {
   let rd = directory_reader::open(d.clone())?;
   let context = (&rd).get_context()?;
   for leaf in context.leaves()? {
-    let mut ids = LongFieldSource::new("id").get_values(None, leaf)?;
+    let mut ids = LongFieldSource::new("id").get_values(leaf)?;
     let max_doc = leaf.reader().max_doc()?;
 
     // Select the concrete FunctionValues once per leaf.
     match ty {
       DocValuesType::Binary | DocValuesType::Sorted => {
         let vs = BytesRefFieldSource::new("dv");
-        match vs.get_values(None, leaf)? {
+        match vs.get_values(leaf)? {
           BytesRefFieldValues::Binary(values) => {
             check_strings(&mut ids, values, max_doc, &strings, ty)?
           },
@@ -131,7 +131,7 @@ fn test_type(ty: DocValuesType) -> Result<()> {
       },
       DocValuesType::Numeric => {
         let vs = LongFieldSource::new("dv");
-        check_numbers(&mut ids, vs.get_values(None, leaf)?, max_doc, &numbers)?;
+        check_numbers(&mut ids, vs.get_values(leaf)?, max_doc, &numbers)?;
       },
       DocValuesType::SortedNumeric => {
         // We index only one value per document, so MIN and MAX should work the same way.
@@ -141,7 +141,7 @@ fn test_type(ty: DocValuesType) -> Result<()> {
           SortedNumericSelectorType::Max
         };
         let vs = MultiValuedLongFieldSource::new("dv", selector);
-        check_numbers(&mut ids, vs.get_values(None, leaf)?, max_doc, &numbers)?;
+        check_numbers(&mut ids, vs.get_values(leaf)?, max_doc, &numbers)?;
       },
       _ => unreachable!(),
     }

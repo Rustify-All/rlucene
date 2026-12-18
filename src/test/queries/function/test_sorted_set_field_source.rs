@@ -86,7 +86,7 @@ fn test_simple() -> Result<()> {
     panic!("expected a single leaf")
   };
   let vs = SortedSetFieldSource::new("value");
-  let mut values = vs.get_values(Some(&()), ar)?;
+  let mut values = vs.get_values(ar)?;
   assert_eq!(Some("baz"), values.str_val(0)?.as_deref());
   assert_eq!(Some("bar"), values.str_val(1)?.as_deref());
 
@@ -101,7 +101,7 @@ fn test_simple() -> Result<()> {
 
   // Test scorer.
   let vs = SortedSetFieldSource::new("value");
-  let values = vs.get_values(Some(&()), ar)?;
+  let values = vs.get_values(ar)?;
   let mut vss = values.get_range_scorer(ar, Some("a"), Some("z"), true, true)?;
   // The scorer owns the same values that Java reads through the original reference.
   let doc = vss.next_doc()?;

@@ -55,12 +55,10 @@ impl BytesRefFieldSource {
 }
 
 impl ValueSource for BytesRefFieldSource {
-  type Context = ();
   type Values<LR: LeafReader> = BytesRefFieldValues<LR>;
 
   fn get_values<LR: LeafReader>(
     &self,
-    _context: Option<&()>,
     reader_context: &LeafReaderContext<LR>,
   ) -> Result<Self::Values<LR>> {
     let field = self.get_field();

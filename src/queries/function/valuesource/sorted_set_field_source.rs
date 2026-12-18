@@ -61,12 +61,10 @@ impl SortedSetFieldSource {
 }
 
 impl ValueSource for SortedSetFieldSource {
-  type Context = ();
   type Values<LR: LeafReader> = DocTermsIndexDocValues<Self, SortedDocValuesWrap<SortedSet<LR>>>;
 
   fn get_values<LR: LeafReader>(
     &self,
-    _context: Option<&()>,
     reader_context: &LeafReaderContext<LR>,
   ) -> Result<Self::Values<LR>> {
     let sorted_set = DocValues::get_sorted_set(reader_context.reader(), self.get_field())?;

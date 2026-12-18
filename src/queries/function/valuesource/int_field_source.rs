@@ -54,7 +54,6 @@ impl IntFieldSource {
 }
 
 impl ValueSource for IntFieldSource {
-  type Context = ();
   type Values<LR: LeafReader> = IntFieldValues<Self, Numeric<LR>>;
 
   fn description(&self) -> String {
@@ -63,10 +62,9 @@ impl ValueSource for IntFieldSource {
 
   fn get_values<LR: LeafReader>(
     &self,
-    context: Option<&Self::Context>,
     reader_context: &LeafReaderContext<LR>,
   ) -> Result<Self::Values<LR>> {
-    let arr = self.get_numeric_doc_values(context, reader_context)?;
+    let arr = self.get_numeric_doc_values(reader_context)?;
     Ok(IntFieldValues::new(self.clone(), arr))
   }
 }
@@ -186,7 +184,6 @@ impl<S: ValueSource, D: NumericDocValues> FunctionValues for IntFieldValues<S, D
 impl IntFieldSource {
   fn get_numeric_doc_values<LR: LeafReader>(
     &self,
-    _context: Option<&()>,
     reader_context: &LeafReaderContext<LR>,
   ) -> Result<Numeric<LR>> {
     DocValues::get_numeric(reader_context.reader(), self.get_field())

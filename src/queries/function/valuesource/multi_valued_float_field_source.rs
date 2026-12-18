@@ -63,7 +63,6 @@ impl MultiValuedFloatFieldSource {
 }
 
 impl ValueSource for MultiValuedFloatFieldSource {
-  type Context = ();
   type Values<LR: LeafReader> = FloatFieldValues<
     Self,
     FilterNumericDocValuesImpl1<SelectedNumericDocValues<SortedNumeric<LR>>>,
@@ -79,10 +78,9 @@ impl ValueSource for MultiValuedFloatFieldSource {
 
   fn get_values<LR: LeafReader>(
     &self,
-    context: Option<&Self::Context>,
     reader_context: &LeafReaderContext<LR>,
   ) -> Result<Self::Values<LR>> {
-    let arr = self.get_numeric_doc_values(context, reader_context)?;
+    let arr = self.get_numeric_doc_values(reader_context)?;
     Ok(FloatFieldValues::new(self.clone(), arr))
   }
 }
@@ -90,7 +88,6 @@ impl ValueSource for MultiValuedFloatFieldSource {
 impl MultiValuedFloatFieldSource {
   fn get_numeric_doc_values<LR: LeafReader>(
     &self,
-    _context: Option<&()>,
     reader_context: &LeafReaderContext<LR>,
   ) -> Result<FilterNumericDocValuesImpl1<SelectedNumericDocValues<SortedNumeric<LR>>>> {
     let sorted_dv = DocValues::get_sorted_numeric(reader_context.reader(), self.get_field())?;
