@@ -19,8 +19,11 @@ use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::numeric_doc_values::NumericDocValues;
+use crate::core::index::vector_encoding::VectorEncoding;
+use crate::core::search::byte_vector_similarity_values_source::ByteVectorSimilarityValuesSource;
 use crate::core::search::double_values::{DoubleValues, EmptyDoubleValues};
 use crate::core::search::explanation::Explanation;
+use crate::core::search::float_vector_similarity_values_source::FloatVectorSimilarityValuesSource;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::query::{Query, QueryBase, QueryWeight, QueryWeightSsScorer};
 use crate::core::search::scorable::Scorable;
@@ -411,6 +414,52 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> RewrittenDoubleValuesSo
       Self::QueryBoost(source) => source.explain(ctx, doc_id, searcher, score_explanation),
     }
   }
+}
+
+/// Returns similarity scores for each document against the byte query vector.
+///
+/// `ctx` identifies the leaf and `vector_field` is the name of its kNN byte field.
+/// `None` acts like [`DoubleValues.EMPTY`](crate::core::search::double_values::EMPTY).
+/// Callers scanning a leaf can skip it before entering the document loop.
+pub fn similarity_to_query_vector_u8<LR: LeafReader>(
+  ctx: &LeafReaderContext<LR>,
+  query_vector: &[u8],
+  vector_field: &str,
+) -> Result<Option<impl DoubleValues + use<LR>>> {
+  let field_infos = ctx.reader().get_field_infos()?;
+  let field_info = field_infos
+    .field_info_by_name(vector_field)?
+    .ok_or_else(|| LuceneError::illegal_argument(format!("Unknown field {vector_field}")))?;
+  if *field_info.get_vector_encoding() != VectorEncoding::BYTE(1) {
+    return Err(LuceneError::illegal_argument(format!(
+      "Field {vector_field} does not have the expected vector encoding: {}",
+      VectorEncoding::BYTE(1)
+    )));
+  }
+  ByteVectorSimilarityValuesSource::new(query_vector, vector_field).get_values(ctx, None)
+}
+
+/// Returns similarity scores for each document against the float query vector.
+///
+/// `ctx` identifies the leaf and `vector_field` is the name of its kNN float field.
+/// `None` acts like [`DoubleValues.EMPTY`](crate::core::search::double_values::EMPTY).
+/// Callers scanning a leaf can skip it before entering the document loop.
+pub fn similarity_to_query_vector_f32<LR: LeafReader>(
+  ctx: &LeafReaderContext<LR>,
+  query_vector: &[f32],
+  vector_field: &str,
+) -> Result<Option<impl DoubleValues + use<LR>>> {
+  let field_infos = ctx.reader().get_field_infos()?;
+  let field_info = field_infos
+    .field_info_by_name(vector_field)?
+    .ok_or_else(|| LuceneError::illegal_argument(format!("Unknown field {vector_field}")))?;
+  if *field_info.get_vector_encoding() != VectorEncoding::FLOAT32(4) {
+    return Err(LuceneError::illegal_argument(format!(
+      "Field {vector_field} does not have the expected vector encoding: {}",
+      VectorEncoding::FLOAT32(4)
+    )));
+  }
+  FloatVectorSimilarityValuesSource::new(query_vector, vector_field).get_values(ctx, None)
 }
 
 /// Creates a [`DoubleValuesSource`] that wraps a generic NumericDocValues field.

@@ -46,6 +46,25 @@ where
   }
 }
 
+/// A missing value source for a leaf behaves like [`EMPTY`].
+impl<V: DoubleValues> DoubleValues for Option<V> {
+  #[inline]
+  fn double_value(&mut self, scores: Option<&mut dyn DoubleValues>) -> Result<f64> {
+    match self {
+      Some(values) => values.double_value(scores),
+      None => EmptyDoubleValues.double_value(scores),
+    }
+  }
+
+  #[inline]
+  fn advance_exact(&mut self, doc: i32) -> Result<bool> {
+    match self {
+      Some(values) => values.advance_exact(doc),
+      None => Ok(false),
+    }
+  }
+}
+
 /// Wraps a [`DoubleValues`] instance, returning a default if the wrapped
 /// instance has no value.
 pub fn with_default<T>(in_: T, missing_value: f64) -> WithDefaultDoubleValues<T>

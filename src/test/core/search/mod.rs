@@ -147,6 +147,7 @@ mod test_total_hits;
 pub(crate) mod test_usage_tracking_filter_caching_policy;
 mod test_vector_scorer;
 mod test_vector_similarity_collector;
+mod test_vector_similarity_values_source;
 pub(crate) mod test_wand_scorer;
 mod test_wildcard_query;
 mod test_wildcard_random;
