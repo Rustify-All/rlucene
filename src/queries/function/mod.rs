@@ -14,5 +14,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+//! Queries that compute scores using a function.
+
 pub mod function_match_query;
 pub mod function_score_query;
+pub mod function_values;
+pub mod value_source;
+pub mod value_source_scorer;
