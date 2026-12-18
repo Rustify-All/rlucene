@@ -49,6 +49,12 @@ pub trait LeafCollector: Display {
   ///   order of magnitude or more.
   fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, scorer: &mut SC) -> Result<()>;
 
+  /// Whether a whole leaf can be collected in doc ID batches without scores,
+  /// competitive skipping or early termination. The scorer may read ahead.
+  fn accepts_unscored_batches(&self) -> bool {
+    false
+  }
+
   /// Bulk-collect doc IDs.
   ///
   /// # Notes
@@ -129,6 +135,10 @@ where
     (**self).collect(doc, scorer)
   }
 
+  fn accepts_unscored_batches(&self) -> bool {
+    (**self).accepts_unscored_batches()
+  }
+
   fn collect_stream<DS: DocIdStream + ?Sized, SC: Scorable + ?Sized>(
     &mut self,
     stream: &mut DS,
@@ -181,6 +191,12 @@ macro_rules! either_leaf_collector {
             fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, scorer: &mut SC) -> Result<()> {
                 match self {
                     $( Self::$Variant(inner) => inner.collect(doc, scorer), )+
+                }
+            }
+
+            fn accepts_unscored_batches(&self) -> bool {
+                match self {
+                    $( Self::$Variant(inner) => inner.accepts_unscored_batches(), )+
                 }
             }
 

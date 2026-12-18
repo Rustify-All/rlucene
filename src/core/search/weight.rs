@@ -30,11 +30,13 @@ use crate::core::search::bulk_scorer::BulkScorerKind;
 use crate::core::search::bulk_scorer::BulkScorerKind::Default;
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
+use crate::core::search::doc_id_stream::{DocIdStream, DocIdStreamConsumer};
 use crate::core::search::explanation::Explanation;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::leaf_collector::LeafCollector;
 use crate::core::search::matches_utils::MatchWithNoTerms;
 use crate::core::search::query::{QueryWeight, QueryWeightMatches};
+use crate::core::search::score::Score;
 use crate::core::search::scorer::{Scorer, TwoPhaseState};
 use crate::core::search::scorer_supplier::ScorerSupplier;
 use crate::core::search::segment_cacheable::SegmentCacheable;
@@ -399,6 +401,12 @@ where
     let has_two_phase = self.scorer.has_two_phase_iterator() == TwoPhaseState::Yes;
     let doc_id = self.scorer.approx_doc_id();
 
+    let whole_leaf = doc_id == -1 && accept_docs.is_none() && min == 0 && max == NO_MORE_DOCS;
+    if whole_leaf && !has_two_phase && collector.accepts_unscored_batches() {
+      score_all_unscored(collector, &mut self.scorer)?;
+      return Ok(NO_MORE_DOCS);
+    }
+
     let has_competitive_iterator = {
       let opt = collector.competitive_iterator()?;
       opt.is_some()
@@ -413,12 +421,7 @@ where
       accept_docs.as_ref().map(|bits| bits as &dyn Bits),
     );
 
-    if !has_competitive_iterator
-      && doc_id == -1
-      && accept_docs.is_none()
-      && min == 0
-      && max == NO_MORE_DOCS
-    {
+    if !has_competitive_iterator && whole_leaf {
       score_all(collector, scorer, has_two_phase)?;
       Ok(NO_MORE_DOCS)
     } else {
@@ -510,6 +513,50 @@ where
     scorer.cost()
   }
 }
+
+// Share the collector loop across scorer types. The scorer is only used to
+// produce doc IDs, so the collector can select its comparator once per batch.
+struct DocIdBatch<'a>(&'a [i32]);
+
+impl DocIdStream for DocIdBatch<'_> {
+  fn for_each<DC: DocIdStreamConsumer + ?Sized>(&mut self, consumer: &mut DC) -> Result<()> {
+    for &doc in std::mem::take(&mut self.0) {
+      consumer.accept(doc)?;
+    }
+    Ok(())
+  }
+
+  fn count<SC: crate::core::search::scorable::Scorable + ?Sized>(
+    &mut self,
+    _scorer: &mut SC,
+  ) -> Result<i32> {
+    Ok(std::mem::take(&mut self.0).len() as i32)
+  }
+}
+
+fn score_all_unscored<C: LeafCollector, D: DocIdSetIterator>(
+  collector: &mut C,
+  docs: &mut D,
+) -> Result<()> {
+  let mut buffer = [0; 256];
+  let mut score = Score::default();
+  loop {
+    for i in 0..buffer.len() {
+      match docs.next_doc() {
+        Ok(doc) if doc != NO_MORE_DOCS => buffer[i] = doc,
+        end => {
+          // Preserve all hits seen before the end of the leaf or an error.
+          if i != 0 {
+            collector.collect_stream(&mut DocIdBatch(&buffer[..i]), &mut score)?;
+          }
+          return end.map(|_| ());
+        },
+      }
+    }
+    collector.collect_stream(&mut DocIdBatch(&buffer), &mut score)?;
+  }
+}
+
 /// Specialized method to bulk-score all hits;
 /// we separate this from scoreRange to help out hotspot. See [`LUCENE-5487`](https://issues.apache.org/jira/browse/LUCENE-5487">LUCENE-5487)
 fn score_all<S, CLC: LeafCollector + ?Sized>(

@@ -1148,6 +1148,10 @@ where
     self.collect_hit::<false, false, _>(doc, scorer, self.base.total_hits())
   }
 
+  fn accepts_unscored_batches(&self) -> bool {
+    self.compare_only
+  }
+
   fn collect_stream<DS: DocIdStream + ?Sized, SC: Scorable + ?Sized>(
     &mut self,
     stream: &mut DS,
