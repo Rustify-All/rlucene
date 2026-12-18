@@ -79,6 +79,39 @@ impl<S, D: SortedDocValues> DocTermsIndexDocValues<S, D> {
   fn to_term(readable_value: &str) -> BytesRef<Vec<u8>> {
     BytesRef::from_string(readable_value)
   }
+
+  pub(in crate::queries::function) fn ord_range(
+    &mut self,
+    lower_val: Option<&str>,
+    upper_val: Option<&str>,
+    include_lower: bool,
+    include_upper: bool,
+  ) -> Result<(i32, i32)> {
+    // TODO: Are lower_val and upper_val already in indexed form?
+    let lower_val = lower_val.map(Self::to_term);
+    let upper_val = upper_val.map(Self::to_term);
+
+    let mut lower = i32::MIN;
+    if let Some(term) = lower_val {
+      lower = self.terms_index.lookup_term(&term)?;
+      if lower < 0 {
+        // The insertion point is -lower - 1, including when the result is i32::MIN.
+        lower = !lower;
+      } else if !include_lower {
+        lower += 1;
+      }
+    }
+    let mut upper = i32::MAX;
+    if let Some(term) = upper_val {
+      upper = self.terms_index.lookup_term(&term)?;
+      if upper < 0 {
+        upper = !upper - 1; // one before the insertion point
+      } else if !include_upper {
+        upper -= 1;
+      }
+    }
+    Ok((lower, upper))
+  }
 }
 
 impl<S: ValueSource, D: SortedDocValues> FunctionValues for DocTermsIndexDocValues<S, D> {
@@ -131,29 +164,7 @@ impl<S: ValueSource, D: SortedDocValues> FunctionValues for DocTermsIndexDocValu
     include_lower: bool,
     include_upper: bool,
   ) -> Result<ValueSourceScorer<Self, impl FnMut(&mut Self, i32) -> Result<bool>>> {
-    // TODO: Are lower_val and upper_val already in indexed form?
-    let lower_val = lower_val.map(Self::to_term);
-    let upper_val = upper_val.map(Self::to_term);
-
-    let mut lower = i32::MIN;
-    if let Some(term) = lower_val {
-      lower = self.terms_index.lookup_term(&term)?;
-      if lower < 0 {
-        // The insertion point is -lower - 1, including when the result is i32::MIN.
-        lower = !lower;
-      } else if !include_lower {
-        lower += 1;
-      }
-    }
-    let mut upper = i32::MAX;
-    if let Some(term) = upper_val {
-      upper = self.terms_index.lookup_term(&term)?;
-      if upper < 0 {
-        upper = !upper - 1; // one before the insertion point
-      } else if !include_upper {
-        upper -= 1;
-      }
-    }
+    let (lower, upper) = self.ord_range(lower_val, upper_val, include_lower, include_upper)?;
     ValueSourceScorer::new(
       reader_context,
       self,
@@ -211,10 +222,7 @@ impl<S: ValueSource, D: SortedDocValues> ValueFiller for DocTermsIndexValueFille
 }
 
 // TODO: why?
-pub(crate) fn open<LR: LeafReader>(
-  context: &LeafReaderContext<LR>,
-  field: &str,
-) -> Result<Sorted<LR>> {
+fn open<LR: LeafReader>(context: &LeafReaderContext<LR>, field: &str) -> Result<Sorted<LR>> {
   DocValues::get_sorted(context.reader(), field).map_err(|cause| {
     if cause.is_io_error() {
       cause

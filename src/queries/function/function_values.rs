@@ -196,21 +196,7 @@ pub trait FunctionValues: Sized {
     include_lower: bool,
     include_upper: bool,
   ) -> Result<ValueSourceScorer<Self, impl FnMut(&mut Self, i32) -> Result<bool>>> {
-    let lower = match lower_val {
-      None => f32::NEG_INFINITY,
-      Some(s) => s
-        .trim()
-        .parse::<f32>()
-        .map_err(|_| LuceneError::illegal_argument(format!("Invalid float: {s}")))?,
-    };
-    let upper = match upper_val {
-      None => f32::INFINITY,
-      Some(s) => s
-        .trim()
-        .parse::<f32>()
-        .map_err(|_| LuceneError::illegal_argument(format!("Invalid float: {s}")))?,
-    };
-
+    let (lower, upper) = float_range_bounds(lower_val, upper_val)?;
     ValueSourceScorer::new(
       reader_context,
       self,
@@ -234,6 +220,28 @@ pub trait FunctionValues: Sized {
       None,
     )
   }
+}
+
+pub(super) fn float_range_bounds(
+  lower_val: Option<&str>,
+  upper_val: Option<&str>,
+) -> Result<(f32, f32)> {
+  let lower = match lower_val {
+    None => f32::NEG_INFINITY,
+    Some(s) => s
+      .trim()
+      .parse::<f32>()
+      .map_err(|_| LuceneError::illegal_argument(format!("Invalid float: {s}")))?,
+  };
+  let upper = match upper_val {
+    None => f32::INFINITY,
+    Some(s) => s
+      .trim()
+      .parse::<f32>()
+      .map_err(|_| LuceneError::illegal_argument(format!("Invalid float: {s}")))?,
+  };
+
+  Ok((lower, upper))
 }
 
 /// Fills a reusable [`MutableValue`] with the value of a specified document.

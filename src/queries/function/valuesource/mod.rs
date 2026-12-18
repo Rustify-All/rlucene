@@ -17,12 +17,15 @@
 
 //! A variety of functions to use with FunctionQuery.
 
+pub mod bytes_ref_field_source;
 pub mod double_field_source;
 pub mod field_cache_source;
 pub mod float_field_source;
 pub mod int_field_source;
+pub mod literal_value_source;
 pub mod long_field_source;
 pub mod multi_valued_double_field_source;
 pub mod multi_valued_float_field_source;
 pub mod multi_valued_int_field_source;
 pub mod multi_valued_long_field_source;
+pub mod sorted_set_field_source;

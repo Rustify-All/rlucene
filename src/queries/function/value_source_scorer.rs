@@ -69,6 +69,11 @@ impl<V: FunctionValues, M: FnMut(&mut V, i32) -> Result<bool>> ValueSourceScorer
     })
   }
 
+  // Java's protected FunctionValues values is owned by the two-phase iterator.
+  pub(crate) fn values_mut(&mut self) -> &mut V {
+    &mut self.two_phase_iterator().values
+  }
+
   /// Decides whether document `doc` matches. [`TwoPhaseIterator::matches`]
   /// applies the same predicate to the current candidate.
   pub fn matches(&mut self, doc: i32) -> Result<bool> {
@@ -133,7 +138,7 @@ impl<V: FunctionValues, M: FnMut(&mut V, i32) -> Result<bool>> Scorable
     // Same scoring as FunctionQuery, without qWeight.
     // TODO: Consider making qWeight configurable.
     let doc = self.disi.doc_id();
-    let score = self.two_phase_iterator().values.float_val(doc)?;
+    let score = self.values_mut().float_val(doc)?;
     // Lucene's priority queues cannot handle NaN or negative infinity, so
     // map both to -f32::MAX. The comparison also rejects NaN because NaN
     // is never greater than any value, including negative infinity.
