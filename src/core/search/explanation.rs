@@ -18,7 +18,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::hash::Hash;
 
-use crate::core::util::number::Number;
+use crate::core::util::number::{Number, format_java_float};
 /// Expert: Describes the score computation for document and query.
 #[derive(Clone)]
 pub struct Explanation {
@@ -55,7 +55,12 @@ impl Explanation {
   }
 
   fn get_summary<W: fmt::Write + ?Sized>(&self, buffer: &mut W) -> fmt::Result {
-    write!(buffer, "{} = {}", self.get_value(), self.get_description())
+    match self.get_value() {
+      Number::F32(value) => buffer.write_str(&format_java_float(*value))?,
+      Number::F64(value) => buffer.write_str(&format_java_float(*value))?,
+      value => write!(buffer, "{value}")?,
+    }
+    write!(buffer, " = {}", self.get_description())
   }
   /// The sub-nodes of this explanation node.
   pub fn get_details(&self) -> &[Explanation] {

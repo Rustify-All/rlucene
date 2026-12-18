@@ -373,8 +373,8 @@ where
       return Ok(Explanation::match_(
         score_explanation.value.clone(),
         format!(
-          "weight({:?} in {}) [{}], result of:",
-          QueryRef::Term(&self.parent_query),
+          "weight({} in {}) [{}], result of:",
+          self.parent_query.to_string("")?,
           doc,
           self.similarity,
         ),
