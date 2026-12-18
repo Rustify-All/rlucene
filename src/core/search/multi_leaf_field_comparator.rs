@@ -14,13 +14,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
-use crate::core::search::field_comparator::{FieldComparator, FieldComparatorEnum};
+use crate::core::search::field_comparator::FieldComparatorEnum;
+use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::leaf_field_comparator::{
   LeafFieldComparator, LeafFieldComparatorDocIdSetIteratorRef, LeafFieldComparatorEnum,
 };
 use crate::core::search::scorable::Scorable;
+use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
 type LeafComparatorParts<'a, LR> = (
@@ -42,11 +45,17 @@ where
   LR: LeafReader,
 {
   #[inline]
-  pub(crate) fn new(
+  pub(crate) fn new<IRC, SIM>(
     comparators: &mut [FieldComparatorEnum],
     reverse_mul: &[i32],
     context: &LeafReaderContext<LR>,
-  ) -> Result<Self> {
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Self>
+  where
+    IRC: IndexReaderContext<LeafReader = LR>,
+    SIM: Similarity,
+    IndexSearcher<IRC, SIM>: Sync,
+  {
     if comparators.len() != reverse_mul.len() {
       return Err(LuceneError::illegal_argument(format!(
         "Must have the same number of comparators and reverse_mul, got {} and {}",
@@ -58,11 +67,14 @@ where
     // Declare the remaining comparators first so that an error still drops
     // the first comparator before any of the remaining ones.
     let mut remaining;
-    let first_comparator = comparators[0].get_leaf_comparator(context)?;
+    let first_comparator = comparators[0].get_leaf_comparator_with_searcher(context, searcher)?;
     let first_reverse_mul = reverse_mul[0];
     remaining = Vec::with_capacity(comparators.len() - 1);
     for (comparator, &direction) in comparators[1..].iter_mut().zip(&reverse_mul[1..]) {
-      remaining.push((comparator.get_leaf_comparator(context)?, direction));
+      remaining.push((
+        comparator.get_leaf_comparator_with_searcher(context, searcher)?,
+        direction,
+      ));
     }
     Ok(Self {
       first_comparator,

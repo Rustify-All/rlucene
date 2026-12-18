@@ -20,21 +20,25 @@ use crate::core::document::double_doc_values_field::DoubleDocValuesField;
 use crate::core::document::field::Store;
 use crate::core::document::float_doc_values_field::FloatDocValuesField;
 use crate::core::document::numeric_doc_values_field::NumericDocValuesField;
+use crate::core::index::index_reader::IndexReader;
 use crate::core::index::term::Term;
 use crate::core::search::boolean_clause::Occur;
 use crate::core::search::boolean_query::Builder;
 use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, NO_MORE_DOCS};
 use crate::core::search::double_values::DoubleValues;
 use crate::core::search::double_values_source::{
-  DoubleValuesSourceEnum, SCORES, constant, from_double_field, from_float_field, from_int_field,
-  from_long_field, from_query, from_scorer,
+  DoubleValuesSource, DoubleValuesSourceEnum, SCORES, constant, from_double_field,
+  from_float_field, from_int_field, from_long_field, from_query, from_scorer,
 };
 use crate::core::search::match_all_docs_query::MatchAllDocsQuery;
 use crate::core::search::phrase_query::PhraseQuery;
 use crate::core::search::query::Query;
 use crate::core::search::scorable::Scorable;
 use crate::core::search::score_mode::ScoreMode;
+use crate::core::search::sort::Sort;
+use crate::core::search::sort_field::{SortField, SortFieldType, SortFiledBase};
 use crate::core::search::term_query::TermQuery;
+use crate::core::search::top_docs::TopDocsLike;
 use crate::core::search::weight::Weight;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
@@ -46,7 +50,8 @@ use crate::test_framework::core::util::lucene_test_case::{
   at_least, is_night_mode, new_directory_shared, new_searcher, new_text_field, random,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
-use rand::RngExt;
+use rand::prelude::SliceRandom;
+use rand::{Rng, RngExt};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -104,16 +109,79 @@ impl TestDoubleValuesSource {
 }
 
 #[test]
-#[ignore = "requires DoubleValuesSource sorting"]
-fn test_sort_missing_zero_default() {}
+fn test_sort_missing_zero_default() -> Result<()> {
+  // Docs with no value get the default missing value of 0.
+  let onefield = from_double_field("onefield");
+
+  // Sort decreasing.
+  let results = SEARCHER.search_with_sort(
+    MatchAllDocsQuery::new(),
+    1,
+    Sort::with_fields([onefield.get_sort_field(true)?])?,
+  )?;
+  let first = results.score_docs()[0].as_field().unwrap();
+  assert_eq!(Some(&LEAST_DOUBLE_VALUE), first.fields[0].as_f64());
+
+  // Sort increasing.
+  let results = SEARCHER.search_with_sort(
+    MatchAllDocsQuery::new(),
+    1,
+    Sort::with_fields([onefield.get_sort_field(false)?])?,
+  )?;
+  let first = results.score_docs()[0].as_field().unwrap();
+  assert_eq!(Some(&0.0), first.fields[0].as_f64());
+  Ok(())
+}
 
 #[test]
-#[ignore = "requires DoubleValuesSource sorting"]
-fn test_sort_missing_explicit() {}
+fn test_sort_missing_explicit() -> Result<()> {
+  // Docs with no value get the provided missing value.
+  let onefield = from_double_field("onefield");
+
+  // Sort decreasing, missing last.
+  let mut one_field_sort = onefield.get_sort_field(true)?;
+  one_field_sort.set_missing_value(f64::from_bits(1))?; // Double.MIN_VALUE
+
+  let results = SEARCHER.search_with_sort(
+    MatchAllDocsQuery::new(),
+    1,
+    Sort::with_fields([one_field_sort])?,
+  )?;
+  let first = results.score_docs()[0].as_field().unwrap();
+  assert_eq!(Some(&LEAST_DOUBLE_VALUE), first.fields[0].as_f64());
+
+  // Sort increasing, missing last.
+  let mut one_field_sort = onefield.get_sort_field(false)?;
+  one_field_sort.set_missing_value(f64::MAX)?;
+
+  let results = SEARCHER.search_with_sort(
+    MatchAllDocsQuery::new(),
+    1,
+    Sort::with_fields([one_field_sort])?,
+  )?;
+  let first = results.score_docs()[0].as_field().unwrap();
+  assert_eq!(Some(&LEAST_DOUBLE_VALUE), first.fields[0].as_f64());
+  Ok(())
+}
 
 #[test]
-#[ignore = "requires DoubleValuesSource sorting"]
-fn test_simple_field_equivalences() {}
+fn test_simple_field_equivalences() -> Result<()> {
+  let mut random = random();
+  for (field, field_type) in [
+    ("int", SortFieldType::Int),
+    ("long", SortFieldType::Long),
+    ("float", SortFieldType::Float),
+    ("double", SortFieldType::Double),
+  ] {
+    let sort = Sort::with_fields([SortField::with_reverse(
+      Some(field),
+      field_type,
+      random.random(),
+    )?])?;
+    check_sorts(&mut random, MatchAllDocsQuery::new().into(), &sort)?;
+  }
+  Ok(())
+}
 
 #[test]
 fn test_hash_code_and_equals() {
@@ -140,8 +208,86 @@ fn test_hash_code_and_equals() {
 }
 
 #[test]
-#[ignore = "requires DoubleValuesSource sorting"]
-fn test_simple_field_sortables() {}
+fn test_simple_field_sortables() -> Result<()> {
+  let mut random = random();
+  let n = at_least(&mut random, 4);
+  for _ in 0..n {
+    let sort = random_sort(&mut random)?;
+    check_sorts(&mut random, MatchAllDocsQuery::new().into(), &sort)?;
+    check_sorts(
+      &mut random,
+      TermQuery::new(Term::from_text("english", "one")).into(),
+      &sort,
+    )?;
+  }
+  Ok(())
+}
+
+fn random_sort<R: Rng + ?Sized>(random: &mut R) -> Result<Sort> {
+  let reversed = random.random();
+  let mut fields = [
+    SortField::with_reverse(Some("int"), SortFieldType::Int, reversed)?,
+    SortField::with_reverse(Some("long"), SortFieldType::Long, reversed)?,
+    SortField::with_reverse(Some("float"), SortFieldType::Float, reversed)?,
+    SortField::with_reverse(Some("double"), SortFieldType::Double, reversed)?,
+    SortField::new(Some("score"), SortFieldType::Score)?,
+  ];
+  fields.shuffle(random);
+  let num_sorts = TestUtil::next_usize(random, 1, fields.len());
+  Sort::with_fields(fields.into_iter().take(num_sorts))
+}
+
+// Take a Sort, and replace any field sorts with Sortables.
+fn convert_sort_to_sortable<R: Rng + ?Sized>(random: &mut R, sort: &Sort) -> Result<Sort> {
+  let original = sort.get_sort();
+  let mut mutated = Vec::with_capacity(original.len());
+  for s in original {
+    if random.random_range(0..3) > 0 {
+      let reverse = s.get_type() == SortFieldType::Score || s.get_reverse();
+      mutated.push(match s.get_type() {
+        SortFieldType::Int => from_int_field(s.get_field().unwrap()).get_sort_field(reverse)?,
+        SortFieldType::Long => from_long_field(s.get_field().unwrap()).get_sort_field(reverse)?,
+        SortFieldType::Float => from_float_field(s.get_field().unwrap()).get_sort_field(reverse)?,
+        SortFieldType::Double => {
+          from_double_field(s.get_field().unwrap()).get_sort_field(reverse)?
+        },
+        SortFieldType::Score => SCORES.get_sort_field(reverse)?,
+        _ => s.clone(),
+      });
+    } else {
+      mutated.push(s.clone());
+    }
+  }
+  Sort::with_fields(mutated)
+}
+
+fn check_sorts<R: Rng + ?Sized>(random: &mut R, query: Query, sort: &Sort) -> Result<()> {
+  let size = TestUtil::next_int(random, 1, SEARCHER.get_index_reader().max_doc()? / 5) as usize;
+  let mut expected =
+    SEARCHER.search_with_sort_score(query.clone(), size, sort.clone(), random.random())?;
+  let mutated_sort = convert_sort_to_sortable(random, sort)?;
+  let mut actual =
+    SEARCHER.search_with_sort_score(query.clone(), size, mutated_sort.clone(), random.random())?;
+
+  CheckHits::check_equal(&query, expected.score_docs(), actual.score_docs())?;
+
+  if size < actual.total_hits().value() {
+    expected = SEARCHER.search_after(
+      expected.score_docs()[size - 1].as_field().cloned(),
+      query.clone(),
+      size,
+      sort.clone(),
+    )?;
+    actual = SEARCHER.search_after(
+      actual.score_docs()[size - 1].as_field().cloned(),
+      query.clone(),
+      size,
+      mutated_sort,
+    )?;
+    CheckHits::check_equal(&query, expected.score_docs(), actual.score_docs())?;
+  }
+  Ok(())
+}
 
 #[test]
 fn test_explanations() -> Result<()> {
@@ -229,8 +375,11 @@ fn test_query_double_values_source() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires DoubleValuesSource sorting"]
-fn test_rewrite_same() {}
+fn test_rewrite_same() -> Result<()> {
+  let double_field = constant(1.0).get_sort_field(false)?;
+  assert!(double_field.rewrite(&*SEARCHER)?.is_none());
+  Ok(())
+}
 
 fn do_test_query_double_values_sources(
   searcher: &DefaultIndexSearchCR,

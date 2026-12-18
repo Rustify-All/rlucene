@@ -21,18 +21,29 @@ use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::numeric_doc_values::NumericDocValues;
 use crate::core::index::vector_encoding::VectorEncoding;
 use crate::core::search::byte_vector_similarity_values_source::ByteVectorSimilarityValuesSource;
+use crate::core::search::comparators::double_comparator::{DoubleComparator, DoubleLeafComparator};
 use crate::core::search::double_values::{DoubleValues, EmptyDoubleValues};
 use crate::core::search::explanation::Explanation;
+use crate::core::search::field_comparator::FieldComparatorEnum;
+use crate::core::search::field_comparator_source::{
+  FieldComparatorSource, FieldComparatorSourceEnum,
+};
 use crate::core::search::float_vector_similarity_values_source::FloatVectorSimilarityValuesSource;
 use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::leaf_field_comparator::LeafFieldComparatorEnum;
+use crate::core::search::pruning::Pruning;
 use crate::core::search::query::{Query, QueryBase, QueryWeight, QueryWeightSsScorer};
 use crate::core::search::scorable::Scorable;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::scorer::{Scorer, TwoPhaseState};
 use crate::core::search::segment_cacheable::SegmentCacheable;
 use crate::core::search::similarities_impl::similarities::Similarity;
+use crate::core::search::sort_field::{
+  IndexSorterEnumSorter, MissingValueEnum, SortField, SortFiledBase,
+};
 use crate::core::search::sort_field_enum::SortFieldEnum;
 use crate::core::search::weight::Weight;
+use crate::core::store::DataOutput;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::IdentityArc;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
@@ -40,6 +51,7 @@ use crate::impl_from_for_enum;
 use crate::queries::function::function_score_query::{
   MultiplicativeBoostValuesSource, QueryBoostValues, QueryBoostValuesSource,
 };
+use std::any::Any;
 use std::fmt::{self, Display};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -131,10 +143,11 @@ pub trait DoubleValuesSource: Clone + Display {
   ///
   /// # Parameters
   /// - `reverse`: `true` if the sort should be decreasing.
-  fn get_sort_field(&self, _reverse: bool) -> Result<SortFieldEnum> {
-    Err(LuceneError::unsupported_operation(
-      "sorting by a DoubleValuesSource is not implemented",
-    ))
+  fn get_sort_field(&self, reverse: bool) -> Result<SortFieldEnum>
+  where
+    Self: Into<DoubleValuesSourceEnum>,
+  {
+    DoubleValuesSortField::new(self.clone().into(), reverse).map(Into::into)
   }
 }
 
@@ -174,10 +187,6 @@ impl<T: DoubleValuesSource> DoubleValuesSource for Box<T> {
   {
     self.as_ref().rewrite(reader)
   }
-
-  fn get_sort_field(&self, reverse: bool) -> Result<SortFieldEnum> {
-    self.as_ref().get_sort_field(reverse)
-  }
 }
 
 /// Built-in sources for queries that take a [`DoubleValuesSource`].
@@ -203,6 +212,11 @@ pub(crate) type RewrittenDoubleValuesSource<IRC, SIM> =
   DoubleValuesSourceEnum<WeightDoubleValuesSource<IRC, SIM>>;
 
 impl DoubleValuesSourceEnum {
+  /// Creates a sort field for this source, in descending order if reverse is true.
+  pub fn get_sort_field(&self, reverse: bool) -> Result<SortFieldEnum> {
+    DoubleValuesSortField::new(self.clone(), reverse).map(Into::into)
+  }
+
   /// Returns whether computing values requires the wrapped query's scores.
   pub fn needs_scores(&self) -> bool {
     match self {
@@ -353,6 +367,41 @@ macro_rules! dispatch_leaf_values {
 }
 pub(crate) use dispatch_leaf_values;
 
+impl<Q> DoubleValuesSourceEnum<Q> {
+  pub(crate) fn get_field_values<LR: LeafReader, S>(
+    &self,
+    ctx: &LeafReaderContext<LR>,
+    scores: Option<&mut dyn DoubleValues>,
+  ) -> Result<LeafDoubleValues<LR, S>> {
+    use LeafDoubleValues as Values;
+    Ok(match self {
+      Self::DoubleField(source) => source
+        .get_values(ctx, scores)?
+        .into_present()
+        .map_or(Values::Empty(EmptyDoubleValues), Values::DoubleField),
+      Self::FloatField(source) => source
+        .get_values(ctx, scores)?
+        .into_present()
+        .map_or(Values::Empty(EmptyDoubleValues), Values::FloatField),
+      Self::LongField(source) => source
+        .get_values(ctx, scores)?
+        .into_present()
+        .map_or(Values::Empty(EmptyDoubleValues), Values::LongField),
+      Self::CustomField(source) => source
+        .get_values(ctx, scores)?
+        .into_present()
+        .map_or(Values::Empty(EmptyDoubleValues), Values::CustomField),
+      Self::Constant(source) => Values::Constant(source.get_values(ctx, scores)?),
+      Self::Scores => Values::Scores(ScoresDoubleValues),
+      _ => {
+        return Err(LuceneError::illegal_state(
+          "Query values require a rewritten source and its searcher",
+        ));
+      },
+    })
+  }
+}
+
 impl<IRC: IndexReaderContext + 'static, SIM: Similarity> RewrittenDoubleValuesSource<IRC, SIM> {
   pub(crate) fn get_values(
     &self,
@@ -364,24 +413,6 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> RewrittenDoubleValuesSo
   {
     use LeafDoubleValues as Values;
     Ok(match self {
-      Self::DoubleField(source) => source
-        .get_values(ctx, None)?
-        .into_present()
-        .map_or(Values::Empty(EmptyDoubleValues), Values::DoubleField),
-      Self::FloatField(source) => source
-        .get_values(ctx, None)?
-        .into_present()
-        .map_or(Values::Empty(EmptyDoubleValues), Values::FloatField),
-      Self::LongField(source) => source
-        .get_values(ctx, None)?
-        .into_present()
-        .map_or(Values::Empty(EmptyDoubleValues), Values::LongField),
-      Self::CustomField(source) => source
-        .get_values(ctx, None)?
-        .into_present()
-        .map_or(Values::Empty(EmptyDoubleValues), Values::CustomField),
-      Self::Constant(source) => Values::Constant(source.get_values(ctx, None)?),
-      Self::Scores => Values::Scores(ScoresDoubleValues),
       Self::Query(source) => match source.get_values(ctx, searcher)? {
         QueryDoubleValuesWithEmpty::Values(values) => Values::Query(values),
         QueryDoubleValuesWithEmpty::TwoPhase(values) => Values::TwoPhaseQuery(values),
@@ -389,6 +420,7 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> RewrittenDoubleValuesSo
       },
       Self::MultiplicativeBoost(source) => source.get_values(ctx, searcher)?,
       Self::QueryBoost(source) => source.get_values(ctx, searcher)?,
+      _ => return self.get_field_values(ctx, None),
     })
   }
 
@@ -501,7 +533,8 @@ pub fn from_int_field<F: Into<String>>(field: F) -> LongFieldDoubleValuesSource 
 /// Evaluating this source requires the wrapped query to provide scores.
 pub const SCORES: DoubleValuesSourceEnum = DoubleValuesSourceEnum::Scores;
 
-pub(crate) struct ScoresDoubleValues;
+#[doc(hidden)]
+pub struct ScoresDoubleValues;
 
 impl DoubleValues for ScoresDoubleValues {
   #[inline]
@@ -813,6 +846,241 @@ impl<N: NumericDocValues, D: FieldValueDecoder> DoubleValues for FieldDoubleValu
   }
 }
 
+/// Sorts documents by the values produced by a DoubleValuesSource.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct DoubleValuesSortField {
+  pub(crate) base: SortField,
+  producer: Arc<DoubleValuesSourceEnum>,
+}
+
+impl DoubleValuesSortField {
+  fn new(producer: DoubleValuesSourceEnum, reverse: bool) -> Result<Self> {
+    let producer = Arc::new(producer);
+    let comparator = DoubleValuesComparatorSource::new(Arc::clone(&producer));
+    let base = SortField::with_comparator_reverse(
+      Some(producer.to_string()),
+      Some(FieldComparatorSourceEnum::DoubleValues(IdentityArc::new(
+        Arc::new(comparator),
+      ))),
+      reverse,
+    )?;
+    Ok(Self { base, producer })
+  }
+
+  fn comparator_source_mut(&mut self) -> Result<&mut DoubleValuesComparatorSource> {
+    let Some(FieldComparatorSourceEnum::DoubleValues(source)) = &mut self.base.comparator_source
+    else {
+      return Err(LuceneError::illegal_state(
+        "DoubleValuesSortField requires a DoubleValuesComparatorSource",
+      ));
+    };
+    Ok(Arc::make_mut(&mut source.object))
+  }
+}
+
+impl SortFiledBase for DoubleValuesSortField {
+  fn set_missing_value<T: Into<MissingValueEnum>>(&mut self, missing_value: T) -> Result<()> {
+    let missing_value = missing_value.into();
+    let value = match missing_value {
+      MissingValueEnum::Double(value) => value,
+      MissingValueEnum::Float(value) => f64::from(value),
+      MissingValueEnum::Long(value) => value as f64,
+      MissingValueEnum::Int(value) => f64::from(value),
+      _ => return self.base.set_missing_value(missing_value),
+    };
+    self.base.missing_value = Some(missing_value);
+    self.comparator_source_mut()?.set_missing_value(value);
+    Ok(())
+  }
+
+  fn needs_scores(&self) -> bool {
+    self.producer.needs_scores()
+  }
+
+  fn rewrite<IRC, SIM>(&self, searcher: &IndexSearcher<IRC, SIM>) -> Result<Option<SortFieldEnum>>
+  where
+    IRC: IndexReaderContext,
+    SIM: Similarity,
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    // These sources return themselves from rewrite.
+    if matches!(
+      self.producer.as_ref(),
+      DoubleValuesSourceEnum::DoubleField(_)
+        | DoubleValuesSourceEnum::FloatField(_)
+        | DoubleValuesSourceEnum::LongField(_)
+        | DoubleValuesSourceEnum::CustomField(_)
+        | DoubleValuesSourceEnum::Constant(_)
+        | DoubleValuesSourceEnum::Scores
+    ) {
+      return Ok(None);
+    }
+    if let Some(FieldComparatorSourceEnum::DoubleValues(source)) = &self.base.comparator_source
+      && source.object.rewritten.is_some()
+    {
+      return Ok(None);
+    }
+    let reverse = self.base.get_reverse();
+    let source = self.producer.rewrite(searcher)?;
+    let mut rewritten = Self::new(self.producer.as_ref().clone(), reverse)?;
+    rewritten.comparator_source_mut()?.rewritten = Some(Arc::new(source));
+    if let Some(missing) = self.base.get_missing_value() {
+      rewritten.set_missing_value(missing.clone())?;
+    }
+    Ok(Some(rewritten.into()))
+  }
+
+  type IndexSort = IndexSorterEnumSorter;
+
+  fn get_index_sorter(&self) -> Result<Option<Self::IndexSort>> {
+    self.base.get_index_sorter()
+  }
+
+  fn serialize<DO: DataOutput>(&self, out: &mut DO) -> Result<()> {
+    self.base.serialize(out)
+  }
+
+  type FieldComparator = FieldComparatorEnum;
+  fn get_comparator(&self, num_hits: usize, pruning: Pruning) -> Result<Self::FieldComparator> {
+    self.base.get_comparator(num_hits, pruning)
+  }
+}
+
+impl Display for DoubleValuesSortField {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    write!(f, "<{}>", self.base.get_field().ok_or(fmt::Error)?)?;
+    if self.base.get_reverse() {
+      f.write_str("!")?;
+    }
+    Ok(())
+  }
+}
+
+/// The leaf owns its values and borrows the scorer on each read.
+#[doc(hidden)]
+pub struct DoubleValuesHolder<D> {
+  pub(crate) values: D,
+}
+
+impl<D: DoubleValues> DoubleValues for DoubleValuesHolder<D> {
+  #[inline]
+  fn double_value(&mut self, scores: Option<&mut dyn DoubleValues>) -> Result<f64> {
+    // Java's asNumericDocValues uses Double.doubleToLongBits, which canonicalizes NaNs.
+    let value = self.values.double_value(scores)?;
+    Ok(f64::from_bits(BitUtil::double_to_long_bits(value) as u64))
+  }
+
+  #[inline]
+  fn advance_exact(&mut self, doc: i32) -> Result<bool> {
+    self.values.advance_exact(doc)
+  }
+}
+
+#[derive(Clone)]
+pub struct DoubleValuesComparatorSource {
+  producer: Arc<DoubleValuesSourceEnum>,
+  // A Sort is independent of the reader type. Recover the weight once per leaf
+  // using the same searcher that rewrote the source.
+  pub(crate) rewritten: Option<Arc<dyn Any + Send + Sync>>,
+  missing_value: f64,
+}
+
+impl DoubleValuesComparatorSource {
+  fn new(producer: Arc<DoubleValuesSourceEnum>) -> Self {
+    Self {
+      producer,
+      rewritten: None,
+      missing_value: 0.0,
+    }
+  }
+
+  fn set_missing_value(&mut self, missing_value: f64) {
+    self.missing_value = missing_value;
+  }
+
+  pub(crate) fn get_leaf_comparator<LR: LeafReader>(
+    &self,
+    comparator: &mut DoubleComparator,
+    context: &LeafReaderContext<LR>,
+  ) -> Result<LeafFieldComparatorEnum<LR>> {
+    use LeafDoubleValues as Values;
+    use LeafFieldComparatorEnum as Leaf;
+    match self.producer.get_field_values::<_, ()>(context, None)? {
+      Values::DoubleField(values) => {
+        DoubleLeafComparator::from_source(comparator, context, values).map(Leaf::DoubleField)
+      },
+      Values::FloatField(values) => {
+        DoubleLeafComparator::from_source(comparator, context, values).map(Leaf::FloatField)
+      },
+      Values::LongField(values) => {
+        DoubleLeafComparator::from_source(comparator, context, values).map(Leaf::LongField)
+      },
+      Values::CustomField(values) => {
+        DoubleLeafComparator::from_source(comparator, context, values).map(Leaf::CustomField)
+      },
+      Values::Constant(values) => {
+        DoubleLeafComparator::from_source(comparator, context, values).map(Leaf::Constant)
+      },
+      Values::Scores(values) => {
+        DoubleLeafComparator::from_source(comparator, context, values).map(Leaf::Scores)
+      },
+      Values::Empty(values) => {
+        DoubleLeafComparator::from_source(comparator, context, values).map(Leaf::EmptyDouble)
+      },
+      _ => Err(LuceneError::illegal_state(
+        "Expected a field, constant or scores",
+      )),
+    }
+  }
+}
+
+pub(crate) fn get_query_values<IRC: IndexReaderContext, SIM: Similarity>(
+  rewritten: &Option<Arc<dyn Any + Send + Sync>>,
+  context: &LeafReaderContext<IRCLeafReader<IRC>>,
+  searcher: &IndexSearcher<IRC, SIM>,
+) -> Result<Option<Box<dyn DoubleValues>>>
+where
+  IndexSearcher<IRC, SIM>: Sync,
+{
+  let Some(source) = rewritten else {
+    return Ok(None);
+  };
+  let source = source
+    .downcast_ref::<RewrittenDoubleValuesSource<IRC, SIM>>()
+    .ok_or_else(|| {
+      LuceneError::illegal_state("Sort was rewritten for a different searcher type")
+    })?;
+  Ok(Some(source.get_values(context, searcher)?.into()))
+}
+
+impl FieldComparatorSource for Arc<DoubleValuesComparatorSource> {
+  type Comparator = DoubleComparator;
+
+  fn new_comparator(
+    &self,
+    field_name: &str,
+    num_hits: usize,
+    _pruning: Pruning,
+    reversed: bool,
+  ) -> Result<Self::Comparator> {
+    let mut comparator = DoubleComparator::new(
+      field_name,
+      num_hits,
+      Some(self.missing_value),
+      reversed,
+      Pruning::None,
+    );
+    comparator.source = Some(Arc::clone(self));
+    Ok(comparator)
+  }
+}
+
+impl Display for DoubleValuesComparatorSource {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    Display::fmt(&self.producer, f)
+  }
+}
+
 /// Creates a value source that returns scores from a query.
 pub fn from_query(query: Query) -> QueryDoubleValuesSource {
   QueryDoubleValuesSource {
@@ -827,6 +1095,11 @@ pub struct QueryDoubleValuesSource {
 }
 
 impl QueryDoubleValuesSource {
+  /// Creates a sort field for this source, in descending order if reverse is true.
+  pub fn get_sort_field(&self, reverse: bool) -> Result<SortFieldEnum> {
+    DoubleValuesSortField::new(self.clone().into(), reverse).map(Into::into)
+  }
+
   /// Rewrites the query and creates a weight that supplies its scores.
   pub fn rewrite<IRC, SIM>(
     &self,

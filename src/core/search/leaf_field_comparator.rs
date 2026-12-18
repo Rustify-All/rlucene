@@ -32,6 +32,11 @@ use crate::core::search::comparators::term_ord_val_comparator::{
   TermOrdValCompetitiveIterator, TermOrdValLeafComparator,
 };
 use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, DocIdSetIteratorEnum3};
+use crate::core::search::double_values::{DoubleValues, EmptyDoubleValues};
+use crate::core::search::double_values_source::{
+  ConstantDoubleValues, DoubleBitsDecoder, DoubleValuesHolder, FieldDoubleValues, FloatBitsDecoder,
+  LongToDoubleDecoder, LongToDoubleFunction, ScoresDoubleValues,
+};
 use crate::core::search::field_comparator::{
   FieldComparator, FieldComparatorEnum, RelevanceLeafComparator, TermValLeafComparator,
 };
@@ -225,6 +230,11 @@ pub type LeafFieldComparatorDocIdSetIteratorRef<'a, LR> = DocIdSetIteratorEnum3<
   <TermOrdValLeafComparator<LR> as LeafFieldComparator>::DocIdSetIteratorRef<'a>,
 >;
 
+type SelectedDoubleLeaf<LR, D> = DoubleLeafComparator<LR, FieldDoubleValues<D, DoubleBitsDecoder>>;
+type DoubleValuesLeaf<LR, D> = DoubleLeafComparator<LR, DoubleValuesHolder<D>>;
+type DoubleFieldLeaf<LR, D> =
+  DoubleValuesLeaf<LR, FieldDoubleValues<<LR as LeafReader>::NumericDocValues, D>>;
+
 pub enum LeafFieldComparatorEnum<LR>
 where
   LR: LeafReader,
@@ -232,17 +242,25 @@ where
   Relevance(RelevanceLeafComparator),
   Doc(DocLeafComparator),
   Double(DoubleLeafComparator<LR>),
+  DoubleField(DoubleFieldLeaf<LR, DoubleBitsDecoder>),
+  FloatField(DoubleFieldLeaf<LR, FloatBitsDecoder>),
+  LongField(DoubleFieldLeaf<LR, LongToDoubleDecoder>),
+  CustomField(DoubleFieldLeaf<LR, LongToDoubleFunction>),
+  Constant(DoubleValuesLeaf<LR, ConstantDoubleValues>),
+  Scores(DoubleValuesLeaf<LR, ScoresDoubleValues>),
+  EmptyDouble(DoubleValuesLeaf<LR, EmptyDoubleValues>),
+  QueryValues(DoubleValuesLeaf<LR, Box<dyn DoubleValues>>),
   DoubleSelectedSingle(
-    DoubleLeafComparator<
+    SelectedDoubleLeaf<
       LR,
       FilterNumericDocValuesImpl2<<SortedNumeric<LR> as SortedNumericDocValues>::NumericDocValues>,
     >,
   ),
   DoubleSelectedMin(
-    DoubleLeafComparator<LR, FilterNumericDocValuesImpl2<NumericMin<LR::SortedNumericDocValues>>>,
+    SelectedDoubleLeaf<LR, FilterNumericDocValuesImpl2<NumericMin<LR::SortedNumericDocValues>>>,
   ),
   DoubleSelectedMax(
-    DoubleLeafComparator<LR, FilterNumericDocValuesImpl2<NumericMax<LR::SortedNumericDocValues>>>,
+    SelectedDoubleLeaf<LR, FilterNumericDocValuesImpl2<NumericMax<LR::SortedNumericDocValues>>>,
   ),
   Float(FloatLeafComparator<LR>),
   FloatSelectedSingle(
@@ -311,6 +329,14 @@ macro_rules! dispatch_comparator_pair {
       Relevance => Relevance,
       Doc => Doc,
       Double => Double,
+      DoubleField => Double,
+      FloatField => Double,
+      LongField => Double,
+      CustomField => Double,
+      Constant => Double,
+      Scores => Double,
+      EmptyDouble => Double,
+      QueryValues => Double,
       Double => SortedNumericDouble.base,
       DoubleSelectedSingle => SortedNumericDouble.base,
       DoubleSelectedMin => SortedNumericDouble.base,
@@ -448,6 +474,17 @@ where
       (Self::Doc(comparator), FieldComparatorEnum::Doc(c)) => comparator
         .competitive_iterator(c)
         .map(|opt| opt.map(DocIdSetIteratorEnum3::A)),
+      (
+        Self::DoubleField(_)
+        | Self::FloatField(_)
+        | Self::LongField(_)
+        | Self::CustomField(_)
+        | Self::Constant(_)
+        | Self::Scores(_)
+        | Self::EmptyDouble(_)
+        | Self::QueryValues(_),
+        FieldComparatorEnum::Double(_),
+      ) => Ok(None),
       (Self::Double(comparator), FieldComparatorEnum::Double(c)) => comparator
         .competitive_iterator(c)
         .map(|opt| opt.map(DocIdSetIteratorEnum3::B)),

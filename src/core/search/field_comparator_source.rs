@@ -17,8 +17,10 @@
 use std::fmt::{Display, Formatter};
 use std::hash::Hash;
 
-use crate::core::search::field_comparator::FieldComparator;
+use crate::core::search::double_values_source::DoubleValuesComparatorSource;
+use crate::core::search::field_comparator::{FieldComparator, FieldComparatorEnum};
 use crate::core::search::pruning::Pruning;
+use crate::core::util::core_helper::IdentityArc;
 use crate::core::util::error::lucene_error::Result;
 
 /// Provides a [`FieldComparator`]
@@ -53,9 +55,33 @@ pub trait FieldComparatorSource: Display + Clone {
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
-pub enum FieldComparatorSourceEnum {}
+pub enum FieldComparatorSourceEnum {
+  DoubleValues(IdentityArc<DoubleValuesComparatorSource>),
+}
+
+impl FieldComparatorSource for FieldComparatorSourceEnum {
+  type Comparator = FieldComparatorEnum;
+
+  fn new_comparator(
+    &self,
+    field_name: &str,
+    num_hits: usize,
+    pruning: Pruning,
+    reversed: bool,
+  ) -> Result<Self::Comparator> {
+    match self {
+      Self::DoubleValues(source) => source
+        .object
+        .new_comparator(field_name, num_hits, pruning, reversed)
+        .map(Into::into),
+    }
+  }
+}
+
 impl Display for FieldComparatorSourceEnum {
-  fn fmt(&self, _f: &mut Formatter<'_>) -> std::fmt::Result {
-    todo!()
+  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::DoubleValues(source) => Display::fmt(&source.object, f),
+    }
   }
 }

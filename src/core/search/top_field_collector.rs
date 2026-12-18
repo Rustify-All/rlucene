@@ -452,11 +452,17 @@ where
   LR: LeafReader,
 {
   #[inline(always)]
-  pub fn new(
+  pub fn new<IRC, SIM>(
     base: &'a mut TopFieldCollector,
     sort: &Sort,
     context: &LeafReaderContext<LR>,
-  ) -> Result<Self> {
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Self>
+  where
+    IRC: IndexReaderContext<LeafReader = LR>,
+    SIM: Similarity,
+    IndexSearcher<IRC, SIM>: Sync,
+  {
     // as all segments are sorted in the same way, enough to check only the 1st segment for
     // indexSort
     if base.search_sort_part_of_index_sort.is_none() {
@@ -471,7 +477,7 @@ where
     }
 
     let (comparators, reverse_mul) = base.pq_mut().compare.get_comparators_and_reverse_mul();
-    let comparator = MultiLeafFieldComparator::new(comparators, reverse_mul, context)?;
+    let comparator = MultiLeafFieldComparator::new(comparators, reverse_mul, context, searcher)?;
 
     Ok(Self {
       base,
@@ -763,7 +769,7 @@ impl Collector for SimpleFieldCollector {
     &'a mut self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
     _weight: Option<&W>,
-    _searcher: &IndexSearcher<IRC, SIM>,
+    searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<Self::LeafCollector<'a, IRC>>
   where
     SIM: Similarity,
@@ -774,7 +780,7 @@ impl Collector for SimpleFieldCollector {
     self.base.min_competitive_score = 0.0;
     self.base.doc_base = context.doc_base as i32;
     let needs_scores = self.base.needs_scores;
-    let collector = SimpleFieldLeafCollector::new(&mut self.base, &self.sort, context)?;
+    let collector = SimpleFieldLeafCollector::new(&mut self.base, &self.sort, context, searcher)?;
     if needs_scores {
       Ok(SimpleLeafCollector::B(
         ScoreCachingWrappingLeafCollector::new(collector),
@@ -838,12 +844,18 @@ impl<'a, LR> SimpleFieldLeafCollector<'a, LR>
 where
   LR: LeafReader,
 {
-  pub fn new(
+  pub fn new<IRC, SIM>(
     base: &'a mut TopFieldCollector,
     sort: &Sort,
     context: &LeafReaderContext<LR>,
-  ) -> Result<Self> {
-    let base = TopFieldLeafCollector::new(base, sort, context)?;
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Self>
+  where
+    IRC: IndexReaderContext<LeafReader = LR>,
+    SIM: Similarity,
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    let base = TopFieldLeafCollector::new(base, sort, context, searcher)?;
     let compare_only = base.base.score_mode == ScoreMode::CompleteNoScores
       && base.base.search_sort_part_of_index_sort == Some(false);
     Ok(Self { base, compare_only })
@@ -1230,7 +1242,7 @@ impl Collector for PagingFieldCollector {
     &'a mut self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
     _weight: Option<&W>,
-    _searcher: &IndexSearcher<IRC, SIM>,
+    searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<Self::LeafCollector<'a, IRC>>
   where
     SIM: Similarity,
@@ -1247,6 +1259,7 @@ impl Collector for PagingFieldCollector {
       &mut self.base,
       &self.sort,
       context,
+      searcher,
       after_doc,
       &mut self.collected_hits,
     )?;
@@ -1318,14 +1331,20 @@ impl<'a, LR> PagingFieldLeafCollector<'a, LR>
 where
   LR: LeafReader,
 {
-  pub fn new(
+  pub fn new<IRC, SIM>(
     base: &'a mut TopFieldCollector,
     sort: &Sort,
     context: &LeafReaderContext<LR>,
+    searcher: &IndexSearcher<IRC, SIM>,
     after_doc: i32,
     collected_hits: &'a mut usize,
-  ) -> Result<Self> {
-    let base = TopFieldLeafCollector::new(base, sort, context)?;
+  ) -> Result<Self>
+  where
+    IRC: IndexReaderContext<LeafReader = LR>,
+    SIM: Similarity,
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    let base = TopFieldLeafCollector::new(base, sort, context, searcher)?;
     Ok(Self {
       base,
       after_doc,

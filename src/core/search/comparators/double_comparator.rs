@@ -22,6 +22,11 @@ use crate::core::search::comparators::numeric_comparator::{
   NumericComparator, NumericCompetitiveIterator, NumericLeafComparator,
   NumericLeafComparatorDocValues, ToLong, prepare_numeric_doc_values,
 };
+use crate::core::search::double_values::DoubleValues;
+use crate::core::search::double_values_source::{
+  DoubleBitsDecoder, DoubleValuesComparatorSource, DoubleValuesHolder, FieldDoubleValues,
+  from_scorer,
+};
 use crate::core::search::field_comparator::FieldComparator;
 use crate::core::search::leaf_field_comparator::LeafFieldComparator;
 use crate::core::search::pruning::Pruning;
@@ -30,6 +35,7 @@ use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::numeric_utils::NumericUtils;
 use crate::core::util::{CoreHelper, ToInt};
+use std::sync::Arc;
 
 /// Comparator for `num_hits` that treats all NaNs as equal and greater than
 /// positive infinity, and sorts negative zero before positive zero.
@@ -40,6 +46,7 @@ pub struct DoubleComparator {
   top_value: f64,
   bottom: f64,
   pub(crate) base: NumericComparator<f64>,
+  pub(crate) source: Option<Arc<DoubleValuesComparatorSource>>,
 }
 
 impl DoubleComparator {
@@ -68,6 +75,7 @@ impl DoubleComparator {
       top_value: 0.0,
       bottom: 0.0,
       base,
+      source: None,
     }
   }
 }
@@ -134,10 +142,12 @@ impl FieldComparator for DoubleComparator {
     self.base.set_single_sort();
   }
 }
-pub struct DoubleLeafComparator<LR, D = NumericLeafComparatorDocValues<LR>>
-where
+pub struct DoubleLeafComparator<
+  LR,
+  D = FieldDoubleValues<NumericLeafComparatorDocValues<LR>, DoubleBitsDecoder>,
+> where
   LR: LeafReader,
-  D: NumericDocValues,
+  D: DoubleValues,
 {
   context_reader: Option<LR>,
   base: NumericLeafComparator<
@@ -164,12 +174,46 @@ where
   }
 }
 
-impl<LR, D> DoubleLeafComparator<LR, D>
+impl<LR, D> DoubleLeafComparator<LR, FieldDoubleValues<D, DoubleBitsDecoder>>
 where
   LR: LeafReader,
   D: NumericDocValues,
 {
   pub(crate) fn with_doc_values(
+    comparator: &mut DoubleComparator,
+    context: &LeafReaderContext<LR>,
+    doc_value: D,
+    candidate: Option<NumericLeafComparatorDocValues<LR>>,
+    context_reader: Option<LR>,
+  ) -> Result<Self> {
+    Self::with_values(
+      comparator,
+      context,
+      FieldDoubleValues::new(doc_value, DoubleBitsDecoder),
+      candidate,
+      context_reader,
+    )
+  }
+}
+
+impl<LR: LeafReader, D: DoubleValues> DoubleLeafComparator<LR, DoubleValuesHolder<D>> {
+  pub(crate) fn from_source(
+    comparator: &mut DoubleComparator,
+    context: &LeafReaderContext<LR>,
+    values: D,
+  ) -> Result<Self> {
+    Self::with_values(
+      comparator,
+      context,
+      DoubleValuesHolder { values },
+      None,
+      None,
+    )
+  }
+}
+
+impl<LR: LeafReader, D: DoubleValues> DoubleLeafComparator<LR, D> {
+  fn with_values(
     comparator: &mut DoubleComparator,
     context: &LeafReaderContext<LR>,
     doc_value: D,
@@ -190,15 +234,15 @@ where
       base,
     })
   }
-  fn get_value_for_doc(
+  fn get_value_for_doc<S: Scorable + ?Sized>(
     &mut self,
     doc: i32,
-    comparator: &mut NumericComparator<f64>,
+    scorer: &mut S,
+    comparator: &NumericComparator<f64>,
   ) -> Result<f64> {
     let doc_values = &mut self.base.doc_values;
     if doc_values.advance_exact(doc)? {
-      let bits = doc_values.long_value()? as u64;
-      Ok(f64::from_bits(bits))
+      doc_values.double_value(Some(&mut from_scorer(scorer)))
     } else {
       Ok(comparator.missing_value)
     }
@@ -208,7 +252,7 @@ where
 impl<LR, D> LeafFieldComparator for DoubleLeafComparator<LR, D>
 where
   LR: LeafReader,
-  D: NumericDocValues,
+  D: DoubleValues,
 {
   type FieldComparator = DoubleComparator;
   fn set_bottom(&mut self, slot: usize, comparator: &mut Self::FieldComparator) -> Result<()> {
@@ -224,26 +268,26 @@ where
   fn compare_bottom<S>(
     &mut self,
     doc: i32,
-    _scorer: &mut S,
+    scorer: &mut S,
     comparator: &mut Self::FieldComparator,
   ) -> Result<i32>
   where
     S: Scorable + ?Sized,
   {
-    let v = self.get_value_for_doc(doc, &mut comparator.base)?;
+    let v = self.get_value_for_doc(doc, scorer, &comparator.base)?;
     Ok(CoreHelper::compare_f64(comparator.bottom, v).to_int())
   }
 
   fn compare_top<S>(
     &mut self,
     doc: i32,
-    _scorer: &mut S,
+    scorer: &mut S,
     comparator: &mut Self::FieldComparator,
   ) -> Result<i32>
   where
     S: Scorable + ?Sized,
   {
-    let v = self.get_value_for_doc(doc, &mut comparator.base)?;
+    let v = self.get_value_for_doc(doc, scorer, &comparator.base)?;
     Ok(CoreHelper::compare_f64(comparator.top_value, v).to_int())
   }
 
@@ -251,13 +295,13 @@ where
     &mut self,
     slot: usize,
     doc: i32,
-    _scorer: &mut S,
+    scorer: &mut S,
     comparator: &mut Self::FieldComparator,
   ) -> Result<()>
   where
     S: Scorable + ?Sized,
   {
-    let v = self.get_value_for_doc(doc, &mut comparator.base)?;
+    let v = self.get_value_for_doc(doc, scorer, &comparator.base)?;
     comparator.values[slot] = v;
     self.base.copy(doc)
   }

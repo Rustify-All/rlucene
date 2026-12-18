@@ -38,7 +38,9 @@ use crate::core::search::comparators::term_ord_val_comparator::TermOrdValCompara
 use crate::core::search::field_comparator::{
   FieldComparator, FieldComparatorEnum, RelevanceComparator, TermValComparator,
 };
-use crate::core::search::field_comparator_source::FieldComparatorSourceEnum;
+use crate::core::search::field_comparator_source::{
+  FieldComparatorSource, FieldComparatorSourceEnum,
+};
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::pruning::Pruning;
 use crate::core::search::sort_field_enum::SortFieldEnum;
@@ -66,7 +68,7 @@ use std::hash::Hash;
 pub struct SortField {
   field: Option<String>,
   pub(crate) type_: SortFieldType,
-  comparator_source: Option<FieldComparatorSourceEnum>,
+  pub(crate) comparator_source: Option<FieldComparatorSourceEnum>,
   /// defaults to natural order
   pub(crate) reverse: bool,
   /// Used for 'sortMissingFirst/Last'
@@ -491,7 +493,7 @@ impl SortFiledBase for SortField {
     let field_name = || {
       self
         .field
-        .clone()
+        .as_deref()
         .ok_or_else(|| LuceneError::illegal_state("field is required for this sort type"))
     };
     let mut field_comparator: FieldComparatorEnum = match self.type_ {
@@ -547,9 +549,11 @@ impl SortFiledBase for SortField {
       )
       .into(),
 
-      SortFieldType::Custom => {
-        return Err(LuceneError::unsupported_operation("not supported yet"));
-      },
+      SortFieldType::Custom => self
+        .comparator_source
+        .as_ref()
+        .ok_or_else(|| LuceneError::illegal_state("CUSTOM sort requires a comparator source"))?
+        .new_comparator(field_name()?, num_hits, pruning, self.reverse)?,
 
       SortFieldType::Rewritable => {
         return Err(

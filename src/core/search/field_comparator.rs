@@ -33,11 +33,14 @@ use crate::core::search::comparators::numeric_comparator::{
   NumericLeafComparatorDocValues, prepare_numeric_doc_values,
 };
 use crate::core::search::comparators::term_ord_val_comparator::TermOrdValComparator;
+use crate::core::search::double_values_source::get_query_values;
 use crate::core::search::dummy::dummy_disi::DummyDISI;
 use crate::core::search::dummy::dummy_field_comparator::DummyFieldComparator;
 use crate::core::search::field_doc::FieldDoc;
+use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::leaf_field_comparator::{LeafFieldComparator, LeafFieldComparatorEnum};
 use crate::core::search::scorable::Scorable;
+use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::sorted_numeric_selector::{
   FilterNumericDocValuesImpl1, FilterNumericDocValuesImpl2, MaxValue, MinValue,
   SelectedNumericDocValues, SortedNumericSelectorWrap,
@@ -512,6 +515,27 @@ impl_from_for_enum!(
 );
 
 impl FieldComparatorEnum {
+  /// Query-backed comparators need the searcher to open a scorer for this leaf.
+  pub(crate) fn get_leaf_comparator_with_searcher<IRC, SIM>(
+    &mut self,
+    context: &LeafReaderContext<IRC::LeafReader>,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<LeafFieldComparatorEnum<IRC::LeafReader>>
+  where
+    IRC: IndexReaderContext,
+    SIM: Similarity,
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    if let Self::Double(comparator) = self
+      && let Some(source) = &comparator.source
+      && let Some(values) = get_query_values(&source.rewritten, context, searcher)?
+    {
+      return DoubleLeafComparator::from_source(comparator, context, values)
+        .map(LeafFieldComparatorEnum::QueryValues);
+    }
+    self.get_leaf_comparator(context)
+  }
+
   pub(crate) fn set_top_value_from_after(
     &mut self,
     after: &Arc<FieldDoc>,
@@ -806,9 +830,12 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::Doc(comparator) => comparator
         .get_leaf_comparator(context)
         .map(LeafFieldComparatorEnum::Doc),
-      FieldComparatorEnum::Double(comparator) => comparator
-        .get_leaf_comparator(context)
-        .map(LeafFieldComparatorEnum::Double),
+      FieldComparatorEnum::Double(comparator) => match comparator.source.clone() {
+        Some(source) => source.get_leaf_comparator(comparator, context),
+        None => comparator
+          .get_leaf_comparator(context)
+          .map(LeafFieldComparatorEnum::Double),
+      },
       FieldComparatorEnum::Float(comparator) => comparator
         .get_leaf_comparator(context)
         .map(LeafFieldComparatorEnum::Float),
