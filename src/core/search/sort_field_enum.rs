@@ -26,6 +26,7 @@ use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::ordinal_map::OrdinalMap;
 use crate::core::search::double_values_source::DoubleValuesSortField;
 use crate::core::search::field_comparator::FieldComparatorEnum;
+use crate::core::search::long_values_source::LongValuesSortField;
 use crate::core::search::pruning::Pruning;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::sort_field::{
@@ -52,6 +53,7 @@ pub enum SortFieldEnum {
   XYPoint(XYPointSortField),
   LatLonPoint(LatLonPointSortField),
   DoubleValues(DoubleValuesSortField),
+  LongValues(LongValuesSortField),
 }
 
 macro_rules! dispatch_sort_field {
@@ -63,6 +65,7 @@ macro_rules! dispatch_sort_field {
       SortFieldEnum::XYPoint($sort_field) => $body,
       SortFieldEnum::LatLonPoint($sort_field) => $body,
       SortFieldEnum::DoubleValues($sort_field) => $body,
+      SortFieldEnum::LongValues($sort_field) => $body,
     }
   }};
 }
@@ -84,6 +87,10 @@ macro_rules! dispatch_sort_field_base {
         $body
       },
       SortFieldEnum::DoubleValues(sort_field) => {
+        let $sort_field = &sort_field.base;
+        $body
+      },
+      SortFieldEnum::LongValues(sort_field) => {
         let $sort_field = &sort_field.base;
         $body
       },
@@ -112,6 +119,10 @@ macro_rules! dispatch_sort_field_base_mut {
         $body
       },
       SortFieldEnum::DoubleValues(sort_field) => {
+        let $sort_field = &mut sort_field.base;
+        $body
+      },
+      SortFieldEnum::LongValues(sort_field) => {
         let $sort_field = &mut sort_field.base;
         $body
       },
@@ -192,6 +203,9 @@ impl SortFiledBase for SortFieldEnum {
       SortFieldEnum::DoubleValues(sort_field) => {
         Ok(sort_field.get_index_sorter()?.map(IndexSortEnum::Sorter))
       },
+      SortFieldEnum::LongValues(sort_field) => {
+        Ok(sort_field.get_index_sorter()?.map(IndexSortEnum::Sorter))
+      },
       SortFieldEnum::LatLonPoint(sort_field) => {
         let sorter = sort_field.get_index_sorter()?;
         Ok(sorter.map(IndexSortEnum::Sorter))
@@ -227,6 +241,7 @@ impl SortFiledBase for SortFieldEnum {
         Ok(comparator.into())
       },
       SortFieldEnum::DoubleValues(sort_field) => sort_field.get_comparator(num_hits, pruning),
+      SortFieldEnum::LongValues(sort_field) => sort_field.get_comparator(num_hits, pruning),
       SortFieldEnum::LatLonPoint(sort_field) => {
         let comparator = sort_field.get_comparator(num_hits, pruning)?;
         Ok(comparator.into())
@@ -254,6 +269,7 @@ impl_from_for_enum!(
     SortFieldEnum,
     SortField => Sorter,
     DoubleValuesSortField => DoubleValues,
+    LongValuesSortField => LongValues,
     SortedNumericSortField => SortedNumeric,
     SortedSetSortField => SortedSet,
     XYPointSortField=> XYPoint,

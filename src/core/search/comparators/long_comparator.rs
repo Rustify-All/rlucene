@@ -17,19 +17,22 @@
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
-use crate::core::index::numeric_doc_values::NumericDocValues;
 use crate::core::search::comparators::numeric_comparator::{
   NumericComparator, NumericCompetitiveIterator, NumericLeafComparator,
   NumericLeafComparatorDocValues, ToLong, prepare_numeric_doc_values,
 };
+use crate::core::search::double_values_source::from_scorer;
 use crate::core::search::field_comparator::FieldComparator;
 use crate::core::search::leaf_field_comparator::LeafFieldComparator;
+use crate::core::search::long_values::LongValues;
+use crate::core::search::long_values_source::LongValuesComparatorSource;
 use crate::core::search::pruning::Pruning;
 use crate::core::search::scorable::Scorable;
 use crate::core::util::ToInt;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::numeric_utils::NumericUtils;
+use std::sync::Arc;
 
 /// Comparator based on partial_cmp for numHits.
 /// This comparator provides a skipping functionality – an iterator that can skip over non-competitive documents.
@@ -38,6 +41,7 @@ pub struct LongComparator {
   top_value: i64,
   bottom: i64,
   pub(crate) base: NumericComparator<i64>,
+  pub(crate) source: Option<Arc<LongValuesComparatorSource>>,
 }
 
 impl LongComparator {
@@ -66,6 +70,7 @@ impl LongComparator {
       top_value: 0,
       bottom: 0,
       base,
+      source: None,
     }
   }
 }
@@ -116,7 +121,7 @@ impl FieldComparator for LongComparator {
 pub struct LongLeafComparator<LR, D = NumericLeafComparatorDocValues<LR>>
 where
   LR: LeafReader,
-  D: NumericDocValues,
+  D: LongValues,
 {
   context_reader: Option<LR>,
   base: NumericLeafComparator<
@@ -129,7 +134,7 @@ where
 impl<LR, D> LongLeafComparator<LR, D>
 where
   LR: LeafReader,
-  D: NumericDocValues,
+  D: LongValues,
 {
   pub fn new(
     comparator: &mut LongComparator,
@@ -152,13 +157,24 @@ where
       base,
     })
   }
-  fn get_value_for_doc(
+
+  pub(crate) fn from_source(
+    comparator: &mut LongComparator,
+    context: &LeafReaderContext<LR>,
+    values: D,
+  ) -> Result<Self> {
+    Self::new(comparator, context, values, None, None)
+  }
+
+  fn get_value_for_doc<S: Scorable + ?Sized>(
     &mut self,
     doc: i32,
-    comparator: &mut NumericComparator<i64>,
+    scorer: &mut S,
+    comparator: &NumericComparator<i64>,
   ) -> Result<i64> {
-    if self.base.doc_values.advance_exact(doc)? {
-      self.base.doc_values.long_value()
+    let doc_values = &mut self.base.doc_values;
+    if doc_values.advance_exact(doc)? {
+      doc_values.long_value(Some(&mut from_scorer(scorer)))
     } else {
       Ok(comparator.missing_value)
     }
@@ -168,7 +184,7 @@ where
 impl<LR, D> LeafFieldComparator for LongLeafComparator<LR, D>
 where
   LR: LeafReader,
-  D: NumericDocValues,
+  D: LongValues,
 {
   type FieldComparator = LongComparator;
   #[inline(always)]
@@ -185,26 +201,26 @@ where
   fn compare_bottom<S>(
     &mut self,
     doc: i32,
-    _scorer: &mut S,
+    scorer: &mut S,
     comparator: &mut Self::FieldComparator,
   ) -> Result<i32>
   where
     S: Scorable + ?Sized,
   {
-    let v = self.get_value_for_doc(doc, &mut comparator.base)?;
+    let v = self.get_value_for_doc(doc, scorer, &comparator.base)?;
     Ok(comparator.bottom.cmp(&v).to_int())
   }
 
   fn compare_top<S>(
     &mut self,
     doc: i32,
-    _scorer: &mut S,
+    scorer: &mut S,
     comparator: &mut Self::FieldComparator,
   ) -> Result<i32>
   where
     S: Scorable + ?Sized,
   {
-    let v = self.get_value_for_doc(doc, &mut comparator.base)?;
+    let v = self.get_value_for_doc(doc, scorer, &comparator.base)?;
     Ok(comparator.top_value.cmp(&v).to_int())
   }
 
@@ -212,13 +228,13 @@ where
     &mut self,
     slot: usize,
     doc: i32,
-    _scorer: &mut S,
+    scorer: &mut S,
     comparator: &mut Self::FieldComparator,
   ) -> Result<()>
   where
     S: Scorable + ?Sized,
   {
-    let v = self.get_value_for_doc(doc, &mut comparator.base)?;
+    let v = self.get_value_for_doc(doc, scorer, &comparator.base)?;
     comparator.values[slot] = v;
     self.base.copy(doc)
   }

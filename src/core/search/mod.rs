@@ -41,6 +41,8 @@ pub mod index_searcher;
 pub mod knn_collector;
 pub mod leaf_collector;
 pub mod leaf_field_comparator;
+pub mod long_values;
+pub mod long_values_source;
 pub mod lru_query_cache;
 pub mod match_all_docs_query;
 pub mod match_no_docs_query;

@@ -22,8 +22,8 @@ use crate::core::document::string_field::StringField;
 use crate::core::index::index_reader::IndexReader;
 use crate::core::util::close::CloseableRef;
 use crate::test_framework::core::util::lucene_test_case::{
-  new_bytes_ref_from_string, new_directory_shared, new_searcher_with_reader, new_string_field,
-  random,
+  new_bytes_ref_from_string, new_directory_shared, new_searcher, new_searcher_with_reader,
+  new_string_field, random,
 };
 use std::collections::HashMap;
 
@@ -40,8 +40,10 @@ use crate::core::index::index_writer::IndexWriter;
 use crate::core::index::index_writer_config::IndexWriterConfig;
 use crate::core::index::stored_fields::StoredFields;
 use crate::core::index::term::Term;
+use crate::core::search::double_values_source::{self, DoubleValuesSource};
 use crate::core::search::field_comparator::FieldComparatorValue;
 use crate::core::search::field_value_hit_queue::TopFieldScoreDoc;
+use crate::core::search::long_values_source::{self, LongValuesSource};
 use crate::core::search::match_all_docs_query::MatchAllDocsQuery;
 use crate::core::search::sort::Sort;
 use crate::core::search::sort_field::MissingValueEnum::StringFirst;
@@ -1732,11 +1734,25 @@ fn test_multi_sort() -> Result<()> {
   Ok(())
 }
 #[test]
-#[ignore = "LongValuesSource, DoubleValuesSource and Sort::rewrite are not implemented"]
 fn test_rewrite() -> Result<()> {
-  // TODO: Restore this test after LongValuesSource/DoubleValuesSource sort fields and
-  // Sort::rewrite are implemented.
-  Ok(())
+  let mut random = random();
+  let dir = new_directory_shared(&mut random)?;
+  let writer = RandomIndexWriter::new(&mut random, dir.clone())?;
+  let reader = writer.get_reader(&mut random)?;
+  let searcher = new_searcher(&mut random, reader)?;
+  let long_source = long_values_source::constant(1);
+  let sort = Sort::with_fields([long_source.get_sort_field(false)?])?;
+
+  assert!(sort.rewrite(&searcher)?.is_none());
+
+  let double_source = double_values_source::constant(1.0);
+  let sort = Sort::with_fields([double_source.get_sort_field(false)?])?;
+
+  assert!(sort.rewrite(&searcher)?.is_none());
+
+  searcher.get_index_reader().close()?;
+  writer.close(&mut random)?;
+  dir.close()
 }
 #[test]
 fn test_string_ghost() -> Result<()> {

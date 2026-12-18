@@ -31,6 +31,11 @@ use crate::core::search::field_comparator_source::{
 use crate::core::search::float_vector_similarity_values_source::FloatVectorSimilarityValuesSource;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::leaf_field_comparator::LeafFieldComparatorEnum;
+use crate::core::search::long_values::LongValues;
+use crate::core::search::long_values_source::{
+  ConstantLongValuesSource, DoubleLongValuesSource, FieldValuesSource as LongFieldValuesSource,
+  LongValuesSortField, LongValuesSource,
+};
 use crate::core::search::pruning::Pruning;
 use crate::core::search::query::{Query, QueryBase, QueryWeight, QueryWeightSsScorer};
 use crate::core::search::scorable::Scorable;
@@ -47,6 +52,7 @@ use crate::core::store::DataOutput;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::IdentityArc;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::numeric_utils::NumericUtils;
 use crate::impl_from_for_enum;
 use crate::queries::function::function_score_query::{
   MultiplicativeBoostValuesSource, QueryBoostValues, QueryBoostValuesSource,
@@ -149,6 +155,16 @@ pub trait DoubleValuesSource: Clone + Display {
   {
     DoubleValuesSortField::new(self.clone().into(), reverse).map(Into::into)
   }
+
+  /// Converts this source to a long source by casting its double values to longs.
+  fn to_long_values_source(self) -> LongDoubleValuesSource<Self> {
+    LongDoubleValuesSource { inner: self }
+  }
+
+  /// Converts this source using [`NumericUtils::double_to_sortable_long`].
+  fn to_sortable_long_double_values_source(self) -> SortableLongDoubleValuesSource<Self> {
+    SortableLongDoubleValuesSource { inner: self }
+  }
 }
 
 impl<T: DoubleValuesSource> DoubleValuesSource for Box<T> {
@@ -189,6 +205,191 @@ impl<T: DoubleValuesSource> DoubleValuesSource for Box<T> {
   }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SortableLongDoubleValuesSource<S> {
+  pub(crate) inner: S,
+}
+
+impl<S: DoubleValuesSource> LongValuesSource for SortableLongDoubleValuesSource<S> {
+  type Values<LR: LeafReader> = SortableLongDoubleValues<S::Values<LR>>;
+
+  fn get_values<LR: LeafReader>(
+    &self,
+    ctx: &LeafReaderContext<LR>,
+    scores: Option<&mut dyn DoubleValues>,
+  ) -> Result<Self::Values<LR>> {
+    let values = self.inner.get_values(ctx, scores)?;
+    Ok(SortableLongDoubleValues { values })
+  }
+
+  fn needs_scores(&self) -> bool {
+    self.inner.needs_scores()
+  }
+
+  type Rewritten = LongDoubleValuesSource<S::Rewritten>;
+
+  fn rewrite<IRC: IndexReaderContext, SIM: Similarity>(
+    &self,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Self::Rewritten>
+  where
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    // Lucene 10.1.0 rewrites sortableLong to the ordinary long cast.
+    Ok(self.inner.rewrite(searcher)?.to_long_values_source())
+  }
+}
+
+pub struct SortableLongDoubleValues<D> {
+  pub(crate) values: D,
+}
+
+impl<D: DoubleValues> LongValues for SortableLongDoubleValues<D> {
+  #[inline]
+  fn long_value(&mut self, scores: Option<&mut dyn DoubleValues>) -> Result<i64> {
+    Ok(NumericUtils::double_to_sortable_long(
+      self.values.double_value(scores)?,
+    ))
+  }
+
+  #[inline]
+  fn advance_exact(&mut self, doc: i32) -> Result<bool> {
+    self.values.advance_exact(doc)
+  }
+}
+
+impl<S: Display> Display for SortableLongDoubleValuesSource<S> {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    write!(f, "sortableLong({})", self.inner)
+  }
+}
+
+impl<IRC: IndexReaderContext, S> SegmentCacheable<IRC> for SortableLongDoubleValuesSource<S> {
+  fn is_cacheable(&self, _ctx: &LeafReaderContext<IRCLeafReader<IRC>>) -> Result<bool> {
+    Ok(false)
+  }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LongDoubleValuesSource<S> {
+  pub(crate) inner: S,
+}
+
+impl<S: DoubleValuesSource> LongValuesSource for LongDoubleValuesSource<S> {
+  type Values<LR: LeafReader> = LongDoubleValues<S::Values<LR>>;
+
+  fn get_values<LR: LeafReader>(
+    &self,
+    ctx: &LeafReaderContext<LR>,
+    scores: Option<&mut dyn DoubleValues>,
+  ) -> Result<Self::Values<LR>> {
+    let values = self.inner.get_values(ctx, scores)?;
+    Ok(LongDoubleValues { values })
+  }
+
+  fn needs_scores(&self) -> bool {
+    self.inner.needs_scores()
+  }
+
+  type Rewritten = LongDoubleValuesSource<S::Rewritten>;
+
+  fn rewrite<IRC: IndexReaderContext, SIM: Similarity>(
+    &self,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Self::Rewritten>
+  where
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    Ok(self.inner.rewrite(searcher)?.to_long_values_source())
+  }
+}
+
+pub struct LongDoubleValues<D> {
+  pub(crate) values: D,
+}
+
+impl<D: DoubleValues> LongValues for LongDoubleValues<D> {
+  #[inline]
+  fn long_value(&mut self, scores: Option<&mut dyn DoubleValues>) -> Result<i64> {
+    Ok(self.values.double_value(scores)? as i64)
+  }
+
+  #[inline]
+  fn advance_exact(&mut self, doc: i32) -> Result<bool> {
+    self.values.advance_exact(doc)
+  }
+}
+
+impl<IRC: IndexReaderContext, S: SegmentCacheable<IRC>> SegmentCacheable<IRC>
+  for LongDoubleValuesSource<S>
+{
+  fn is_cacheable(&self, ctx: &LeafReaderContext<IRCLeafReader<IRC>>) -> Result<bool> {
+    self.inner.is_cacheable(ctx)
+  }
+}
+
+impl<S: Display> Display for LongDoubleValuesSource<S> {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    write!(f, "long({})", self.inner)
+  }
+}
+
+// The enum also covers query-backed sources, whose rewritten values need
+// the searcher when opening a leaf.
+macro_rules! impl_long_source {
+  ($source:ident, $cursor:ident) => {
+    impl $source<DoubleValuesSourceEnum> {
+      pub fn get_values<LR: LeafReader + 'static>(
+        &self,
+        ctx: &LeafReaderContext<LR>,
+        scores: Option<&mut dyn DoubleValues>,
+      ) -> Result<$cursor<Box<dyn DoubleValues>>> {
+        let values = self.inner.get_values(ctx, scores)?;
+        Ok($cursor { values })
+      }
+
+      pub fn needs_scores(&self) -> bool {
+        self.inner.needs_scores()
+      }
+
+      pub fn rewrite<IRC: IndexReaderContext, SIM: Similarity>(
+        &self,
+        searcher: &IndexSearcher<IRC, SIM>,
+      ) -> Result<LongDoubleValuesSource<RewrittenDoubleValuesSource<IRC, SIM>>>
+      where
+        IndexSearcher<IRC, SIM>: Sync,
+      {
+        Ok(LongDoubleValuesSource {
+          inner: self.inner.rewrite(searcher)?,
+        })
+      }
+
+      pub fn get_sort_field(&self, reverse: bool) -> Result<SortFieldEnum> {
+        LongValuesSortField::new(self.clone().into(), reverse).map(Into::into)
+      }
+    }
+  };
+}
+
+impl_long_source!(SortableLongDoubleValuesSource, SortableLongDoubleValues);
+impl_long_source!(LongDoubleValuesSource, LongDoubleValues);
+
+impl<IRC: IndexReaderContext + 'static, SIM: Similarity>
+  LongDoubleValuesSource<RewrittenDoubleValuesSource<IRC, SIM>>
+{
+  pub fn get_values(
+    &self,
+    ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<LongDoubleValues<Box<dyn DoubleValues>>>
+  where
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    let values = self.inner.get_values(ctx, searcher)?.into();
+    Ok(LongDoubleValues { values })
+  }
+}
+
 /// Built-in sources for queries that take a [`DoubleValuesSource`].
 ///
 /// Resolve the source once per leaf so scoring does not have to match this enum per document.
@@ -198,6 +399,8 @@ pub enum DoubleValuesSourceEnum<Q = QueryDoubleValuesSource> {
   FloatField(FloatFieldDoubleValuesSource),
   LongField(LongFieldDoubleValuesSource),
   CustomField(FieldValuesSource<LongToDoubleFunction>),
+  DoubleLongField(DoubleLongValuesSource<LongFieldValuesSource>),
+  DoubleLongConstant(DoubleLongValuesSource<ConstantLongValuesSource>),
   Constant(ConstantValuesSource),
   Scores,
   Query(Q),
@@ -217,6 +420,14 @@ impl DoubleValuesSourceEnum {
     DoubleValuesSortField::new(self.clone(), reverse).map(Into::into)
   }
 
+  pub fn to_long_values_source(self) -> LongDoubleValuesSource<Self> {
+    LongDoubleValuesSource { inner: self }
+  }
+
+  pub fn to_sortable_long_double_values_source(self) -> SortableLongDoubleValuesSource<Self> {
+    SortableLongDoubleValuesSource { inner: self }
+  }
+
   /// Returns whether computing values requires the wrapped query's scores.
   pub fn needs_scores(&self) -> bool {
     match self {
@@ -226,6 +437,8 @@ impl DoubleValuesSourceEnum {
       | Self::CustomField(_)
       | Self::Constant(_)
       | Self::Query(_) => false,
+      Self::DoubleLongField(source) => source.needs_scores(),
+      Self::DoubleLongConstant(source) => source.needs_scores(),
       Self::Scores => true,
       Self::MultiplicativeBoost(source) => source.needs_scores(),
       Self::QueryBoost(source) => source.needs_scores(),
@@ -255,6 +468,12 @@ impl DoubleValuesSourceEnum {
       Self::CustomField(source) => source
         .rewrite(searcher)
         .map(RewrittenDoubleValuesSource::CustomField),
+      Self::DoubleLongField(source) => source
+        .rewrite(searcher)
+        .map(RewrittenDoubleValuesSource::DoubleLongField),
+      Self::DoubleLongConstant(source) => source
+        .rewrite(searcher)
+        .map(RewrittenDoubleValuesSource::DoubleLongConstant),
       Self::Constant(source) => source
         .rewrite(searcher)
         .map(RewrittenDoubleValuesSource::Constant),
@@ -278,6 +497,8 @@ impl_from_for_enum!(
   FloatFieldDoubleValuesSource => FloatField,
   LongFieldDoubleValuesSource => LongField,
   FieldValuesSource<LongToDoubleFunction> => CustomField,
+  DoubleLongValuesSource<LongFieldValuesSource> => DoubleLongField,
+  DoubleLongValuesSource<ConstantLongValuesSource> => DoubleLongConstant,
   ConstantValuesSource => Constant,
   QueryDoubleValuesSource => Query,
 );
@@ -298,6 +519,8 @@ impl<Q: Display> Display for DoubleValuesSourceEnum<Q> {
       Self::FloatField(source) => Display::fmt(source, f),
       Self::LongField(source) => Display::fmt(source, f),
       Self::CustomField(source) => Display::fmt(source, f),
+      Self::DoubleLongField(source) => Display::fmt(source, f),
+      Self::DoubleLongConstant(source) => Display::fmt(source, f),
       Self::Constant(source) => Display::fmt(source, f),
       Self::Scores => f.write_str("scores"),
       Self::Query(source) => Display::fmt(source, f),
@@ -316,6 +539,8 @@ impl<IRC: IndexReaderContext, Q: SegmentCacheable<IRC>> SegmentCacheable<IRC>
       Self::FloatField(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::LongField(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::CustomField(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
+      Self::DoubleLongField(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
+      Self::DoubleLongConstant(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::Constant(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::Scores => Ok(false),
       Self::Query(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
@@ -391,11 +616,40 @@ impl<Q> DoubleValuesSourceEnum<Q> {
         .get_values(ctx, scores)?
         .into_present()
         .map_or(Values::Empty(EmptyDoubleValues), Values::CustomField),
+      Self::DoubleLongField(source) => source
+        .get_values(ctx, scores)?
+        .into_present()
+        .map_or(Values::Empty(EmptyDoubleValues), Values::LongField),
+      Self::DoubleLongConstant(source) => Values::Constant(source.get_values(ctx, scores)?.into()),
       Self::Constant(source) => Values::Constant(source.get_values(ctx, scores)?),
       Self::Scores => Values::Scores(ScoresDoubleValues),
       _ => {
         return Err(LuceneError::illegal_state(
           "Query values require a rewritten source and its searcher",
+        ));
+      },
+    })
+  }
+}
+
+impl DoubleValuesSourceEnum {
+  fn get_values<LR: LeafReader + 'static>(
+    &self,
+    ctx: &LeafReaderContext<LR>,
+    scores: Option<&mut dyn DoubleValues>,
+  ) -> Result<Box<dyn DoubleValues>> {
+    use LeafDoubleValues as Values;
+    Ok(match self.get_field_values::<_, ()>(ctx, scores)? {
+      Values::DoubleField(values) => Box::new(values),
+      Values::FloatField(values) => Box::new(values),
+      Values::LongField(values) => Box::new(values),
+      Values::CustomField(values) => Box::new(values),
+      Values::Constant(values) => Box::new(values),
+      Values::Scores(values) => Box::new(values),
+      Values::Empty(values) => Box::new(values),
+      _ => {
+        return Err(LuceneError::illegal_state(
+          "Expected a field, constant or scores",
         ));
       },
     })
@@ -439,6 +693,8 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> RewrittenDoubleValuesSo
       Self::FloatField(source) => source.explain(ctx, doc_id, score_explanation),
       Self::LongField(source) => source.explain(ctx, doc_id, score_explanation),
       Self::CustomField(source) => source.explain(ctx, doc_id, score_explanation),
+      Self::DoubleLongField(source) => source.explain(ctx, doc_id, score_explanation),
+      Self::DoubleLongConstant(source) => source.explain(ctx, doc_id, score_explanation),
       Self::Constant(source) => source.explain(ctx, doc_id, score_explanation),
       Self::Scores => Ok(score_explanation),
       Self::Query(source) => source.explain(ctx, doc_id, searcher, score_explanation),
@@ -701,7 +957,7 @@ impl Display for ConstantValuesSource {
 
 /// Per-document values that always return the configured constant.
 pub struct ConstantDoubleValues {
-  value: f64,
+  pub(crate) value: f64,
 }
 
 impl DoubleValues for ConstantDoubleValues {
@@ -921,9 +1177,15 @@ impl SortFiledBase for DoubleValuesSortField {
       return Ok(None);
     }
     let reverse = self.base.get_reverse();
-    let source = self.producer.rewrite(searcher)?;
-    let mut rewritten = Self::new(self.producer.as_ref().clone(), reverse)?;
-    rewritten.comparator_source_mut()?.rewritten = Some(Arc::new(source));
+    let mut rewritten = match self.producer.rewrite(searcher)? {
+      RewrittenDoubleValuesSource::DoubleLongField(source) => Self::new(source.into(), reverse)?,
+      RewrittenDoubleValuesSource::DoubleLongConstant(source) => Self::new(source.into(), reverse)?,
+      source => {
+        let mut field = Self::new(self.producer.as_ref().clone(), reverse)?;
+        field.comparator_source_mut()?.rewritten = Some(Arc::new(source));
+        field
+      },
+    };
     if let Some(missing) = self.base.get_missing_value() {
       rewritten.set_missing_value(missing.clone())?;
     }
@@ -1098,6 +1360,16 @@ impl QueryDoubleValuesSource {
   /// Creates a sort field for this source, in descending order if reverse is true.
   pub fn get_sort_field(&self, reverse: bool) -> Result<SortFieldEnum> {
     DoubleValuesSortField::new(self.clone().into(), reverse).map(Into::into)
+  }
+
+  pub fn to_long_values_source(self) -> LongDoubleValuesSource<DoubleValuesSourceEnum> {
+    DoubleValuesSourceEnum::from(self).to_long_values_source()
+  }
+
+  pub fn to_sortable_long_double_values_source(
+    self,
+  ) -> SortableLongDoubleValuesSource<DoubleValuesSourceEnum> {
+    DoubleValuesSourceEnum::from(self).to_sortable_long_double_values_source()
   }
 
   /// Rewrites the query and creates a weight that supplies its scores.

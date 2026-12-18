@@ -85,6 +85,7 @@ mod test_knn_float_vector_query;
 mod test_lat_lon_doc_values_queries;
 mod test_lat_lon_point_queries;
 mod test_long_range_field_queries;
+mod test_long_values_source;
 mod test_match_all_docs_query;
 mod test_match_no_docs_query;
 mod test_matches_iterator;

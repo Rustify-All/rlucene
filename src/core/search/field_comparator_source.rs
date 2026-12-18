@@ -19,6 +19,7 @@ use std::hash::Hash;
 
 use crate::core::search::double_values_source::DoubleValuesComparatorSource;
 use crate::core::search::field_comparator::{FieldComparator, FieldComparatorEnum};
+use crate::core::search::long_values_source::LongValuesComparatorSource;
 use crate::core::search::pruning::Pruning;
 use crate::core::util::core_helper::IdentityArc;
 use crate::core::util::error::lucene_error::Result;
@@ -57,6 +58,7 @@ pub trait FieldComparatorSource: Display + Clone {
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum FieldComparatorSourceEnum {
   DoubleValues(IdentityArc<DoubleValuesComparatorSource>),
+  LongValues(IdentityArc<LongValuesComparatorSource>),
 }
 
 impl FieldComparatorSource for FieldComparatorSourceEnum {
@@ -74,6 +76,10 @@ impl FieldComparatorSource for FieldComparatorSourceEnum {
         .object
         .new_comparator(field_name, num_hits, pruning, reversed)
         .map(Into::into),
+      Self::LongValues(source) => source
+        .object
+        .new_comparator(field_name, num_hits, pruning, reversed)
+        .map(Into::into),
     }
   }
 }
@@ -82,6 +88,7 @@ impl Display for FieldComparatorSourceEnum {
   fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
     match self {
       Self::DoubleValues(source) => Display::fmt(&source.object, f),
+      Self::LongValues(source) => Display::fmt(&source.object, f),
     }
   }
 }

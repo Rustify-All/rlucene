@@ -35,11 +35,13 @@ use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, DocIdSetIterato
 use crate::core::search::double_values::{DoubleValues, EmptyDoubleValues};
 use crate::core::search::double_values_source::{
   ConstantDoubleValues, DoubleBitsDecoder, DoubleValuesHolder, FieldDoubleValues, FloatBitsDecoder,
-  LongToDoubleDecoder, LongToDoubleFunction, ScoresDoubleValues,
+  LongDoubleValues, LongToDoubleDecoder, LongToDoubleFunction, ScoresDoubleValues,
+  SortableLongDoubleValues,
 };
 use crate::core::search::field_comparator::{
   FieldComparator, FieldComparatorEnum, RelevanceLeafComparator, TermValLeafComparator,
 };
+use crate::core::search::long_values_source::ConstantLongValues;
 use crate::core::search::scorable::Scorable;
 use crate::core::search::sorted_numeric_selector::{
   FilterNumericDocValuesImpl1, FilterNumericDocValuesImpl2, MaxValue as NumericMax,
@@ -234,6 +236,14 @@ type SelectedDoubleLeaf<LR, D> = DoubleLeafComparator<LR, FieldDoubleValues<D, D
 type DoubleValuesLeaf<LR, D> = DoubleLeafComparator<LR, DoubleValuesHolder<D>>;
 type DoubleFieldLeaf<LR, D> =
   DoubleValuesLeaf<LR, FieldDoubleValues<<LR as LeafReader>::NumericDocValues, D>>;
+type CastFieldLeaf<LR, D> = LongLeafComparator<
+  LR,
+  LongDoubleValues<FieldDoubleValues<<LR as LeafReader>::NumericDocValues, D>>,
+>;
+type SortableCastFieldLeaf<LR, D> = LongLeafComparator<
+  LR,
+  SortableLongDoubleValues<FieldDoubleValues<<LR as LeafReader>::NumericDocValues, D>>,
+>;
 
 pub enum LeafFieldComparatorEnum<LR>
 where
@@ -289,6 +299,22 @@ where
   IntSelectedMax(IntLeafComparator<LR, NumericMax<LR::SortedNumericDocValues>>),
   LatLonPointDistance(LatLonPointDistanceLeafComparator<SortedNumeric<LR>>),
   Long(LongLeafComparator<LR>),
+  LongConstant(LongLeafComparator<LR, ConstantLongValues>),
+  CastDoubleField(CastFieldLeaf<LR, DoubleBitsDecoder>),
+  CastFloatField(CastFieldLeaf<LR, FloatBitsDecoder>),
+  CastLongField(CastFieldLeaf<LR, LongToDoubleDecoder>),
+  CastCustomField(CastFieldLeaf<LR, LongToDoubleFunction>),
+  CastConstant(LongLeafComparator<LR, LongDoubleValues<ConstantDoubleValues>>),
+  CastScores(LongLeafComparator<LR, LongDoubleValues<ScoresDoubleValues>>),
+  CastEmpty(LongLeafComparator<LR, LongDoubleValues<EmptyDoubleValues>>),
+  SortableCastDoubleField(SortableCastFieldLeaf<LR, DoubleBitsDecoder>),
+  SortableCastFloatField(SortableCastFieldLeaf<LR, FloatBitsDecoder>),
+  SortableCastLongField(SortableCastFieldLeaf<LR, LongToDoubleDecoder>),
+  SortableCastCustomField(SortableCastFieldLeaf<LR, LongToDoubleFunction>),
+  SortableCastConstant(LongLeafComparator<LR, SortableLongDoubleValues<ConstantDoubleValues>>),
+  SortableCastScores(LongLeafComparator<LR, SortableLongDoubleValues<ScoresDoubleValues>>),
+  SortableCastEmpty(LongLeafComparator<LR, SortableLongDoubleValues<EmptyDoubleValues>>),
+  LongQueryValues(LongLeafComparator<LR, LongDoubleValues<Box<dyn DoubleValues>>>),
   LongSelectedSingleton(
     LongLeafComparator<
       LR,
@@ -356,6 +382,24 @@ macro_rules! dispatch_comparator_pair {
       IntSelectedMin => SortedNumericInt.base,
       IntSelectedMax => SortedNumericInt.base,
       Long => Long,
+      LongSelectedNumeric => Long,
+      LongSelectedEmpty => Long,
+      LongConstant => Long,
+      CastDoubleField => Long,
+      CastFloatField => Long,
+      CastLongField => Long,
+      CastCustomField => Long,
+      CastConstant => Long,
+      CastScores => Long,
+      CastEmpty => Long,
+      SortableCastDoubleField => Long,
+      SortableCastFloatField => Long,
+      SortableCastLongField => Long,
+      SortableCastCustomField => Long,
+      SortableCastConstant => Long,
+      SortableCastScores => Long,
+      SortableCastEmpty => Long,
+      LongQueryValues => Long,
       Long => SortedNumericLong.base,
       LongSelectedSingleton => SortedNumericLong.base,
       LongSelectedNumeric => SortedNumericLong.base,
@@ -562,6 +606,27 @@ where
       (Self::IntSelectedMax(comparator), FieldComparatorEnum::SortedNumericInt(c)) => comparator
         .competitive_iterator(&mut c.base)
         .map(|opt| opt.map(DocIdSetIteratorEnum3::B)),
+      (
+        Self::LongSelectedNumeric(_)
+        | Self::LongSelectedEmpty(_)
+        | Self::LongConstant(_)
+        | Self::CastDoubleField(_)
+        | Self::CastFloatField(_)
+        | Self::CastLongField(_)
+        | Self::CastCustomField(_)
+        | Self::CastConstant(_)
+        | Self::CastScores(_)
+        | Self::CastEmpty(_)
+        | Self::SortableCastDoubleField(_)
+        | Self::SortableCastFloatField(_)
+        | Self::SortableCastLongField(_)
+        | Self::SortableCastCustomField(_)
+        | Self::SortableCastConstant(_)
+        | Self::SortableCastScores(_)
+        | Self::SortableCastEmpty(_)
+        | Self::LongQueryValues(_),
+        FieldComparatorEnum::Long(_),
+      ) => Ok(None),
       (Self::Long(comparator), FieldComparatorEnum::Long(c)) => comparator
         .competitive_iterator(c)
         .map(|opt| opt.map(DocIdSetIteratorEnum3::B)),

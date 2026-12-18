@@ -28,12 +28,12 @@ use crate::core::search::comparators::doc_comparator::DocComparator;
 use crate::core::search::comparators::double_comparator::{DoubleComparator, DoubleLeafComparator};
 use crate::core::search::comparators::float_comparator::{FloatComparator, FloatLeafComparator};
 use crate::core::search::comparators::int_comparator::IntComparator;
-use crate::core::search::comparators::long_comparator::LongComparator;
+use crate::core::search::comparators::long_comparator::{LongComparator, LongLeafComparator};
 use crate::core::search::comparators::numeric_comparator::{
   NumericLeafComparatorDocValues, prepare_numeric_doc_values,
 };
 use crate::core::search::comparators::term_ord_val_comparator::TermOrdValComparator;
-use crate::core::search::double_values_source::get_query_values;
+use crate::core::search::double_values_source::{LongDoubleValues, get_query_values};
 use crate::core::search::dummy::dummy_disi::DummyDISI;
 use crate::core::search::dummy::dummy_field_comparator::DummyFieldComparator;
 use crate::core::search::field_doc::FieldDoc;
@@ -533,6 +533,13 @@ impl FieldComparatorEnum {
       return DoubleLeafComparator::from_source(comparator, context, values)
         .map(LeafFieldComparatorEnum::QueryValues);
     }
+    if let Self::Long(comparator) = self
+      && let Some(source) = &comparator.source
+      && let Some(values) = get_query_values(&source.rewritten, context, searcher)?
+    {
+      return LongLeafComparator::from_source(comparator, context, LongDoubleValues { values })
+        .map(LeafFieldComparatorEnum::LongQueryValues);
+    }
     self.get_leaf_comparator(context)
   }
 
@@ -842,9 +849,12 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::Int(comparator) => comparator
         .get_leaf_comparator(context)
         .map(LeafFieldComparatorEnum::Int),
-      FieldComparatorEnum::Long(comparator) => comparator
-        .get_leaf_comparator(context)
-        .map(LeafFieldComparatorEnum::Long),
+      FieldComparatorEnum::Long(comparator) => match comparator.source.clone() {
+        Some(source) => source.get_leaf_comparator(comparator, context),
+        None => comparator
+          .get_leaf_comparator(context)
+          .map(LeafFieldComparatorEnum::Long),
+      },
       FieldComparatorEnum::TermVal(comparator) => comparator
         .get_leaf_comparator(context)
         .map(LeafFieldComparatorEnum::TermVal),
