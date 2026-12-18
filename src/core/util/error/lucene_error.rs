@@ -284,6 +284,15 @@ pub enum LuceneErrorKind {
   ConcurrentModification(#[from] ConcurrentModificationError),
   #[error("{0}")]
   CorruptIndex(#[from] CorruptIndexError),
+  /// Returned when the DocTermsIndex for a field cannot be generated.
+  #[error(
+    "Can't initialize DocTermsIndex to generate (function) FunctionValues for field: {field_name}"
+  )]
+  DocTermsIndex {
+    field_name: String,
+    source: LuceneError,
+    suppressed: Option<LuceneError>,
+  },
   #[error("{0}")]
   Eof(#[from] Eof),
   #[error("conversion failed: {source}")]
@@ -401,6 +410,15 @@ impl Clone for LuceneErrorKind {
         LuceneErrorKind::ConcurrentModification(err.clone())
       },
       LuceneErrorKind::CorruptIndex(err) => LuceneErrorKind::CorruptIndex(err.clone()),
+      LuceneErrorKind::DocTermsIndex {
+        field_name,
+        source,
+        suppressed,
+      } => LuceneErrorKind::DocTermsIndex {
+        field_name: field_name.clone(),
+        source: source.clone(),
+        suppressed: suppressed.clone(),
+      },
       LuceneErrorKind::Eof(err) => LuceneErrorKind::Eof(err.clone()),
       LuceneErrorKind::Fmt { source, suppressed } => LuceneErrorKind::Fmt {
         source: *source,
@@ -646,7 +664,8 @@ macro_rules! error_ctor {
             err.add_suppressed(source);
           },
         )+
-        LuceneErrorKind::Fmt { suppressed, .. }
+        LuceneErrorKind::DocTermsIndex { suppressed, .. }
+        | LuceneErrorKind::Fmt { suppressed, .. }
         | LuceneErrorKind::FromUtf8Error { suppressed, .. }
         | LuceneErrorKind::Io { suppressed, .. }
         | LuceneErrorKind::IoWithPath { suppressed, .. }
@@ -667,7 +686,8 @@ macro_rules! error_ctor {
         $(
           LuceneErrorKind::$variant(err) => Ok(err.get_suppressed()),
         )+
-        LuceneErrorKind::Fmt { suppressed, .. }
+        LuceneErrorKind::DocTermsIndex { suppressed, .. }
+        | LuceneErrorKind::Fmt { suppressed, .. }
         | LuceneErrorKind::FromUtf8Error { suppressed, .. }
         | LuceneErrorKind::Io { suppressed, .. }
         | LuceneErrorKind::IoWithPath { suppressed, .. }
@@ -787,6 +807,15 @@ impl LuceneError {
     ConcurrentModificationError
   );
   error_ctor!(corrupt_index, CorruptIndex, CorruptIndexError);
+  #[cold]
+  pub fn doc_terms_index(field_name: &str, cause: LuceneError) -> Self {
+    LuceneErrorKind::DocTermsIndex {
+      field_name: field_name.to_owned(),
+      source: cause,
+      suppressed: None,
+    }
+    .into()
+  }
   error_ctor!(eof, Eof, Eof);
   error_ctor!(fuzzy_terms, FuzzyTerms, FuzzyTermsError);
   error_ctor!(illegal_argument, IllegalArgument, IllegalArgumentError);

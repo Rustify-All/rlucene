@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+mod docvalues;
 mod function_test_setup;
 mod test_function_match_query;
 mod test_function_score_explanations;
