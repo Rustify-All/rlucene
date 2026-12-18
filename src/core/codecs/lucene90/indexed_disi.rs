@@ -423,6 +423,10 @@ where
       self.index = self.number_of_ones - 64 + (target & 63);
       return Ok(target);
     }
+    if self.method == Method::ALL && (target & !0xFFFF) == self.block {
+      All.advance_within_block(self, target)?;
+      return Ok(self.doc);
+    }
     self.advance(target)
   }
 

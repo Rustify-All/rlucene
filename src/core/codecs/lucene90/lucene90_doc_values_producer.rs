@@ -808,13 +808,13 @@ where
         BaseSortedDocValuesEnum::Sparse(SparseBaseSortedDocValues::new(disi, values))
       } else {
         let ords = self.get_numeric(ords_entry)?;
-        BaseSortedDocValuesEnum::Impl(BaseSortedDocValuesOrdinals::new(ords))
+        BaseSortedDocValuesEnum::Impl(BaseSortedDocValuesOrdinals::new(ords, ords_entry))
       };
       return BaseSortedDocValues::new(entry, self.data.clone(), sub, self.merging);
     }
 
     let ords = self.get_numeric(ords_entry)?;
-    let sub = BaseSortedDocValuesEnum::Impl(BaseSortedDocValuesOrdinals::new(ords));
+    let sub = BaseSortedDocValuesEnum::Impl(BaseSortedDocValuesOrdinals::new(ords, ords_entry));
     BaseSortedDocValues::new(entry, self.data.clone(), sub, self.merging)
   }
 
@@ -2298,14 +2298,18 @@ where
   I: IndexInput,
 {
   ords: Lucene90NumericDocValuesEnum<I>,
+  constant_ord: Option<i32>,
 }
 
 impl<I> BaseSortedDocValuesOrdinals<I>
 where
   I: IndexInput,
 {
-  fn new(ords: Lucene90NumericDocValuesEnum<I>) -> Self {
-    Self { ords }
+  fn new(ords: Lucene90NumericDocValuesEnum<I>, entry: &NumericEntry) -> Self {
+    // Zero-bit numeric readers return min_value. Empty readers have no ordinal.
+    let constant_ord = (entry.bits_per_value == 0 && entry.docs_with_field_offset != -2)
+      .then_some(entry.min_value as i32);
+    Self { ords, constant_ord }
   }
 }
 
@@ -2363,6 +2367,9 @@ where
     Self: 'a;
 
   fn ord_value(&mut self) -> Result<i32> {
+    if let Some(ord) = self.constant_ord {
+      return Ok(ord);
+    }
     Ok(self.ords.long_value()? as i32)
   }
 

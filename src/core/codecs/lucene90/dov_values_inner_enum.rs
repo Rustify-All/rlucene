@@ -143,11 +143,11 @@ where
 
   #[inline(always)]
   fn ord_value(&mut self) -> Result<i32> {
-    match self {
-      Self::Dense(sub) => sub.ord_value(),
-      Self::Sparse(sub) => sub.ord_value(),
-      Self::Impl(sub) => sub.ord_value(),
-    }
+    Ok(match self {
+      Self::Dense(sub) => sub.ord_value()?,
+      Self::Sparse(sub) => sub.ord_value()?,
+      Self::Impl(sub) => sub.ord_value()?,
+    })
   }
 
   type TermsEnum<'a>
