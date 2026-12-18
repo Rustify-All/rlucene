@@ -87,6 +87,7 @@ pub mod lsb_radix_sorter;
 pub mod math_util;
 pub mod merged_iterator;
 pub mod most_significant_bit_radix_sort;
+pub mod mutable;
 pub mod not_doc_id_set;
 pub mod number;
 pub mod numeric_utils;

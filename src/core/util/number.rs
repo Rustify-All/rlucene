@@ -23,21 +23,26 @@ use crate::impl_from_for_enum;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
-/// Formats a float using the decimal and exponent conventions of Java's `Float.toString`.
-pub(crate) fn format_java_float(value: f32) -> String {
-  if value.is_infinite() {
-    return if value.is_sign_positive() {
+/// Uses the decimal and exponent conventions of Java's Float.toString and Double.toString.
+pub(crate) fn format_java_float<T>(value: T) -> String
+where
+  T: Copy + Into<f64> + fmt::Debug + fmt::Display + fmt::UpperExp,
+{
+  // Keep the original precision when formatting the significand.
+  let number = value.into();
+  if number.is_infinite() {
+    return if number.is_sign_positive() {
       "Infinity".to_owned()
     } else {
       "-Infinity".to_owned()
     };
   }
-  if value.is_nan() || value == 0.0 {
+  if number.is_nan() || number == 0.0 {
     return format!("{value:?}");
   }
   // Use the shortest precision, then format at that precision to break ties
   // toward an even last digit as Java does.
-  if (1e-3..1e7).contains(&value.abs()) {
+  if (1e-3..1e7).contains(&number.abs()) {
     let decimal = format!("{value:?}");
     let precision = decimal
       .split_once('.')

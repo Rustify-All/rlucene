@@ -20,6 +20,7 @@ pub(crate) mod compress;
 pub(crate) mod fst;
 mod graph;
 pub(crate) mod hnsw;
+mod mutable;
 pub(crate) mod packed;
 pub mod quantization;
 

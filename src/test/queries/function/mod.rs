@@ -16,4 +16,5 @@
  */
 mod function_test_setup;
 mod test_function_match_query;
+mod test_function_score_explanations;
 mod test_function_score_query;
