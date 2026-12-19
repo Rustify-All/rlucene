@@ -596,7 +596,24 @@ impl AutomatonEnum {
 
   pub fn run(&mut self, s: &[u8], offset: usize, length: usize) -> Result<bool> {
     match self {
-      AutomatonEnum::Byte(bra) => bra.run(s, offset, length),
+      AutomatonEnum::Byte(bra) => {
+        let sink_state = bra.base.tables.sink_state;
+        if sink_state < 0 {
+          return bra.run(s, offset, length);
+        }
+        let mut state = 0;
+        for &b in &s[offset..offset + length] {
+          // Every byte loops back to the same accepting state.
+          if state == sink_state {
+            break;
+          }
+          state = bra.step(state, i32::from(b))?;
+          if state == -1 {
+            return Ok(false);
+          }
+        }
+        bra.is_accept(state)
+      },
       AutomatonEnum::NFA(nfa) => ByteRunnable::run(nfa.as_mut(), s, offset, length),
     }
   }
