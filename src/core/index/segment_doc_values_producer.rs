@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 use crate::core::codecs::doc_values_producer::DocValuesProducer;
+use crate::core::codecs::doc_values_producer::EncodedNumericField;
 use crate::core::codecs::{
   CodecBinaryDocValues, CodecDocValuesProducer, CodecDocValuesSkipper, CodecNumericDocValues,
   CodecSortedDocValues, CodecSortedNumericDocValues, CodecSortedSetDocValues,
@@ -200,6 +201,15 @@ where
   I: IndexInput,
 {
   type NumericDocValues = CodecNumericDocValues<I>;
+
+  fn open_encoded_numeric_field(
+    &self,
+    field: &FieldInfo,
+  ) -> Result<Option<Box<dyn EncodedNumericField + '_>>> {
+    self
+      .producer_for_field(field)?
+      .open_encoded_numeric_field(field)
+  }
 
   fn get_numeric(&self, field: &Arc<FieldInfo>) -> Result<Self::NumericDocValues> {
     self.producer_for_field(field)?.get_numeric(field)

@@ -36,7 +36,49 @@ use crate::core::index::sorted_set_doc_values_writer::{
 };
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use std::borrow::Cow;
 use std::sync::Arc;
+
+/// Encoded values for a contiguous range in a dense numeric DocValues field.
+///
+/// The caller supplies the decoder. Encoded bytes may borrow from the
+/// underlying input or be owned, depending on the input implementation.
+pub enum EncodedNumericGroup<'a> {
+  /// Every value in the requested range is the same.
+  Constant(i64),
+  /// Packed integers reconstructed as `base + packed_value * gcd` using
+  /// wrapping 64-bit arithmetic.
+  Packed {
+    bytes: Cow<'a, [u8]>,
+    bits_per_value: u8,
+    gcd: i64,
+    base: i64,
+  },
+  /// Packed ordinals that index into the supplied value table.
+  Table {
+    bytes: Cow<'a, [u8]>,
+    bits_per_value: u8,
+    values: &'a [i64],
+  },
+}
+
+/// Read-only access to the encoded values of a dense numeric DocValues field
+/// in one segment.
+pub trait EncodedNumericField {
+  /// Returns the total number of values in the field.
+  fn value_count(&self) -> usize;
+
+  /// Returns the codec's block size when requests must follow block boundaries.
+  /// `None` means the caller may choose a window that starts on a byte boundary.
+  fn encoded_block_size(&self) -> Option<usize>;
+
+  /// Returns the encoding for a non-empty range starting at `first_value`.
+  ///
+  /// For block-based encodings, request one aligned block, or the remaining
+  /// values in the final block. For fixed-width encodings, the starting bit
+  /// offset must be byte-aligned.
+  fn group_at(&self, first_value: usize, value_count: usize) -> Result<EncodedNumericGroup<'_>>;
+}
 
 /// A trait that produces numeric, binary, sorted, sorted set, and sorted
 /// numeric doc values.
@@ -50,6 +92,18 @@ pub trait DocValuesProducer: CloseableRef {
   fn get_numeric(&self, _field: &Arc<FieldInfo>) -> Result<Self::NumericDocValues> {
     Err(LuceneError::unsupported_operation(""))
   }
+  /// Opens an encoded view of a dense numeric DocValues field.
+  ///
+  /// Returns `Ok(None)` if the producer does not expose an encoded view for
+  /// this field. The view borrows from the producer and can be used to decode
+  /// directly into a caller-provided buffer.
+  fn open_encoded_numeric_field(
+    &self,
+    _field: &FieldInfo,
+  ) -> Result<Option<Box<dyn EncodedNumericField + '_>>> {
+    Ok(None)
+  }
+
   type BinaryDocValues: BinaryDocValues;
   /// Returns [`BinaryDocValues`] for this field. The returned instance need
   /// not be thread-safe: it will only be used by a single thread. The
@@ -135,6 +189,13 @@ where
   T: DocValuesProducer,
 {
   type NumericDocValues = T::NumericDocValues;
+  fn open_encoded_numeric_field(
+    &self,
+    field: &FieldInfo,
+  ) -> Result<Option<Box<dyn EncodedNumericField + '_>>> {
+    (**self).open_encoded_numeric_field(field)
+  }
+
   fn get_numeric(&self, field: &Arc<FieldInfo>) -> Result<Self::NumericDocValues> {
     (**self).get_numeric(field)
   }

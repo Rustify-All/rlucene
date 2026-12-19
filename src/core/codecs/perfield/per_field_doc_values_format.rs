@@ -18,6 +18,7 @@
 use crate::core::codecs::doc_values_consumer::DocValuesConsumer;
 use crate::core::codecs::doc_values_format::DocValuesFormat;
 use crate::core::codecs::doc_values_producer::DocValuesProducer;
+use crate::core::codecs::doc_values_producer::EncodedNumericField;
 use crate::core::codecs::perfield::per_field_merge_state::PerFieldMergeState;
 use crate::core::index::doc_values_type::DocValuesType;
 use crate::core::index::field_info::FieldInfo;
@@ -589,6 +590,16 @@ where
   DVP: DocValuesProducer,
 {
   type NumericDocValues = DVP::NumericDocValues;
+
+  fn open_encoded_numeric_field(
+    &self,
+    field: &FieldInfo,
+  ) -> Result<Option<Box<dyn EncodedNumericField + '_>>> {
+    let Some(&slot) = self.fields.get(&field.number) else {
+      return Ok(None);
+    };
+    self.producers[slot as usize].open_encoded_numeric_field(field)
+  }
 
   fn get_numeric(&self, field: &Arc<FieldInfo>) -> Result<Self::NumericDocValues> {
     self
