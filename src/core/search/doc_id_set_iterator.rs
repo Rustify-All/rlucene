@@ -355,6 +355,7 @@ impl<T: DocIdSetIterator + ?Sized> DocIdSetIterator for &mut T {
     (**self).doc_id()
   }
 
+  #[inline(always)]
   fn next_doc(&mut self) -> Result<i32> {
     (**self).next_doc()
   }

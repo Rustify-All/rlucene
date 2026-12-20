@@ -185,10 +185,8 @@ where
     if !S::SUPPORTS_MAPPED_FLOAT_INPUT {
       return None;
     }
-    let guard = self.inner.lock();
-    let result = similarity.compare_f32(query, vector);
-    drop(guard);
-    Some(result)
+    let _guard = self.inner.lock();
+    Some(similarity.compare_f32(query, vector))
   }
 
   type VectorValue<'v>

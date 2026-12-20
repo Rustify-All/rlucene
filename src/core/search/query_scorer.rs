@@ -662,6 +662,7 @@ impl<ST: ScorerTypes> DocIdSetIterator for BuiltinQueryScorer<ST> {
   fn doc_id(&self) -> i32 {
     self.inner.doc_id()
   }
+  #[inline(always)]
   fn next_doc(&mut self) -> Result<i32> {
     self.inner.next_doc_i64().map(|doc| doc as i32)
   }

@@ -423,6 +423,17 @@ where
       self.index = self.number_of_ones - 64 + (target & 63);
       return Ok(target);
     }
+    if self.method == Method::Dense
+      && (target & !0xFFFF) == self.block
+      && (target & 0xFFFF) >> 6 == self.word_index
+    {
+      let left_bits = (self.word as u64) >> (target & 63);
+      if left_bits != 0 {
+        self.doc = target + left_bits.trailing_zeros() as i32;
+        self.index = self.number_of_ones - left_bits.count_ones() as i32;
+        return Ok(self.doc);
+      }
+    }
     if self.method == Method::ALL && (target & !0xFFFF) == self.block {
       All.advance_within_block(self, target)?;
       return Ok(self.doc);
