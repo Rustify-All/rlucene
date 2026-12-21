@@ -84,6 +84,8 @@ use crate::queries::function::valuesource::range_map_float_function::RangeMapFlo
 use crate::queries::function::valuesource::reciprocal_float_function::ReciprocalFloatFunction;
 use crate::queries::function::valuesource::scale_float_function::ScaleFloatFunction;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
+use crate::queries::function::valuesource::sum_total_term_freq_value_source::SumTotalTermFreqValueSource;
+use crate::queries::function::valuesource::total_term_freq_value_source::TotalTermFreqValueSource;
 use std::fmt::{self, Display, Formatter};
 
 // TODO: Add a separate doc values test.
@@ -604,8 +606,11 @@ fn test_sum_float() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires SumTotalTermFreqValueSource"]
-fn test_sum_total_term_freq() {}
+fn test_sum_total_term_freq() -> Result<()> {
+  let vs = SumTotalTermFreqValueSource::new("text");
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [8.0, 8.0])?;
+  assert_all_exist(&SEARCHER, &vs)
+}
 
 #[test]
 #[ignore = "requires TermFreqValueSource"]
@@ -649,8 +654,11 @@ fn test_multi_bool_function() -> Result<()> {
 fn test_tf() {}
 
 #[test]
-#[ignore = "requires TotalTermFreqValueSource"]
-fn test_total_term_freq() {}
+fn test_total_term_freq() -> Result<()> {
+  let vs = TotalTermFreqValueSource::new("bogus", "bogus", "text", BytesRef::from_string("test"));
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [4.0, 4.0])?;
+  assert_all_exist(&SEARCHER, &vs)
+}
 
 #[test]
 fn test_multi_function_helper_equivilence() -> Result<()> {

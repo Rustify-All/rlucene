@@ -50,6 +50,8 @@ use crate::queries::function::valuesource::range_map_float_function::RangeMapFlo
 use crate::queries::function::valuesource::reciprocal_float_function::ReciprocalFloatFunction;
 use crate::queries::function::valuesource::scale_float_function::ScaleFloatFunction;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
+use crate::queries::function::valuesource::sum_total_term_freq_value_source::SumTotalTermFreqValueSource;
+use crate::queries::function::valuesource::total_term_freq_value_source::TotalTermFreqValueSource;
 use std::fmt::Display;
 use std::hash::Hash;
 
@@ -100,6 +102,8 @@ pub enum ValueSourceEnum {
   DocFreq(DocFreqValueSource),
   MaxDoc(MaxDocValueSource),
   NumDocs(NumDocsValueSource),
+  TotalTermFreq(TotalTermFreqValueSource),
+  SumTotalTermFreq(SumTotalTermFreqValueSource),
   DoubleConst(DoubleConstValueSource),
   Int(IntFieldSource),
   Float(FloatFieldSource),
@@ -129,6 +133,8 @@ impl_from_for_enum!(ValueSourceEnum,
   DocFreqValueSource => DocFreq,
   MaxDocValueSource => MaxDoc,
   NumDocsValueSource => NumDocs,
+  TotalTermFreqValueSource => TotalTermFreq,
+  SumTotalTermFreqValueSource => SumTotalTermFreq,
   DoubleConstValueSource => DoubleConst,
   IntFieldSource => Int,
   FloatFieldSource => Float,
@@ -161,6 +167,8 @@ macro_rules! dispatch_value_source {
       ValueSourceEnum::DocFreq($vs) => $body,
       ValueSourceEnum::MaxDoc($vs) => $body,
       ValueSourceEnum::NumDocs($vs) => $body,
+      ValueSourceEnum::TotalTermFreq($vs) => $body,
+      ValueSourceEnum::SumTotalTermFreq($vs) => $body,
       ValueSourceEnum::DoubleConst($vs) => $body,
       ValueSourceEnum::Int($vs) => $body,
       ValueSourceEnum::Float($vs) => $body,
@@ -210,6 +218,10 @@ impl ValueSource for ValueSourceEnum {
       Self::DocFreq(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),
       Self::MaxDoc(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),
       Self::NumDocs(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),
+      Self::TotalTermFreq(source) => FunctionValuesEnum::TotalTermFreq(source.get_values(context)?),
+      Self::SumTotalTermFreq(source) => {
+        FunctionValuesEnum::TotalTermFreq(source.get_values(context)?)
+      },
       Self::DoubleConst(source) => FunctionValuesEnum::DoubleConst(source.get_values(context)?),
       Self::Int(source) => FunctionValuesEnum::Int(Box::new(source.get_values(context)?)),
       Self::Float(source) => FunctionValuesEnum::Float(Box::new(source.get_values(context)?)),

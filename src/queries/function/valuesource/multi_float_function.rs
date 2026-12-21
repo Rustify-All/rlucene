@@ -163,6 +163,7 @@ pub(crate) mod bulk {
   use super::super::reciprocal_float_function::ReciprocalFloatValues;
   use super::super::scale_float_function::ScaleFloatValues;
   use super::super::sum_float_function::SumFloatFunction;
+  use super::super::total_term_freq_value_source::TotalTermFreqValues;
   use super::{MultiFloatFunction, MultiFloatValues};
 
   use crate::core::index::binary_doc_values::BinaryDocValues;

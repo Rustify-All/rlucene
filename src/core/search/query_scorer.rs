@@ -144,6 +144,7 @@ use crate::queries::function::valuesource::range_map_float_function::RangeMapFlo
 use crate::queries::function::valuesource::reciprocal_float_function::ReciprocalFloatValues;
 use crate::queries::function::valuesource::scale_float_function::ScaleFloatValues;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
+use crate::queries::function::valuesource::total_term_freq_value_source::TotalTermFreqValues;
 use crate::queries::payloads::average_payload_function::AveragePayloadFunction;
 use crate::queries::payloads::max_payload_function::MaxPayloadFunction;
 use crate::queries::payloads::min_payload_function::MinPayloadFunction;
@@ -579,6 +580,7 @@ scorer_nodes! {
     FunctionBytesRef: AllScorer<QueryBytesRefValues<ST>> => test,
     FunctionLiteral: AllScorer<LiteralValues> => test,
     FunctionConstInt: AllScorer<ConstIntDocValues> => test,
+    FunctionTotalTermFreq: AllScorer<TotalTermFreqValues> => test,
     FunctionDoubleConst: AllScorer<DoubleConstValues> => test,
     FunctionInt: AllScorer<IntFieldValues<IntFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>> => test,
     FunctionFloat: AllScorer<FloatFieldValues<FloatFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>> => test,
@@ -603,6 +605,7 @@ scorer_nodes! {
     FunctionRangeBytesRef: ValueSourceScorer<QueryBytesRefValues<ST>,BytesRefRange> => test,
     FunctionRangeLiteral: ValueSourceScorer<LiteralValues,FloatRange> => test,
     FunctionRangeConstInt: ValueSourceScorer<ConstIntDocValues,IntRange> => test,
+    FunctionRangeTotalTermFreq: ValueSourceScorer<TotalTermFreqValues,LongRange> => test,
     FunctionRangeDoubleConst: ValueSourceScorer<DoubleConstValues,DoubleRange> => test,
     FunctionRangeInt: ValueSourceScorer<IntFieldValues<IntFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>,IntRange> => test,
     FunctionRangeFloat: ValueSourceScorer<FloatFieldValues<FloatFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>,FloatRange> => test,

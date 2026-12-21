@@ -70,6 +70,7 @@ use crate::queries::function::valuesource::range_map_float_function::RangeMapFlo
 use crate::queries::function::valuesource::reciprocal_float_function::ReciprocalFloatValues;
 use crate::queries::function::valuesource::scale_float_function::ScaleFloatValues;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
+use crate::queries::function::valuesource::total_term_freq_value_source::TotalTermFreqValues;
 
 /// Represents field values as different types. Normally created by a
 /// [`ValueSource`](super::value_source::ValueSource) for a particular field and reader.
@@ -281,6 +282,7 @@ pub enum FunctionValuesEnum<N, M, B = EmptyBinary, S = EmptySorted> {
   BytesRef(Box<BytesRefFieldValues<B, S>>),
   Literal(LiteralValues),
   ConstInt(Box<ConstIntDocValues>),
+  TotalTermFreq(TotalTermFreqValues),
   DoubleConst(DoubleConstValues),
   Int(Box<IntFieldValues<IntFieldSource, N>>),
   Float(Box<FloatFieldValues<FloatFieldSource, N>>),
@@ -350,6 +352,7 @@ macro_rules! dispatch_function_values {
       FunctionValuesEnum::BytesRef($v) => $bytes,
       FunctionValuesEnum::Literal($v) => $literal,
       FunctionValuesEnum::ConstInt($v) => $int,
+      FunctionValuesEnum::TotalTermFreq($v) => $long,
       FunctionValuesEnum::DoubleConst($v) => $double,
       FunctionValuesEnum::Int($v) => $int,
       FunctionValuesEnum::Float($v) => $float,
@@ -519,6 +522,7 @@ macro_rules! function_value_types {
         MaxFloat: MultiFloatValues<MaxFloatFunction, FunctionValuesEnum<N, M, B, S>> => FloatRange,
         MinFloat: MultiFloatValues<MinFloatFunction, FunctionValuesEnum<N, M, B, S>> => FloatRange,
         Literal: LiteralValues => FloatRange,
+        TotalTermFreq: TotalTermFreqValues => LongRange,
         DoubleConst: DoubleConstValues => DoubleRange,
       }
       boxed {

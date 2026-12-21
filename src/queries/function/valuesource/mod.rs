@@ -50,3 +50,5 @@ pub mod reciprocal_float_function;
 pub mod scale_float_function;
 pub mod sorted_set_field_source;
 pub mod sum_float_function;
+pub mod sum_total_term_freq_value_source;
+pub mod total_term_freq_value_source;
