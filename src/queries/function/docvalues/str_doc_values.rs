@@ -20,7 +20,7 @@ use crate::queries::function::function_values::{FunctionValues, ValueFiller};
 
 /// A [`FunctionValues`] implementation for string values. Implementations control
 /// how values are loaded through [`StrDocValues::str_val`].
-pub trait StrDocValues: FunctionValues<Value = MutableValueStr> {
+pub trait StrDocValues: Sized + FunctionValues<Value = MutableValueStr> {
   fn str_val(values: &mut Self, doc: i32) -> Result<Option<String>>;
 
   fn get_value_filler(values: &mut Self) -> impl ValueFiller {

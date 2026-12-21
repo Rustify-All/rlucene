@@ -23,6 +23,7 @@ use crate::core::search::sort_field::{SortField, SortFieldType};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::mutable::mutable_value_long::MutableValueLong;
 use crate::queries::function::docvalues::long_doc_values::LongDocValues;
+use crate::queries::function::docvalues::long_doc_values::LongRange;
 use crate::queries::function::function_values::{FunctionValues, ValueFiller};
 use crate::queries::function::value_source::ValueSource;
 use crate::queries::function::value_source_scorer::ValueSourceScorer;
@@ -118,6 +119,7 @@ impl<S: ValueSource + AsRef<LongFieldSource>, D: NumericDocValues> FunctionValue
   for LongFieldValues<S, D>
 {
   type Value = MutableValueLong;
+  type RangeMatcher = LongRange;
 
   fn byte_val(&mut self, doc: i32) -> Result<i8> {
     Ok(self.long_val(doc)? as i8)
@@ -195,7 +197,7 @@ impl<S: ValueSource + AsRef<LongFieldSource>, D: NumericDocValues> FunctionValue
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, impl FnMut(&mut Self, i32) -> Result<bool>>> {
+  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
     LongDocValues::get_range_scorer(
       self,
       reader_context,

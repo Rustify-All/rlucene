@@ -21,8 +21,10 @@ use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::mutable::mutable_value_str::MutableValueStr;
 use crate::queries::function::docvalues::str_doc_values::StrDocValues;
+use crate::queries::function::function_values::FloatRange;
 use crate::queries::function::function_values::{FunctionValues, ValueFiller};
 use crate::queries::function::value_source::ValueSource;
+use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use std::fmt::{self, Display, Formatter};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -72,6 +74,24 @@ impl StrDocValues for LiteralValues {
 
 impl FunctionValues for LiteralValues {
   type Value = MutableValueStr;
+  type RangeMatcher = FloatRange;
+  fn get_range_scorer<LR: LeafReader>(
+    self,
+    reader_context: &LeafReaderContext<LR>,
+    lower_val: Option<&str>,
+    upper_val: Option<&str>,
+    include_lower: bool,
+    include_upper: bool,
+  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
+    FloatRange::get_range_scorer(
+      self,
+      reader_context,
+      lower_val,
+      upper_val,
+      include_lower,
+      include_upper,
+    )
+  }
 
   fn str_val(&mut self, doc: i32) -> Result<Option<String>> {
     StrDocValues::str_val(self, doc)

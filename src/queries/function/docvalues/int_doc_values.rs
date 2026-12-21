@@ -19,11 +19,11 @@ use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::mutable::mutable_value_int::MutableValueInt;
 use crate::queries::function::function_values::{FunctionValues, ValueFiller};
-use crate::queries::function::value_source_scorer::ValueSourceScorer;
+use crate::queries::function::value_source_scorer::{ValueSourceMatcher, ValueSourceScorer};
 
 /// A [`FunctionValues`] implementation for integer values. Implementations control
 /// how values are loaded through [`IntDocValues::int_val`].
-pub trait IntDocValues: FunctionValues<Value = MutableValueInt> {
+pub trait IntDocValues: Sized + FunctionValues<Value = MutableValueInt> {
   fn int_val(values: &mut Self, doc: i32) -> Result<i32>;
 
   fn get_range_scorer<LR: LeafReader>(
@@ -33,7 +33,7 @@ pub trait IntDocValues: FunctionValues<Value = MutableValueInt> {
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, impl FnMut(&mut Self, i32) -> Result<bool>>> {
+  ) -> Result<ValueSourceScorer<Self, IntRange>> {
     // Adjust the endpoints so all ranges use the same comparisons.
     let lower = if let Some(s) = lower_val {
       let mut lower = s.parse::<i32>()?;
@@ -53,18 +53,7 @@ pub trait IntDocValues: FunctionValues<Value = MutableValueInt> {
     } else {
       i32::MAX
     };
-    ValueSourceScorer::new(
-      reader_context,
-      values,
-      move |values, doc| {
-        if !values.exists(doc)? {
-          return Ok(false);
-        }
-        let val = IntDocValues::int_val(values, doc)?;
-        Ok(val >= lower && val <= upper)
-      },
-      None,
-    )
+    ValueSourceScorer::new(reader_context, values, IntRange { lower, upper }, None)
   }
 
   fn get_value_filler(values: &mut Self) -> impl ValueFiller {
@@ -91,5 +80,19 @@ impl<V: IntDocValues> ValueFiller for IntValueFiller<'_, V> {
     self.mval.value = IntDocValues::int_val(self.values, doc)?;
     self.mval.exists = self.values.exists(doc)?;
     Ok(())
+  }
+}
+
+pub struct IntRange {
+  lower: i32,
+  upper: i32,
+}
+impl<V: IntDocValues> ValueSourceMatcher<V> for IntRange {
+  fn matches(&mut self, values: &mut V, doc: i32) -> Result<bool> {
+    if !values.exists(doc)? {
+      return Ok(false);
+    }
+    let val = IntDocValues::int_val(values, doc)?;
+    Ok(val >= self.lower && val <= self.upper)
   }
 }

@@ -24,8 +24,10 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::mutable::mutable_value_float::MutableValueFloat;
 use crate::core::util::number::format_java_float;
 use crate::queries::function::docvalues::float_doc_values::FloatDocValues;
+use crate::queries::function::function_values::FloatRange;
 use crate::queries::function::function_values::{FunctionValues, ValueFiller};
 use crate::queries::function::value_source::ValueSource;
+use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use crate::queries::function::valuesource::field_cache_source::FieldCacheSource;
 use std::fmt::{self, Display, Formatter};
 use std::sync::Arc;
@@ -98,6 +100,25 @@ impl<S: ValueSource, D: NumericDocValues> FloatDocValues for FloatFieldValues<S,
 
 impl<S: ValueSource, D: NumericDocValues> FunctionValues for FloatFieldValues<S, D> {
   type Value = MutableValueFloat;
+  type RangeMatcher = FloatRange;
+
+  fn get_range_scorer<LR: LeafReader>(
+    self,
+    reader_context: &LeafReaderContext<LR>,
+    lower_val: Option<&str>,
+    upper_val: Option<&str>,
+    include_lower: bool,
+    include_upper: bool,
+  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
+    FloatRange::get_range_scorer(
+      self,
+      reader_context,
+      lower_val,
+      upper_val,
+      include_lower,
+      include_upper,
+    )
+  }
 
   fn byte_val(&mut self, doc: i32) -> Result<i8> {
     Ok(self.float_val(doc)? as i32 as i8)

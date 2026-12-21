@@ -22,12 +22,14 @@ use crate::core::index::doc_values_type::DocValuesType;
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::index::sorted_doc_values::SortedDocValues;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::mutable::mutable_value_str::MutableValueStr;
 use crate::queries::function::docvalues::doc_terms_index_doc_values::DocTermsIndexDocValues;
+use crate::queries::function::function_values::FloatRange;
 use crate::queries::function::function_values::{FunctionValues, ValueFiller, float_range_bounds};
 use crate::queries::function::value_source::ValueSource;
-use crate::queries::function::value_source_scorer::ValueSourceScorer;
+use crate::queries::function::value_source_scorer::{ValueSourceMatcher, ValueSourceScorer};
 use crate::queries::function::valuesource::field_cache_source::FieldCacheSource;
 use std::fmt::{self, Display, Formatter};
 use std::ops::{
@@ -55,7 +57,7 @@ impl BytesRefFieldSource {
 }
 
 impl ValueSource for BytesRefFieldSource {
-  type Values<LR: LeafReader> = BytesRefFieldValues<LR>;
+  type Values<LR: LeafReader> = BytesRefFieldValues<Binary<LR>, Sorted<LR>>;
 
   fn get_values<LR: LeafReader>(
     &self,
@@ -93,9 +95,9 @@ impl Display for BytesRefFieldSource {
 }
 
 /// Unpack once per reader, before visiting documents.
-pub enum BytesRefFieldValues<LR: LeafReader> {
-  Binary(BinaryFieldValues<Binary<LR>>),
-  Sorted(DocTermsIndexDocValues<BytesRefFieldSource, Sorted<LR>>),
+pub enum BytesRefFieldValues<B, S> {
+  Binary(BinaryFieldValues<B>),
+  Sorted(DocTermsIndexDocValues<BytesRefFieldSource, S>),
 }
 
 pub struct BinaryFieldValues<D> {
@@ -106,6 +108,24 @@ pub struct BinaryFieldValues<D> {
 
 impl<D: BinaryDocValues> FunctionValues for BinaryFieldValues<D> {
   type Value = MutableValueStr;
+  type RangeMatcher = FloatRange;
+  fn get_range_scorer<LR: LeafReader>(
+    self,
+    reader_context: &LeafReaderContext<LR>,
+    lower_val: Option<&str>,
+    upper_val: Option<&str>,
+    include_lower: bool,
+    include_upper: bool,
+  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
+    FloatRange::get_range_scorer(
+      self,
+      reader_context,
+      lower_val,
+      upper_val,
+      include_lower,
+      include_upper,
+    )
+  }
 
   fn exists(&mut self, doc: i32) -> Result<bool> {
     if doc < self.last_doc_id {
@@ -183,8 +203,9 @@ impl<V: FunctionValues<Value = MutableValueStr>> ValueFiller for BytesRefValueFi
   }
 }
 
-impl<LR: LeafReader> FunctionValues for BytesRefFieldValues<LR> {
+impl<B: BinaryDocValues, S: SortedDocValues> FunctionValues for BytesRefFieldValues<B, S> {
   type Value = MutableValueStr;
+  type RangeMatcher = BytesRefRange;
 
   fn exists(&mut self, doc: i32) -> Result<bool> {
     match self {
@@ -239,7 +260,7 @@ impl<LR: LeafReader> FunctionValues for BytesRefFieldValues<LR> {
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, impl FnMut(&mut Self, i32) -> Result<bool>>> {
+  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
     let range = match &mut self {
       Self::Binary(_) => {
         let (lower, upper) = float_range_bounds(lower_val, upper_val)?;
@@ -262,28 +283,7 @@ impl<LR: LeafReader> FunctionValues for BytesRefFieldValues<LR> {
         (Included(lower as f32), Included(upper as f32))
       },
     };
-    ValueSourceScorer::new(
-      reader_context,
-      self,
-      move |values, doc| {
-        let value = match values {
-          Self::Binary(values) => {
-            if !values.exists(doc)? {
-              return Ok(false);
-            }
-            values.float_val(doc)?
-          },
-          Self::Sorted(values) => {
-            if !values.exists(doc)? {
-              return Ok(false);
-            }
-            values.ord_val(doc)? as f32
-          },
-        };
-        Ok(range.contains(&value))
-      },
-      None,
-    )
+    ValueSourceScorer::new(reader_context, self, BytesRefRange(range), None)
   }
 
   fn to_string(&mut self, doc: i32) -> Result<String> {
@@ -298,5 +298,28 @@ impl<LR: LeafReader> FunctionValues for BytesRefFieldValues<LR> {
       values: self,
       mval: MutableValueStr::default(),
     }
+  }
+}
+
+pub struct BytesRefRange((std::ops::Bound<f32>, std::ops::Bound<f32>));
+impl<B: BinaryDocValues, S: SortedDocValues> ValueSourceMatcher<BytesRefFieldValues<B, S>>
+  for BytesRefRange
+{
+  fn matches(&mut self, values: &mut BytesRefFieldValues<B, S>, doc: i32) -> Result<bool> {
+    let value = match values {
+      BytesRefFieldValues::Binary(values) => {
+        if !values.exists(doc)? {
+          return Ok(false);
+        }
+        values.float_val(doc)?
+      },
+      BytesRefFieldValues::Sorted(values) => {
+        if !values.exists(doc)? {
+          return Ok(false);
+        }
+        values.ord_val(doc)? as f32
+      },
+    };
+    Ok(self.0.contains(&value))
   }
 }

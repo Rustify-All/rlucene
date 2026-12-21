@@ -31,7 +31,7 @@ pub trait ValueSource: Display + Eq + Hash {
 
   /// Gets the values for this reader. Values must be consumed in nondecreasing
   /// document ID order. Call this method again to restart iteration.
-  fn get_values<LR: LeafReader>(
+  fn get_values<LR: LeafReader + 'static>(
     &self,
     reader_context: &LeafReaderContext<LR>,
   ) -> Result<Self::Values<LR>>;
@@ -40,9 +40,10 @@ pub trait ValueSource: Display + Eq + Hash {
   /// [`Display`] should use the same description.
   fn description(&self) -> String;
 
-  /// Implementations should propagate this call to their child value sources.
-  fn create_weight<IRC: IndexReaderContext, SIM: Similarity>(
-    &self,
+  /// Prepare this weight's private copy of the source and its children.
+  /// Reader-dependent statistics belong to the weight and are excluded from query equality.
+  fn create_weight<IRC: IndexReaderContext + 'static, SIM: Similarity>(
+    &mut self,
     _searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<()> {
     Ok(())

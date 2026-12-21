@@ -23,7 +23,7 @@ use crate::core::search::explanation::Explanation;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::mutable::mutable_value::MutableValue;
 use crate::core::util::mutable::mutable_value_float::MutableValueFloat;
-use crate::queries::function::value_source_scorer::ValueSourceScorer;
+use crate::queries::function::value_source_scorer::{ValueSourceMatcher, ValueSourceScorer};
 
 /// Represents field values as different types. Normally created by a
 /// [`ValueSource`](super::value_source::ValueSource) for a particular field and reader.
@@ -31,9 +31,14 @@ use crate::queries::function::value_source_scorer::ValueSourceScorer;
 // create an object without the query itself retaining a reference to it.
 // - Queries must be thread-safe.
 // - Queries often serve as cache keys and should not retain large objects.
-pub trait FunctionValues: Sized {
+pub trait FunctionValues {
   /// The mutable representation of the native value returned by [`Self::object_val`].
-  type Value: MutableValue;
+  type Value: MutableValue
+  where
+    Self: Sized;
+  type RangeMatcher: ValueSourceMatcher<Self>
+  where
+    Self: Sized;
 
   fn byte_val(&mut self, _doc: i32) -> Result<i8> {
     Err(LuceneError::unsupported_operation("byteVal"))
@@ -92,7 +97,9 @@ pub trait FunctionValues: Sized {
   /// Returns the native representation of this document's value.
   // Most FunctionValues represent functions, so Java defaults to returning
   // floatVal(doc) as a Float. Rust implementations supply the concrete object type.
-  fn object_val(&mut self, doc: i32) -> Result<Option<<Self::Value as MutableValue>::Object>>;
+  fn object_val(&mut self, doc: i32) -> Result<Option<<Self::Value as MutableValue>::Object>>
+  where
+    Self: Sized;
 
   /// Returns true if there is a value for this document.
   fn exists(&mut self, _doc: i32) -> Result<bool> {
@@ -128,7 +135,10 @@ pub trait FunctionValues: Sized {
   /// [`Self::exists`].
   ///
   /// @lucene.experimental
-  fn get_value_filler(&mut self) -> impl ValueFiller {
+  fn get_value_filler(&mut self) -> impl ValueFiller
+  where
+    Self: Sized,
+  {
     FloatValueFiller {
       values: self,
       mval: MutableValueFloat::default(),
@@ -178,8 +188,11 @@ pub trait FunctionValues: Sized {
   fn get_scorer<LR: LeafReader>(
     self,
     reader_context: &LeafReaderContext<LR>,
-  ) -> Result<ValueSourceScorer<Self, impl FnMut(&mut Self, i32) -> Result<bool>>> {
-    ValueSourceScorer::new(reader_context, self, |_, _| Ok(true), Some(0.0))
+  ) -> Result<ValueSourceScorer<Self, impl FnMut(&mut Self, i32) -> Result<bool>>>
+  where
+    Self: Sized,
+  {
+    ValueSourceScorer::new(reader_context, self, |_: &mut Self, _| Ok(true), Some(0.0))
   }
 
   /// Returns a [`ValueSourceScorer`] that matches documents with values in the
@@ -195,31 +208,9 @@ pub trait FunctionValues: Sized {
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, impl FnMut(&mut Self, i32) -> Result<bool>>> {
-    let (lower, upper) = float_range_bounds(lower_val, upper_val)?;
-    ValueSourceScorer::new(
-      reader_context,
-      self,
-      move |values, doc| {
-        if !values.exists(doc)? {
-          return Ok(false);
-        }
-        let doc_val = values.float_val(doc)?;
-        let matches_lower = if include_lower {
-          doc_val >= lower
-        } else {
-          doc_val > lower
-        };
-        let matches_upper = if include_upper {
-          doc_val <= upper
-        } else {
-          doc_val < upper
-        };
-        Ok(matches_lower && matches_upper)
-      },
-      None,
-    )
-  }
+  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>>
+  where
+    Self: Sized;
 }
 
 pub(super) fn float_range_bounds(
@@ -275,5 +266,56 @@ impl<V: FunctionValues> ValueFiller for FloatValueFiller<'_, V> {
   fn fill_value(&mut self, doc: i32) -> Result<()> {
     self.mval.value = self.values.float_val(doc)?;
     Ok(())
+  }
+}
+
+// The default range scorer in FunctionValues uses floatVal. Other numeric types
+// override both the matcher and the range parser in their DocValues implementation.
+impl FloatRange {
+  pub fn get_range_scorer<V: FunctionValues, LR: LeafReader>(
+    values: V,
+    reader_context: &LeafReaderContext<LR>,
+    lower_val: Option<&str>,
+    upper_val: Option<&str>,
+    include_lower: bool,
+    include_upper: bool,
+  ) -> Result<ValueSourceScorer<V, FloatRange>> {
+    let (lower, upper) = float_range_bounds(lower_val, upper_val)?;
+    ValueSourceScorer::new(
+      reader_context,
+      values,
+      FloatRange {
+        lower,
+        upper,
+        include_lower,
+        include_upper,
+      },
+      None,
+    )
+  }
+}
+pub struct FloatRange {
+  lower: f32,
+  upper: f32,
+  include_lower: bool,
+  include_upper: bool,
+}
+impl<V: FunctionValues> ValueSourceMatcher<V> for FloatRange {
+  fn matches(&mut self, values: &mut V, doc: i32) -> Result<bool> {
+    if !values.exists(doc)? {
+      return Ok(false);
+    }
+    let val = FunctionValues::float_val(values, doc)?;
+    let lower = if self.include_lower {
+      val >= self.lower
+    } else {
+      val > self.lower
+    };
+    let upper = if self.include_upper {
+      val <= self.upper
+    } else {
+      val < self.upper
+    };
+    Ok(lower && upper)
   }
 }

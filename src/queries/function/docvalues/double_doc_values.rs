@@ -19,11 +19,11 @@ use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::mutable::mutable_value_double::MutableValueDouble;
 use crate::queries::function::function_values::{FunctionValues, ValueFiller};
-use crate::queries::function::value_source_scorer::ValueSourceScorer;
+use crate::queries::function::value_source_scorer::{ValueSourceMatcher, ValueSourceScorer};
 
 /// A [`FunctionValues`] implementation for double values. Implementations control
 /// how values are loaded through [`DoubleDocValues::double_val`].
-pub trait DoubleDocValues: FunctionValues<Value = MutableValueDouble> {
+pub trait DoubleDocValues: Sized + FunctionValues<Value = MutableValueDouble> {
   fn double_val(values: &mut Self, doc: i32) -> Result<f64>;
 
   fn get_range_scorer<LR: LeafReader>(
@@ -33,7 +33,7 @@ pub trait DoubleDocValues: FunctionValues<Value = MutableValueDouble> {
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, impl FnMut(&mut Self, i32) -> Result<bool>>> {
+  ) -> Result<ValueSourceScorer<Self, DoubleRange>> {
     let lower = match lower_val {
       None => f64::NEG_INFINITY,
       Some(s) => s
@@ -52,22 +52,11 @@ pub trait DoubleDocValues: FunctionValues<Value = MutableValueDouble> {
     ValueSourceScorer::new(
       reader_context,
       values,
-      move |values, doc| {
-        if !values.exists(doc)? {
-          return Ok(false);
-        }
-        let doc_val = DoubleDocValues::double_val(values, doc)?;
-        let matches_lower = if include_lower {
-          doc_val >= lower
-        } else {
-          doc_val > lower
-        };
-        let matches_upper = if include_upper {
-          doc_val <= upper
-        } else {
-          doc_val < upper
-        };
-        Ok(matches_lower && matches_upper)
+      DoubleRange {
+        lower,
+        upper,
+        include_lower,
+        include_upper,
       },
       None,
     )
@@ -97,5 +86,31 @@ impl<V: DoubleDocValues> ValueFiller for DoubleValueFiller<'_, V> {
     self.mval.value = DoubleDocValues::double_val(self.values, doc)?;
     self.mval.exists = self.values.exists(doc)?;
     Ok(())
+  }
+}
+
+pub struct DoubleRange {
+  lower: f64,
+  upper: f64,
+  include_lower: bool,
+  include_upper: bool,
+}
+impl<V: DoubleDocValues> ValueSourceMatcher<V> for DoubleRange {
+  fn matches(&mut self, values: &mut V, doc: i32) -> Result<bool> {
+    if !values.exists(doc)? {
+      return Ok(false);
+    }
+    let val = DoubleDocValues::double_val(values, doc)?;
+    let lower = if self.include_lower {
+      val >= self.lower
+    } else {
+      val > self.lower
+    };
+    let upper = if self.include_upper {
+      val <= self.upper
+    } else {
+      val < self.upper
+    };
+    Ok(lower && upper)
   }
 }

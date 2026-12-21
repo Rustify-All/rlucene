@@ -23,6 +23,7 @@ use crate::core::search::sort_field::{SortField, SortFieldType};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::mutable::mutable_value_int::MutableValueInt;
 use crate::queries::function::docvalues::int_doc_values::IntDocValues;
+use crate::queries::function::docvalues::int_doc_values::IntRange;
 use crate::queries::function::function_values::{FunctionValues, ValueFiller};
 use crate::queries::function::value_source::ValueSource;
 use crate::queries::function::value_source_scorer::ValueSourceScorer;
@@ -98,6 +99,7 @@ impl<S: ValueSource, D: NumericDocValues> IntDocValues for IntFieldValues<S, D> 
 
 impl<S: ValueSource, D: NumericDocValues> FunctionValues for IntFieldValues<S, D> {
   type Value = MutableValueInt;
+  type RangeMatcher = IntRange;
 
   fn byte_val(&mut self, doc: i32) -> Result<i8> {
     Ok(self.int_val(doc)? as i8)
@@ -165,7 +167,7 @@ impl<S: ValueSource, D: NumericDocValues> FunctionValues for IntFieldValues<S, D
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, impl FnMut(&mut Self, i32) -> Result<bool>>> {
+  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
     IntDocValues::get_range_scorer(
       self,
       reader_context,

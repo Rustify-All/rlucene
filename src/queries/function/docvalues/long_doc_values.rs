@@ -19,11 +19,11 @@ use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::mutable::mutable_value_long::MutableValueLong;
 use crate::queries::function::function_values::{FunctionValues, ValueFiller};
-use crate::queries::function::value_source_scorer::ValueSourceScorer;
+use crate::queries::function::value_source_scorer::{ValueSourceMatcher, ValueSourceScorer};
 
 /// A [`FunctionValues`] implementation for long values. Implementations control
 /// how values are loaded through [`LongDocValues::long_val`].
-pub trait LongDocValues: FunctionValues<Value = MutableValueLong> {
+pub trait LongDocValues: Sized + FunctionValues<Value = MutableValueLong> {
   fn long_val(values: &mut Self, doc: i32) -> Result<i64>;
 
   fn external_to_long(&self, ext_val: &str) -> Result<i64> {
@@ -37,7 +37,7 @@ pub trait LongDocValues: FunctionValues<Value = MutableValueLong> {
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, impl FnMut(&mut Self, i32) -> Result<bool>>> {
+  ) -> Result<ValueSourceScorer<Self, LongRange>> {
     // Adjust the endpoints so all ranges use the same comparisons.
     let lower = if let Some(s) = lower_val {
       let mut lower = values.external_to_long(s)?;
@@ -57,18 +57,7 @@ pub trait LongDocValues: FunctionValues<Value = MutableValueLong> {
     } else {
       i64::MAX
     };
-    ValueSourceScorer::new(
-      reader_context,
-      values,
-      move |values, doc| {
-        if !values.exists(doc)? {
-          return Ok(false);
-        }
-        let val = LongDocValues::long_val(values, doc)?;
-        Ok(val >= lower && val <= upper)
-      },
-      None,
-    )
+    ValueSourceScorer::new(reader_context, values, LongRange { lower, upper }, None)
   }
 
   fn get_value_filler(values: &mut Self) -> impl ValueFiller {
@@ -95,5 +84,19 @@ impl<V: LongDocValues> ValueFiller for LongValueFiller<'_, V> {
     self.mval.value = LongDocValues::long_val(self.values, doc)?;
     self.mval.exists = self.values.exists(doc)?;
     Ok(())
+  }
+}
+
+pub struct LongRange {
+  lower: i64,
+  upper: i64,
+}
+impl<V: LongDocValues> ValueSourceMatcher<V> for LongRange {
+  fn matches(&mut self, values: &mut V, doc: i32) -> Result<bool> {
+    if !values.exists(doc)? {
+      return Ok(false);
+    }
+    let val = LongDocValues::long_val(values, doc)?;
+    Ok(val >= self.lower && val <= self.upper)
   }
 }

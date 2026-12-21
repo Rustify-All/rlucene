@@ -30,6 +30,18 @@ use crate::core::search::two_phase_iterator::{
 use crate::core::util::error::lucene_error::Result;
 use crate::queries::function::function_values::FunctionValues;
 
+/// The matching rule of a ValueSourceScorer. A concrete type keeps the
+/// range bounds and comparisons together when the scorer is used by a query.
+pub trait ValueSourceMatcher<V> {
+  fn matches(&mut self, values: &mut V, doc: i32) -> Result<bool>;
+}
+
+impl<V, F: FnMut(&mut V, i32) -> Result<bool>> ValueSourceMatcher<V> for F {
+  fn matches(&mut self, values: &mut V, doc: i32) -> Result<bool> {
+    self(values, doc)
+  }
+}
+
 /// A [`Scorer`] that uses [`FunctionValues::float_val`] as the document score
 /// and filters out documents that fail [`Self::matches`]. This scorer has a
 /// [`TwoPhaseIterator`]. It works like `FunctionQuery` with an additional filter.
@@ -46,7 +58,7 @@ pub struct ValueSourceScorer<V, M> {
   disi: TwoPhaseIteratorAsDocIdSetIterator<TwoPhaseIteratorImpl<V, M>>,
 }
 
-impl<V: FunctionValues, M: FnMut(&mut V, i32) -> Result<bool>> ValueSourceScorer<V, M> {
+impl<V: FunctionValues, M: ValueSourceMatcher<V>> ValueSourceScorer<V, M> {
   // Fixed cost of a single iteration of the TwoPhaseIterator.
   const DEF_COST: f32 = 5.0;
 
@@ -88,9 +100,7 @@ impl<V: FunctionValues, M: FnMut(&mut V, i32) -> Result<bool>> ValueSourceScorer
 impl<V, M> DocIdSetIteratorExtensions for ValueSourceScorer<V, M> {}
 impl<V, M> BitSetIteratorAccess for ValueSourceScorer<V, M> {}
 
-impl<V: FunctionValues, M: FnMut(&mut V, i32) -> Result<bool>> DocIdSetIterator
-  for ValueSourceScorer<V, M>
-{
+impl<V: FunctionValues, M: ValueSourceMatcher<V>> DocIdSetIterator for ValueSourceScorer<V, M> {
   fn doc_id(&self) -> i32 {
     self.disi.doc_id()
   }
@@ -108,9 +118,7 @@ impl<V: FunctionValues, M: FnMut(&mut V, i32) -> Result<bool>> DocIdSetIterator
   }
 }
 
-impl<V: FunctionValues, M: FnMut(&mut V, i32) -> Result<bool>> TwoPhaseIterator
-  for ValueSourceScorer<V, M>
-{
+impl<V: FunctionValues, M: ValueSourceMatcher<V>> TwoPhaseIterator for ValueSourceScorer<V, M> {
   fn matches(&mut self) -> Result<bool> {
     TwoPhaseIterator::matches(self.two_phase_iterator())
   }
@@ -126,9 +134,7 @@ impl<V: FunctionValues, M: FnMut(&mut V, i32) -> Result<bool>> TwoPhaseIterator
 
 impl<V, M> FixedScore for ValueSourceScorer<V, M> {}
 
-impl<V: FunctionValues, M: FnMut(&mut V, i32) -> Result<bool>> Scorable
-  for ValueSourceScorer<V, M>
-{
+impl<V: FunctionValues, M: ValueSourceMatcher<V>> Scorable for ValueSourceScorer<V, M> {
   type Child<'a>
     = DummyScorable
   where
@@ -154,7 +160,7 @@ impl<V: FunctionValues, M: FnMut(&mut V, i32) -> Result<bool>> Scorable
   }
 }
 
-impl<V: FunctionValues, M: FnMut(&mut V, i32) -> Result<bool>> Scorer for ValueSourceScorer<V, M> {
+impl<V: FunctionValues, M: ValueSourceMatcher<V>> Scorer for ValueSourceScorer<V, M> {
   fn scoring_doc_id(&mut self) -> Result<i32> {
     Ok(self.doc_id())
   }
@@ -217,15 +223,13 @@ struct TwoPhaseIteratorImpl<V, M> {
   match_cost: Option<f32>,
 }
 
-impl<V, M: FnMut(&mut V, i32) -> Result<bool>> TwoPhaseIteratorImpl<V, M> {
+impl<V, M: ValueSourceMatcher<V>> TwoPhaseIteratorImpl<V, M> {
   fn matches(&mut self, doc: i32) -> Result<bool> {
-    (self.matches)(&mut self.values, doc)
+    self.matches.matches(&mut self.values, doc)
   }
 }
 
-impl<V: FunctionValues, M: FnMut(&mut V, i32) -> Result<bool>> TwoPhaseIterator
-  for TwoPhaseIteratorImpl<V, M>
-{
+impl<V: FunctionValues, M: ValueSourceMatcher<V>> TwoPhaseIterator for TwoPhaseIteratorImpl<V, M> {
   fn matches(&mut self) -> Result<bool> {
     self.matches(self.approximation.doc_id())
   }

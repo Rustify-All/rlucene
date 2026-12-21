@@ -24,6 +24,7 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::mutable::mutable_value_double::MutableValueDouble;
 use crate::core::util::number::format_java_float;
 use crate::queries::function::docvalues::double_doc_values::DoubleDocValues;
+use crate::queries::function::docvalues::double_doc_values::DoubleRange;
 use crate::queries::function::function_values::{FunctionValues, ValueFiller};
 use crate::queries::function::value_source::ValueSource;
 use crate::queries::function::value_source_scorer::ValueSourceScorer;
@@ -99,6 +100,7 @@ impl<S: ValueSource, D: NumericDocValues> DoubleDocValues for DoubleFieldValues<
 
 impl<S: ValueSource, D: NumericDocValues> FunctionValues for DoubleFieldValues<S, D> {
   type Value = MutableValueDouble;
+  type RangeMatcher = DoubleRange;
 
   fn byte_val(&mut self, doc: i32) -> Result<i8> {
     Ok(self.double_val(doc)? as i32 as i8)
@@ -170,7 +172,7 @@ impl<S: ValueSource, D: NumericDocValues> FunctionValues for DoubleFieldValues<S
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, impl FnMut(&mut Self, i32) -> Result<bool>>> {
+  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
     DoubleDocValues::get_range_scorer(
       self,
       reader_context,

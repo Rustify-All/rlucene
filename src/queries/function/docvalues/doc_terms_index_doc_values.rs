@@ -25,7 +25,7 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::mutable::mutable_value_str::MutableValueStr;
 use crate::queries::function::function_values::{FunctionValues, ValueFiller};
 use crate::queries::function::value_source::ValueSource;
-use crate::queries::function::value_source_scorer::ValueSourceScorer;
+use crate::queries::function::value_source_scorer::{ValueSourceMatcher, ValueSourceScorer};
 
 /// Base implementation of [`FunctionValues`] backed by a sorted term dictionary
 /// and per-document ordinals.
@@ -116,6 +116,7 @@ impl<S, D: SortedDocValues> DocTermsIndexDocValues<S, D> {
 
 impl<S: ValueSource, D: SortedDocValues> FunctionValues for DocTermsIndexDocValues<S, D> {
   type Value = MutableValueStr;
+  type RangeMatcher = OrdRange;
 
   fn exists(&mut self, doc: i32) -> Result<bool> {
     Ok(self.get_ord_for_doc(doc)? >= 0)
@@ -163,20 +164,9 @@ impl<S: ValueSource, D: SortedDocValues> FunctionValues for DocTermsIndexDocValu
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, impl FnMut(&mut Self, i32) -> Result<bool>>> {
+  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
     let (lower, upper) = self.ord_range(lower_val, upper_val, include_lower, include_upper)?;
-    ValueSourceScorer::new(
-      reader_context,
-      self,
-      move |values, doc| {
-        if !values.exists(doc)? {
-          return Ok(false);
-        }
-        let doc_val = values.ord_val(doc)? as f32;
-        Ok(doc_val >= lower as f32 && doc_val <= upper as f32)
-      },
-      None,
-    )
+    ValueSourceScorer::new(reader_context, self, OrdRange(lower, upper), None)
   }
 
   fn to_string(&mut self, doc: i32) -> Result<String> {
@@ -230,4 +220,15 @@ fn open<LR: LeafReader>(context: &LeafReaderContext<LR>, field: &str) -> Result<
       LuceneError::doc_terms_index(field, cause)
     }
   })
+}
+
+pub struct OrdRange(i32, i32);
+impl<V: FunctionValues> ValueSourceMatcher<V> for OrdRange {
+  fn matches(&mut self, values: &mut V, doc: i32) -> Result<bool> {
+    if !values.exists(doc)? {
+      return Ok(false);
+    }
+    let doc_val = values.ord_val(doc)? as f32;
+    Ok(doc_val >= self.0 as f32 && doc_val <= self.1 as f32)
+  }
 }
