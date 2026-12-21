@@ -20,6 +20,12 @@ use crate::core::util::error::lucene_error::Result;
 
 /// A trait for scoring random nodes in batches against an abstract query.
 pub trait RandomVectorScorer {
+  /// Whether to scan decoded neighbors to issue [`Self::prefetch`] hints.
+  /// Single-node hints during traversal do not require this extra pass.
+  fn supports_neighbor_prefetch(&self) -> bool {
+    false
+  }
+
   /// Optional best-effort read hint. The default performs no provider access.
   /// Implementations must not change scores, cursor state or failure timing.
   fn prefetch(&self, _node: usize) {}

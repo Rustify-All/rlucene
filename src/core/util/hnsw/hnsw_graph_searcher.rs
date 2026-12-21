@@ -32,11 +32,16 @@ mod test_scorer {
   use super::{RandomVectorScorer, Result};
 
   pub(super) trait TraversalScorer {
+    fn supports_neighbor_prefetch(&self) -> bool;
     fn prefetch(&self, node: usize);
     fn score(&self, node: usize) -> Result<f32>;
   }
 
   impl<S: RandomVectorScorer> TraversalScorer for S {
+    fn supports_neighbor_prefetch(&self) -> bool {
+      RandomVectorScorer::supports_neighbor_prefetch(self)
+    }
+
     fn prefetch(&self, node: usize) {
       RandomVectorScorer::prefetch(self, node);
     }
@@ -300,6 +305,7 @@ where
     // A bound that holds the minimum similarity to the query vector that a
     // candidate vector must have to be considered.
     let mut min_accepted_similarity = results.min_competitive_similarity()?;
+    let prefetch_neighbors = DEFAULT_HOOK && scorer.supports_neighbor_prefetch();
     let borrow_neighbors = T::HAS_BORROWED_NEIGHBORS
       && (DEFAULT_HOOK || matches!(self.hook, HnswGraphSearcherHook::Default));
     while self.candidates.size() > 0 && !results.early_terminated() {
@@ -310,7 +316,7 @@ where
 
       let top_node = self.candidates.pop()?;
       self.graph_seek(&mut graph, level, top_node)?;
-      if DEFAULT_HOOK {
+      if prefetch_neighbors {
         self.prefetch_neighbors(graph.decoded_neighbors(), |node| scorer.prefetch(node));
       }
       let (mut neighbors, mut fallback_graph) = if borrow_neighbors {
@@ -620,6 +626,10 @@ struct MappedFloatScorer<'a, S> {
 }
 
 impl<S: RandomVectorScorer> RandomVectorScorer for MappedFloatScorer<'_, S> {
+  fn supports_neighbor_prefetch(&self) -> bool {
+    true
+  }
+
   #[inline]
   fn prefetch(&self, node: usize) {
     // Demand reads are restricted to the immutable row retained by the scorer.
