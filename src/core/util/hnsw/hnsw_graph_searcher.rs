@@ -203,6 +203,8 @@ where
     let mut current_score = scorer.score(current_ep)?;
     collector.inc_visited_count(1);
 
+    let mut rows = Vec::new();
+    let prefetch_neighbors = DEFAULT_HOOK && scorer.supports_neighbor_prefetch();
     for level in (1..graph.num_levels()?).rev() {
       let mut found_better = true;
       self.visited.set(current_ep)?;
@@ -211,6 +213,10 @@ where
       while found_better {
         found_better = false;
         self.graph_seek(graph, level, current_ep)?;
+        if prefetch_neighbors {
+          let mut nodes = self.unvisited_neighbors(graph.decoded_neighbors());
+          scorer.prefetch_neighbors(&mut nodes, &mut rows);
+        }
         let mut friend_ord: usize;
         while {
           friend_ord = self.graph_next_neighbor(graph)?;
@@ -272,6 +278,15 @@ where
     self.search_level_impl(results, scorer, level, eps, graph, accept_ords)
   }
 
+  // Only already decoded, unvisited neighbors can receive hints.
+  // The scoring loop owns both the cursor and visited updates.
+  fn unvisited_neighbors<'a>(&'a self, nodes: &'a [usize]) -> impl Iterator<Item = usize> + 'a {
+    nodes
+      .iter()
+      .copied()
+      .filter(|&node| node < self.visited.length() && matches!(self.visited.get(node), Ok(false)))
+  }
+
   #[cfg_attr(not(test), inline)]
   fn search_level_impl<T: HnswGraph>(
     &mut self,
@@ -320,10 +335,7 @@ where
       let top_node = self.candidates.pop()?;
       self.graph_seek(&mut graph, level, top_node)?;
       if prefetch_neighbors {
-        // Read hints only. The scoring loop owns both the cursor and visited updates.
-        let mut nodes = graph.decoded_neighbors().iter().copied().filter(|&node| {
-          node < self.visited.length() && matches!(self.visited.get(node), Ok(false))
-        });
+        let mut nodes = self.unvisited_neighbors(graph.decoded_neighbors());
         scorer.prefetch_neighbors(&mut nodes, &mut rows);
       }
       let (mut neighbors, mut fallback_graph) = if borrow_neighbors {
