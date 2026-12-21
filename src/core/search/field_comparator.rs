@@ -478,6 +478,8 @@ pub enum FieldComparatorEnum {
   Float(FloatComparator),
   Int(IntComparator),
   Feature(FeatureComparator),
+  #[cfg(test)]
+  Elevation(crate::test::core::search::test_elevation_comparator::ElevationComparator),
   LatLonPointDistance(LatLonPointDistanceComparator),
   Long(LongComparator),
   TermVal(TermValComparator),
@@ -602,6 +604,8 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::Feature(comparator) => comparator.compare(slot1, slot2),
       FieldComparatorEnum::Float(comparator) => comparator.compare(slot1, slot2),
       FieldComparatorEnum::Int(comparator) => comparator.compare(slot1, slot2),
+      #[cfg(test)]
+      FieldComparatorEnum::Elevation(comparator) => comparator.compare(slot1, slot2),
       FieldComparatorEnum::Long(comparator) => comparator.compare(slot1, slot2),
       FieldComparatorEnum::TermVal(comparator) => comparator.compare(slot1, slot2),
       FieldComparatorEnum::TermOrdValue(comparator) => comparator.compare(slot1, slot2),
@@ -651,6 +655,13 @@ impl FieldComparator for FieldComparatorEnum {
         comparator.set_top_value(v)?;
       },
       FieldComparatorEnum::Int(comparator) => {
+        let v = value
+          .into_i32()
+          .ok_or_else(|| LuceneError::illegal_state("expected int comparator value"))?;
+        comparator.set_top_value(v)?;
+      },
+      #[cfg(test)]
+      FieldComparatorEnum::Elevation(comparator) => {
         let v = value
           .into_i32()
           .ok_or_else(|| LuceneError::illegal_state("expected int comparator value"))?;
@@ -739,6 +750,10 @@ impl FieldComparator for FieldComparatorEnum {
         comparator.value(slot).map(FieldComparatorValue::Float)
       },
       FieldComparatorEnum::Int(comparator) => comparator.value(slot).map(FieldComparatorValue::Int),
+      #[cfg(test)]
+      FieldComparatorEnum::Elevation(comparator) => {
+        comparator.value(slot).map(FieldComparatorValue::Int)
+      },
       FieldComparatorEnum::Long(comparator) => {
         comparator.value(slot).map(FieldComparatorValue::Long)
       },
@@ -865,6 +880,10 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::Int(comparator) => comparator
         .get_leaf_comparator(context)
         .map(LeafFieldComparatorEnum::Int),
+      #[cfg(test)]
+      FieldComparatorEnum::Elevation(comparator) => comparator
+        .get_leaf_comparator(context)
+        .map(LeafFieldComparatorEnum::Elevation),
       FieldComparatorEnum::Long(comparator) => match comparator.source.clone() {
         Some(source) => source.get_leaf_comparator(comparator, context),
         None => comparator
@@ -933,6 +952,11 @@ impl FieldComparator for FieldComparatorEnum {
         second.and_then(FieldComparatorValue::as_f32),
       ),
       FieldComparatorEnum::Int(comparator) => comparator.compare_values(
+        first.and_then(FieldComparatorValue::as_i32),
+        second.and_then(FieldComparatorValue::as_i32),
+      ),
+      #[cfg(test)]
+      FieldComparatorEnum::Elevation(comparator) => comparator.compare_values(
         first.and_then(FieldComparatorValue::as_i32),
         second.and_then(FieldComparatorValue::as_i32),
       ),
@@ -1032,6 +1056,8 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::Feature(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::Float(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::Int(comparator) => comparator.set_single_sort(),
+      #[cfg(test)]
+      FieldComparatorEnum::Elevation(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::Long(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::TermVal(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::TermOrdValue(comparator) => comparator.set_single_sort(),
@@ -1054,6 +1080,8 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::Feature(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::Float(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::Int(comparator) => comparator.disable_skipping(),
+      #[cfg(test)]
+      FieldComparatorEnum::Elevation(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::Long(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::TermVal(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::TermOrdValue(comparator) => comparator.disable_skipping(),

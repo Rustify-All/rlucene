@@ -306,6 +306,12 @@ where
   IntSelectedMin(IntLeafComparator<LR, NumericMin<LR::SortedNumericDocValues>>),
   IntSelectedMax(IntLeafComparator<LR, NumericMax<LR::SortedNumericDocValues>>),
   FeatureSort(FeatureLeafComparator<TermsPosting<LR::Terms>>),
+  #[cfg(test)]
+  Elevation(
+    crate::test::core::search::test_elevation_comparator::ElevationLeafComparator<
+      crate::core::index::doc_values::Sorted<LR>,
+    >,
+  ),
   LatLonPointDistance(LatLonPointDistanceLeafComparator<SortedNumeric<LR>>),
   Long(LongLeafComparator<LR>),
   LongConstant(LongLeafComparator<LR, ConstantLongValues>),
@@ -443,6 +449,8 @@ macro_rules! dispatch_comparator_pair {
   (@pairs ($leaf:expr, $field:expr, $leaf_cmp:ident, $field_cmp:ident, $body:expr, $mismatch:expr);
    $($leaf_variant:ident => $field_variant:ident $(.$base:ident)?),+ $(,)?) => {
     match ($leaf, $field) {
+      #[cfg(test)]
+      (LeafFieldComparatorEnum::Elevation($leaf_cmp),FieldComparatorEnum::Elevation($field_cmp))=>$body,
       $(
         (LeafFieldComparatorEnum::$leaf_variant($leaf_cmp), FieldComparatorEnum::$field_variant(field)) => {
           let $field_cmp = dispatch_comparator_pair!(@parent field $(.$base)?);

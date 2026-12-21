@@ -59,6 +59,10 @@ pub trait FieldComparatorSource: Display + Clone {
 pub enum FieldComparatorSourceEnum {
   DoubleValues(IdentityArc<DoubleValuesComparatorSource>),
   LongValues(IdentityArc<LongValuesComparatorSource>),
+  #[cfg(test)]
+  Elevation(
+    IdentityArc<crate::test::core::search::test_elevation_comparator::ElevationComparatorSource>,
+  ),
 }
 
 impl FieldComparatorSource for FieldComparatorSourceEnum {
@@ -80,6 +84,11 @@ impl FieldComparatorSource for FieldComparatorSourceEnum {
         .object
         .new_comparator(field_name, num_hits, pruning, reversed)
         .map(Into::into),
+      #[cfg(test)]
+      Self::Elevation(source) => source
+        .object
+        .new_comparator(field_name, num_hits, pruning, reversed)
+        .map(FieldComparatorEnum::Elevation),
     }
   }
 }
@@ -89,6 +98,8 @@ impl Display for FieldComparatorSourceEnum {
     match self {
       Self::DoubleValues(source) => Display::fmt(&source.object, f),
       Self::LongValues(source) => Display::fmt(&source.object, f),
+      #[cfg(test)]
+      Self::Elevation(source) => Display::fmt(&source.object, f),
     }
   }
 }
