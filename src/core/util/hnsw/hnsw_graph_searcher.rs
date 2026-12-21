@@ -36,7 +36,8 @@ mod traversal {
 
     fn prefetch_neighbors<'a>(
       &'a self,
-      nodes: &mut dyn Iterator<Item = usize>,
+      #[cfg(not(test))] nodes: impl Iterator<Item = usize>,
+      #[cfg(test)] nodes: &mut dyn Iterator<Item = usize>,
       _rows: &mut Vec<&'a [f32]>,
     ) {
       for node in nodes {
@@ -676,7 +677,8 @@ impl<S: RandomVectorScorer> traversal::TraversalScorer for MappedFloatScorer<'_,
 
   fn prefetch_neighbors<'a>(
     &'a self,
-    nodes: &mut dyn Iterator<Item = usize>,
+    #[cfg(not(test))] nodes: impl Iterator<Item = usize>,
+    #[cfg(test)] nodes: &mut dyn Iterator<Item = usize>,
     rows: &mut Vec<&'a [f32]>,
   ) {
     rows.clear();
