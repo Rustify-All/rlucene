@@ -19,6 +19,7 @@ use crate::core::index::leaf_reader::LeafReader;
 use crate::core::search::similarities_impl::similarities::Similarity;
 pub trait ScorerTypes: 'static {
   type Similarity: Similarity;
+  type Terms: crate::core::index::terms::Terms + 'static;
   type Posting: crate::core::index::postings_enum::PostingsEnum + 'static;
   type Impacts: crate::core::index::impacts_enum::ImpactsEnum + 'static;
   type Norm: crate::core::index::numeric_doc_values::NumericDocValues + 'static;
@@ -51,19 +52,21 @@ pub struct OwnedScorerTypes<
   FS,
   PV,
   SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,
+  T = crate::core::index::terms::EmptyTerms,
 >(
   #[expect(
     clippy::type_complexity,
-    reason = "This zero-sized marker records the fourteen associated types in ScorerTypes."
+    reason = "This zero-sized marker records the associated types in ScorerTypes."
   )]
-  std::marker::PhantomData<fn() -> (P, I, N, D, B, S, SN, SS, K, BI, FI, BS, FS, PV, SIM)>,
+  std::marker::PhantomData<fn() -> (P, I, N, D, B, S, SN, SS, K, BI, FI, BS, FS, PV, SIM, T)>,
 )
 where
   SIM: Similarity;
-impl<P, I, N, D, B, S, SN, SS, K, BI, FI, BS, FS, PV, SIM> ScorerTypes
-  for OwnedScorerTypes<P, I, N, D, B, S, SN, SS, K, BI, FI, BS, FS, PV, SIM>
+impl<P, I, N, D, B, S, SN, SS, K, BI, FI, BS, FS, PV, SIM, T> ScorerTypes
+  for OwnedScorerTypes<P, I, N, D, B, S, SN, SS, K, BI, FI, BS, FS, PV, SIM, T>
 where
   SIM: Similarity,
+  T: crate::core::index::terms::Terms + 'static,
   P: crate::core::index::postings_enum::PostingsEnum + 'static,
   I: crate::core::index::impacts_enum::ImpactsEnum + 'static,
   N: crate::core::index::numeric_doc_values::NumericDocValues + 'static,
@@ -80,6 +83,7 @@ where
   PV: crate::core::index::point_values::PointValues + 'static,
 {
   type Similarity = SIM;
+  type Terms = T;
   type Posting = P;
   type Impacts = I;
   type Norm = N;
@@ -116,4 +120,6 @@ pub type LeafScorerTypes<LR, SIM = crate::core::search::similarities_impl::bm25_
   <<LR as LeafReader>::ByteVectorValues as crate::core::index::byte_vector_values::ByteVectorValues>::VectorScorer,
   <<LR as LeafReader>::FloatVectorValues as crate::core::index::float_vector_values::FloatVectorValues>::VectorScorer,
   <LR as LeafReader>::PointValues,
- SIM>;
+  SIM,
+  <LR as LeafReader>::Terms,
+>;

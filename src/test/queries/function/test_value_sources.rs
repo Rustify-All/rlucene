@@ -85,6 +85,7 @@ use crate::queries::function::valuesource::reciprocal_float_function::Reciprocal
 use crate::queries::function::valuesource::scale_float_function::ScaleFloatFunction;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 use crate::queries::function::valuesource::sum_total_term_freq_value_source::SumTotalTermFreqValueSource;
+use crate::queries::function::valuesource::term_freq_value_source::TermFreqValueSource;
 use crate::queries::function::valuesource::total_term_freq_value_source::TotalTermFreqValueSource;
 use std::fmt::{self, Display, Formatter};
 
@@ -613,8 +614,20 @@ fn test_sum_total_term_freq() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires TermFreqValueSource"]
-fn test_term_freq() {}
+fn test_term_freq() -> Result<()> {
+  let vs = TermFreqValueSource::new("bogus", "bogus", "text", BytesRef::from_string("test"));
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [3.0, 1.0])?;
+  assert_all_exist(&SEARCHER, &vs)?;
+
+  let vs = TermFreqValueSource::new("bogus", "bogus", "string", BytesRef::from_string("bar"));
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [0.0, 1.0])?;
+  assert_all_exist(&SEARCHER, &vs)?;
+
+  // Regardless of whether norms exist, the value source exists and returns 0.
+  let vs = TermFreqValueSource::new("bogus", "bogus", "bogus", BytesRef::from_string("bogus"));
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [0.0, 0.0])?;
+  assert_all_exist(&SEARCHER, &vs)
+}
 
 #[test]
 fn test_multi_bool_function() -> Result<()> {

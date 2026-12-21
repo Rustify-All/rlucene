@@ -163,12 +163,14 @@ pub(crate) mod bulk {
   use super::super::reciprocal_float_function::ReciprocalFloatValues;
   use super::super::scale_float_function::ScaleFloatValues;
   use super::super::sum_float_function::SumFloatFunction;
+  use super::super::term_freq_value_source::TermFreqValues;
   use super::super::total_term_freq_value_source::TotalTermFreqValues;
   use super::{MultiFloatFunction, MultiFloatValues};
 
   use crate::core::index::binary_doc_values::BinaryDocValues;
   use crate::core::index::numeric_doc_values::NumericDocValues;
   use crate::core::index::sorted_doc_values::SortedDocValues;
+  use crate::core::index::terms::Terms;
   use crate::core::search::bulk_scorer::BulkScorer;
   use crate::core::search::leaf_collector::LeafCollector;
   use crate::core::search::sorted_numeric_selector::{
@@ -207,12 +209,12 @@ pub(crate) mod bulk {
   macro_rules! float_bulk_scorer {
     ($name:ident, $scorer:ident, [$($f:ident: $function:ident)?],
      $( $variant:ident: $values:ty, )+) => {
-      pub(crate) enum $name<$($f,)? N, M, B, S> {
+      pub(crate) enum $name<$($f,)? N, M, B, S, T: Terms> {
         $( $variant(DefaultBulkScorer<$scorer<$values>>), )+
       }
 
-      impl<$($f: $function,)? N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues>
-        BulkScorer for $name<$($f,)? N, M, B, S> {
+      impl<$($f: $function,)? N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues, T: Terms>
+        BulkScorer for $name<$($f,)? N, M, B, S, T> {
         fn score<C: LeafCollector, AB: Bits + ?Sized>(
           &mut self, collector: &mut C, accept_docs: Option<&AB>, min: i32, max: i32,
         ) -> Result<i32> {
@@ -248,14 +250,14 @@ pub(crate) mod bulk {
     ($name:ident, $scorer:ident, $function:ident, $values:ident,
      $( $variant:ident: $ty:ty => $unpack:expr, )+) => {
       multi_float_bulk_scorer!(@impl $name, $scorer, [F: $function],
-        $values<F, FunctionValuesEnum<N, M, B, S>>,
+        $values<F, FunctionValuesEnum<N, M, B, S, T>>,
         $( $variant: $values<F, $ty> => $unpack, )+
       );
     };
     ($name:ident, $scorer:ident, $values:ident,
      $( $variant:ident: $ty:ty => $unpack:expr, )+) => {
       multi_float_bulk_scorer!(@impl $name, $scorer, [],
-        $values<FunctionValuesEnum<N, M, B, S>>,
+        $values<FunctionValuesEnum<N, M, B, S, T>>,
         $( $variant: $values<$ty> => $unpack, )+
       );
     };
@@ -266,8 +268,8 @@ pub(crate) mod bulk {
         Other: $args,
       );
 
-      impl<$($f: $function,)? N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues>
-        From<$scorer<$args>> for $name<$($f,)? N, M, B, S>
+      impl<$($f: $function,)? N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues, T: Terms>
+        From<$scorer<$args>> for $name<$($f,)? N, M, B, S, T>
       {
         fn from(mut scorer: $scorer<$args>) -> Self {
           match scorer.values_mut().first_if_same_type() {
@@ -287,10 +289,10 @@ pub(crate) mod bulk {
      $( $variant:ident: $ty:ty => $unpack:expr, )+) => {
       float_bulk_scorer!($name, $scorer, [], $( $variant: $values<$ty>, )+);
 
-      impl<N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues>
-        From<$scorer<$values<FunctionValuesEnum<N, M, B, S>>>> for $name<N, M, B, S>
+      impl<N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues, T: Terms>
+        From<$scorer<$values<FunctionValuesEnum<N, M, B, S, T>>>> for $name<N, M, B, S, T>
       {
-        fn from(mut scorer: $scorer<$values<FunctionValuesEnum<N, M, B, S>>>) -> Self {
+        fn from(mut scorer: $scorer<$values<FunctionValuesEnum<N, M, B, S, T>>>) -> Self {
           match &scorer.values_mut().vals {
             $( FunctionValuesEnum::$variant(_) => typed_bulk_scorer!(scorer, $variant, $unpack), )+
           }

@@ -144,6 +144,7 @@ use crate::queries::function::valuesource::range_map_float_function::RangeMapFlo
 use crate::queries::function::valuesource::reciprocal_float_function::ReciprocalFloatValues;
 use crate::queries::function::valuesource::scale_float_function::ScaleFloatValues;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
+use crate::queries::function::valuesource::term_freq_value_source::TermFreqValues;
 use crate::queries::function::valuesource::total_term_freq_value_source::TotalTermFreqValues;
 use crate::queries::payloads::average_payload_function::AveragePayloadFunction;
 use crate::queries::payloads::max_payload_function::MaxPayloadFunction;
@@ -414,8 +415,13 @@ type QueryNumeric<ST> = NumericDocValuesWithEmpty<<ST as ScorerTypes>::Numeric>;
 type QuerySelectedNumeric<ST> = SelectedNumericDocValues<OwnedSortedNumeric<ST>>;
 type QueryBinary<ST> = BinaryDocValuesWithEmpty<<ST as ScorerTypes>::Binary>;
 type QuerySorted<ST> = SortedDocValuesWithEmpty<<ST as ScorerTypes>::Sorted>;
-type QueryFunctionValues<ST> =
-  FunctionValuesEnum<QueryNumeric<ST>, QuerySelectedNumeric<ST>, QueryBinary<ST>, QuerySorted<ST>>;
+type QueryFunctionValues<ST> = FunctionValuesEnum<
+  QueryNumeric<ST>,
+  QuerySelectedNumeric<ST>,
+  QueryBinary<ST>,
+  QuerySorted<ST>,
+  <ST as ScorerTypes>::Terms,
+>;
 type QueryBytesRefValues<ST> = BytesRefFieldValues<QueryBinary<ST>, QuerySorted<ST>>;
 type QueryIfValues<ST> = IfValues<QueryFunctionValues<ST>>;
 type QueryMultiFloatValues<ST, F> = MultiFloatValues<F, QueryFunctionValues<ST>>;
@@ -425,13 +431,13 @@ type QueryReciprocalFloatValues<ST> = ReciprocalFloatValues<QueryFunctionValues<
 type QueryScaleFloatValues<ST> = ScaleFloatValues<QueryFunctionValues<ST>>;
 type QueryRangeMapFloatValues<ST> = RangeMapFloatValues<QueryFunctionValues<ST>>;
 
-// All function bulk scorers use the same four DocValues types for this leaf.
+// All function bulk scorers use the same DocValues and Terms types for this leaf.
 #[cfg(not(test))]
 macro_rules! function_bulk_types {
   ($( $alias:ident<$st:ident $(, $f:ident)?> = $bulk:ident, )+) => {
     $(
       type $alias<$st $(, $f)?> = $bulk<
-        $($f,)? QueryNumeric<$st>, QuerySelectedNumeric<$st>, QueryBinary<$st>, QuerySorted<$st>,
+        $($f,)? QueryNumeric<$st>, QuerySelectedNumeric<$st>, QueryBinary<$st>, QuerySorted<$st>, <$st as ScorerTypes>::Terms,
       >;
     )+
   };
@@ -579,6 +585,7 @@ scorer_nodes! {
     FunctionIf: AllScorer<QueryIfValues<ST>> as QueryIfBulk<ST> => test,
     FunctionBytesRef: AllScorer<QueryBytesRefValues<ST>> => test,
     FunctionLiteral: AllScorer<LiteralValues> => test,
+    FunctionTermFreq: AllScorer<TermFreqValues<ST::Terms>> => test,
     FunctionConstInt: AllScorer<ConstIntDocValues> => test,
     FunctionTotalTermFreq: AllScorer<TotalTermFreqValues> => test,
     FunctionDoubleConst: AllScorer<DoubleConstValues> => test,
@@ -604,6 +611,7 @@ scorer_nodes! {
     FunctionRangeIf: ValueSourceScorer<QueryIfValues<ST>,FloatRange> as QueryIfRangeBulk<ST> => test,
     FunctionRangeBytesRef: ValueSourceScorer<QueryBytesRefValues<ST>,BytesRefRange> => test,
     FunctionRangeLiteral: ValueSourceScorer<LiteralValues,FloatRange> => test,
+    FunctionRangeTermFreq: ValueSourceScorer<TermFreqValues<ST::Terms>,IntRange> => test,
     FunctionRangeConstInt: ValueSourceScorer<ConstIntDocValues,IntRange> => test,
     FunctionRangeTotalTermFreq: ValueSourceScorer<TotalTermFreqValues,LongRange> => test,
     FunctionRangeDoubleConst: ValueSourceScorer<DoubleConstValues,DoubleRange> => test,
