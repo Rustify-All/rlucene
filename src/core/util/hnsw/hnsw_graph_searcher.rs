@@ -27,13 +27,23 @@ use crate::core::util::hnsw::neighbor_queue::NeighborQueue;
 use crate::core::util::hnsw::random_vector_scorer::RandomVectorScorer;
 use std::convert::Infallible;
 
-#[cfg(test)]
-mod test_scorer {
+mod traversal {
   use super::{RandomVectorScorer, Result};
 
   pub(super) trait TraversalScorer {
     fn supports_neighbor_prefetch(&self) -> bool;
     fn prefetch(&self, node: usize);
+
+    fn prefetch_neighbors<'a>(
+      &'a self,
+      nodes: &mut dyn Iterator<Item = usize>,
+      _rows: &mut Vec<&'a [f32]>,
+    ) {
+      for node in nodes {
+        self.prefetch(node);
+      }
+    }
+
     fn score(&self, node: usize) -> Result<f32>;
   }
 
@@ -171,8 +181,8 @@ where
   /// the visitation limit was exceeded.
   fn find_best_entry_point<T>(
     &mut self,
-    #[cfg(not(test))] scorer: &impl RandomVectorScorer,
-    #[cfg(test)] scorer: &dyn test_scorer::TraversalScorer,
+    #[cfg(not(test))] scorer: &impl traversal::TraversalScorer,
+    #[cfg(test)] scorer: &dyn traversal::TraversalScorer,
     graph: &mut T,
     #[cfg(not(test))] collector: &mut impl KnnCollector,
     #[cfg(test)] collector: &mut dyn KnnCollector,
@@ -261,22 +271,13 @@ where
     self.search_level_impl(results, scorer, level, eps, graph, accept_ords)
   }
 
-  /// Hint only from already decoded ordinals, without advancing either cursor.
-  fn prefetch_neighbors(&self, nodes: &[usize], mut prefetch: impl FnMut(usize)) {
-    for &node in nodes {
-      if node < self.visited.length() && matches!(self.visited.get(node), Ok(false)) {
-        prefetch(node);
-      }
-    }
-  }
-
   #[cfg_attr(not(test), inline)]
   fn search_level_impl<T: HnswGraph>(
     &mut self,
     #[cfg(not(test))] results: &mut impl KnnCollector,
     #[cfg(test)] results: &mut dyn KnnCollector,
-    #[cfg(not(test))] scorer: &impl RandomVectorScorer,
-    #[cfg(test)] scorer: &dyn test_scorer::TraversalScorer,
+    #[cfg(not(test))] scorer: &impl traversal::TraversalScorer,
+    #[cfg(test)] scorer: &dyn traversal::TraversalScorer,
     level: usize,
     eps: &[usize],
     mut graph: T,
@@ -305,6 +306,7 @@ where
     // A bound that holds the minimum similarity to the query vector that a
     // candidate vector must have to be considered.
     let mut min_accepted_similarity = results.min_competitive_similarity()?;
+    let mut rows = Vec::new();
     let prefetch_neighbors = DEFAULT_HOOK && scorer.supports_neighbor_prefetch();
     let borrow_neighbors = T::HAS_BORROWED_NEIGHBORS
       && (DEFAULT_HOOK || matches!(self.hook, HnswGraphSearcherHook::Default));
@@ -317,7 +319,11 @@ where
       let top_node = self.candidates.pop()?;
       self.graph_seek(&mut graph, level, top_node)?;
       if prefetch_neighbors {
-        self.prefetch_neighbors(graph.decoded_neighbors(), |node| scorer.prefetch(node));
+        // Read hints only. The scoring loop owns both the cursor and visited updates.
+        let mut nodes = graph.decoded_neighbors().iter().copied().filter(|&node| {
+          node < self.visited.length() && matches!(self.visited.get(node), Ok(false))
+        });
+        scorer.prefetch_neighbors(&mut nodes, &mut rows);
       }
       let (mut neighbors, mut fallback_graph) = if borrow_neighbors {
         (Some(graph.borrow_neighbors()?), None)
@@ -625,68 +631,66 @@ struct MappedFloatScorer<'a, S> {
   prefetch_stride: usize,
 }
 
-impl<S: RandomVectorScorer> RandomVectorScorer for MappedFloatScorer<'_, S> {
-  fn supports_neighbor_prefetch(&self) -> bool {
-    true
+impl<S> MappedFloatScorer<'_, S> {
+  #[inline]
+  fn row(&self, node: usize) -> Option<&[f32]> {
+    let start = node.checked_mul(self.dimension)?;
+    self.vectors.get(start..start.checked_add(self.dimension)?)
   }
 
-  #[inline]
-  fn prefetch(&self, node: usize) {
-    // Demand reads are restricted to the immutable row retained by the scorer.
-    // Keep bounds and the original scoring fallback independent of this hint.
-    if let Some(start) = node.checked_mul(self.dimension)
-      && let Some(end) = start.checked_add(self.dimension)
-      && let Some(row) = self.vectors.get(start..end)
-    {
-      // An unaligned row can extend into one more cache line.
+  fn prefetch_rows(&self, rows: &[&[f32]]) {
+    // Unaligned rows can extend into an extra cache line.
+    for row in rows {
       if let Some(&last) = row.last() {
         std::hint::black_box(last);
       }
-      // Touch four cache lines at a time. Scoring reads the entire row,
-      // including any tail that doesn't fill a block.
-      let stride = self.prefetch_stride;
-      for block in row.chunks_exact(4 * stride) {
+    }
+    // Advance across neighbors before returning to a row so independent
+    // cache misses can overlap. Scoring still consumes each full row in order.
+    let stride = self.prefetch_stride;
+    let width = 4 * stride;
+    for block in 0..self.dimension / width {
+      let i = block * width;
+      for row in rows {
         std::hint::black_box([
-          block[0],
-          block[stride],
-          block[2 * stride],
-          block[3 * stride],
+          row[i],
+          row[i + stride],
+          row[i + 2 * stride],
+          row[i + 3 * stride],
         ]);
       }
     }
   }
+}
+
+impl<S: RandomVectorScorer> traversal::TraversalScorer for MappedFloatScorer<'_, S> {
+  fn supports_neighbor_prefetch(&self) -> bool {
+    true
+  }
+
+  fn prefetch(&self, node: usize) {
+    if let Some(row) = self.row(node) {
+      self.prefetch_rows(&[row]);
+    }
+  }
+
+  fn prefetch_neighbors<'a>(
+    &'a self,
+    nodes: &mut dyn Iterator<Item = usize>,
+    rows: &mut Vec<&'a [f32]>,
+  ) {
+    rows.clear();
+    rows.extend(nodes.filter_map(|node| self.row(node)));
+    self.prefetch_rows(rows);
+  }
 
   #[inline]
   fn score(&self, node: usize) -> Result<f32> {
-    if let Some(start) = node.checked_mul(self.dimension)
-      && let Some(end) = start.checked_add(self.dimension)
-      && let Some(vector) = self.vectors.get(start..end)
-    {
+    if let Some(vector) = self.row(node) {
       self.parent.score_mapped_float(node, vector)
     } else {
       self.parent.score(node)
     }
-  }
-
-  fn max_ord(&self) -> usize {
-    self.parent.max_ord()
-  }
-
-  fn ord_to_doc(&self, ord: usize) -> Result<usize> {
-    self.parent.ord_to_doc(ord)
-  }
-
-  type Bits<'a, B>
-    = S::Bits<'a, B>
-  where
-    Self: 'a,
-    B: Bits;
-
-  fn get_accept_ords<'a, B: Bits>(
-    &'a self,
-    accept_docs: Option<B>,
-  ) -> Result<Option<Self::Bits<'a, B>>> {
-    self.parent.get_accept_ords(accept_docs)
   }
 }
 
@@ -725,7 +729,7 @@ where
 }
 
 fn search_with_searcher_impl<
-  #[cfg(not(test))] S: RandomVectorScorer,
+  #[cfg(not(test))] S: traversal::TraversalScorer,
   B: BitSet,
   #[cfg(not(test))] V: KnnCollector,
   T: HnswGraph,
@@ -733,7 +737,7 @@ fn search_with_searcher_impl<
   const DEFAULT_HOOK: bool,
 >(
   #[cfg(not(test))] scorer: &S,
-  #[cfg(test)] scorer: &dyn test_scorer::TraversalScorer,
+  #[cfg(test)] scorer: &dyn traversal::TraversalScorer,
   #[cfg(not(test))] knn_collector: &mut V,
   #[cfg(test)] knn_collector: &mut dyn KnnCollector,
   mut graph: T,
@@ -742,16 +746,6 @@ fn search_with_searcher_impl<
   #[cfg(test)] accept_ords: Option<&dyn Bits>,
 ) -> Result<()> {
   if let Some(ep) = graph_searcher.find_best_entry_point(scorer, &mut graph, knn_collector)? {
-    #[cfg(not(test))]
-    graph_searcher.search_level_with_collector(
-      knn_collector,
-      scorer,
-      0,
-      &[ep],
-      graph,
-      &accept_ords,
-    )?;
-    #[cfg(test)]
     graph_searcher.search_level_impl(knn_collector, scorer, 0, &[ep], graph, accept_ords)?;
   }
   Ok(())
