@@ -73,6 +73,14 @@ pub trait HnswGraph {
   /// A node ordinal in the graph, or [`NO_MORE_DOCS`] if the iteration is
   /// complete.
   fn next_neighbor(&mut self) -> Result<usize>;
+
+  /// Already decoded ordinals after the current cursor, for read hints only.
+  /// The default exposes no ordinals and never advances the iterator.
+  #[doc(hidden)]
+  fn decoded_neighbors(&self) -> &[usize] {
+    &[]
+  }
+
   /// Borrows the current array and the graph's original next-neighbor index.
   ///
   /// Only implementations with [`Self::HAS_BORROWED_NEIGHBORS`] may use this
@@ -142,6 +150,11 @@ where
   }
 
   #[inline]
+  fn decoded_neighbors(&self) -> &[usize] {
+    (**self).decoded_neighbors()
+  }
+
+  #[inline]
   fn borrow_neighbors(&mut self) -> Result<(&NeighborArray<true>, &mut usize)> {
     (**self).borrow_neighbors()
   }
@@ -190,6 +203,11 @@ where
   #[inline]
   fn next_neighbor(&mut self) -> Result<usize> {
     (**self).next_neighbor()
+  }
+
+  #[inline]
+  fn decoded_neighbors(&self) -> &[usize] {
+    (**self).decoded_neighbors()
   }
 
   #[inline]

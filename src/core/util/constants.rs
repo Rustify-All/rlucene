@@ -35,5 +35,53 @@ impl Constants {
   pub fn os_version() -> String {
     OS_INFO.version().to_string()
   }
+
+  /// Cache line size in bytes for prefetch hints. Keep the previous spacing
+  /// if the platform does not report a usable line size.
+  pub(crate) fn cache_line_size() -> usize {
+    static SIZE: LazyLock<usize> = LazyLock::new(|| {
+      detect_cache_line_size()
+        .filter(|&bytes| bytes >= size_of::<usize>() && bytes.is_power_of_two())
+        .unwrap_or(128)
+    });
+    *SIZE
+  }
 }
 pub(crate) static OS_INFO: LazyLock<Info> = LazyLock::new(os_info::get);
+
+fn detect_cache_line_size() -> Option<usize> {
+  cfg_select! {
+    target_os = "macos" => {
+      let output = std::process::Command::new("/usr/sbin/sysctl")
+        .args(["-n", "hw.cachelinesize"])
+        .output().ok()?;
+      if !output.status.success() {
+        return None;
+      }
+      std::str::from_utf8(&output.stdout).ok()?.trim().parse().ok()
+    }
+    any(target_os = "linux", target_os = "android") => {
+      use std::fs;
+      let caches = fs::read_dir("/sys/devices/system/cpu/cpu0/cache").ok()?;
+      caches.flatten().find_map(|entry| {
+        let path = entry.path();
+        let level = fs::read_to_string(path.join("level")).ok()?;
+        let kind = fs::read_to_string(path.join("type")).ok()?;
+        if level.trim() != "1" || !matches!(kind.trim(), "Data" | "Unified") {
+          return None;
+        }
+        fs::read_to_string(path.join("coherency_line_size")).ok()?.trim().parse().ok()
+      })
+    }
+    any(target_arch = "x86_64", target_arch = "x86") => {
+      #[cfg(target_arch = "x86_64")]
+      use std::arch::x86_64::__cpuid;
+      #[cfg(target_arch = "x86")]
+      use std::arch::x86::__cpuid;
+      // CPUID leaf 1 reports the CLFLUSH line size in units of eight bytes.
+      let cpu = __cpuid(1);
+      (cpu.edx & (1 << 19) != 0).then_some(((cpu.ebx >> 8) & 0xff) as usize * 8)
+    }
+    _ => { None }
+  }
+}

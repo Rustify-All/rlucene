@@ -18,6 +18,7 @@ use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
 use crate::core::search::knn_collector::KnnCollector;
 use crate::core::util::bit_set::BitSet;
 use crate::core::util::bits::Bits;
+use crate::core::util::constants::Constants;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::hnsw::hnsw_concurrent_merge_builder::MergeSearcher;
 use crate::core::util::hnsw::hnsw_graph::HnswGraph;
@@ -255,6 +256,15 @@ where
     self.search_level_impl(results, scorer, level, eps, graph, accept_ords)
   }
 
+  /// Hint only from already decoded ordinals, without advancing either cursor.
+  fn prefetch_neighbors(&self, nodes: &[usize], mut prefetch: impl FnMut(usize)) {
+    for &node in nodes {
+      if node < self.visited.length() && matches!(self.visited.get(node), Ok(false)) {
+        prefetch(node);
+      }
+    }
+  }
+
   #[cfg_attr(not(test), inline)]
   fn search_level_impl<T: HnswGraph>(
     &mut self,
@@ -300,6 +310,9 @@ where
 
       let top_node = self.candidates.pop()?;
       self.graph_seek(&mut graph, level, top_node)?;
+      if DEFAULT_HOOK {
+        self.prefetch_neighbors(graph.decoded_neighbors(), |node| scorer.prefetch(node));
+      }
       let (mut neighbors, mut fallback_graph) = if borrow_neighbors {
         (Some(graph.borrow_neighbors()?), None)
       } else {
@@ -603,9 +616,32 @@ struct MappedFloatScorer<'a, S> {
   parent: &'a S,
   vectors: &'a [f32],
   dimension: usize,
+  prefetch_stride: usize,
 }
 
 impl<S: RandomVectorScorer> RandomVectorScorer for MappedFloatScorer<'_, S> {
+  #[inline]
+  fn prefetch(&self, node: usize) {
+    // Demand reads are restricted to the immutable row retained by the scorer.
+    // Keep bounds and the original scoring fallback independent of this hint.
+    if let Some(start) = node.checked_mul(self.dimension)
+      && let Some(end) = start.checked_add(self.dimension)
+      && let Some(row) = self.vectors.get(start..end)
+    {
+      // Touch four cache lines at a time. Scoring reads the entire row,
+      // including any tail that doesn't fill a block.
+      let stride = self.prefetch_stride;
+      for block in row.chunks_exact(4 * stride) {
+        std::hint::black_box([
+          block[0],
+          block[stride],
+          block[2 * stride],
+          block[3 * stride],
+        ]);
+      }
+    }
+  }
+
   #[inline]
   fn score(&self, node: usize) -> Result<f32> {
     if let Some(start) = node.checked_mul(self.dimension)
@@ -666,6 +702,7 @@ where
       parent: scorer,
       vectors: values,
       dimension: vectors.dimension(),
+      prefetch_stride: Constants::cache_line_size() / size_of::<f32>(),
     };
     search_with_searcher_impl(&mapped, knn_collector, graph, graph_searcher, accept_ords)
   } else {

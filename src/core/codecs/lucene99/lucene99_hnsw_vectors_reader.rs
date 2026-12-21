@@ -915,6 +915,14 @@ where
     self.size
   }
 
+  #[inline]
+  fn decoded_neighbors(&self) -> &[usize] {
+    self
+      .current_neighbors_buffer
+      .get(self.arc_up_to..self.arc_count)
+      .unwrap_or_default()
+  }
+
   fn next_neighbor(&mut self) -> Result<usize> {
     if self.arc_up_to >= self.arc_count {
       return Ok(NO_MORE_DOCS as usize);
