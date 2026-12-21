@@ -138,14 +138,17 @@ impl<F: MultiFloatFunction, V: FunctionValues> FunctionValues for MultiFloatValu
 
 #[cfg(not(test))]
 pub(crate) mod bulk {
+  use super::super::bytes_ref_field_source::BytesRefFieldValues;
   use super::super::const_value_source::ConstValues;
   use super::super::div_float_function::DivFloatFunction;
   use super::super::double_const_value_source::DoubleConstValues;
   use super::super::double_field_source::{DoubleFieldSource, DoubleFieldValues};
   use super::super::dual_float_function::{DualFloatFunction, DualFloatValues};
   use super::super::float_field_source::{FloatFieldSource, FloatFieldValues};
+  use super::super::if_function::IfValues;
   use super::super::int_field_source::{IntFieldSource, IntFieldValues};
   use super::super::linear_float_function::LinearFloatValues;
+  use super::super::literal_value_source::LiteralValues;
   use super::super::long_field_source::{LongFieldSource, LongFieldValues};
   use super::super::max_float_function::MaxFloatFunction;
   use super::super::min_float_function::MinFloatFunction;
@@ -161,7 +164,9 @@ pub(crate) mod bulk {
   use super::super::sum_float_function::SumFloatFunction;
   use super::{MultiFloatFunction, MultiFloatValues};
 
+  use crate::core::index::binary_doc_values::BinaryDocValues;
   use crate::core::index::numeric_doc_values::NumericDocValues;
+  use crate::core::index::sorted_doc_values::SortedDocValues;
   use crate::core::search::bulk_scorer::BulkScorer;
   use crate::core::search::leaf_collector::LeafCollector;
   use crate::core::search::sorted_numeric_selector::{
@@ -172,7 +177,7 @@ pub(crate) mod bulk {
   use crate::core::util::error::lucene_error::Result;
   use crate::queries::function::function_query::AllScorer;
   use crate::queries::function::function_values::{
-    FloatRange, FunctionValuesEnum, numeric_value_types,
+    FloatRange, FunctionValuesEnum, function_value_types,
   };
   use crate::queries::function::value_source_scorer::ValueSourceScorer;
 
@@ -200,14 +205,14 @@ pub(crate) mod bulk {
   macro_rules! float_bulk_scorer {
     ($name:ident, $scorer:ident, [$($f:ident: $function:ident)?],
      $( $variant:ident: $values:ty, )+) => {
-      pub(crate) enum $name<$($f,)? N, M> {
+      pub(crate) enum $name<$($f,)? N, M, B, S> {
         $( $variant(DefaultBulkScorer<$scorer<$values>>), )+
       }
 
-      impl<$($f: $function,)? N: NumericDocValues, M: NumericDocValues>
-        BulkScorer for $name<$($f,)? N, M> {
-        fn score<C: LeafCollector, B: Bits + ?Sized>(
-          &mut self, collector: &mut C, accept_docs: Option<&B>, min: i32, max: i32,
+      impl<$($f: $function,)? N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues>
+        BulkScorer for $name<$($f,)? N, M, B, S> {
+        fn score<C: LeafCollector, AB: Bits + ?Sized>(
+          &mut self, collector: &mut C, accept_docs: Option<&AB>, min: i32, max: i32,
         ) -> Result<i32> {
           match self {
             $( Self::$variant(bulk) => bulk.score(collector, accept_docs, min, max), )+
@@ -241,14 +246,14 @@ pub(crate) mod bulk {
     ($name:ident, $scorer:ident, $function:ident, $values:ident,
      $( $variant:ident: $ty:ty => $unpack:expr, )+) => {
       multi_float_bulk_scorer!(@impl $name, $scorer, [F: $function],
-        $values<F, FunctionValuesEnum<N, M>>,
+        $values<F, FunctionValuesEnum<N, M, B, S>>,
         $( $variant: $values<F, $ty> => $unpack, )+
       );
     };
     ($name:ident, $scorer:ident, $values:ident,
      $( $variant:ident: $ty:ty => $unpack:expr, )+) => {
       multi_float_bulk_scorer!(@impl $name, $scorer, [],
-        $values<FunctionValuesEnum<N, M>>,
+        $values<FunctionValuesEnum<N, M, B, S>>,
         $( $variant: $values<$ty> => $unpack, )+
       );
     };
@@ -259,8 +264,8 @@ pub(crate) mod bulk {
         Other: $args,
       );
 
-      impl<$($f: $function,)? N: NumericDocValues, M: NumericDocValues>
-        From<$scorer<$args>> for $name<$($f,)? N, M>
+      impl<$($f: $function,)? N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues>
+        From<$scorer<$args>> for $name<$($f,)? N, M, B, S>
       {
         fn from(mut scorer: $scorer<$args>) -> Self {
           match scorer.values_mut().first_if_same_type() {
@@ -280,10 +285,10 @@ pub(crate) mod bulk {
      $( $variant:ident: $ty:ty => $unpack:expr, )+) => {
       float_bulk_scorer!($name, $scorer, [], $( $variant: $values<$ty>, )+);
 
-      impl<N: NumericDocValues, M: NumericDocValues>
-        From<$scorer<$values<FunctionValuesEnum<N, M>>>> for $name<N, M>
+      impl<N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues>
+        From<$scorer<$values<FunctionValuesEnum<N, M, B, S>>>> for $name<N, M, B, S>
       {
-        fn from(mut scorer: $scorer<$values<FunctionValuesEnum<N, M>>>) -> Self {
+        fn from(mut scorer: $scorer<$values<FunctionValuesEnum<N, M, B, S>>>) -> Self {
           match &scorer.values_mut().vals {
             $( FunctionValuesEnum::$variant(_) => typed_bulk_scorer!(scorer, $variant, $unpack), )+
           }
@@ -309,6 +314,8 @@ pub(crate) mod bulk {
       multi_float_bulk_scorer!(DualFloatRangeBulkScorer, RangeScorer, DualFloatFunction, DualFloatValues, $($values)*);
       multi_float_bulk_scorer!(RangeMapFloatBulkScorer, AllScorer, RangeMapFloatValues, $($values)*);
       multi_float_bulk_scorer!(RangeMapFloatRangeBulkScorer, RangeScorer, RangeMapFloatValues, $($values)*);
+      multi_float_bulk_scorer!(IfBulkScorer, AllScorer, IfValues, $($values)*);
+      multi_float_bulk_scorer!(IfRangeBulkScorer, RangeScorer, IfValues, $($values)*);
       single_float_bulk_scorer!(LinearFloatBulkScorer, AllScorer, LinearFloatValues, $($values)*);
       single_float_bulk_scorer!(LinearFloatRangeBulkScorer, RangeScorer, LinearFloatValues, $($values)*);
       single_float_bulk_scorer!(ReciprocalFloatBulkScorer, AllScorer, ReciprocalFloatValues, $($values)*);
@@ -318,5 +325,5 @@ pub(crate) mod bulk {
     };
   }
 
-  numeric_value_types!(define_float_bulk_scorers);
+  function_value_types!(define_float_bulk_scorers);
 }

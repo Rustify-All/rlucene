@@ -52,13 +52,16 @@ use crate::queries::function::docvalues::float_doc_values::FloatDocValues;
 use crate::queries::function::function_query::FunctionQuery;
 use crate::queries::function::function_values::FunctionValues;
 use crate::queries::function::value_source::ValueSource;
+use crate::queries::function::valuesource::bytes_ref_field_source::BytesRefFieldSource;
 use crate::queries::function::valuesource::const_value_source::ConstValueSource;
 use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValueSource;
 use crate::queries::function::valuesource::double_field_source::DoubleFieldSource;
 use crate::queries::function::valuesource::float_field_source::FloatFieldSource;
+use crate::queries::function::valuesource::if_function::IfFunction;
 use crate::queries::function::valuesource::int_field_source::IntFieldSource;
 use crate::queries::function::valuesource::linear_float_function::LinearFloatFunction;
+use crate::queries::function::valuesource::literal_value_source::LiteralValueSource;
 use crate::queries::function::valuesource::long_field_source::LongFieldSource;
 use crate::queries::function::valuesource::max_float_function::MaxFloatFunction;
 use crate::queries::function::valuesource::min_float_function::MinFloatFunction;
@@ -300,8 +303,41 @@ fn test_float_multi_valued() -> Result<()> {
 fn test_idf() {}
 
 #[test]
-#[ignore = "requires IfFunction"]
-fn test_if() {}
+fn test_if() -> Result<()> {
+  let vs = IfFunction::new(
+    BytesRefFieldSource::new("id"),
+    ConstValueSource::new(1.0), // match
+    ConstValueSource::new(2.0),
+  );
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [1.0, 1.0])?;
+  assert_all_exist(&SEARCHER, &vs)?;
+
+  // The literal exists, so even "false" selects the true branch.
+  let vs = IfFunction::new(
+    LiteralValueSource::new("false"),
+    ConstValueSource::new(1.0), // match
+    ConstValueSource::new(2.0),
+  );
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [1.0, 1.0])?;
+  assert_all_exist(&SEARCHER, &vs)?;
+
+  // A missing condition selects the false branch.
+  let vs = IfFunction::new(
+    BOGUS_FLOAT_VS.clone(),
+    ConstValueSource::new(1.0),
+    ConstValueSource::new(2.0), // match
+  );
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [2.0, 2.0])?;
+  assert_all_exist(&SEARCHER, &vs)?;
+
+  // The selected value may itself be missing.
+  let vs = IfFunction::new(
+    BytesRefFieldSource::new("id"),
+    BOGUS_FLOAT_VS.clone(), // match
+    ConstValueSource::new(1.0),
+  );
+  assert_none_exist(&SEARCHER, &vs)
+}
 
 #[test]
 fn test_int() -> Result<()> {

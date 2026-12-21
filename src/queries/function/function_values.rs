@@ -14,26 +14,33 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::core::index::binary_doc_values::BinaryDocValues;
 use crate::core::index::byte_vector_values::ByteVectorValue;
 use crate::core::index::bytes_ref_builder::BytesRefBuilder;
-use crate::core::index::doc_values::{Numeric, SortedNumeric};
+use crate::core::index::doc_values::{
+  Binary, EmptyBinary, EmptySorted, Numeric, Sorted, SortedNumeric,
+};
 use crate::core::index::float_vector_values::FloatVectorValue;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::numeric_doc_values::NumericDocValues;
+use crate::core::index::sorted_doc_values::SortedDocValues;
 use crate::core::search::explanation::Explanation;
 use crate::core::search::scorer::Scorer;
 use crate::core::search::sorted_numeric_selector::{
   FilterNumericDocValuesImpl1, FilterNumericDocValuesImpl2, SelectedNumericDocValues,
 };
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-use crate::core::util::mutable::mutable_value::{MutableValue, MutableValueEnum};
+use crate::core::util::mutable::mutable_value::{MutableValue, MutableValueEnum, ValueObject};
 use crate::core::util::mutable::mutable_value_double::MutableValueDouble;
 use crate::core::util::mutable::mutable_value_float::MutableValueFloat;
 use crate::core::util::mutable::mutable_value_int::MutableValueInt;
 use crate::core::util::mutable::mutable_value_long::MutableValueLong;
-use crate::core::util::number::Number;
+use crate::core::util::mutable::mutable_value_str::MutableValueStr;
 use crate::queries::function::value_source_scorer::{ValueSourceMatcher, ValueSourceScorer};
+use crate::queries::function::valuesource::bytes_ref_field_source::{
+  BytesRefFieldValues, BytesRefRange,
+};
 use crate::queries::function::valuesource::const_value_source::ConstValues;
 use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValues;
@@ -44,8 +51,10 @@ use crate::queries::function::valuesource::dual_float_function::DualFloatValues;
 use crate::queries::function::valuesource::float_field_source::{
   FloatFieldSource, FloatFieldValues,
 };
+use crate::queries::function::valuesource::if_function::IfValues;
 use crate::queries::function::valuesource::int_field_source::{IntFieldSource, IntFieldValues};
 use crate::queries::function::valuesource::linear_float_function::LinearFloatValues;
+use crate::queries::function::valuesource::literal_value_source::LiteralValues;
 use crate::queries::function::valuesource::long_field_source::{LongFieldSource, LongFieldValues};
 use crate::queries::function::valuesource::max_float_function::MaxFloatFunction;
 use crate::queries::function::valuesource::min_float_function::MinFloatFunction;
@@ -255,7 +264,7 @@ pub trait FunctionValues {
 
 /// Values for the arguments of a compound function, in source order.
 /// Field iterators and fixed-arity functions are boxed. Multi-argument functions own a Vec.
-pub enum FunctionValuesEnum<N, M> {
+pub enum FunctionValuesEnum<N, M, B = EmptyBinary, S = EmptySorted> {
   Const(ConstValues),
   SumFloat(MultiFloatValues<SumFloatFunction, Self>),
   ProductFloat(MultiFloatValues<ProductFloatFunction, Self>),
@@ -267,6 +276,9 @@ pub enum FunctionValuesEnum<N, M> {
   ReciprocalFloat(Box<ReciprocalFloatValues<Self>>),
   ScaleFloat(Box<ScaleFloatValues<Self>>),
   RangeMapFloat(Box<RangeMapFloatValues<Self>>),
+  If(Box<IfValues<Self>>),
+  BytesRef(Box<BytesRefFieldValues<B, S>>),
+  Literal(LiteralValues),
   DoubleConst(DoubleConstValues),
   Int(Box<IntFieldValues<IntFieldSource, N>>),
   Float(Box<FloatFieldValues<FloatFieldSource, N>>),
@@ -282,8 +294,12 @@ pub enum FunctionValuesEnum<N, M> {
   MultiValuedLong(Box<LongFieldValues<MultiValuedLongFieldSource, M>>),
 }
 
-pub type LeafFunctionValues<LR> =
-  FunctionValuesEnum<Numeric<LR>, SelectedNumericDocValues<SortedNumeric<LR>>>;
+pub type LeafFunctionValues<LR> = FunctionValuesEnum<
+  Numeric<LR>,
+  SelectedNumericDocValues<SortedNumeric<LR>>,
+  Binary<LR>,
+  Sorted<LR>,
+>;
 
 /// Select the concrete function values once, before visiting documents.
 ///
@@ -306,12 +322,14 @@ macro_rules! dispatch_function_values {
     $crate::dispatch_function_values!($values, |v| v.$method($($arg),*))
   };
   ($values:expr, |$v:ident| $body:expr) => {
-    $crate::dispatch_function_values!(@numeric $values, |$v| {
+    $crate::dispatch_function_values!(@typed $values, |$v| {
       Float => $body, Double => $body, Int => $body, Long => $body,
+      If => $body, BytesRef => $body, Literal => $body,
     })
   };
-  (@numeric $values:expr, |$v:ident| {
+  (@typed $values:expr, |$v:ident| {
     Float => $float:expr, Double => $double:expr, Int => $int:expr, Long => $long:expr,
+    If => $if_values:expr, BytesRef => $bytes:expr, Literal => $literal:expr,
   }) => {{
     use $crate::queries::function::function_values::FunctionValuesEnum;
     match $values {
@@ -326,6 +344,9 @@ macro_rules! dispatch_function_values {
       FunctionValuesEnum::ReciprocalFloat($v) => $float,
       FunctionValuesEnum::ScaleFloat($v) => $float,
       FunctionValuesEnum::RangeMapFloat($v) => $float,
+      FunctionValuesEnum::If($v) => $if_values,
+      FunctionValuesEnum::BytesRef($v) => $bytes,
+      FunctionValuesEnum::Literal($v) => $literal,
       FunctionValuesEnum::DoubleConst($v) => $double,
       FunctionValuesEnum::Int($v) => $int,
       FunctionValuesEnum::Float($v) => $float,
@@ -339,9 +360,11 @@ macro_rules! dispatch_function_values {
   }};
 }
 
-impl<N: NumericDocValues, M: NumericDocValues> FunctionValues for FunctionValuesEnum<N, M> {
-  type Object = Number;
-  type RangeScorer = NumericRangeScorer<N, M>;
+impl<N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues>
+  FunctionValues for FunctionValuesEnum<N, M, B, S>
+{
+  type Object = ValueObject;
+  type RangeScorer = NumericRangeScorer<N, M, B, S>;
 
   fn byte_val(&mut self, doc: i32) -> Result<i8> {
     dispatch_function_values!(self, byte_val(doc))
@@ -391,8 +414,8 @@ impl<N: NumericDocValues, M: NumericDocValues> FunctionValues for FunctionValues
     dispatch_function_values!(self, bytes_val(doc, target))
   }
 
-  fn object_val(&mut self, doc: i32) -> Result<Option<Number>> {
-    dispatch_function_values!(self, |v| Ok(v.object_val(doc)?.map(Number::from)))
+  fn object_val(&mut self, doc: i32) -> Result<Option<ValueObject>> {
+    dispatch_function_values!(self, |v| Ok(v.object_val(doc)?.map(ValueObject::from)))
   }
 
   fn exists(&mut self, doc: i32) -> Result<bool> {
@@ -418,13 +441,16 @@ impl<N: NumericDocValues, M: NumericDocValues> FunctionValues for FunctionValues
   // A caller retaining the enum across calls needs a common mutable value.
   // Loops under dispatch_function_values! use the native DocValues filler instead.
   fn get_value_filler(&mut self) -> impl ValueFiller {
-    let mval = dispatch_function_values!(@numeric self, |_v| {
+    let mval = dispatch_function_values!(@typed self, |_v| {
       Float => MutableValueEnum::Float(MutableValueFloat::default()),
       Double => MutableValueEnum::Double(MutableValueDouble::default()),
       Int => MutableValueEnum::Int(MutableValueInt::default()),
       Long => MutableValueEnum::Long(MutableValueLong::default()),
+      If => MutableValueEnum::Float(MutableValueFloat::default()),
+      BytesRef => MutableValueEnum::Str(MutableValueStr::default()),
+      Literal => MutableValueEnum::Str(MutableValueStr::default()),
     });
-    NumericValueFiller { values: self, mval }
+    FunctionValueFiller { values: self, mval }
   }
 
   fn byte_val_into(&mut self, doc: i32, vals: &mut [i8]) -> Result<()> {
@@ -480,24 +506,27 @@ impl<N: NumericDocValues, M: NumericDocValues> FunctionValues for FunctionValues
 
 // The native values and range types are shared by the range and bulk scorers.
 // Keep inline and boxed values separate for bulk scoring.
-macro_rules! numeric_value_types {
+macro_rules! function_value_types {
   ($apply:ident) => {
     $apply! {
       inline {
         Const: ConstValues => FloatRange,
-        SumFloat: MultiFloatValues<SumFloatFunction, FunctionValuesEnum<N, M>> => FloatRange,
-        ProductFloat: MultiFloatValues<ProductFloatFunction, FunctionValuesEnum<N, M>> => FloatRange,
-        MaxFloat: MultiFloatValues<MaxFloatFunction, FunctionValuesEnum<N, M>> => FloatRange,
-        MinFloat: MultiFloatValues<MinFloatFunction, FunctionValuesEnum<N, M>> => FloatRange,
+        SumFloat: MultiFloatValues<SumFloatFunction, FunctionValuesEnum<N, M, B, S>> => FloatRange,
+        ProductFloat: MultiFloatValues<ProductFloatFunction, FunctionValuesEnum<N, M, B, S>> => FloatRange,
+        MaxFloat: MultiFloatValues<MaxFloatFunction, FunctionValuesEnum<N, M, B, S>> => FloatRange,
+        MinFloat: MultiFloatValues<MinFloatFunction, FunctionValuesEnum<N, M, B, S>> => FloatRange,
+        Literal: LiteralValues => FloatRange,
         DoubleConst: DoubleConstValues => DoubleRange,
       }
       boxed {
-        DivFloat: DualFloatValues<DivFloatFunction, FunctionValuesEnum<N, M>> => FloatRange,
-        PowFloat: DualFloatValues<PowFloatFunction, FunctionValuesEnum<N, M>> => FloatRange,
-        LinearFloat: LinearFloatValues<FunctionValuesEnum<N, M>> => FloatRange,
-        ReciprocalFloat: ReciprocalFloatValues<FunctionValuesEnum<N, M>> => FloatRange,
-        ScaleFloat: ScaleFloatValues<FunctionValuesEnum<N, M>> => FloatRange,
-        RangeMapFloat: RangeMapFloatValues<FunctionValuesEnum<N, M>> => FloatRange,
+        DivFloat: DualFloatValues<DivFloatFunction, FunctionValuesEnum<N, M, B, S>> => FloatRange,
+        PowFloat: DualFloatValues<PowFloatFunction, FunctionValuesEnum<N, M, B, S>> => FloatRange,
+        LinearFloat: LinearFloatValues<FunctionValuesEnum<N, M, B, S>> => FloatRange,
+        ReciprocalFloat: ReciprocalFloatValues<FunctionValuesEnum<N, M, B, S>> => FloatRange,
+        ScaleFloat: ScaleFloatValues<FunctionValuesEnum<N, M, B, S>> => FloatRange,
+        RangeMapFloat: RangeMapFloatValues<FunctionValuesEnum<N, M, B, S>> => FloatRange,
+        If: IfValues<FunctionValuesEnum<N, M, B, S>> => FloatRange,
+        BytesRef: BytesRefFieldValues<B, S> => BytesRefRange,
         Int: IntFieldValues<IntFieldSource, N> => IntRange,
         Float: FloatFieldValues<FloatFieldSource, N> => FloatRange,
         Double: DoubleFieldValues<DoubleFieldSource, N> => DoubleRange,
@@ -511,7 +540,7 @@ macro_rules! numeric_value_types {
   };
 }
 #[cfg(not(test))]
-pub(crate) use numeric_value_types;
+pub(crate) use function_value_types;
 
 pub use range_scorer::NumericRangeScorer;
 
@@ -541,13 +570,13 @@ mod range_scorer {
         $($variant: $variant,)*
       });
 
-      pub type NumericRangeScorer<N, M> = RangeScorer<
+      pub type NumericRangeScorer<N, M, B = EmptyBinary, S = EmptySorted> = RangeScorer<
         $(ValueSourceScorer<$values, $range>,)*
       >;
 
-      impl<N: NumericDocValues, M: NumericDocValues> NumericRangeScorer<N, M> {
+      impl<N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues> NumericRangeScorer<N, M, B, S> {
         pub(super) fn new<LR: LeafReader>(
-          values: FunctionValuesEnum<N, M>,
+          values: FunctionValuesEnum<N, M, B, S>,
           reader_context: &LeafReaderContext<LR>,
           lower_val: Option<&str>,
           upper_val: Option<&str>,
@@ -571,15 +600,17 @@ mod range_scorer {
     };
   }
 
-  numeric_value_types!(range_scorers);
+  function_value_types!(range_scorers);
 }
 
-struct NumericValueFiller<'a, N, M> {
-  values: &'a mut FunctionValuesEnum<N, M>,
+struct FunctionValueFiller<'a, N, M, B, S> {
+  values: &'a mut FunctionValuesEnum<N, M, B, S>,
   mval: MutableValueEnum,
 }
 
-impl<N: NumericDocValues, M: NumericDocValues> ValueFiller for NumericValueFiller<'_, N, M> {
+impl<N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues> ValueFiller
+  for FunctionValueFiller<'_, N, M, B, S>
+{
   type Value = MutableValueEnum;
 
   fn get_value(&self) -> &Self::Value {
@@ -587,7 +618,7 @@ impl<N: NumericDocValues, M: NumericDocValues> ValueFiller for NumericValueFille
   }
 
   fn fill_value(&mut self, doc: i32) -> Result<()> {
-    self.mval = dispatch_function_values!(@numeric self.values, |v| {
+    self.mval = dispatch_function_values!(@typed self.values, |v| {
       Float => MutableValueEnum::Float(MutableValueFloat {
         value: v.float_val(doc)?,
         exists: v.exists(doc)?,
@@ -604,6 +635,23 @@ impl<N: NumericDocValues, M: NumericDocValues> ValueFiller for NumericValueFille
         value: v.long_val(doc)?,
         exists: v.exists(doc)?,
       }),
+      // IfFunction inherits the default float filler, which does not check exists.
+      If => MutableValueEnum::Float(MutableValueFloat {
+        value: v.float_val(doc)?,
+        exists: true,
+      }),
+      BytesRef => {
+        let MutableValueEnum::Str(mval) = &mut self.mval else { unreachable!() };
+        mval.exists = v.exists(doc)?;
+        mval.value.clear();
+        v.bytes_val(doc, &mut mval.value)?;
+        return Ok(());
+      },
+      Literal => {
+        let MutableValueEnum::Str(mval) = &mut self.mval else { unreachable!() };
+        mval.exists = v.bytes_val(doc, &mut mval.value)?;
+        return Ok(());
+      },
     });
     Ok(())
   }

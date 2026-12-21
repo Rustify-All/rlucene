@@ -26,6 +26,7 @@ pub mod double_field_source;
 pub mod dual_float_function;
 pub mod field_cache_source;
 pub mod float_field_source;
+pub mod if_function;
 pub mod int_field_source;
 pub mod linear_float_function;
 pub mod literal_value_source;

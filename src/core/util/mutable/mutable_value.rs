@@ -20,7 +20,8 @@ use crate::core::util::mutable::mutable_value_double::MutableValueDouble;
 use crate::core::util::mutable::mutable_value_float::MutableValueFloat;
 use crate::core::util::mutable::mutable_value_int::MutableValueInt;
 use crate::core::util::mutable::mutable_value_long::MutableValueLong;
-use crate::core::util::number::Number;
+use crate::core::util::mutable::mutable_value_str::MutableValueStr;
+use crate::impl_from_for_enum;
 use std::cmp::Ordering;
 use std::fmt::{self, Display, Formatter};
 
@@ -49,13 +50,32 @@ pub trait MutableValue: Sized + Display + HashCode + PartialEq {
   }
 }
 
-/// The numeric mutable values used by heterogeneous function arguments.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Native objects returned by value sources with different result types.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ValueObject {
+  Double(f64),
+  Float(f32),
+  Int(i32),
+  Long(i64),
+  Str(String),
+}
+
+impl_from_for_enum!(ValueObject,
+  f64 => Double,
+  f32 => Float,
+  i32 => Int,
+  i64 => Long,
+  String => Str,
+);
+
+/// Mutable values used by heterogeneous function arguments.
+#[derive(Clone, Debug, PartialEq)]
 pub enum MutableValueEnum {
   Double(MutableValueDouble),
   Float(MutableValueFloat),
   Int(MutableValueInt),
   Long(MutableValueLong),
+  Str(MutableValueStr),
 }
 
 macro_rules! dispatch_mutable_value {
@@ -65,25 +85,35 @@ macro_rules! dispatch_mutable_value {
       Self::Float($v) => $body,
       Self::Int($v) => $body,
       Self::Long($v) => $body,
+      Self::Str($v) => $body,
     }
   };
 }
 
 impl MutableValue for MutableValueEnum {
-  type Object = Number;
+  type Object = ValueObject;
 
   fn copy(&mut self, source: &Self) -> Result<()> {
-    if std::mem::discriminant(self) != std::mem::discriminant(source) {
-      return Err(LuceneError::illegal_argument(
+    match (self, source) {
+      (Self::Double(to), Self::Double(from)) => to.copy(from),
+      (Self::Float(to), Self::Float(from)) => to.copy(from),
+      (Self::Int(to), Self::Int(from)) => to.copy(from),
+      (Self::Long(to), Self::Long(from)) => to.copy(from),
+      (Self::Str(to), Self::Str(from)) => to.copy(from),
+      _ => Err(LuceneError::illegal_argument(
         "incompatible mutable value types",
-      ));
+      )),
     }
-    *self = *source;
-    Ok(())
   }
 
   fn duplicate(&self) -> Result<Self> {
-    Ok(*self)
+    Ok(match self {
+      Self::Double(v) => Self::Double(v.duplicate()?),
+      Self::Float(v) => Self::Float(v.duplicate()?),
+      Self::Int(v) => Self::Int(v.duplicate()?),
+      Self::Long(v) => Self::Long(v.duplicate()?),
+      Self::Str(v) => Self::Str(v.duplicate()?),
+    })
   }
 
   fn equals_same_type(&self, other: &Self) -> bool {
@@ -96,6 +126,7 @@ impl MutableValue for MutableValueEnum {
       (Self::Float(a), Self::Float(b)) => a.compare_same_type(b),
       (Self::Int(a), Self::Int(b)) => a.compare_same_type(b),
       (Self::Long(a), Self::Long(b)) => a.compare_same_type(b),
+      (Self::Str(a), Self::Str(b)) => a.compare_same_type(b),
       // Java compares different classes by identity hash, then by class name.
       // Rust has no Class object, so use the class names directly.
       _ => {
@@ -104,14 +135,15 @@ impl MutableValue for MutableValueEnum {
           Self::Float(_) => "MutableValueFloat",
           Self::Int(_) => "MutableValueInt",
           Self::Long(_) => "MutableValueLong",
+          Self::Str(_) => "MutableValueStr",
         };
         class_name(self).cmp(class_name(other))
       },
     }
   }
 
-  fn to_object(&self) -> Result<Option<Number>> {
-    dispatch_mutable_value!(self, |v| Ok(v.to_object()?.map(Number::from)))
+  fn to_object(&self) -> Result<Option<ValueObject>> {
+    dispatch_mutable_value!(self, |v| Ok(v.to_object()?.map(ValueObject::from)))
   }
 
   fn exists(&self) -> bool {

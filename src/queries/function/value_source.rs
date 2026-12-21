@@ -24,13 +24,16 @@ use crate::impl_from_for_enum;
 use crate::queries::function::function_values::{
   FunctionValues, FunctionValuesEnum, LeafFunctionValues,
 };
+use crate::queries::function::valuesource::bytes_ref_field_source::BytesRefFieldSource;
 use crate::queries::function::valuesource::const_value_source::ConstValueSource;
 use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValueSource;
 use crate::queries::function::valuesource::double_field_source::DoubleFieldSource;
 use crate::queries::function::valuesource::float_field_source::FloatFieldSource;
+use crate::queries::function::valuesource::if_function::IfFunction;
 use crate::queries::function::valuesource::int_field_source::IntFieldSource;
 use crate::queries::function::valuesource::linear_float_function::LinearFloatFunction;
+use crate::queries::function::valuesource::literal_value_source::LiteralValueSource;
 use crate::queries::function::valuesource::long_field_source::LongFieldSource;
 use crate::queries::function::valuesource::max_float_function::MaxFloatFunction;
 use crate::queries::function::valuesource::min_float_function::MinFloatFunction;
@@ -88,6 +91,9 @@ pub enum ValueSourceEnum {
   ReciprocalFloat(ReciprocalFloatFunction),
   ScaleFloat(ScaleFloatFunction),
   RangeMapFloat(RangeMapFloatFunction),
+  If(IfFunction),
+  BytesRef(BytesRefFieldSource),
+  Literal(LiteralValueSource),
   DoubleConst(DoubleConstValueSource),
   Int(IntFieldSource),
   Float(FloatFieldSource),
@@ -111,6 +117,9 @@ impl_from_for_enum!(ValueSourceEnum,
   ReciprocalFloatFunction => ReciprocalFloat,
   ScaleFloatFunction => ScaleFloat,
   RangeMapFloatFunction => RangeMapFloat,
+  IfFunction => If,
+  BytesRefFieldSource => BytesRef,
+  LiteralValueSource => Literal,
   DoubleConstValueSource => DoubleConst,
   IntFieldSource => Int,
   FloatFieldSource => Float,
@@ -137,6 +146,9 @@ macro_rules! dispatch_value_source {
       ValueSourceEnum::ReciprocalFloat($vs) => $body,
       ValueSourceEnum::ScaleFloat($vs) => $body,
       ValueSourceEnum::RangeMapFloat($vs) => $body,
+      ValueSourceEnum::If($vs) => $body,
+      ValueSourceEnum::BytesRef($vs) => $body,
+      ValueSourceEnum::Literal($vs) => $body,
       ValueSourceEnum::DoubleConst($vs) => $body,
       ValueSourceEnum::Int($vs) => $body,
       ValueSourceEnum::Float($vs) => $body,
@@ -180,6 +192,9 @@ impl ValueSource for ValueSourceEnum {
       Self::RangeMapFloat(source) => {
         FunctionValuesEnum::RangeMapFloat(Box::new(source.get_values(context)?))
       },
+      Self::If(source) => FunctionValuesEnum::If(Box::new(source.get_values(context)?)),
+      Self::BytesRef(source) => FunctionValuesEnum::BytesRef(Box::new(source.get_values(context)?)),
+      Self::Literal(source) => FunctionValuesEnum::Literal(source.get_values(context)?),
       Self::DoubleConst(source) => FunctionValuesEnum::DoubleConst(source.get_values(context)?),
       Self::Int(source) => FunctionValuesEnum::Int(Box::new(source.get_values(context)?)),
       Self::Float(source) => FunctionValuesEnum::Float(Box::new(source.get_values(context)?)),

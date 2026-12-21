@@ -26,6 +26,26 @@ pub struct MutableValueStr {
   pub exists: bool,
 }
 
+impl Clone for MutableValueStr {
+  fn clone(&self) -> Self {
+    let mut value = BytesRefBuilder::new();
+    *value.bytes_mut() = self.value.bytes().clone();
+    Self {
+      value,
+      exists: self.exists,
+    }
+  }
+}
+
+impl fmt::Debug for MutableValueStr {
+  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    f.debug_struct("MutableValueStr")
+      .field("value", self.value.bytes())
+      .field("exists", &self.exists)
+      .finish()
+  }
+}
+
 impl Default for MutableValueStr {
   fn default() -> Self {
     Self {
