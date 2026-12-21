@@ -665,11 +665,12 @@ impl<S> MappedFloatScorer<'_, S> {
     for block in 0..self.dimension / width {
       let i = block * width;
       for row in rows {
+        // Request both ends of the block before the two inner lines.
         std::hint::black_box([
           row[i],
+          row[i + 3 * stride],
           row[i + stride],
           row[i + 2 * stride],
-          row[i + 3 * stride],
         ]);
       }
     }
