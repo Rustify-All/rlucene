@@ -137,6 +137,10 @@ impl<F: MultiFloatFunction, V: FunctionValues> FunctionValues for MultiFloatValu
 }
 
 #[cfg(not(test))]
+#[expect(
+  clippy::upper_case_acronyms,
+  reason = "Generated scorer variants mirror the public FunctionValuesEnum::IDF variant."
+)]
 pub(crate) mod bulk {
   use super::super::byte_knn_vector_field_source::ByteKnnVectorFieldSource;
   use super::super::byte_vector_similarity_function::ByteVectorSimilarityFunction;

@@ -480,7 +480,15 @@ impl<
   }
 
   fn object_val(&mut self, doc: i32) -> Result<Option<ValueObject>> {
-    dispatch_function_values!(self, |v| Ok(v.object_val(doc)?.map(ValueObject::from)))
+    dispatch_function_values!(@typed self, |v| {
+      Float => Ok(v.object_val(doc)?.map(ValueObject::Float)),
+      Double => Ok(v.object_val(doc)?.map(ValueObject::Double)),
+      Int => Ok(v.object_val(doc)?.map(ValueObject::Int)),
+      Long => Ok(v.object_val(doc)?.map(ValueObject::Long)),
+      If => v.object_val(doc),
+      BytesRef => Ok(v.object_val(doc)?.map(ValueObject::Str)),
+      Literal => Ok(v.object_val(doc)?.map(ValueObject::Str)),
+    })
   }
 
   fn exists(&mut self, doc: i32) -> Result<bool> {
@@ -621,6 +629,10 @@ pub(crate) use function_value_types;
 
 pub use range_scorer::NumericRangeScorer;
 
+#[expect(
+  clippy::upper_case_acronyms,
+  reason = "Generated scorer variants mirror the public FunctionValuesEnum::IDF variant."
+)]
 mod range_scorer {
   use super::*;
   use crate::core::search::approximation_disi::{ApproximationBitSetAccess, ApproximationDISI};
@@ -736,14 +748,18 @@ impl<
         exists: true,
       }),
       BytesRef => {
-        let MutableValueEnum::Str(mval) = &mut self.mval else { unreachable!() };
+        let MutableValueEnum::Str(mval) = &mut self.mval else {
+          return Err(LuceneError::illegal_state("BytesRef requires a string value filler"));
+        };
         mval.exists = v.exists(doc)?;
         mval.value.clear();
         v.bytes_val(doc, &mut mval.value)?;
         return Ok(());
       },
       Literal => {
-        let MutableValueEnum::Str(mval) = &mut self.mval else { unreachable!() };
+        let MutableValueEnum::Str(mval) = &mut self.mval else {
+          return Err(LuceneError::illegal_state("Literal requires a string value filler"));
+        };
         mval.exists = v.bytes_val(doc, &mut mval.value)?;
         return Ok(());
       },

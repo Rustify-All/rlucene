@@ -49,15 +49,15 @@ impl<S, V: KnnVectorValues> VectorFieldFunction<S, V> {
     self.vectors.as_mut().map(|(_, iterator)| iterator)
   }
 
-  pub(super) fn to_string(&mut self, doc: i32) -> Result<String>
+  pub(super) fn to_string(values: &mut Self, doc: i32) -> Result<String>
   where
     S: ValueSource,
     Self: FunctionValues,
   {
     Ok(format!(
       "{}{}",
-      self.value_source.description(),
-      self.str_val(doc)?.as_deref().unwrap_or("null")
+      values.value_source.description(),
+      values.str_val(doc)?.as_deref().unwrap_or("null")
     ))
   }
 
