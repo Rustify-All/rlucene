@@ -628,6 +628,10 @@ impl<S: RandomVectorScorer> RandomVectorScorer for MappedFloatScorer<'_, S> {
       && let Some(end) = start.checked_add(self.dimension)
       && let Some(row) = self.vectors.get(start..end)
     {
+      // An unaligned row can extend into one more cache line.
+      if let Some(&last) = row.last() {
+        std::hint::black_box(last);
+      }
       // Touch four cache lines at a time. Scoring reads the entire row,
       // including any tail that doesn't fill a block.
       let stride = self.prefetch_stride;
