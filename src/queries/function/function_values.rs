@@ -44,7 +44,9 @@ use crate::queries::function::valuesource::bytes_ref_field_source::{
 };
 use crate::queries::function::valuesource::const_value_source::ConstValues;
 use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
-use crate::queries::function::valuesource::doc_freq_value_source::ConstIntDocValues;
+use crate::queries::function::valuesource::doc_freq_value_source::{
+  ConstDoubleDocValues, ConstIntDocValues,
+};
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValues;
 use crate::queries::function::valuesource::double_field_source::{
   DoubleFieldSource, DoubleFieldValues,
@@ -285,6 +287,7 @@ pub enum FunctionValuesEnum<N, M, B = EmptyBinary, S = EmptySorted, T: Terms = E
   Literal(LiteralValues),
   TermFreq(Box<TermFreqValues<T>>),
   ConstInt(Box<ConstIntDocValues>),
+  IDF(Box<ConstDoubleDocValues>),
   TotalTermFreq(TotalTermFreqValues),
   DoubleConst(DoubleConstValues),
   Int(Box<IntFieldValues<IntFieldSource, N>>),
@@ -357,6 +360,7 @@ macro_rules! dispatch_function_values {
       FunctionValuesEnum::Literal($v) => $literal,
       FunctionValuesEnum::TermFreq($v) => $int,
       FunctionValuesEnum::ConstInt($v) => $int,
+      FunctionValuesEnum::IDF($v) => $double,
       FunctionValuesEnum::TotalTermFreq($v) => $long,
       FunctionValuesEnum::DoubleConst($v) => $double,
       FunctionValuesEnum::Int($v) => $int,
@@ -541,6 +545,7 @@ macro_rules! function_value_types {
         BytesRef: BytesRefFieldValues<B, S> => BytesRefRange,
         TermFreq: TermFreqValues<T> => IntRange,
         ConstInt: ConstIntDocValues => IntRange,
+        IDF: ConstDoubleDocValues => DoubleRange,
         Int: IntFieldValues<IntFieldSource, N> => IntRange,
         Float: FloatFieldValues<FloatFieldSource, N> => FloatRange,
         Double: DoubleFieldValues<DoubleFieldSource, N> => DoubleRange,

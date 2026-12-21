@@ -18,6 +18,7 @@ use crate::core::index::field_invert_state::FieldInvertState;
 use crate::core::index::index_options::IndexOptions;
 use crate::core::search::collection_statistics::CollectionStatistics;
 use crate::core::search::explanation::Explanation;
+use crate::core::search::similarities_impl::tf_idf_similarity::TFIDFSimilarity;
 use crate::core::search::term_statistics::TermStatistics;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::small_float::SmallFloat;
@@ -79,6 +80,12 @@ use std::sync::Arc;
 /// your scorer’s explanation method to detail how the score was computed, passing in the
 /// document ID and a frequency explanation.
 pub trait Similarity: Display + Send + Sync + 'static {
+  /// Resolves the TF-IDF similarity for a field, as in Lucene's IDFValueSource.asTFIDF.
+  /// Per-field wrappers delegate to the similarity selected for this field.
+  fn as_tfidf(&self, _field: &str) -> Option<TFIDFSimilarity> {
+    None
+  }
+
   /// Returns `true` if overlap tokens (tokens with a position increment of `0`) are
   /// discounted from the document’s length.
   fn get_discount_overlaps(&self) -> bool {
@@ -156,6 +163,10 @@ pub type SimilaritySimScorer<
   SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,
 > = <SIM as Similarity>::SimScorer;
 impl<T: ?Sized + Similarity> Similarity for Box<T> {
+  fn as_tfidf(&self, field: &str) -> Option<TFIDFSimilarity> {
+    (**self).as_tfidf(field)
+  }
+
   fn get_discount_overlaps(&self) -> bool {
     (**self).get_discount_overlaps()
   }
@@ -286,6 +297,10 @@ impl<T> Similarity for Arc<T>
 where
   T: Similarity,
 {
+  fn as_tfidf(&self, field: &str) -> Option<TFIDFSimilarity> {
+    (**self).as_tfidf(field)
+  }
+
   fn get_discount_overlaps(&self) -> bool {
     (**self).get_discount_overlaps()
   }
@@ -309,6 +324,10 @@ impl<T> Similarity for &'static T
 where
   T: Similarity,
 {
+  fn as_tfidf(&self, field: &str) -> Option<TFIDFSimilarity> {
+    (**self).as_tfidf(field)
+  }
+
   fn get_discount_overlaps(&self) -> bool {
     (**self).get_discount_overlaps()
   }

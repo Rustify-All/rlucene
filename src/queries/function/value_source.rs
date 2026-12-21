@@ -31,6 +31,7 @@ use crate::queries::function::valuesource::doc_freq_value_source::DocFreqValueSo
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValueSource;
 use crate::queries::function::valuesource::double_field_source::DoubleFieldSource;
 use crate::queries::function::valuesource::float_field_source::FloatFieldSource;
+use crate::queries::function::valuesource::idf_value_source::IDFValueSource;
 use crate::queries::function::valuesource::if_function::IfFunction;
 use crate::queries::function::valuesource::int_field_source::IntFieldSource;
 use crate::queries::function::valuesource::linear_float_function::LinearFloatFunction;
@@ -100,6 +101,7 @@ pub enum ValueSourceEnum {
   If(IfFunction),
   BytesRef(BytesRefFieldSource),
   Literal(LiteralValueSource),
+  IDF(IDFValueSource),
   TermFreq(TermFreqValueSource),
   DocFreq(DocFreqValueSource),
   MaxDoc(MaxDocValueSource),
@@ -132,6 +134,7 @@ impl_from_for_enum!(ValueSourceEnum,
   IfFunction => If,
   BytesRefFieldSource => BytesRef,
   LiteralValueSource => Literal,
+  IDFValueSource => IDF,
   TermFreqValueSource => TermFreq,
   DocFreqValueSource => DocFreq,
   MaxDocValueSource => MaxDoc,
@@ -167,6 +170,7 @@ macro_rules! dispatch_value_source {
       ValueSourceEnum::If($vs) => $body,
       ValueSourceEnum::BytesRef($vs) => $body,
       ValueSourceEnum::Literal($vs) => $body,
+      ValueSourceEnum::IDF($vs) => $body,
       ValueSourceEnum::TermFreq($vs) => $body,
       ValueSourceEnum::DocFreq($vs) => $body,
       ValueSourceEnum::MaxDoc($vs) => $body,
@@ -219,6 +223,7 @@ impl ValueSource for ValueSourceEnum {
       Self::If(source) => FunctionValuesEnum::If(Box::new(source.get_values(context)?)),
       Self::BytesRef(source) => FunctionValuesEnum::BytesRef(Box::new(source.get_values(context)?)),
       Self::Literal(source) => FunctionValuesEnum::Literal(source.get_values(context)?),
+      Self::IDF(source) => FunctionValuesEnum::IDF(Box::new(source.get_values(context)?)),
       Self::TermFreq(source) => FunctionValuesEnum::TermFreq(Box::new(source.get_values(context)?)),
       Self::DocFreq(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),
       Self::MaxDoc(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),

@@ -185,6 +185,10 @@ impl Similarity for ByteEncodingBoostSimilarity {
 struct MySimProvider;
 
 impl Similarity for MySimProvider {
+  fn as_tfidf(&self, field: &str) -> Option<TFIDFSimilarity> {
+    self.get(field).as_tfidf(field)
+  }
+
   fn compute_norm(&self, state: &FieldInvertState) -> Result<i64> {
     PerFieldSimilarityWrapper::compute_norm(self, state)
   }
@@ -238,6 +242,13 @@ impl Display for TestSimilarityEnum {
 }
 
 impl Similarity for TestSimilarityEnum {
+  fn as_tfidf(&self, field: &str) -> Option<TFIDFSimilarity> {
+    match self {
+      Self::Classic(sim) => sim.as_tfidf(field),
+      Self::ByteEncodingBoost(sim) => sim.as_tfidf(field),
+    }
+  }
+
   fn get_discount_overlaps(&self) -> bool {
     match self {
       TestSimilarityEnum::ByteEncodingBoost(_) => true,

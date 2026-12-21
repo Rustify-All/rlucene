@@ -22,7 +22,8 @@ use crate::core::util::error::lucene_error::Result;
 /// Provides the ability to use a different [`Similarity`] for different fields.
 ///
 /// Implementations should implement [`Self::get`] to return an appropriate [`Similarity`] for the field.
-/// (for example, using field-specific parameter values) for the field.
+/// For `Similarity::as_tfidf`, forward to `self.get(field).as_tfidf(field)` so nested
+/// wrappers can resolve the field's TF-IDF similarity.
 pub trait PerFieldSimilarityWrapper: Similarity {
   fn compute_norm(&self, state: &FieldInvertState) -> Result<i64> {
     self.get(state.get_name()).compute_norm(state)

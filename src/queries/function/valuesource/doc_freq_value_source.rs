@@ -22,6 +22,8 @@ use crate::core::index::{BytesRef, term::Term};
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::number::format_java_float;
+use crate::queries::function::docvalues::double_doc_values::{DoubleDocValues, DoubleRange};
 use crate::queries::function::docvalues::int_doc_values::{IntDocValues, IntRange};
 use crate::queries::function::function_values::{FunctionValues, ValueFiller};
 use crate::queries::function::value_source::ValueSource;
@@ -195,5 +197,101 @@ impl FunctionValues for ConstIntDocValues {
 
   fn get_value_filler(&mut self) -> impl ValueFiller {
     IntDocValues::get_value_filler(self)
+  }
+}
+
+/// The constant double values returned by IDFValueSource.
+pub struct ConstDoubleDocValues {
+  ival: i32,
+  fval: f32,
+  dval: f64,
+  lval: i64,
+  sval: String,
+  description: String,
+}
+
+impl ConstDoubleDocValues {
+  pub(super) fn new(val: f64, parent: &impl ValueSource) -> Self {
+    Self {
+      ival: val as i32,
+      fval: val as f32,
+      dval: val,
+      lval: val as i64,
+      sval: format_java_float(val),
+      description: parent.description(),
+    }
+  }
+}
+
+impl DoubleDocValues for ConstDoubleDocValues {
+  fn double_val(values: &mut Self, _doc: i32) -> Result<f64> {
+    Ok(values.dval)
+  }
+}
+
+impl FunctionValues for ConstDoubleDocValues {
+  type Object = f64;
+  type RangeScorer = ValueSourceScorer<Self, DoubleRange>;
+
+  fn byte_val(&mut self, doc: i32) -> Result<i8> {
+    Ok(self.double_val(doc)? as i32 as i8)
+  }
+
+  fn short_val(&mut self, doc: i32) -> Result<i16> {
+    Ok(self.double_val(doc)? as i32 as i16)
+  }
+
+  fn float_val(&mut self, _doc: i32) -> Result<f32> {
+    Ok(self.fval)
+  }
+
+  fn int_val(&mut self, _doc: i32) -> Result<i32> {
+    Ok(self.ival)
+  }
+
+  fn long_val(&mut self, _doc: i32) -> Result<i64> {
+    Ok(self.lval)
+  }
+
+  fn bool_val(&mut self, doc: i32) -> Result<bool> {
+    Ok(self.double_val(doc)? != 0.0)
+  }
+
+  fn double_val(&mut self, doc: i32) -> Result<f64> {
+    DoubleDocValues::double_val(self, doc)
+  }
+
+  fn str_val(&mut self, _doc: i32) -> Result<Option<String>> {
+    Ok(Some(self.sval.clone()))
+  }
+
+  fn object_val(&mut self, _doc: i32) -> Result<Option<f64>> {
+    Ok(Some(self.dval))
+  }
+
+  fn to_string(&mut self, _doc: i32) -> Result<String> {
+    Ok(format!("{}={}", self.description, self.sval))
+  }
+
+  fn get_range_scorer<LR: LeafReader>(
+    self,
+    reader_context: &LeafReaderContext<LR>,
+    lower_val: Option<&str>,
+    upper_val: Option<&str>,
+    include_lower: bool,
+    include_upper: bool,
+  ) -> Result<Self::RangeScorer> {
+    DoubleDocValues::get_range_scorer(
+      self,
+      reader_context,
+      lower_val,
+      upper_val,
+      include_lower,
+      include_upper,
+    )
+  }
+
+  fn get_value_filler(&mut self) -> impl ValueFiller {
+    DoubleDocValues::get_value_filler(self)
   }
 }

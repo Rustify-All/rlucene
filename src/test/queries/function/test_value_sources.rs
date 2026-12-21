@@ -23,6 +23,7 @@ use crate::core::index::BytesRef;
 use crate::core::search::field_value_hit_queue::TopFieldScoreDoc;
 use crate::core::search::query::Query;
 use crate::core::search::score_doc::ScoreDoc;
+use crate::core::search::similarities_impl::classic_similarity;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::sort::Sort;
 use crate::core::search::sort_field::{SortField, SortFieldType};
@@ -36,7 +37,7 @@ use crate::test_framework::core::search::check_hits::CheckHits;
 use crate::test_framework::core::util::DefaultIndexSearchCRShared;
 use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_index_writer_config_with_analyzer, new_log_merge_policy, new_searcher,
-  random,
+  new_searcher_with_reader_and_similarity, random,
 };
 use std::sync::{Arc, LazyLock};
 
@@ -59,6 +60,7 @@ use crate::queries::function::valuesource::doc_freq_value_source::DocFreqValueSo
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValueSource;
 use crate::queries::function::valuesource::double_field_source::DoubleFieldSource;
 use crate::queries::function::valuesource::float_field_source::FloatFieldSource;
+use crate::queries::function::valuesource::idf_value_source::IDFValueSource;
 use crate::queries::function::valuesource::if_function::IfFunction;
 use crate::queries::function::valuesource::int_field_source::IntFieldSource;
 use crate::queries::function::valuesource::linear_float_function::LinearFloatFunction;
@@ -308,8 +310,16 @@ fn test_float_multi_valued() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires IDFValueSource"]
-fn test_idf() {}
+fn test_idf() -> Result<()> {
+  // Use the same reader with ClassicSimilarity without changing the shared searcher.
+  let searcher = new_searcher_with_reader_and_similarity(
+    SEARCHER.get_index_reader().clone(),
+    Arc::new(classic_similarity::new()),
+  )?;
+  let vs = IDFValueSource::new("bogus", "bogus", "text", BytesRef::from_string("test"));
+  assert_hits(&searcher, FunctionQuery::new(vs.clone()), [1.0, 1.0])?;
+  assert_all_exist(&searcher, &vs)
+}
 
 #[test]
 fn test_if() -> Result<()> {

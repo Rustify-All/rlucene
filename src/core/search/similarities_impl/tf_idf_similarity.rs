@@ -359,6 +359,10 @@ impl Display for TFIDFSimilarity {
 }
 
 impl Similarity for TFIDFSimilarity {
+  fn as_tfidf(&self, _field: &str) -> Option<TFIDFSimilarity> {
+    Some(self.clone())
+  }
+
   fn get_discount_overlaps(&self) -> bool {
     self.discount_overlaps
   }
