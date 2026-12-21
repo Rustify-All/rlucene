@@ -20,7 +20,18 @@ use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::util::error::lucene_error::Result;
+use crate::impl_from_for_enum;
 use crate::queries::function::function_values::FunctionValues;
+use crate::queries::function::valuesource::const_value_source::ConstValueSource;
+use crate::queries::function::valuesource::double_const_value_source::DoubleConstValueSource;
+use crate::queries::function::valuesource::double_field_source::DoubleFieldSource;
+use crate::queries::function::valuesource::float_field_source::FloatFieldSource;
+use crate::queries::function::valuesource::int_field_source::IntFieldSource;
+use crate::queries::function::valuesource::long_field_source::LongFieldSource;
+use crate::queries::function::valuesource::multi_valued_double_field_source::MultiValuedDoubleFieldSource;
+use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
+use crate::queries::function::valuesource::multi_valued_int_field_source::MultiValuedIntFieldSource;
+use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
 use std::fmt::Display;
 use std::hash::Hash;
 
@@ -47,5 +58,68 @@ pub trait ValueSource: Display + Eq + Hash {
     _searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<()> {
     Ok(())
+  }
+}
+
+/// Value sources used by function queries. Resolve the concrete type once per leaf,
+/// so that each scorer owns its native FunctionValues.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub enum ValueSourceEnum {
+  Const(ConstValueSource),
+  DoubleConst(DoubleConstValueSource),
+  Int(IntFieldSource),
+  Float(FloatFieldSource),
+  Double(DoubleFieldSource),
+  Long(LongFieldSource),
+  MultiValuedInt(MultiValuedIntFieldSource),
+  MultiValuedFloat(MultiValuedFloatFieldSource),
+  MultiValuedDouble(MultiValuedDoubleFieldSource),
+  MultiValuedLong(MultiValuedLongFieldSource),
+}
+
+impl_from_for_enum!(ValueSourceEnum,
+  ConstValueSource => Const,
+  DoubleConstValueSource => DoubleConst,
+  IntFieldSource => Int,
+  FloatFieldSource => Float,
+  DoubleFieldSource => Double,
+  LongFieldSource => Long,
+  MultiValuedIntFieldSource => MultiValuedInt,
+  MultiValuedFloatFieldSource => MultiValuedFloat,
+  MultiValuedDoubleFieldSource => MultiValuedDouble,
+  MultiValuedLongFieldSource => MultiValuedLong,
+);
+
+macro_rules! dispatch_value_source {
+  ($source:expr, |$vs:ident| $body:expr) => {{
+    use $crate::queries::function::value_source::ValueSourceEnum;
+    match $source {
+      ValueSourceEnum::Const($vs) => $body,
+      ValueSourceEnum::DoubleConst($vs) => $body,
+      ValueSourceEnum::Int($vs) => $body,
+      ValueSourceEnum::Float($vs) => $body,
+      ValueSourceEnum::Double($vs) => $body,
+      ValueSourceEnum::Long($vs) => $body,
+      ValueSourceEnum::MultiValuedInt($vs) => $body,
+      ValueSourceEnum::MultiValuedFloat($vs) => $body,
+      ValueSourceEnum::MultiValuedDouble($vs) => $body,
+      ValueSourceEnum::MultiValuedLong($vs) => $body,
+    }
+  }};
+}
+pub(crate) use dispatch_value_source;
+
+impl ValueSourceEnum {
+  pub fn create_weight<IRC: IndexReaderContext + 'static, SIM: Similarity>(
+    &mut self,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<()> {
+    dispatch_value_source!(self, |source| source.create_weight(searcher))
+  }
+}
+
+impl Display for ValueSourceEnum {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    dispatch_value_source!(self, |vs| Display::fmt(vs, f))
   }
 }

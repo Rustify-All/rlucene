@@ -19,6 +19,7 @@
 
 pub mod docvalues;
 pub mod function_match_query;
+pub mod function_query;
 pub mod function_score_query;
 pub mod function_values;
 pub mod index_reader_functions;

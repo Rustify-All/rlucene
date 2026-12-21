@@ -30,6 +30,7 @@ use crate::core::geo::geometry::Geometry;
 use crate::core::geo::lat_lon_geometry::{LatLonGeometryEnumComponent2D, LatLonGeometryType};
 use crate::core::geo::xy_geometry::{XYGeometryEnum, XYGeometryType};
 use crate::core::index::doc_values::NumericDocValuesEnum3WithEmpty;
+use crate::core::index::doc_values::NumericDocValuesWithEmpty;
 use crate::core::index::doc_values::{
   BinaryDocValuesWithEmpty, SortedDocValuesWithEmpty, SortedNumericDocValuesEnum3WithEmpty,
 };
@@ -74,6 +75,9 @@ use crate::core::search::scorer::{Scorer, ScorerEnum2, ScorerEnum3, ScorerEnum4,
 use crate::core::search::scorer_types::{LeafScorerTypes, ScorerTypes};
 use crate::core::search::similarities_impl::similarities::SimilaritySimScorer;
 use crate::core::search::sloppy_phrase_matcher::SloppyPhraseMatcher;
+use crate::core::search::sorted_numeric_selector::{
+  FilterNumericDocValuesImpl1, FilterNumericDocValuesImpl2, SelectedNumericDocValues,
+};
 use crate::core::search::term_query::TermQuerySimScorer;
 use crate::core::search::term_scorer::{ImpactsTermState, PostingsTermState, TermScorer};
 use crate::core::search::two_phase_iterator::TwoPhaseIteratorEnum2;
@@ -90,10 +94,25 @@ use crate::core::util::doc_id_set_builder::OwnedDocIdSetBuilderIterator;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::fixed_bit_set::FixedBitSet;
 use crate::queries::function::function_match_query::FunctionMatchTwoPhaseIterator;
+use crate::queries::function::function_query::AllScorer;
 use crate::queries::function::function_score_query::{
   FunctionScoreScorer, MultiplicativeBoostValues, QueryBoostValues,
 };
 use crate::queries::function::index_reader_functions::TermFreqDoubleValues;
+use crate::queries::function::valuesource::const_value_source::ConstValues;
+use crate::queries::function::valuesource::double_const_value_source::DoubleConstValues;
+use crate::queries::function::valuesource::double_field_source::{
+  DoubleFieldSource, DoubleFieldValues,
+};
+use crate::queries::function::valuesource::float_field_source::{
+  FloatFieldSource, FloatFieldValues,
+};
+use crate::queries::function::valuesource::int_field_source::{IntFieldSource, IntFieldValues};
+use crate::queries::function::valuesource::long_field_source::{LongFieldSource, LongFieldValues};
+use crate::queries::function::valuesource::multi_valued_double_field_source::MultiValuedDoubleFieldSource;
+use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
+use crate::queries::function::valuesource::multi_valued_int_field_source::MultiValuedIntFieldSource;
+use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
 use crate::queries::payloads::average_payload_function::AveragePayloadFunction;
 use crate::queries::payloads::max_payload_function::MaxPayloadFunction;
 use crate::queries::payloads::min_payload_function::MinPayloadFunction;
@@ -461,6 +480,16 @@ scorer_nodes! {
     BlendedTermsTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopDisiState<BlendedIterator<ST>>> => test,
     BinaryRange: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<binary_range_field_range_query::BinaryRangeFieldRangeTPI<BinaryDocValuesWithEmpty<ST::Binary>>>> => test,
     BinaryRangeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<binary_range_field_range_query::BinaryRangeFieldRangeTPI<BinaryDocValuesWithEmpty<ST::Binary>>>> => test,
+    FunctionConst: AllScorer<ConstValues> => test,
+    FunctionDoubleConst: AllScorer<DoubleConstValues> => test,
+    FunctionInt: AllScorer<IntFieldValues<IntFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>> => test,
+    FunctionFloat: AllScorer<FloatFieldValues<FloatFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>> => test,
+    FunctionDouble: AllScorer<DoubleFieldValues<DoubleFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>> => test,
+    FunctionLong: AllScorer<LongFieldValues<LongFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>> => test,
+    FunctionMultiValuedInt: AllScorer<IntFieldValues<MultiValuedIntFieldSource,SelectedNumericDocValues<OwnedSortedNumeric<ST>>>> => test,
+    FunctionMultiValuedFloat: AllScorer<FloatFieldValues<MultiValuedFloatFieldSource,FilterNumericDocValuesImpl1<SelectedNumericDocValues<OwnedSortedNumeric<ST>>>>> => test,
+    FunctionMultiValuedDouble: AllScorer<DoubleFieldValues<MultiValuedDoubleFieldSource,FilterNumericDocValuesImpl2<SelectedNumericDocValues<OwnedSortedNumeric<ST>>>>> => test,
+    FunctionMultiValuedLong: AllScorer<LongFieldValues<MultiValuedLongFieldSource,SelectedNumericDocValues<OwnedSortedNumeric<ST>>>> => test,
     FunctionMatchDoubleField: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FieldFunctionMatchTwoPhase<ST, DoubleBitsDecoder>>> => test,
     FunctionMatchDoubleFieldTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FieldFunctionMatchTwoPhase<ST, DoubleBitsDecoder>>> => test,
     FunctionMatchFloatField: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FieldFunctionMatchTwoPhase<ST, FloatBitsDecoder>>> => test,
