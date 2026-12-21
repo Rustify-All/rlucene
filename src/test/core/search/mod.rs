@@ -131,6 +131,7 @@ mod test_sloppy_phrase_query2;
 mod test_sort;
 mod test_sort_optimization;
 pub(crate) mod test_sort_random;
+mod test_sort_rescorer;
 mod test_sorted_numeric_sort_field;
 mod test_sorted_set_selector;
 mod test_sorted_set_sort_field;
