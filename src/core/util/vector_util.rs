@@ -33,6 +33,7 @@ impl VectorUtil {
   const EPSILON: f64 = 1e-4f64;
   const XOR_BIT_COUNT_STRIDE_AS_INT: bool = cfg!(target_arch = "aarch64");
 
+  #[inline]
   pub fn dot_product_f32(&self, a: &[f32], b: &[f32]) -> Result<f32> {
     if a.len() != b.len() {
       return Err(LuceneError::illegal_argument(format!(

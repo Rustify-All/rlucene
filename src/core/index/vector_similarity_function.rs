@@ -122,6 +122,7 @@ impl VectorSimilarity for DotProductSimilarity {
   fn function(self) -> VectorSimilarityFunction {
     VectorSimilarityFunction::DotProduct
   }
+  #[inline]
   fn compare_f32(&self, v1: &[f32], v2: &[f32]) -> Result<f32> {
     let dot = VECTOR_UTIL.dot_product_f32(v1, v2)?;
     Ok(CoreHelper::max_f32((1.0 + dot) / 2.0, 0.0))
@@ -161,6 +162,7 @@ impl VectorSimilarity for MaximumInnerProductSimilarity {
   fn function(self) -> VectorSimilarityFunction {
     VectorSimilarityFunction::MaximumInnerProduct
   }
+  #[inline]
   fn compare_f32(&self, v1: &[f32], v2: &[f32]) -> Result<f32> {
     let dot = VECTOR_UTIL.dot_product_f32(v1, v2)?;
     Ok(VectorUtil::scale_max_inner_product_score(dot))
