@@ -41,6 +41,7 @@ pub mod multi_valued_int_field_source;
 pub mod multi_valued_long_field_source;
 pub mod pow_float_function;
 pub mod product_float_function;
+pub mod range_map_float_function;
 pub mod reciprocal_float_function;
 pub mod scale_float_function;
 pub mod sorted_set_field_source;

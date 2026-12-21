@@ -56,6 +56,7 @@ use crate::queries::function::valuesource::multi_valued_int_field_source::MultiV
 use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
 use crate::queries::function::valuesource::pow_float_function::PowFloatFunction;
 use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
+use crate::queries::function::valuesource::range_map_float_function::RangeMapFloatValues;
 use crate::queries::function::valuesource::reciprocal_float_function::ReciprocalFloatValues;
 use crate::queries::function::valuesource::scale_float_function::ScaleFloatValues;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
@@ -265,6 +266,7 @@ pub enum FunctionValuesEnum<N, M> {
   LinearFloat(Box<LinearFloatValues<Self>>),
   ReciprocalFloat(Box<ReciprocalFloatValues<Self>>),
   ScaleFloat(Box<ScaleFloatValues<Self>>),
+  RangeMapFloat(Box<RangeMapFloatValues<Self>>),
   DoubleConst(DoubleConstValues),
   Int(Box<IntFieldValues<IntFieldSource, N>>),
   Float(Box<FloatFieldValues<FloatFieldSource, N>>),
@@ -323,6 +325,7 @@ macro_rules! dispatch_function_values {
       FunctionValuesEnum::LinearFloat($v) => $float,
       FunctionValuesEnum::ReciprocalFloat($v) => $float,
       FunctionValuesEnum::ScaleFloat($v) => $float,
+      FunctionValuesEnum::RangeMapFloat($v) => $float,
       FunctionValuesEnum::DoubleConst($v) => $double,
       FunctionValuesEnum::Int($v) => $int,
       FunctionValuesEnum::Float($v) => $float,
@@ -494,6 +497,7 @@ macro_rules! numeric_value_types {
         LinearFloat: LinearFloatValues<FunctionValuesEnum<N, M>> => FloatRange,
         ReciprocalFloat: ReciprocalFloatValues<FunctionValuesEnum<N, M>> => FloatRange,
         ScaleFloat: ScaleFloatValues<FunctionValuesEnum<N, M>> => FloatRange,
+        RangeMapFloat: RangeMapFloatValues<FunctionValuesEnum<N, M>> => FloatRange,
         Int: IntFieldValues<IntFieldSource, N> => IntRange,
         Float: FloatFieldValues<FloatFieldSource, N> => FloatRange,
         Double: DoubleFieldValues<DoubleFieldSource, N> => DoubleRange,

@@ -17,7 +17,10 @@
 use crate::core::search::boost_query::BoostQuery;
 use crate::core::util::error::lucene_error::Result;
 use crate::queries::function::function_query::FunctionQuery;
+use crate::queries::function::function_values::FunctionValues;
+use crate::queries::function::value_source::ValueSource;
 use crate::queries::function::valuesource::const_value_source::ConstValueSource;
+use crate::queries::function::valuesource::range_map_float_function::RangeMapFloatFunction;
 use crate::test_framework::core::search::base_explanation_test_case::{
   BaseExplanationTestCase, BaseExplanationTestContext, before_class_test_explanations,
 };
@@ -47,5 +50,26 @@ fn test_boost() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires RangeMapFloatFunction"]
-fn test_map_function() {}
+fn test_map_function() -> Result<()> {
+  let rff = RangeMapFloatFunction::new(ConstValueSource::new(3.0), 0.0, 1.0, 2.0, Some(4.0));
+  let q = FunctionQuery::new(rff.clone());
+  TestFunctionQueryExplanations.q_test(&mut random(), &CONTEXT.searcher, q, &[0, 1, 2, 3])?;
+  let leaf = &CONTEXT.searcher.get_leaf_contexts()?[0];
+  assert_eq!(
+    "map(const(3.0),0.0,1.0,const(2.0),const(4.0))",
+    rff.description()
+  );
+  assert_eq!(
+    "map(const(3.0),min=0.0,max=1.0,target=const(2.0),defaultVal=const(4.0))",
+    rff.get_values(leaf)?.to_string(123)?
+  );
+
+  // No default value, so the source value is used.
+  let rff = RangeMapFloatFunction::new(ConstValueSource::new(3.0), 0.0, 1.0, 2.0, None);
+  assert_eq!("map(const(3.0),0.0,1.0,const(2.0),null)", rff.description());
+  assert_eq!(
+    "map(const(3.0),min=0.0,max=1.0,target=const(2.0),defaultVal=null)",
+    rff.get_values(leaf)?.to_string(123)?
+  );
+  Ok(())
+}

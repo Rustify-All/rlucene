@@ -155,6 +155,7 @@ pub(crate) mod bulk {
   use super::super::multi_valued_long_field_source::MultiValuedLongFieldSource;
   use super::super::pow_float_function::PowFloatFunction;
   use super::super::product_float_function::ProductFloatFunction;
+  use super::super::range_map_float_function::RangeMapFloatValues;
   use super::super::reciprocal_float_function::ReciprocalFloatValues;
   use super::super::scale_float_function::ScaleFloatValues;
   use super::super::sum_float_function::SumFloatFunction;
@@ -239,15 +240,29 @@ pub(crate) mod bulk {
   macro_rules! multi_float_bulk_scorer {
     ($name:ident, $scorer:ident, $function:ident, $values:ident,
      $( $variant:ident: $ty:ty => $unpack:expr, )+) => {
-      float_bulk_scorer!($name, $scorer, [F: $function],
-        $( $variant: $values<F, $ty>, )+
-        Other: $values<F, FunctionValuesEnum<N, M>>,
+      multi_float_bulk_scorer!(@impl $name, $scorer, [F: $function],
+        $values<F, FunctionValuesEnum<N, M>>,
+        $( $variant: $values<F, $ty> => $unpack, )+
+      );
+    };
+    ($name:ident, $scorer:ident, $values:ident,
+     $( $variant:ident: $ty:ty => $unpack:expr, )+) => {
+      multi_float_bulk_scorer!(@impl $name, $scorer, [],
+        $values<FunctionValuesEnum<N, M>>,
+        $( $variant: $values<$ty> => $unpack, )+
+      );
+    };
+    (@impl $name:ident, $scorer:ident, [$($f:ident: $function:ident)?], $args:ty,
+     $( $variant:ident: $ty:ty => $unpack:expr, )+) => {
+      float_bulk_scorer!($name, $scorer, [$($f: $function)?],
+        $( $variant: $ty, )+
+        Other: $args,
       );
 
-      impl<F: $function, N: NumericDocValues, M: NumericDocValues>
-        From<$scorer<$values<F, FunctionValuesEnum<N, M>>>> for $name<F, N, M>
+      impl<$($f: $function,)? N: NumericDocValues, M: NumericDocValues>
+        From<$scorer<$args>> for $name<$($f,)? N, M>
       {
-        fn from(mut scorer: $scorer<$values<F, FunctionValuesEnum<N, M>>>) -> Self {
+        fn from(mut scorer: $scorer<$args>) -> Self {
           match scorer.values_mut().first_if_same_type() {
             $( Some(FunctionValuesEnum::$variant(_)) => {
               typed_bulk_scorer!(scorer, $variant, $unpack)
@@ -292,6 +307,8 @@ pub(crate) mod bulk {
       multi_float_bulk_scorer!(MultiFloatRangeBulkScorer, RangeScorer, MultiFloatFunction, MultiFloatValues, $($values)*);
       multi_float_bulk_scorer!(DualFloatBulkScorer, AllScorer, DualFloatFunction, DualFloatValues, $($values)*);
       multi_float_bulk_scorer!(DualFloatRangeBulkScorer, RangeScorer, DualFloatFunction, DualFloatValues, $($values)*);
+      multi_float_bulk_scorer!(RangeMapFloatBulkScorer, AllScorer, RangeMapFloatValues, $($values)*);
+      multi_float_bulk_scorer!(RangeMapFloatRangeBulkScorer, RangeScorer, RangeMapFloatValues, $($values)*);
       single_float_bulk_scorer!(LinearFloatBulkScorer, AllScorer, LinearFloatValues, $($values)*);
       single_float_bulk_scorer!(LinearFloatRangeBulkScorer, RangeScorer, LinearFloatValues, $($values)*);
       single_float_bulk_scorer!(ReciprocalFloatBulkScorer, AllScorer, ReciprocalFloatValues, $($values)*);

@@ -74,6 +74,7 @@ use crate::queries::function::valuesource::multi_valued_int_field_source::MultiV
 use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
 use crate::queries::function::valuesource::pow_float_function::PowFloatFunction;
 use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
+use crate::queries::function::valuesource::range_map_float_function::RangeMapFloatFunction;
 use crate::queries::function::valuesource::reciprocal_float_function::ReciprocalFloatFunction;
 use crate::queries::function::valuesource::scale_float_function::ScaleFloatFunction;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
@@ -490,8 +491,36 @@ fn test_query_wraped_func_wraped_query() {}
 fn test_query() {}
 
 #[test]
-#[ignore = "requires RangeMapFloatFunction"]
-fn test_range_map() {}
+fn test_range_map() -> Result<()> {
+  assert_hits(
+    &SEARCHER,
+    FunctionQuery::new(RangeMapFloatFunction::new(
+      FloatFieldSource::new("float"),
+      5.0,
+      6.0,
+      1.0,
+      Some(0.0),
+    )),
+    [1.0, 0.0],
+  )?;
+  assert_hits(
+    &SEARCHER,
+    FunctionQuery::new(RangeMapFloatFunction::with_sources(
+      FloatFieldSource::new("float"),
+      5.0,
+      6.0,
+      SumFloatFunction::new([
+        ConstValueSource::new(1.0).into(),
+        ConstValueSource::new(2.0).into(),
+      ]),
+      Some(ConstValueSource::new(11.0).into()),
+    )),
+    [3.0, 11.0],
+  )?;
+  // TODO: What should the rules be for exists()? Source exists and in range and target
+  // exists, or source outside range and default exists?
+  Ok(())
+}
 
 #[test]
 fn test_reciprocal() -> Result<()> {
