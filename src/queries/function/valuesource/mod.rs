@@ -18,6 +18,9 @@
 //! A variety of functions to use with FunctionQuery.
 
 pub mod bytes_ref_field_source;
+pub mod const_number_source;
+pub mod const_value_source;
+pub mod double_const_value_source;
 pub mod double_field_source;
 pub mod field_cache_source;
 pub mod float_field_source;
