@@ -25,6 +25,7 @@ use crate::core::store::memory_segment_index_input::MappedFloatVectors;
 use crate::core::util::bits::Bits;
 use crate::core::util::clone::TryClone;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::hnsw::random_vector_scorer::NeighborBatch;
 use parking_lot::MappedMutexGuard;
 use std::borrow::Cow;
 use std::ops::Deref;
@@ -149,9 +150,22 @@ pub trait FloatVectorValues: KnnVectorValues {
   /// Unsupported providers return `None` and use ordinary vector_value instead.
   fn compare_mapped_float<S: VectorSimilarity>(
     &self,
+    query: &[f32],
+    vector: &[f32],
+    similarity: S,
+  ) -> Option<Result<f32>> {
+    self.compare_mapped_batch(query, vector, similarity, &mut NeighborBatch::default())
+  }
+
+  /// Compare one mapped row against the current query using traversal scratch.
+  /// Providers that only implement single-row comparison keep that path.
+  #[doc(hidden)]
+  fn compare_mapped_batch<S: VectorSimilarity>(
+    &self,
     _query: &[f32],
     _vector: &[f32],
     _similarity: S,
+    _batch: &mut NeighborBatch<'_>,
   ) -> Option<Result<f32>> {
     None
   }

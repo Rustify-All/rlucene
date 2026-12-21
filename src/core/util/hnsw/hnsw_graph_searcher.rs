@@ -24,11 +24,11 @@ use crate::core::util::hnsw::hnsw_concurrent_merge_builder::MergeSearcher;
 use crate::core::util::hnsw::hnsw_graph::HnswGraph;
 use crate::core::util::hnsw::hnsw_graph_builder::GraphBuilderKnnCollector;
 use crate::core::util::hnsw::neighbor_queue::NeighborQueue;
-use crate::core::util::hnsw::random_vector_scorer::RandomVectorScorer;
+use crate::core::util::hnsw::random_vector_scorer::{NeighborBatch, RandomVectorScorer};
 use std::convert::Infallible;
 
 mod traversal {
-  use super::{RandomVectorScorer, Result};
+  use super::{NeighborBatch, RandomVectorScorer, Result};
 
   pub(super) trait TraversalScorer {
     fn supports_neighbor_prefetch(&self) -> bool;
@@ -38,14 +38,14 @@ mod traversal {
       &'a self,
       #[cfg(not(test))] nodes: impl Iterator<Item = usize>,
       #[cfg(test)] nodes: &mut dyn Iterator<Item = usize>,
-      _rows: &mut Vec<&'a [f32]>,
+      _batch: &mut NeighborBatch<'a>,
     ) {
       for node in nodes {
         self.prefetch(node);
       }
     }
 
-    fn score(&self, node: usize) -> Result<f32>;
+    fn score(&self, node: usize, batch: &mut NeighborBatch<'_>) -> Result<f32>;
   }
 
   impl<S: RandomVectorScorer> TraversalScorer for S {
@@ -57,7 +57,7 @@ mod traversal {
       RandomVectorScorer::prefetch(self, node);
     }
 
-    fn score(&self, node: usize) -> Result<f32> {
+    fn score(&self, node: usize, _batch: &mut NeighborBatch<'_>) -> Result<f32> {
       RandomVectorScorer::score(self, node)
     }
   }
@@ -200,10 +200,10 @@ where
     let size = get_graph_size(graph);
     self.prepare_scratch_state(size)?;
 
-    let mut current_score = scorer.score(current_ep)?;
+    let mut batch = NeighborBatch::default();
+    let mut current_score = scorer.score(current_ep, &mut batch)?;
     collector.inc_visited_count(1);
 
-    let mut rows = Vec::new();
     let prefetch_neighbors = DEFAULT_HOOK && scorer.supports_neighbor_prefetch();
     for level in (1..graph.num_levels()?).rev() {
       let mut found_better = true;
@@ -215,7 +215,7 @@ where
         self.graph_seek(graph, level, current_ep)?;
         if prefetch_neighbors {
           let mut nodes = self.unvisited_neighbors(graph.decoded_neighbors());
-          scorer.prefetch_neighbors(&mut nodes, &mut rows);
+          scorer.prefetch_neighbors(&mut nodes, &mut batch);
         }
         let mut friend_ord: usize;
         while {
@@ -232,7 +232,7 @@ where
             return Ok(None);
           }
 
-          let friend_score = scorer.score(friend_ord)?;
+          let friend_score = scorer.score(friend_ord, &mut batch)?;
           collector.inc_visited_count(1);
 
           if friend_score > current_score {
@@ -303,12 +303,13 @@ where
     let size = get_graph_size(&graph);
     self.prepare_scratch_state(size)?;
 
+    let mut batch = NeighborBatch::default();
     for &ep in eps {
       if !self.visited.get_and_set(ep)? {
         if results.early_terminated() {
           break;
         }
-        let score = scorer.score(ep)?;
+        let score = scorer.score(ep, &mut batch)?;
         results.inc_visited_count(1);
         self.candidates.add(ep, score)?;
         if match accept_ords {
@@ -322,7 +323,6 @@ where
     // A bound that holds the minimum similarity to the query vector that a
     // candidate vector must have to be considered.
     let mut min_accepted_similarity = results.min_competitive_similarity()?;
-    let mut rows = Vec::new();
     let prefetch_neighbors = DEFAULT_HOOK && scorer.supports_neighbor_prefetch();
     let borrow_neighbors = T::HAS_BORROWED_NEIGHBORS
       && (DEFAULT_HOOK || matches!(self.hook, HnswGraphSearcherHook::Default));
@@ -336,7 +336,7 @@ where
       self.graph_seek(&mut graph, level, top_node)?;
       if prefetch_neighbors {
         let mut nodes = self.unvisited_neighbors(graph.decoded_neighbors());
-        scorer.prefetch_neighbors(&mut nodes, &mut rows);
+        scorer.prefetch_neighbors(&mut nodes, &mut batch);
       }
       let (mut neighbors, mut fallback_graph) = if borrow_neighbors {
         (Some(graph.borrow_neighbors()?), None)
@@ -385,7 +385,7 @@ where
           scorer.prefetch(next_node as usize);
         }
 
-        let friend_similarity = scorer.score(friend_ord)?;
+        let friend_similarity = scorer.score(friend_ord, &mut batch)?;
         results.inc_visited_count(1);
 
         if friend_similarity > min_accepted_similarity {
@@ -692,17 +692,19 @@ impl<S: RandomVectorScorer> traversal::TraversalScorer for MappedFloatScorer<'_,
     &'a self,
     #[cfg(not(test))] nodes: impl Iterator<Item = usize>,
     #[cfg(test)] nodes: &mut dyn Iterator<Item = usize>,
-    rows: &mut Vec<&'a [f32]>,
+    batch: &mut NeighborBatch<'a>,
   ) {
+    batch.next = 0;
+    let rows = &mut batch.rows;
     rows.clear();
     rows.extend(nodes.filter_map(|node| self.row(node)));
     self.prefetch_rows(rows);
   }
 
   #[inline]
-  fn score(&self, node: usize) -> Result<f32> {
+  fn score(&self, node: usize, batch: &mut NeighborBatch<'_>) -> Result<f32> {
     if let Some(vector) = self.row(node) {
-      self.parent.score_mapped_float(node, vector)
+      self.parent.score_mapped_float(node, vector, batch)
     } else {
       self.parent.score(node)
     }

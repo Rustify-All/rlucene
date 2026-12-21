@@ -14,9 +14,37 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::core::internal::vectorization::default_vector_util_support::DefaultVectorUtilSupport;
 use crate::core::store::memory_segment_index_input::MappedFloatVectors;
 use crate::core::util::bits::{Bits, BitsEnum2};
 use crate::core::util::error::lucene_error::Result;
+
+/// Scratch for a single decoded neighbor list. Only the traversal advances it.
+#[derive(Default)]
+pub struct NeighborBatch<'a> {
+  pub(super) rows: Vec<&'a [f32]>,
+  pub(super) next: usize,
+  // Four independent rows share one query load per SIMD block.
+  dots: [f32; 4],
+}
+
+impl NeighborBatch<'_> {
+  pub(crate) fn take_dot(&mut self, query: &[f32], row: &[f32]) -> Option<f32> {
+    // A hint can be skipped. Never apply a result to a different mapped row.
+    if !std::ptr::eq(*self.rows.get(self.next)?, row) {
+      return None;
+    }
+    // Compute only complete groups on demand. A short tail stays scalar
+    // at the row level and uses the normal similarity implementation.
+    let lane = self.next % self.dots.len();
+    if lane == 0 {
+      let rows = self.rows[self.next..].first_chunk()?;
+      self.dots = DefaultVectorUtilSupport::dot_products(query, *rows);
+    }
+    self.next += 1;
+    Some(self.dots[lane])
+  }
+}
 
 /// A trait for scoring random nodes in batches against an abstract query.
 pub trait RandomVectorScorer {
@@ -48,7 +76,12 @@ pub trait RandomVectorScorer {
 
   /// Called only for a prepared mapped context; ordinary/custom scorers retain
   /// their original score operation and error order.
-  fn score_mapped_float(&self, node: usize, _vector: &[f32]) -> Result<f32> {
+  fn score_mapped_float(
+    &self,
+    node: usize,
+    _vector: &[f32],
+    _batch: &mut NeighborBatch<'_>,
+  ) -> Result<f32> {
     self.score(node)
   }
 

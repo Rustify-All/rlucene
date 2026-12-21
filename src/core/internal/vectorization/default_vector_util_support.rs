@@ -124,6 +124,51 @@ impl DefaultVectorUtilSupport {
     ((acc1 + acc2) + (acc3 + acc4)).reduce_add()
   }
 
+  /// Shares query loads across rows while preserving the single-row reduction order.
+  pub(crate) fn dot_products<const N: usize>(query: &[f32], rows: [&[f32]; N]) -> [f32; N] {
+    let mut offset = 0;
+    let mut sums = [0.0; N];
+    if query.len() > 2 * Self::LANES {
+      let mut acc = [[FloatVector::splat(0.0); 4]; N];
+      // Stop at the last complete block common to all inputs. Remaining
+      // vectors keep the original per-vector checks for short rows.
+      let blocks = rows.map(|r| r.as_chunks::<{ 4 * Self::LANES }>().0);
+      let query_blocks = query.as_chunks::<{ 4 * Self::LANES }>().0;
+      let count = blocks
+        .iter()
+        .fold(query_blocks.len(), |n, r| n.min(r.len()));
+      for (i, block) in query_blocks[..count].iter().enumerate() {
+        let q = block.as_chunks::<{ Self::LANES }>().0;
+        for (row, lanes) in blocks.iter().zip(&mut acc) {
+          let values = &row[i];
+          for ((sum, x), y) in lanes
+            .iter_mut()
+            .zip(q)
+            .zip(values.as_chunks::<{ Self::LANES }>().0)
+          {
+            *sum = Self::fma_vector(FloatVector::from(*x), FloatVector::from(*y), *sum);
+          }
+        }
+        offset += block.len();
+      }
+      for part in query[offset..].as_chunks::<{ Self::LANES }>().0 {
+        let x = FloatVector::from(*part);
+        for (row, lanes) in rows.iter().zip(&mut acc) {
+          let y = FloatVector::from(&row[offset..offset + Self::LANES]);
+          lanes[0] = Self::fma_vector(x, y, lanes[0]);
+        }
+        offset += Self::LANES;
+      }
+      sums = acc.map(|[a, b, c, d]| 0.0 + ((a + b) + (c + d)).reduce_add());
+    }
+    for i in offset..query.len() {
+      for (row, sum) in rows.iter().zip(&mut sums) {
+        *sum = Self::fma_scalar(query[i], row[i], *sum);
+      }
+    }
+    sums
+  }
+
   #[allow(
     clippy::chunks_exact_to_as_chunks,
     reason = "Keep the benchmarked chunk iteration; array-chunk codegen needs separate validation"

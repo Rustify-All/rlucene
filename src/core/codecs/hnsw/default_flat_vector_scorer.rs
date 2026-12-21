@@ -24,7 +24,7 @@ use crate::core::store::memory_segment_index_input::MappedFloatVectors;
 use crate::core::util::bits::Bits;
 use crate::core::util::clone::TryClone;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-use crate::core::util::hnsw::random_vector_scorer::RandomVectorScorer;
+use crate::core::util::hnsw::random_vector_scorer::{NeighborBatch, RandomVectorScorer};
 use crate::core::util::hnsw::random_vector_scorer_supplier::{
   RandomVectorScorerSupplier, vector_values_ram_bytes_used,
 };
@@ -520,14 +520,21 @@ where
   }
 
   #[inline]
-  fn score_mapped_float(&self, node: usize, vector: &[f32]) -> Result<f32> {
-    match self
+  fn score_mapped_float(
+    &self,
+    node: usize,
+    vector: &[f32],
+    batch: &mut NeighborBatch<'_>,
+  ) -> Result<f32> {
+    self
       .values
-      .compare_mapped_float(&self.query, vector, self.similarity_function)
-    {
-      Some(result) => result,
-      None => self.score(node),
-    }
+      .compare_mapped_batch(&self.query, vector, self.similarity_function, batch)
+      .or_else(|| {
+        self
+          .values
+          .compare_mapped_float(&self.query, vector, self.similarity_function)
+      })
+      .unwrap_or_else(|| self.score(node))
   }
 
   #[inline]

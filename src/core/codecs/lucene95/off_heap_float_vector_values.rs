@@ -43,6 +43,7 @@ use crate::core::util::bits::Bits;
 use crate::core::util::clone::TryClone;
 use crate::core::util::dummy::dummy_bits::DummyBits;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::hnsw::random_vector_scorer::NeighborBatch;
 use crate::core::util::hnsw::random_vector_scorer::RandomVectorScorer;
 use crate::core::util::long_values::LongValues;
 use crate::core::util::packed::direct_monotonic_reader::DirectMonotonicReader;
@@ -176,16 +177,23 @@ where
   }
 
   #[inline]
-  fn compare_mapped_float<S: VectorSimilarity>(
+  fn compare_mapped_batch<S: VectorSimilarity>(
     &self,
     query: &[f32],
     vector: &[f32],
     similarity: S,
+    batch: &mut NeighborBatch<'_>,
   ) -> Option<Result<f32>> {
     if !S::SUPPORTS_MAPPED_FLOAT_INPUT {
       return None;
     }
     let _guard = self.inner.lock();
+    if let Some(scale) = S::SCORE_FROM_DOT
+      && let Some(dot) = batch.take_dot(query, vector)
+    {
+      debug_assert!(dot.is_finite());
+      return Some(Ok(scale(dot)));
+    }
     Some(similarity.compare_f32(query, vector))
   }
 
@@ -333,13 +341,16 @@ where
   }
 
   #[inline]
-  fn compare_mapped_float<S: VectorSimilarity>(
+  fn compare_mapped_batch<S: VectorSimilarity>(
     &self,
     query: &[f32],
     vector: &[f32],
     similarity: S,
+    batch: &mut NeighborBatch<'_>,
   ) -> Option<Result<f32>> {
-    self.base.compare_mapped_float(query, vector, similarity)
+    self
+      .base
+      .compare_mapped_batch(query, vector, similarity, batch)
   }
 
   type VectorValue<'v>
@@ -585,13 +596,16 @@ where
   }
 
   #[inline]
-  fn compare_mapped_float<S: VectorSimilarity>(
+  fn compare_mapped_batch<S: VectorSimilarity>(
     &self,
     query: &[f32],
     vector: &[f32],
     similarity: S,
+    batch: &mut NeighborBatch<'_>,
   ) -> Option<Result<f32>> {
-    self.base.compare_mapped_float(query, vector, similarity)
+    self
+      .base
+      .compare_mapped_batch(query, vector, similarity, batch)
   }
 
   type VectorValue<'v>
@@ -901,15 +915,16 @@ where
   }
 
   #[inline]
-  fn compare_mapped_float<S: VectorSimilarity>(
+  fn compare_mapped_batch<S: VectorSimilarity>(
     &self,
     query: &[f32],
     vector: &[f32],
     similarity: S,
+    batch: &mut NeighborBatch<'_>,
   ) -> Option<Result<f32>> {
     match self {
-      Self::Dense(values) => values.compare_mapped_float(query, vector, similarity),
-      Self::Sparse(values) => values.compare_mapped_float(query, vector, similarity),
+      Self::Dense(values) => values.compare_mapped_batch(query, vector, similarity, batch),
+      Self::Sparse(values) => values.compare_mapped_batch(query, vector, similarity, batch),
     }
   }
 
@@ -1079,15 +1094,16 @@ where
   }
 
   #[inline]
-  fn compare_mapped_float<S: VectorSimilarity>(
+  fn compare_mapped_batch<S: VectorSimilarity>(
     &self,
     query: &[f32],
     vector: &[f32],
     similarity: S,
+    batch: &mut NeighborBatch<'_>,
   ) -> Option<Result<f32>> {
     match self {
-      Self::Dense(values) => values.compare_mapped_float(query, vector, similarity),
-      Self::Sparse(values) => values.compare_mapped_float(query, vector, similarity),
+      Self::Dense(values) => values.compare_mapped_batch(query, vector, similarity, batch),
+      Self::Sparse(values) => values.compare_mapped_batch(query, vector, similarity, batch),
       Self::Empty(_) => None,
     }
   }

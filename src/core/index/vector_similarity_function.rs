@@ -85,6 +85,9 @@ pub trait VectorSimilarity: Copy + Send + Sync + std::fmt::Debug {
   /// storage. Custom policies retain their original buffer and slice identity.
   const SUPPORTS_MAPPED_FLOAT_INPUT: bool = false;
 
+  /// Pure conversion for policies that use only the dot product.
+  const SCORE_FROM_DOT: Option<fn(f32) -> f32> = None;
+
   fn function(self) -> VectorSimilarityFunction;
   fn compare_f32(&self, v1: &[f32], v2: &[f32]) -> Result<f32>;
   fn compare_u8(&self, v1: &[u8], v2: &[u8]) -> Result<f32>;
@@ -116,7 +119,14 @@ impl VectorSimilarity for EuclideanSimilarity {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DotProductSimilarity;
 
+impl DotProductSimilarity {
+  fn scale(dot: f32) -> f32 {
+    CoreHelper::max_f32((1.0 + dot) / 2.0, 0.0)
+  }
+}
+
 impl VectorSimilarity for DotProductSimilarity {
+  const SCORE_FROM_DOT: Option<fn(f32) -> f32> = Some(Self::scale);
   const SUPPORTS_MAPPED_FLOAT_INPUT: bool = true;
 
   fn function(self) -> VectorSimilarityFunction {
@@ -125,7 +135,7 @@ impl VectorSimilarity for DotProductSimilarity {
   #[inline]
   fn compare_f32(&self, v1: &[f32], v2: &[f32]) -> Result<f32> {
     let dot = VECTOR_UTIL.dot_product_f32(v1, v2)?;
-    Ok(CoreHelper::max_f32((1.0 + dot) / 2.0, 0.0))
+    Ok(Self::scale(dot))
   }
   fn compare_u8(&self, v1: &[u8], v2: &[u8]) -> Result<f32> {
     VECTOR_UTIL.dot_product_score(v1, v2)
@@ -157,6 +167,7 @@ impl VectorSimilarity for CosineSimilarity {
 pub struct MaximumInnerProductSimilarity;
 
 impl VectorSimilarity for MaximumInnerProductSimilarity {
+  const SCORE_FROM_DOT: Option<fn(f32) -> f32> = Some(VectorUtil::scale_max_inner_product_score);
   const SUPPORTS_MAPPED_FLOAT_INPUT: bool = true;
 
   fn function(self) -> VectorSimilarityFunction {
