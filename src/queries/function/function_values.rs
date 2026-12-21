@@ -35,10 +35,12 @@ use crate::core::util::mutable::mutable_value_long::MutableValueLong;
 use crate::core::util::number::Number;
 use crate::queries::function::value_source_scorer::{ValueSourceMatcher, ValueSourceScorer};
 use crate::queries::function::valuesource::const_value_source::ConstValues;
+use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValues;
 use crate::queries::function::valuesource::double_field_source::{
   DoubleFieldSource, DoubleFieldValues,
 };
+use crate::queries::function::valuesource::dual_float_function::DualFloatValues;
 use crate::queries::function::valuesource::float_field_source::{
   FloatFieldSource, FloatFieldValues,
 };
@@ -51,6 +53,7 @@ use crate::queries::function::valuesource::multi_valued_double_field_source::Mul
 use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
 use crate::queries::function::valuesource::multi_valued_int_field_source::MultiValuedIntFieldSource;
 use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
+use crate::queries::function::valuesource::pow_float_function::PowFloatFunction;
 use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 
@@ -247,13 +250,15 @@ pub trait FunctionValues {
 }
 
 /// Values for the arguments of a compound function, in source order.
-/// Only field iterators are boxed. Nested functions already own their arguments in a Vec.
+/// Field iterators and recursive pairs are boxed. Multi-argument functions own a Vec.
 pub enum FunctionValuesEnum<N, M> {
   Const(ConstValues),
   SumFloat(MultiFloatValues<SumFloatFunction, Self>),
   ProductFloat(MultiFloatValues<ProductFloatFunction, Self>),
   MaxFloat(MultiFloatValues<MaxFloatFunction, Self>),
   MinFloat(MultiFloatValues<MinFloatFunction, Self>),
+  DivFloat(Box<DualFloatValues<DivFloatFunction, Self>>),
+  PowFloat(Box<DualFloatValues<PowFloatFunction, Self>>),
   DoubleConst(DoubleConstValues),
   Int(Box<IntFieldValues<IntFieldSource, N>>),
   Float(Box<FloatFieldValues<FloatFieldSource, N>>),
@@ -307,6 +312,8 @@ macro_rules! dispatch_function_values {
       FunctionValuesEnum::ProductFloat($v) => $float,
       FunctionValuesEnum::MaxFloat($v) => $float,
       FunctionValuesEnum::MinFloat($v) => $float,
+      FunctionValuesEnum::DivFloat($v) => $float,
+      FunctionValuesEnum::PowFloat($v) => $float,
       FunctionValuesEnum::DoubleConst($v) => $double,
       FunctionValuesEnum::Int($v) => $int,
       FunctionValuesEnum::Float($v) => $float,
@@ -460,7 +467,7 @@ impl<N: NumericDocValues, M: NumericDocValues> FunctionValues for FunctionValues
 }
 
 // The native values and range types are shared by the range and bulk scorers.
-// Only the field iterators are boxed in FunctionValuesEnum.
+// Keep inline and boxed values separate for bulk scoring.
 macro_rules! numeric_value_types {
   ($apply:ident) => {
     $apply! {
@@ -473,6 +480,8 @@ macro_rules! numeric_value_types {
         DoubleConst: DoubleConstValues => DoubleRange,
       }
       boxed {
+        DivFloat: DualFloatValues<DivFloatFunction, FunctionValuesEnum<N, M>> => FloatRange,
+        PowFloat: DualFloatValues<PowFloatFunction, FunctionValuesEnum<N, M>> => FloatRange,
         Int: IntFieldValues<IntFieldSource, N> => IntRange,
         Float: FloatFieldValues<FloatFieldSource, N> => FloatRange,
         Double: DoubleFieldValues<DoubleFieldSource, N> => DoubleRange,

@@ -53,6 +53,7 @@ use crate::queries::function::function_query::FunctionQuery;
 use crate::queries::function::function_values::FunctionValues;
 use crate::queries::function::value_source::ValueSource;
 use crate::queries::function::valuesource::const_value_source::ConstValueSource;
+use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValueSource;
 use crate::queries::function::valuesource::double_field_source::DoubleFieldSource;
 use crate::queries::function::valuesource::float_field_source::FloatFieldSource;
@@ -70,6 +71,7 @@ use crate::queries::function::valuesource::multi_valued_double_field_source::Mul
 use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
 use crate::queries::function::valuesource::multi_valued_int_field_source::MultiValuedIntFieldSource;
 use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
+use crate::queries::function::valuesource::pow_float_function::PowFloatFunction;
 use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 use std::fmt::{self, Display, Formatter};
@@ -230,8 +232,15 @@ fn test_const() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires DivFloatFunction"]
-fn test_div() {}
+fn test_div() -> Result<()> {
+  let vs = DivFloatFunction::new(ConstValueSource::new(10.0), ConstValueSource::new(5.0));
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [2.0, 2.0])?;
+  assert_all_exist(&SEARCHER, &vs)?;
+  let vs = DivFloatFunction::new(ConstValueSource::new(10.0), BOGUS_FLOAT_VS.clone());
+  assert_none_exist(&SEARCHER, &vs)?;
+  let vs = DivFloatFunction::new(BOGUS_FLOAT_VS.clone(), ConstValueSource::new(10.0));
+  assert_none_exist(&SEARCHER, &vs)
+}
 
 #[test]
 #[ignore = "requires DocFreqValueSource"]
@@ -439,8 +448,15 @@ fn test_norm() {}
 fn test_num_docs() {}
 
 #[test]
-#[ignore = "requires PowFloatFunction"]
-fn test_pow() {}
+fn test_pow() -> Result<()> {
+  let vs = PowFloatFunction::new(ConstValueSource::new(2.0), ConstValueSource::new(3.0));
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [8.0, 8.0])?;
+  assert_all_exist(&SEARCHER, &vs)?;
+  let vs = PowFloatFunction::new(BOGUS_FLOAT_VS.clone(), ConstValueSource::new(3.0));
+  assert_none_exist(&SEARCHER, &vs)?;
+  let vs = PowFloatFunction::new(ConstValueSource::new(3.0), BOGUS_FLOAT_VS.clone());
+  assert_none_exist(&SEARCHER, &vs)
+}
 
 #[test]
 fn test_product() -> Result<()> {

@@ -25,6 +25,7 @@ use crate::queries::function::function_values::{
   FunctionValues, FunctionValuesEnum, LeafFunctionValues,
 };
 use crate::queries::function::valuesource::const_value_source::ConstValueSource;
+use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValueSource;
 use crate::queries::function::valuesource::double_field_source::DoubleFieldSource;
 use crate::queries::function::valuesource::float_field_source::FloatFieldSource;
@@ -36,6 +37,7 @@ use crate::queries::function::valuesource::multi_valued_double_field_source::Mul
 use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
 use crate::queries::function::valuesource::multi_valued_int_field_source::MultiValuedIntFieldSource;
 use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
+use crate::queries::function::valuesource::pow_float_function::PowFloatFunction;
 use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 use std::fmt::Display;
@@ -76,6 +78,8 @@ pub enum ValueSourceEnum {
   ProductFloat(ProductFloatFunction),
   MaxFloat(MaxFloatFunction),
   MinFloat(MinFloatFunction),
+  DivFloat(DivFloatFunction),
+  PowFloat(PowFloatFunction),
   DoubleConst(DoubleConstValueSource),
   Int(IntFieldSource),
   Float(FloatFieldSource),
@@ -93,6 +97,8 @@ impl_from_for_enum!(ValueSourceEnum,
   ProductFloatFunction => ProductFloat,
   MaxFloatFunction => MaxFloat,
   MinFloatFunction => MinFloat,
+  DivFloatFunction => DivFloat,
+  PowFloatFunction => PowFloat,
   DoubleConstValueSource => DoubleConst,
   IntFieldSource => Int,
   FloatFieldSource => Float,
@@ -113,6 +119,8 @@ macro_rules! dispatch_value_source {
       ValueSourceEnum::ProductFloat($vs) => $body,
       ValueSourceEnum::MaxFloat($vs) => $body,
       ValueSourceEnum::MinFloat($vs) => $body,
+      ValueSourceEnum::DivFloat($vs) => $body,
+      ValueSourceEnum::PowFloat($vs) => $body,
       ValueSourceEnum::DoubleConst($vs) => $body,
       ValueSourceEnum::Int($vs) => $body,
       ValueSourceEnum::Float($vs) => $body,
@@ -142,6 +150,8 @@ impl ValueSource for ValueSourceEnum {
       Self::ProductFloat(source) => FunctionValuesEnum::ProductFloat(source.get_values(context)?),
       Self::MaxFloat(source) => FunctionValuesEnum::MaxFloat(source.get_values(context)?),
       Self::MinFloat(source) => FunctionValuesEnum::MinFloat(source.get_values(context)?),
+      Self::DivFloat(source) => FunctionValuesEnum::DivFloat(Box::new(source.get_values(context)?)),
+      Self::PowFloat(source) => FunctionValuesEnum::PowFloat(Box::new(source.get_values(context)?)),
       Self::DoubleConst(source) => FunctionValuesEnum::DoubleConst(source.get_values(context)?),
       Self::Int(source) => FunctionValuesEnum::Int(Box::new(source.get_values(context)?)),
       Self::Float(source) => FunctionValuesEnum::Float(Box::new(source.get_values(context)?)),

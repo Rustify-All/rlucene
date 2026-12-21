@@ -1,0 +1,93 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+use super::dual_float_function::{DualFloatFunction, DualFloatValues, LeafDualFloatValues};
+use crate::core::index::index_reader_context::IndexReaderContext;
+use crate::core::index::leaf_reader::LeafReader;
+use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::similarities_impl::similarities::Similarity;
+use crate::core::util::error::lucene_error::Result;
+use crate::queries::function::function_values::FunctionValues;
+use crate::queries::function::value_source::{ValueSource, ValueSourceEnum};
+use std::fmt::{self, Display};
+
+/// Divides `a` by `b`.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct DivFloatFunction {
+  a: Box<ValueSourceEnum>,
+  b: Box<ValueSourceEnum>,
+}
+
+impl DivFloatFunction {
+  /// `a` is the numerator and `b` is the denominator.
+  pub fn new<A: Into<ValueSourceEnum>, B: Into<ValueSourceEnum>>(a: A, b: B) -> Self {
+    Self {
+      a: Box::new(a.into()),
+      b: Box::new(b.into()),
+    }
+  }
+}
+
+impl DualFloatFunction for DivFloatFunction {
+  fn name() -> &'static str {
+    "div"
+  }
+
+  fn func<A: FunctionValues, B: FunctionValues>(
+    doc: i32,
+    a_vals: &mut A,
+    b_vals: &mut B,
+  ) -> Result<f32> {
+    Ok(a_vals.float_val(doc)? / b_vals.float_val(doc)?)
+  }
+}
+
+impl ValueSource for DivFloatFunction {
+  type Values<LR: LeafReader> = LeafDualFloatValues<Self, LR>;
+
+  fn description(&self) -> String {
+    format!(
+      "{}({},{})",
+      Self::name(),
+      self.a.description(),
+      self.b.description()
+    )
+  }
+
+  fn get_values<LR: LeafReader + 'static>(
+    &self,
+    context: &LeafReaderContext<LR>,
+  ) -> Result<Self::Values<LR>> {
+    let a_vals = self.a.get_values(context)?;
+    let b_vals = self.b.get_values(context)?;
+    Ok(DualFloatValues::new(a_vals, b_vals))
+  }
+
+  fn create_weight<IRC: IndexReaderContext + 'static, SIM: Similarity>(
+    &mut self,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<()> {
+    self.a.create_weight(searcher)?;
+    self.b.create_weight(searcher)
+  }
+}
+
+impl Display for DivFloatFunction {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str(&self.description())
+  }
+}

@@ -125,11 +125,11 @@ impl<V> AllScorer<V> {
     &mut self.vals
   }
 
-  pub(super) fn with_values<W>(self, vals: W) -> AllScorer<W> {
+  pub(super) fn map_values<W>(self, map: impl FnOnce(V) -> W) -> AllScorer<W> {
     AllScorer {
       boost: self.boost,
       iterator: self.iterator,
-      vals,
+      vals: map(self.vals),
     }
   }
 }

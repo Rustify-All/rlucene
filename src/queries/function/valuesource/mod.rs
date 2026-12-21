@@ -20,8 +20,10 @@
 pub mod bytes_ref_field_source;
 pub mod const_number_source;
 pub mod const_value_source;
+pub mod div_float_function;
 pub mod double_const_value_source;
 pub mod double_field_source;
+pub mod dual_float_function;
 pub mod field_cache_source;
 pub mod float_field_source;
 pub mod int_field_source;
@@ -36,6 +38,7 @@ pub mod multi_valued_double_field_source;
 pub mod multi_valued_float_field_source;
 pub mod multi_valued_int_field_source;
 pub mod multi_valued_long_field_source;
+pub mod pow_float_function;
 pub mod product_float_function;
 pub mod sorted_set_field_source;
 pub mod sum_float_function;

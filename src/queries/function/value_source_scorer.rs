@@ -87,14 +87,17 @@ impl<V: FunctionValues, M: ValueSourceMatcher<V>> ValueSourceScorer<V, M> {
   }
 
   #[cfg(not(test))]
-  pub(super) fn with_values<W: FunctionValues>(self, values: W) -> ValueSourceScorer<W, M>
+  pub(super) fn map_values<W: FunctionValues>(
+    self,
+    map: impl FnOnce(V) -> W,
+  ) -> ValueSourceScorer<W, M>
   where
     M: ValueSourceMatcher<W>,
   {
     let tpi = self.disi.two_phase_iterator;
     ValueSourceScorer {
       disi: as_doc_id_set_iterator(TwoPhaseIteratorImpl {
-        values,
+        values: map(tpi.values),
         approximation: tpi.approximation,
         matches: tpi.matches,
         match_cost: tpi.match_cost,
