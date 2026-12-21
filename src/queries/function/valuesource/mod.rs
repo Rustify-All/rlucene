@@ -17,7 +17,11 @@
 
 //! A variety of functions to use with FunctionQuery.
 
+pub mod byte_knn_vector_field_source;
+pub mod byte_vector_similarity_function;
 pub mod bytes_ref_field_source;
+pub mod const_knn_byte_vector_value_source;
+pub mod const_knn_float_value_source;
 pub mod const_number_source;
 pub mod const_value_source;
 pub mod div_float_function;
@@ -27,6 +31,8 @@ pub mod double_field_source;
 pub mod dual_float_function;
 pub mod field_cache_source;
 pub mod float_field_source;
+pub mod float_knn_vector_field_source;
+pub mod float_vector_similarity_function;
 pub mod idf_value_source;
 pub mod if_function;
 pub mod int_field_source;
@@ -56,3 +62,5 @@ pub mod sum_total_term_freq_value_source;
 pub mod term_freq_value_source;
 pub mod tf_value_source;
 pub mod total_term_freq_value_source;
+pub mod vector_field_function;
+pub mod vector_similarity_function;

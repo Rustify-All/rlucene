@@ -138,7 +138,11 @@ impl<F: MultiFloatFunction, V: FunctionValues> FunctionValues for MultiFloatValu
 
 #[cfg(not(test))]
 pub(crate) mod bulk {
+  use super::super::byte_knn_vector_field_source::ByteKnnVectorFieldSource;
+  use super::super::byte_vector_similarity_function::ByteVectorSimilarityFunction;
   use super::super::bytes_ref_field_source::BytesRefFieldValues;
+  use super::super::const_knn_byte_vector_value_source::ConstKnnByteVectorValueSource;
+  use super::super::const_knn_float_value_source::ConstKnnFloatValueSource;
   use super::super::const_value_source::ConstValues;
   use super::super::div_float_function::DivFloatFunction;
   use super::super::doc_freq_value_source::{ConstDoubleDocValues, ConstIntDocValues};
@@ -146,6 +150,8 @@ pub(crate) mod bulk {
   use super::super::double_field_source::{DoubleFieldSource, DoubleFieldValues};
   use super::super::dual_float_function::{DualFloatFunction, DualFloatValues};
   use super::super::float_field_source::{FloatFieldSource, FloatFieldValues};
+  use super::super::float_knn_vector_field_source::FloatKnnVectorFieldSource;
+  use super::super::float_vector_similarity_function::FloatVectorSimilarityFunction;
   use super::super::if_function::IfValues;
   use super::super::int_field_source::{IntFieldSource, IntFieldValues};
   use super::super::linear_float_function::LinearFloatValues;
@@ -167,13 +173,21 @@ pub(crate) mod bulk {
   use super::super::term_freq_value_source::TermFreqValues;
   use super::super::tf_value_source::TFValues;
   use super::super::total_term_freq_value_source::TotalTermFreqValues;
+  use super::super::vector_field_function::VectorFieldFunction;
+  use super::super::vector_similarity_function::VectorSimilarityValues;
   use super::{MultiFloatFunction, MultiFloatValues};
 
   use crate::core::index::binary_doc_values::BinaryDocValues;
+  use crate::core::index::byte_vector_values::ByteVectorValues;
+  use crate::core::index::float_vector_values::FloatVectorValues;
   use crate::core::index::numeric_doc_values::NumericDocValues;
   use crate::core::index::sorted_doc_values::SortedDocValues;
   use crate::core::index::terms::Terms;
-  use crate::core::search::bulk_scorer::BulkScorer;
+  use crate::core::index::vector_similarity_function::{
+    CosineSimilarity, DotProductSimilarity, EuclideanSimilarity, MaximumInnerProductSimilarity,
+    VectorSimilarityFunction as Similarity,
+  };
+  use crate::core::search::bulk_scorer::{BulkScorer, BulkScorerEnum4};
   use crate::core::search::leaf_collector::LeafCollector;
   use crate::core::search::sorted_numeric_selector::{
     FilterNumericDocValuesImpl1, FilterNumericDocValuesImpl2,
@@ -209,14 +223,13 @@ pub(crate) mod bulk {
   type RangeScorer<V> = ValueSourceScorer<V, FloatRange>;
 
   macro_rules! float_bulk_scorer {
-    ($name:ident, $scorer:ident, [$($f:ident: $function:ident)?],
-     $( $variant:ident: $values:ty, )+) => {
-      pub(crate) enum $name<$($f,)? N, M, B, S, T: Terms, Norm> {
-        $( $variant(DefaultBulkScorer<$scorer<$values>>), )+
+    ($name:ident, [$($f:ident: $function:ident)?], $( $variant:ident: $bulk:ty, )+) => {
+      pub(crate) enum $name<$($f,)? N, M, B, S, T: Terms, Norm, BV: ByteVectorValues, FV: FloatVectorValues> {
+        $( $variant($bulk), )+
       }
 
-      impl<$($f: $function,)? N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues, T: Terms, Norm: NumericDocValues>
-        BulkScorer for $name<$($f,)? N, M, B, S, T, Norm> {
+      impl<$($f: $function,)? N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues, T: Terms, Norm: NumericDocValues, BV: ByteVectorValues, FV: FloatVectorValues>
+        BulkScorer for $name<$($f,)? N, M, B, S, T, Norm, BV, FV> {
         fn score<C: LeafCollector, AB: Bits + ?Sized>(
           &mut self, collector: &mut C, accept_docs: Option<&AB>, min: i32, max: i32,
         ) -> Result<i32> {
@@ -252,26 +265,26 @@ pub(crate) mod bulk {
     ($name:ident, $scorer:ident, $function:ident, $values:ident,
      $( $variant:ident: $ty:ty => $unpack:expr, )+) => {
       multi_float_bulk_scorer!(@impl $name, $scorer, [F: $function],
-        $values<F, FunctionValuesEnum<N, M, B, S, T, Norm>>,
+        $values<F, FunctionValuesEnum<N, M, B, S, T, Norm, BV, FV>>,
         $( $variant: $values<F, $ty> => $unpack, )+
       );
     };
     ($name:ident, $scorer:ident, $values:ident,
      $( $variant:ident: $ty:ty => $unpack:expr, )+) => {
       multi_float_bulk_scorer!(@impl $name, $scorer, [],
-        $values<FunctionValuesEnum<N, M, B, S, T, Norm>>,
+        $values<FunctionValuesEnum<N, M, B, S, T, Norm, BV, FV>>,
         $( $variant: $values<$ty> => $unpack, )+
       );
     };
     (@impl $name:ident, $scorer:ident, [$($f:ident: $function:ident)?], $args:ty,
      $( $variant:ident: $ty:ty => $unpack:expr, )+) => {
-      float_bulk_scorer!($name, $scorer, [$($f: $function)?],
-        $( $variant: $ty, )+
-        Other: $args,
+      float_bulk_scorer!($name, [$($f: $function)?],
+        $( $variant: DefaultBulkScorer<$scorer<$ty>>, )+
+        Other: DefaultBulkScorer<$scorer<$args>>,
       );
 
-      impl<$($f: $function,)? N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues, T: Terms, Norm: NumericDocValues>
-        From<$scorer<$args>> for $name<$($f,)? N, M, B, S, T, Norm>
+      impl<$($f: $function,)? N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues, T: Terms, Norm: NumericDocValues, BV: ByteVectorValues, FV: FloatVectorValues>
+        From<$scorer<$args>> for $name<$($f,)? N, M, B, S, T, Norm, BV, FV>
       {
         fn from(mut scorer: $scorer<$args>) -> Self {
           match scorer.values_mut().first_if_same_type() {
@@ -289,12 +302,12 @@ pub(crate) mod bulk {
   macro_rules! single_float_bulk_scorer {
     ($name:ident, $scorer:ident, $values:ident,
      $( $variant:ident: $ty:ty => $unpack:expr, )+) => {
-      float_bulk_scorer!($name, $scorer, [], $( $variant: $values<$ty>, )+);
+      float_bulk_scorer!($name, [], $( $variant: DefaultBulkScorer<$scorer<$values<$ty>>>, )+);
 
-      impl<N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues, T: Terms, Norm: NumericDocValues>
-        From<$scorer<$values<FunctionValuesEnum<N, M, B, S, T, Norm>>>> for $name<N, M, B, S, T, Norm>
+      impl<N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues, T: Terms, Norm: NumericDocValues, BV: ByteVectorValues, FV: FloatVectorValues>
+        From<$scorer<$values<FunctionValuesEnum<N, M, B, S, T, Norm, BV, FV>>>> for $name<N, M, B, S, T, Norm, BV, FV>
       {
-        fn from(mut scorer: $scorer<$values<FunctionValuesEnum<N, M, B, S, T, Norm>>>) -> Self {
+        fn from(mut scorer: $scorer<$values<FunctionValuesEnum<N, M, B, S, T, Norm, BV, FV>>>) -> Self {
           match &scorer.values_mut().vals {
             $( FunctionValuesEnum::$variant(_) => typed_bulk_scorer!(scorer, $variant, $unpack), )+
           }
@@ -302,6 +315,87 @@ pub(crate) mod bulk {
       }
     };
   }
+
+  type VectorArgs<F, N, M, B, S, T, Norm, BV, FV> =
+    VectorSimilarityValues<F, FunctionValuesEnum<N, M, B, S, T, Norm, BV, FV>>;
+
+  // Only field and constant sources can supply a vector. Keep the original
+  // scorer for other arguments so errors still occur on the first vector read.
+  macro_rules! vector_bulk_scorer {
+    ($name:ident, $pair:ident, $scorer:ident, $func:ident, $field:ident: $ft:ty, $constant:ident: $ct:ty) => {
+      type $pair<A, B> = BulkScorerEnum4<
+        DefaultBulkScorer<$scorer<VectorSimilarityValues<$func, A, B, EuclideanSimilarity>>>,
+        DefaultBulkScorer<$scorer<VectorSimilarityValues<$func, A, B, DotProductSimilarity>>>,
+        DefaultBulkScorer<$scorer<VectorSimilarityValues<$func, A, B, CosineSimilarity>>>,
+        DefaultBulkScorer<$scorer<VectorSimilarityValues<$func, A, B, MaximumInnerProductSimilarity>>>,
+      >;
+      float_bulk_scorer!($name, [],
+        FieldField: $pair<$ft, $ft>,
+        FieldConst: $pair<$ft, $ct>,
+        ConstField: $pair<$ct, $ft>,
+        ConstConst: $pair<$ct, $ct>,
+        Other: DefaultBulkScorer<$scorer<VectorArgs<$func, N, M, B, S, T, Norm, BV, FV>>>,
+      );
+
+      impl<N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues, T: Terms, Norm: NumericDocValues, BV: ByteVectorValues, FV: FloatVectorValues>
+        From<$scorer<VectorArgs<$func, N, M, B, S, T, Norm, BV, FV>>>
+        for $name<N, M, B, S, T, Norm, BV, FV>
+      {
+        fn from(mut scorer: $scorer<VectorArgs<$func, N, M, B, S, T, Norm, BV, FV>>) -> Self {
+          use FunctionValuesEnum::{$field as Field, $constant as Const};
+          let v = scorer.values_mut();
+          match (&v.vector1_vals, &v.vector2_vals) {
+            (Field(_), Field(_)) => Self::FieldField(vector_pair!(scorer, (Field(a), Field(b)) => (*a, *b))),
+            (Field(_), Const(_)) => Self::FieldConst(vector_pair!(scorer, (Field(a), Const(b)) => (*a, b))),
+            (Const(_), Field(_)) => Self::ConstField(vector_pair!(scorer, (Const(a), Field(b)) => (a, *b))),
+            (Const(_), Const(_)) => Self::ConstConst(vector_pair!(scorer, (Const(a), Const(b)) => (a, b))),
+            _ => Self::Other(DefaultBulkScorer::new(scorer)),
+          }
+        }
+      }
+    };
+  }
+
+  // Move the already-open values in their original order. Both matches are
+  // outside the document loop, just like the dispatch for DualFloatValues.
+  macro_rules! vector_pair {
+    ($scorer:ident, $pattern:pat => ($first:expr, $second:expr)) => {{
+      macro_rules! bind {
+        ($policy:expr) => {
+          DefaultBulkScorer::new($scorer.map_values(|v| {
+            let $pattern = (v.vector1_vals, v.vector2_vals) else {
+              unreachable!()
+            };
+            VectorSimilarityValues {
+              vector1_vals: $first,
+              vector2_vals: $second,
+              similarity: $policy,
+              source: v.source,
+            }
+          }))
+        };
+      }
+      match $scorer.values_mut().similarity {
+        Similarity::Euclidean => BulkScorerEnum4::A(bind!(EuclideanSimilarity)),
+        Similarity::DotProduct => BulkScorerEnum4::B(bind!(DotProductSimilarity)),
+        Similarity::Cosine => BulkScorerEnum4::C(bind!(CosineSimilarity)),
+        Similarity::MaximumInnerProduct => BulkScorerEnum4::D(bind!(MaximumInnerProductSimilarity)),
+      }
+    }};
+  }
+
+  vector_bulk_scorer!(ByteVectorBulkScorer, ByteVectorPair, AllScorer, ByteVectorSimilarityFunction,
+    ByteKnnVectorField: VectorFieldFunction<ByteKnnVectorFieldSource, BV>,
+    ConstKnnByteVector: ConstKnnByteVectorValueSource);
+  vector_bulk_scorer!(ByteVectorRangeBulkScorer, ByteVectorRangePair, RangeScorer, ByteVectorSimilarityFunction,
+    ByteKnnVectorField: VectorFieldFunction<ByteKnnVectorFieldSource, BV>,
+    ConstKnnByteVector: ConstKnnByteVectorValueSource);
+  vector_bulk_scorer!(FloatVectorBulkScorer, FloatVectorPair, AllScorer, FloatVectorSimilarityFunction,
+    FloatKnnVectorField: VectorFieldFunction<FloatKnnVectorFieldSource, FV>,
+    ConstKnnFloat: ConstKnnFloatValueSource);
+  vector_bulk_scorer!(FloatVectorRangeBulkScorer, FloatVectorRangePair, RangeScorer, FloatVectorSimilarityFunction,
+    FloatKnnVectorField: VectorFieldFunction<FloatKnnVectorFieldSource, FV>,
+    ConstKnnFloat: ConstKnnFloatValueSource);
 
   macro_rules! define_float_bulk_scorers {
     (
@@ -331,5 +425,5 @@ pub(crate) mod bulk {
     };
   }
 
-  function_value_types!(define_float_bulk_scorers);
+  function_value_types!(define_float_bulk_scorers, FunctionValuesEnum<N, M, B, S, T, Norm, BV, FV>);
 }

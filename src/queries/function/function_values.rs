@@ -16,11 +16,15 @@
  */
 use crate::core::index::binary_doc_values::BinaryDocValues;
 use crate::core::index::byte_vector_values::ByteVectorValue;
+use crate::core::index::byte_vector_values::ByteVectorValues;
 use crate::core::index::bytes_ref_builder::BytesRefBuilder;
 use crate::core::index::doc_values::{
   Binary, EmptyBinary, EmptyNumeric, EmptySorted, Numeric, Sorted, SortedNumeric,
 };
+use crate::core::index::dummy::dummy_byte_vector_values::DummyByteVectorValues;
+use crate::core::index::dummy::dummy_float_vector_values::DummyFloatVectorValues;
 use crate::core::index::float_vector_values::FloatVectorValue;
+use crate::core::index::float_vector_values::FloatVectorValues;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::numeric_doc_values::NumericDocValues;
@@ -39,9 +43,13 @@ use crate::core::util::mutable::mutable_value_int::MutableValueInt;
 use crate::core::util::mutable::mutable_value_long::MutableValueLong;
 use crate::core::util::mutable::mutable_value_str::MutableValueStr;
 use crate::queries::function::value_source_scorer::{ValueSourceMatcher, ValueSourceScorer};
+use crate::queries::function::valuesource::byte_knn_vector_field_source::ByteKnnVectorFieldSource;
+use crate::queries::function::valuesource::byte_vector_similarity_function::ByteVectorSimilarityFunction;
 use crate::queries::function::valuesource::bytes_ref_field_source::{
   BytesRefFieldValues, BytesRefRange,
 };
+use crate::queries::function::valuesource::const_knn_byte_vector_value_source::ConstKnnByteVectorValueSource;
+use crate::queries::function::valuesource::const_knn_float_value_source::ConstKnnFloatValueSource;
 use crate::queries::function::valuesource::const_value_source::ConstValues;
 use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
 use crate::queries::function::valuesource::doc_freq_value_source::{
@@ -55,6 +63,8 @@ use crate::queries::function::valuesource::dual_float_function::DualFloatValues;
 use crate::queries::function::valuesource::float_field_source::{
   FloatFieldSource, FloatFieldValues,
 };
+use crate::queries::function::valuesource::float_knn_vector_field_source::FloatKnnVectorFieldSource;
+use crate::queries::function::valuesource::float_vector_similarity_function::FloatVectorSimilarityFunction;
 use crate::queries::function::valuesource::if_function::IfValues;
 use crate::queries::function::valuesource::int_field_source::{IntFieldSource, IntFieldValues};
 use crate::queries::function::valuesource::linear_float_function::LinearFloatValues;
@@ -77,6 +87,8 @@ use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 use crate::queries::function::valuesource::term_freq_value_source::TermFreqValues;
 use crate::queries::function::valuesource::tf_value_source::TFValues;
 use crate::queries::function::valuesource::total_term_freq_value_source::TotalTermFreqValues;
+use crate::queries::function::valuesource::vector_field_function::VectorFieldFunction;
+use crate::queries::function::valuesource::vector_similarity_function::VectorSimilarityValues;
 
 /// Represents field values as different types. Normally created by a
 /// [`ValueSource`](super::value_source::ValueSource) for a particular field and reader.
@@ -279,6 +291,8 @@ pub enum FunctionValuesEnum<
   S = EmptySorted,
   T: Terms = EmptyTerms,
   Norm = EmptyNumeric,
+  BV: ByteVectorValues = DummyByteVectorValues,
+  FV: FloatVectorValues = DummyFloatVectorValues,
 > {
   Const(ConstValues),
   SumFloat(MultiFloatValues<SumFloatFunction, Self>),
@@ -297,6 +311,12 @@ pub enum FunctionValuesEnum<
   TermFreq(Box<TermFreqValues<T>>),
   TF(Box<TFValues<T>>),
   Norm(Box<NormValues<Norm>>),
+  ByteKnnVectorField(Box<VectorFieldFunction<ByteKnnVectorFieldSource, BV>>),
+  FloatKnnVectorField(Box<VectorFieldFunction<FloatKnnVectorFieldSource, FV>>),
+  ConstKnnByteVector(ConstKnnByteVectorValueSource),
+  ConstKnnFloat(ConstKnnFloatValueSource),
+  ByteVectorSimilarity(Box<VectorSimilarityValues<ByteVectorSimilarityFunction, Self>>),
+  FloatVectorSimilarity(Box<VectorSimilarityValues<FloatVectorSimilarityFunction, Self>>),
   ConstInt(Box<ConstIntDocValues>),
   IDF(Box<ConstDoubleDocValues>),
   TotalTermFreq(TotalTermFreqValues),
@@ -322,6 +342,8 @@ pub type LeafFunctionValues<LR> = FunctionValuesEnum<
   Sorted<LR>,
   <LR as LeafReader>::Terms,
   <LR as LeafReader>::NormNumericDocValues,
+  <LR as LeafReader>::ByteVectorValues,
+  <LR as LeafReader>::FloatVectorValues,
 >;
 
 /// Select the concrete function values once, before visiting documents.
@@ -373,6 +395,12 @@ macro_rules! dispatch_function_values {
       FunctionValuesEnum::TermFreq($v) => $int,
       FunctionValuesEnum::TF($v) => $float,
       FunctionValuesEnum::Norm($v) => $float,
+      FunctionValuesEnum::ByteKnnVectorField($v) => $float,
+      FunctionValuesEnum::FloatKnnVectorField($v) => $float,
+      FunctionValuesEnum::ConstKnnByteVector($v) => $float,
+      FunctionValuesEnum::ConstKnnFloat($v) => $float,
+      FunctionValuesEnum::ByteVectorSimilarity($v) => $float,
+      FunctionValuesEnum::FloatVectorSimilarity($v) => $float,
       FunctionValuesEnum::ConstInt($v) => $int,
       FunctionValuesEnum::IDF($v) => $double,
       FunctionValuesEnum::TotalTermFreq($v) => $long,
@@ -396,10 +424,12 @@ impl<
   S: SortedDocValues,
   T: Terms,
   Norm: NumericDocValues,
-> FunctionValues for FunctionValuesEnum<N, M, B, S, T, Norm>
+  BV: ByteVectorValues,
+  FV: FloatVectorValues,
+> FunctionValues for FunctionValuesEnum<N, M, B, S, T, Norm, BV, FV>
 {
   type Object = ValueObject;
-  type RangeScorer = NumericRangeScorer<N, M, B, S, T, Norm>;
+  type RangeScorer = NumericRangeScorer<N, M, B, S, T, Norm, BV, FV>;
 
   fn byte_val(&mut self, doc: i32) -> Result<i8> {
     dispatch_function_values!(self, byte_val(doc))
@@ -542,30 +572,36 @@ impl<
 // The native values and range types are shared by the range and bulk scorers.
 // Keep inline and boxed values separate for bulk scoring.
 macro_rules! function_value_types {
-  ($apply:ident) => {
+  ($apply:ident, $values:ty) => {
     $apply! {
       inline {
         Const: ConstValues => FloatRange,
-        SumFloat: MultiFloatValues<SumFloatFunction, FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
-        ProductFloat: MultiFloatValues<ProductFloatFunction, FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
-        MaxFloat: MultiFloatValues<MaxFloatFunction, FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
-        MinFloat: MultiFloatValues<MinFloatFunction, FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
+        ConstKnnByteVector: ConstKnnByteVectorValueSource => FloatRange,
+        ConstKnnFloat: ConstKnnFloatValueSource => FloatRange,
+        SumFloat: MultiFloatValues<SumFloatFunction, $values> => FloatRange,
+        ProductFloat: MultiFloatValues<ProductFloatFunction, $values> => FloatRange,
+        MaxFloat: MultiFloatValues<MaxFloatFunction, $values> => FloatRange,
+        MinFloat: MultiFloatValues<MinFloatFunction, $values> => FloatRange,
         Literal: LiteralValues => FloatRange,
         TotalTermFreq: TotalTermFreqValues => LongRange,
         DoubleConst: DoubleConstValues => DoubleRange,
       }
       boxed {
-        DivFloat: DualFloatValues<DivFloatFunction, FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
-        PowFloat: DualFloatValues<PowFloatFunction, FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
-        LinearFloat: LinearFloatValues<FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
-        ReciprocalFloat: ReciprocalFloatValues<FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
-        ScaleFloat: ScaleFloatValues<FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
-        RangeMapFloat: RangeMapFloatValues<FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
-        If: IfValues<FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
+        DivFloat: DualFloatValues<DivFloatFunction, $values> => FloatRange,
+        PowFloat: DualFloatValues<PowFloatFunction, $values> => FloatRange,
+        LinearFloat: LinearFloatValues<$values> => FloatRange,
+        ReciprocalFloat: ReciprocalFloatValues<$values> => FloatRange,
+        ScaleFloat: ScaleFloatValues<$values> => FloatRange,
+        RangeMapFloat: RangeMapFloatValues<$values> => FloatRange,
+        If: IfValues<$values> => FloatRange,
         BytesRef: BytesRefFieldValues<B, S> => BytesRefRange,
         TermFreq: TermFreqValues<T> => IntRange,
         TF: TFValues<T> => FloatRange,
         Norm: NormValues<Norm> => FloatRange,
+        ByteKnnVectorField: VectorFieldFunction<ByteKnnVectorFieldSource, BV> => FloatRange,
+        FloatKnnVectorField: VectorFieldFunction<FloatKnnVectorFieldSource, FV> => FloatRange,
+        ByteVectorSimilarity: VectorSimilarityValues<ByteVectorSimilarityFunction, $values> => FloatRange,
+        FloatVectorSimilarity: VectorSimilarityValues<FloatVectorSimilarityFunction, $values> => FloatRange,
         ConstInt: ConstIntDocValues => IntRange,
         IDF: ConstDoubleDocValues => DoubleRange,
         Int: IntFieldValues<IntFieldSource, N> => IntRange,
@@ -611,13 +647,13 @@ mod range_scorer {
         $($variant: $variant,)*
       });
 
-      pub type NumericRangeScorer<N, M, B = EmptyBinary, S = EmptySorted, T = EmptyTerms, Norm = EmptyNumeric> = RangeScorer<
+      pub type NumericRangeScorer<N, M, B = EmptyBinary, S = EmptySorted, T = EmptyTerms, Norm = EmptyNumeric, BV = DummyByteVectorValues, FV = DummyFloatVectorValues> = RangeScorer<
         $(ValueSourceScorer<$values, $range>,)*
       >;
 
-      impl<N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues, T: Terms, Norm: NumericDocValues> NumericRangeScorer<N, M, B, S, T, Norm> {
+      impl<N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues, T: Terms, Norm: NumericDocValues, BV: ByteVectorValues, FV: FloatVectorValues> NumericRangeScorer<N, M, B, S, T, Norm, BV, FV> {
         pub(super) fn new<LR: LeafReader>(
-          values: FunctionValuesEnum<N, M, B, S, T, Norm>,
+          values: FunctionValuesEnum<N, M, B, S, T, Norm, BV, FV>,
           reader_context: &LeafReaderContext<LR>,
           lower_val: Option<&str>,
           upper_val: Option<&str>,
@@ -641,11 +677,21 @@ mod range_scorer {
     };
   }
 
-  function_value_types!(range_scorers);
+  function_value_types!(range_scorers, FunctionValuesEnum<N, M, B, S, T, Norm, BV, FV>);
 }
 
-struct FunctionValueFiller<'a, N, M, B, S, T: Terms, Norm> {
-  values: &'a mut FunctionValuesEnum<N, M, B, S, T, Norm>,
+struct FunctionValueFiller<
+  'a,
+  N,
+  M,
+  B,
+  S,
+  T: Terms,
+  Norm,
+  BV: ByteVectorValues,
+  FV: FloatVectorValues,
+> {
+  values: &'a mut FunctionValuesEnum<N, M, B, S, T, Norm, BV, FV>,
   mval: MutableValueEnum,
 }
 
@@ -656,7 +702,9 @@ impl<
   S: SortedDocValues,
   T: Terms,
   Norm: NumericDocValues,
-> ValueFiller for FunctionValueFiller<'_, N, M, B, S, T, Norm>
+  BV: ByteVectorValues,
+  FV: FloatVectorValues,
+> ValueFiller for FunctionValueFiller<'_, N, M, B, S, T, Norm, BV, FV>
 {
   type Value = MutableValueEnum;
 

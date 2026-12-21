@@ -24,13 +24,19 @@ use crate::impl_from_for_enum;
 use crate::queries::function::function_values::{
   FunctionValues, FunctionValuesEnum, LeafFunctionValues,
 };
+use crate::queries::function::valuesource::byte_knn_vector_field_source::ByteKnnVectorFieldSource;
+use crate::queries::function::valuesource::byte_vector_similarity_function::ByteVectorSimilarityFunction;
 use crate::queries::function::valuesource::bytes_ref_field_source::BytesRefFieldSource;
+use crate::queries::function::valuesource::const_knn_byte_vector_value_source::ConstKnnByteVectorValueSource;
+use crate::queries::function::valuesource::const_knn_float_value_source::ConstKnnFloatValueSource;
 use crate::queries::function::valuesource::const_value_source::ConstValueSource;
 use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
 use crate::queries::function::valuesource::doc_freq_value_source::DocFreqValueSource;
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValueSource;
 use crate::queries::function::valuesource::double_field_source::DoubleFieldSource;
 use crate::queries::function::valuesource::float_field_source::FloatFieldSource;
+use crate::queries::function::valuesource::float_knn_vector_field_source::FloatKnnVectorFieldSource;
+use crate::queries::function::valuesource::float_vector_similarity_function::FloatVectorSimilarityFunction;
 use crate::queries::function::valuesource::idf_value_source::IDFValueSource;
 use crate::queries::function::valuesource::if_function::IfFunction;
 use crate::queries::function::valuesource::int_field_source::IntFieldSource;
@@ -107,6 +113,12 @@ pub enum ValueSourceEnum {
   TermFreq(TermFreqValueSource),
   TF(TFValueSource),
   Norm(NormValueSource),
+  ByteKnnVectorField(ByteKnnVectorFieldSource),
+  FloatKnnVectorField(FloatKnnVectorFieldSource),
+  ConstKnnByteVector(ConstKnnByteVectorValueSource),
+  ConstKnnFloat(ConstKnnFloatValueSource),
+  ByteVectorSimilarity(ByteVectorSimilarityFunction),
+  FloatVectorSimilarity(FloatVectorSimilarityFunction),
   DocFreq(DocFreqValueSource),
   MaxDoc(MaxDocValueSource),
   NumDocs(NumDocsValueSource),
@@ -142,6 +154,12 @@ impl_from_for_enum!(ValueSourceEnum,
   TermFreqValueSource => TermFreq,
   TFValueSource => TF,
   NormValueSource => Norm,
+  ByteKnnVectorFieldSource => ByteKnnVectorField,
+  FloatKnnVectorFieldSource => FloatKnnVectorField,
+  ConstKnnByteVectorValueSource => ConstKnnByteVector,
+  ConstKnnFloatValueSource => ConstKnnFloat,
+  ByteVectorSimilarityFunction => ByteVectorSimilarity,
+  FloatVectorSimilarityFunction => FloatVectorSimilarity,
   DocFreqValueSource => DocFreq,
   MaxDocValueSource => MaxDoc,
   NumDocsValueSource => NumDocs,
@@ -180,6 +198,12 @@ macro_rules! dispatch_value_source {
       ValueSourceEnum::TermFreq($vs) => $body,
       ValueSourceEnum::TF($vs) => $body,
       ValueSourceEnum::Norm($vs) => $body,
+      ValueSourceEnum::ByteKnnVectorField($vs) => $body,
+      ValueSourceEnum::FloatKnnVectorField($vs) => $body,
+      ValueSourceEnum::ConstKnnByteVector($vs) => $body,
+      ValueSourceEnum::ConstKnnFloat($vs) => $body,
+      ValueSourceEnum::ByteVectorSimilarity($vs) => $body,
+      ValueSourceEnum::FloatVectorSimilarity($vs) => $body,
       ValueSourceEnum::DocFreq($vs) => $body,
       ValueSourceEnum::MaxDoc($vs) => $body,
       ValueSourceEnum::NumDocs($vs) => $body,
@@ -235,6 +259,22 @@ impl ValueSource for ValueSourceEnum {
       Self::TermFreq(source) => FunctionValuesEnum::TermFreq(Box::new(source.get_values(context)?)),
       Self::TF(source) => FunctionValuesEnum::TF(Box::new(source.get_values(context)?)),
       Self::Norm(source) => FunctionValuesEnum::Norm(Box::new(source.get_values(context)?)),
+      Self::ByteKnnVectorField(source) => {
+        FunctionValuesEnum::ByteKnnVectorField(Box::new(source.get_values(context)?))
+      },
+      Self::FloatKnnVectorField(source) => {
+        FunctionValuesEnum::FloatKnnVectorField(Box::new(source.get_values(context)?))
+      },
+      Self::ConstKnnByteVector(source) => {
+        FunctionValuesEnum::ConstKnnByteVector(source.get_values(context)?)
+      },
+      Self::ConstKnnFloat(source) => FunctionValuesEnum::ConstKnnFloat(source.get_values(context)?),
+      Self::ByteVectorSimilarity(source) => {
+        FunctionValuesEnum::ByteVectorSimilarity(Box::new(source.get_values(context)?))
+      },
+      Self::FloatVectorSimilarity(source) => {
+        FunctionValuesEnum::FloatVectorSimilarity(Box::new(source.get_values(context)?))
+      },
       Self::DocFreq(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),
       Self::MaxDoc(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),
       Self::NumDocs(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),

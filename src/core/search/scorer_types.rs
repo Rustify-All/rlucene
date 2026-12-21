@@ -15,11 +15,15 @@
  * limitations under the License.
  */
 //! Owned search types without carrying the lifetime of the reader itself.
+use crate::core::index::dummy::dummy_byte_vector_values::DummyByteVectorValues;
+use crate::core::index::dummy::dummy_float_vector_values::DummyFloatVectorValues;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::search::similarities_impl::similarities::Similarity;
 pub trait ScorerTypes: 'static {
   type Similarity: Similarity;
   type Terms: crate::core::index::terms::Terms + 'static;
+  type ByteVectors: crate::core::index::byte_vector_values::ByteVectorValues + 'static;
+  type FloatVectors: crate::core::index::float_vector_values::FloatVectorValues + 'static;
   type Posting: crate::core::index::postings_enum::PostingsEnum + 'static;
   type Impacts: crate::core::index::impacts_enum::ImpactsEnum + 'static;
   type Norm: crate::core::index::numeric_doc_values::NumericDocValues + 'static;
@@ -53,20 +57,29 @@ pub struct OwnedScorerTypes<
   PV,
   SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,
   T = crate::core::index::terms::EmptyTerms,
+  BV = DummyByteVectorValues,
+  FV = DummyFloatVectorValues,
 >(
   #[expect(
     clippy::type_complexity,
     reason = "This zero-sized marker records the associated types in ScorerTypes."
   )]
-  std::marker::PhantomData<fn() -> (P, I, N, D, B, S, SN, SS, K, BI, FI, BS, FS, PV, SIM, T)>,
+  std::marker::PhantomData<
+    fn() -> (
+      (P, I, N, D, B, S, SN, SS, K, PV, SIM, T),
+      (BI, FI, BS, FS, BV, FV),
+    ),
+  >,
 )
 where
   SIM: Similarity;
-impl<P, I, N, D, B, S, SN, SS, K, BI, FI, BS, FS, PV, SIM, T> ScorerTypes
-  for OwnedScorerTypes<P, I, N, D, B, S, SN, SS, K, BI, FI, BS, FS, PV, SIM, T>
+impl<P, I, N, D, B, S, SN, SS, K, BI, FI, BS, FS, PV, SIM, T, BV, FV> ScorerTypes
+  for OwnedScorerTypes<P, I, N, D, B, S, SN, SS, K, BI, FI, BS, FS, PV, SIM, T, BV, FV>
 where
   SIM: Similarity,
   T: crate::core::index::terms::Terms + 'static,
+  BV: crate::core::index::byte_vector_values::ByteVectorValues + 'static,
+  FV: crate::core::index::float_vector_values::FloatVectorValues + 'static,
   P: crate::core::index::postings_enum::PostingsEnum + 'static,
   I: crate::core::index::impacts_enum::ImpactsEnum + 'static,
   N: crate::core::index::numeric_doc_values::NumericDocValues + 'static,
@@ -84,6 +97,8 @@ where
 {
   type Similarity = SIM;
   type Terms = T;
+  type ByteVectors = BV;
+  type FloatVectors = FV;
   type Posting = P;
   type Impacts = I;
   type Norm = N;
@@ -122,4 +137,6 @@ pub type LeafScorerTypes<LR, SIM = crate::core::search::similarities_impl::bm25_
   <LR as LeafReader>::PointValues,
   SIM,
   <LR as LeafReader>::Terms,
+  <LR as LeafReader>::ByteVectorValues,
+  <LR as LeafReader>::FloatVectorValues,
 >;

@@ -104,9 +104,13 @@ use crate::queries::function::function_score_query::{
 use crate::queries::function::function_values::{FloatRange, FunctionValuesEnum};
 use crate::queries::function::index_reader_functions::TermFreqDoubleValues;
 use crate::queries::function::value_source_scorer::ValueSourceScorer;
+use crate::queries::function::valuesource::byte_knn_vector_field_source::ByteKnnVectorFieldSource;
+use crate::queries::function::valuesource::byte_vector_similarity_function::ByteVectorSimilarityFunction;
 use crate::queries::function::valuesource::bytes_ref_field_source::{
   BytesRefFieldValues, BytesRefRange,
 };
+use crate::queries::function::valuesource::const_knn_byte_vector_value_source::ConstKnnByteVectorValueSource;
+use crate::queries::function::valuesource::const_knn_float_value_source::ConstKnnFloatValueSource;
 use crate::queries::function::valuesource::const_value_source::ConstValues;
 use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
 use crate::queries::function::valuesource::doc_freq_value_source::{
@@ -120,6 +124,8 @@ use crate::queries::function::valuesource::dual_float_function::DualFloatValues;
 use crate::queries::function::valuesource::float_field_source::{
   FloatFieldSource, FloatFieldValues,
 };
+use crate::queries::function::valuesource::float_knn_vector_field_source::FloatKnnVectorFieldSource;
+use crate::queries::function::valuesource::float_vector_similarity_function::FloatVectorSimilarityFunction;
 use crate::queries::function::valuesource::if_function::IfValues;
 use crate::queries::function::valuesource::int_field_source::{IntFieldSource, IntFieldValues};
 use crate::queries::function::valuesource::linear_float_function::LinearFloatValues;
@@ -130,7 +136,8 @@ use crate::queries::function::valuesource::min_float_function::MinFloatFunction;
 use crate::queries::function::valuesource::multi_float_function::MultiFloatValues;
 #[cfg(not(test))]
 use crate::queries::function::valuesource::multi_float_function::bulk::{
-  DualFloatBulkScorer, DualFloatRangeBulkScorer, IfBulkScorer, IfRangeBulkScorer,
+  ByteVectorBulkScorer, ByteVectorRangeBulkScorer, DualFloatBulkScorer, DualFloatRangeBulkScorer,
+  FloatVectorBulkScorer, FloatVectorRangeBulkScorer, IfBulkScorer, IfRangeBulkScorer,
   LinearFloatBulkScorer, LinearFloatRangeBulkScorer, MultiFloatBulkScorer,
   MultiFloatRangeBulkScorer, RangeMapFloatBulkScorer, RangeMapFloatRangeBulkScorer,
   ReciprocalFloatBulkScorer, ReciprocalFloatRangeBulkScorer, ScaleFloatBulkScorer,
@@ -150,6 +157,8 @@ use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 use crate::queries::function::valuesource::term_freq_value_source::TermFreqValues;
 use crate::queries::function::valuesource::tf_value_source::TFValues;
 use crate::queries::function::valuesource::total_term_freq_value_source::TotalTermFreqValues;
+use crate::queries::function::valuesource::vector_field_function::VectorFieldFunction;
+use crate::queries::function::valuesource::vector_similarity_function::VectorSimilarityValues;
 use crate::queries::payloads::average_payload_function::AveragePayloadFunction;
 use crate::queries::payloads::max_payload_function::MaxPayloadFunction;
 use crate::queries::payloads::min_payload_function::MinPayloadFunction;
@@ -426,11 +435,14 @@ type QueryFunctionValues<ST> = FunctionValuesEnum<
   QuerySorted<ST>,
   <ST as ScorerTypes>::Terms,
   <ST as ScorerTypes>::Norm,
+  <ST as ScorerTypes>::ByteVectors,
+  <ST as ScorerTypes>::FloatVectors,
 >;
 type QueryBytesRefValues<ST> = BytesRefFieldValues<QueryBinary<ST>, QuerySorted<ST>>;
 type QueryIfValues<ST> = IfValues<QueryFunctionValues<ST>>;
 type QueryMultiFloatValues<ST, F> = MultiFloatValues<F, QueryFunctionValues<ST>>;
 type QueryDualFloatValues<ST, F> = DualFloatValues<F, QueryFunctionValues<ST>>;
+type QueryVectorValues<ST, F> = VectorSimilarityValues<F, QueryFunctionValues<ST>>;
 type QueryLinearFloatValues<ST> = LinearFloatValues<QueryFunctionValues<ST>>;
 type QueryReciprocalFloatValues<ST> = ReciprocalFloatValues<QueryFunctionValues<ST>>;
 type QueryScaleFloatValues<ST> = ScaleFloatValues<QueryFunctionValues<ST>>;
@@ -444,6 +456,7 @@ macro_rules! function_bulk_types {
       type $alias<$st $(, $f)?> = $bulk<
         $($f,)? QueryNumeric<$st>, QuerySelectedNumeric<$st>, QueryBinary<$st>, QuerySorted<$st>,
         <$st as ScorerTypes>::Terms, <$st as ScorerTypes>::Norm,
+        <$st as ScorerTypes>::ByteVectors, <$st as ScorerTypes>::FloatVectors,
       >;
     )+
   };
@@ -451,6 +464,10 @@ macro_rules! function_bulk_types {
 
 #[cfg(not(test))]
 function_bulk_types! {
+  QueryByteVectorBulk<ST> = ByteVectorBulkScorer,
+  QueryByteVectorRangeBulk<ST> = ByteVectorRangeBulkScorer,
+  QueryFloatVectorBulk<ST> = FloatVectorBulkScorer,
+  QueryFloatVectorRangeBulk<ST> = FloatVectorRangeBulkScorer,
   QueryIfBulk<ST> = IfBulkScorer,
   QueryIfRangeBulk<ST> = IfRangeBulkScorer,
   QueryMultiFloatBulk<ST, F> = MultiFloatBulkScorer,
@@ -595,6 +612,12 @@ scorer_nodes! {
     FunctionTermFreq: AllScorer<TermFreqValues<ST::Terms>> => test,
     FunctionTF: AllScorer<TFValues<ST::Terms>> => test,
     FunctionNorm: AllScorer<NormValues<ST::Norm>> => test,
+    FunctionByteKnnVectorField: AllScorer<VectorFieldFunction<ByteKnnVectorFieldSource,ST::ByteVectors>> => test,
+    FunctionFloatKnnVectorField: AllScorer<VectorFieldFunction<FloatKnnVectorFieldSource,ST::FloatVectors>> => test,
+    FunctionConstKnnByteVector: AllScorer<ConstKnnByteVectorValueSource> => test,
+    FunctionConstKnnFloat: AllScorer<ConstKnnFloatValueSource> => test,
+    FunctionByteVectorSimilarity: AllScorer<QueryVectorValues<ST,ByteVectorSimilarityFunction>> as QueryByteVectorBulk<ST> => test,
+    FunctionFloatVectorSimilarity: AllScorer<QueryVectorValues<ST,FloatVectorSimilarityFunction>> as QueryFloatVectorBulk<ST> => test,
     FunctionConstInt: AllScorer<ConstIntDocValues> => test,
     FunctionTotalTermFreq: AllScorer<TotalTermFreqValues> => test,
     FunctionDoubleConst: AllScorer<DoubleConstValues> => test,
@@ -624,6 +647,12 @@ scorer_nodes! {
     FunctionRangeTermFreq: ValueSourceScorer<TermFreqValues<ST::Terms>,IntRange> => test,
     FunctionRangeTF: ValueSourceScorer<TFValues<ST::Terms>,FloatRange> => test,
     FunctionRangeNorm: ValueSourceScorer<NormValues<ST::Norm>,FloatRange> => test,
+    FunctionRangeByteKnnVectorField: ValueSourceScorer<VectorFieldFunction<ByteKnnVectorFieldSource,ST::ByteVectors>,FloatRange> => test,
+    FunctionRangeFloatKnnVectorField: ValueSourceScorer<VectorFieldFunction<FloatKnnVectorFieldSource,ST::FloatVectors>,FloatRange> => test,
+    FunctionRangeConstKnnByteVector: ValueSourceScorer<ConstKnnByteVectorValueSource,FloatRange> => test,
+    FunctionRangeConstKnnFloat: ValueSourceScorer<ConstKnnFloatValueSource,FloatRange> => test,
+    FunctionRangeByteVectorSimilarity: ValueSourceScorer<QueryVectorValues<ST,ByteVectorSimilarityFunction>,FloatRange> as QueryByteVectorRangeBulk<ST> => test,
+    FunctionRangeFloatVectorSimilarity: ValueSourceScorer<QueryVectorValues<ST,FloatVectorSimilarityFunction>,FloatRange> as QueryFloatVectorRangeBulk<ST> => test,
     FunctionRangeConstInt: ValueSourceScorer<ConstIntDocValues,IntRange> => test,
     FunctionRangeTotalTermFreq: ValueSourceScorer<TotalTermFreqValues,LongRange> => test,
     FunctionRangeDoubleConst: ValueSourceScorer<DoubleConstValues,DoubleRange> => test,
