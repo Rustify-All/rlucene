@@ -222,8 +222,8 @@ impl DefaultVectorUtilSupport {
     let (b_blocks, _) = b.as_chunks::<32>();
     let mut i = 0;
     for (a, b) in a_blocks.iter().zip(b_blocks) {
-      let va = wide::i8x32::from_array(a.map(|value| value as i8));
-      let vb = wide::i8x32::from_array(b.map(|value| value as i8));
+      let va = wide::u8x32::from_array(*a).cast_signed();
+      let vb = wide::u8x32::from_array(*b).cast_signed();
       let product = va.widening_mul(vb).to_array();
       let (products, _) = product.as_chunks::<16>();
       sum += i32x16::from_array(products[0].map(i32::from));
