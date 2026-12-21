@@ -18,7 +18,6 @@ use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::util::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
-use crate::core::util::mutable::mutable_value_float::MutableValueFloat;
 use crate::core::util::number::{Number, format_java_float};
 use crate::queries::function::docvalues::float_doc_values::FloatDocValues;
 use crate::queries::function::function_values::{FloatRange, FunctionValues, ValueFiller};
@@ -71,8 +70,8 @@ impl FloatDocValues for ConstValues {
 }
 
 impl FunctionValues for ConstValues {
-  type Value = MutableValueFloat;
-  type RangeMatcher = FloatRange;
+  type Object = f32;
+  type RangeScorer = ValueSourceScorer<Self, FloatRange>;
 
   fn byte_val(&mut self, doc: i32) -> Result<i8> {
     Ok(self.float_val(doc)? as i32 as i8)
@@ -121,7 +120,7 @@ impl FunctionValues for ConstValues {
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
+  ) -> Result<Self::RangeScorer> {
     FloatRange::get_range_scorer(
       self,
       reader_context,

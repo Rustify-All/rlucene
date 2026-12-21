@@ -405,6 +405,8 @@ macro_rules! either_scorer {
         }
     };
 }
+pub(crate) use either_scorer;
+
 either_scorer!(
     pub ScorerEnum2 {
         iter = DocIdSetIteratorEnum2,

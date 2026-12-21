@@ -21,7 +21,6 @@ use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::numeric_doc_values::NumericDocValues;
 use crate::core::search::sort_field::{SortField, SortFieldType};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-use crate::core::util::mutable::mutable_value_float::MutableValueFloat;
 use crate::core::util::number::format_java_float;
 use crate::queries::function::docvalues::float_doc_values::FloatDocValues;
 use crate::queries::function::function_values::FloatRange;
@@ -99,8 +98,8 @@ impl<S: ValueSource, D: NumericDocValues> FloatDocValues for FloatFieldValues<S,
 }
 
 impl<S: ValueSource, D: NumericDocValues> FunctionValues for FloatFieldValues<S, D> {
-  type Value = MutableValueFloat;
-  type RangeMatcher = FloatRange;
+  type Object = f32;
+  type RangeScorer = ValueSourceScorer<Self, FloatRange>;
 
   fn get_range_scorer<LR: LeafReader>(
     self,
@@ -109,7 +108,7 @@ impl<S: ValueSource, D: NumericDocValues> FunctionValues for FloatFieldValues<S,
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
+  ) -> Result<Self::RangeScorer> {
     FloatRange::get_range_scorer(
       self,
       reader_context,

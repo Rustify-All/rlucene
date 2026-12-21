@@ -20,7 +20,7 @@ use crate::queries::function::function_values::{FunctionValues, ValueFiller};
 
 /// A [`FunctionValues`] implementation for boolean values. Implementations control
 /// how values are loaded through [`BoolDocValues::bool_val`].
-pub trait BoolDocValues: Sized + FunctionValues<Value = MutableValueBool> {
+pub trait BoolDocValues: Sized + FunctionValues<Object = bool> {
   fn bool_val(values: &mut Self, doc: i32) -> Result<bool>;
 
   fn get_value_filler(values: &mut Self) -> impl ValueFiller {

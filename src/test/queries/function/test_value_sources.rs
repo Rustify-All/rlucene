@@ -47,7 +47,6 @@ use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::search::sorted_numeric_selector::SortedNumericSelectorType;
-use crate::core::util::mutable::mutable_value_float::MutableValueFloat;
 use crate::core::util::numeric_utils::NumericUtils;
 use crate::queries::function::docvalues::float_doc_values::FloatDocValues;
 use crate::queries::function::function_query::FunctionQuery;
@@ -59,10 +58,20 @@ use crate::queries::function::valuesource::double_field_source::DoubleFieldSourc
 use crate::queries::function::valuesource::float_field_source::FloatFieldSource;
 use crate::queries::function::valuesource::int_field_source::IntFieldSource;
 use crate::queries::function::valuesource::long_field_source::LongFieldSource;
+use crate::queries::function::valuesource::max_float_function::MaxFloatFunction;
+use crate::queries::function::valuesource::min_float_function::MinFloatFunction;
+use crate::queries::function::valuesource::multi_bool_function::{
+  MultiBoolFunction, MultiBoolFunctionSource,
+};
+use crate::queries::function::valuesource::multi_function::{
+  all_exists, all_exists_two, any_exists, any_exists_two,
+};
 use crate::queries::function::valuesource::multi_valued_double_field_source::MultiValuedDoubleFieldSource;
 use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
 use crate::queries::function::valuesource::multi_valued_int_field_source::MultiValuedIntFieldSource;
 use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
+use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
+use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 use std::fmt::{self, Display, Formatter};
 
 // TODO: Add a separate doc values test.
@@ -332,12 +341,94 @@ fn test_long_multi_valued() -> Result<()> {
 fn test_max_doc() {}
 
 #[test]
-#[ignore = "requires MaxFloatFunction and SumFloatFunction"]
-fn test_max_float() {}
+fn test_max_float() -> Result<()> {
+  let vs = MaxFloatFunction::new([
+    ConstValueSource::new(1.0).into(),
+    ConstValueSource::new(2.0).into(),
+  ]);
+  assert_all_exist(&SEARCHER, &vs)?;
+  assert_hits(&SEARCHER, FunctionQuery::new(vs), [2.0, 2.0])?;
+
+  // As long as one value exists, the max exists.
+  let vs = MaxFloatFunction::new([
+    BOGUS_FLOAT_VS.clone().into(),
+    ConstValueSource::new(2.0).into(),
+  ]);
+  assert_all_exist(&SEARCHER, &vs)?;
+  assert_hits(&SEARCHER, FunctionQuery::new(vs), [2.0, 2.0])?;
+
+  let vs = MaxFloatFunction::new([
+    BOGUS_FLOAT_VS.clone().into(),
+    ConstValueSource::new(2.0).into(),
+    BOGUS_DOUBLE_VS.clone().into(),
+  ]);
+  assert_all_exist(&SEARCHER, &vs)?;
+  assert_hits(&SEARCHER, FunctionQuery::new(vs), [2.0, 2.0])?;
+
+  // If none exist, the max does not exist.
+  let vs = MaxFloatFunction::new([
+    BOGUS_FLOAT_VS.clone().into(),
+    BOGUS_INT_VS.clone().into(),
+    BOGUS_DOUBLE_VS.clone().into(),
+  ]);
+  assert_none_exist(&SEARCHER, &vs)?;
+  assert_hits(&SEARCHER, FunctionQuery::new(vs), [0.0, 0.0])?;
+
+  // Return zero even when a missing value would yield a nonzero score.
+  let vs = MaxFloatFunction::new([SumFloatFunction::new([
+    BOGUS_FLOAT_VS.clone().into(),
+    ConstValueSource::new(42.0).into(),
+  ])
+  .into()]);
+  assert_none_exist(&SEARCHER, &vs)?;
+  assert_hits(&SEARCHER, FunctionQuery::new(vs), [0.0, 0.0])?;
+  Ok(())
+}
 
 #[test]
-#[ignore = "requires MinFloatFunction and SumFloatFunction"]
-fn test_min_float() {}
+fn test_min_float() -> Result<()> {
+  let vs = MinFloatFunction::new([
+    ConstValueSource::new(1.0).into(),
+    ConstValueSource::new(2.0).into(),
+  ]);
+  assert_all_exist(&SEARCHER, &vs)?;
+  assert_hits(&SEARCHER, FunctionQuery::new(vs), [1.0, 1.0])?;
+
+  // As long as one value exists, the min exists.
+  let vs = MinFloatFunction::new([
+    BOGUS_FLOAT_VS.clone().into(),
+    ConstValueSource::new(2.0).into(),
+  ]);
+  assert_all_exist(&SEARCHER, &vs)?;
+  assert_hits(&SEARCHER, FunctionQuery::new(vs), [2.0, 2.0])?;
+
+  let vs = MinFloatFunction::new([
+    BOGUS_FLOAT_VS.clone().into(),
+    ConstValueSource::new(2.0).into(),
+    BOGUS_DOUBLE_VS.clone().into(),
+  ]);
+  assert_all_exist(&SEARCHER, &vs)?;
+  assert_hits(&SEARCHER, FunctionQuery::new(vs), [2.0, 2.0])?;
+
+  // If none exist, the min does not exist.
+  let vs = MinFloatFunction::new([
+    BOGUS_FLOAT_VS.clone().into(),
+    BOGUS_INT_VS.clone().into(),
+    BOGUS_DOUBLE_VS.clone().into(),
+  ]);
+  assert_none_exist(&SEARCHER, &vs)?;
+  assert_hits(&SEARCHER, FunctionQuery::new(vs), [0.0, 0.0])?;
+
+  // Return zero even when a missing value would yield a nonzero score.
+  let vs = MinFloatFunction::new([SumFloatFunction::new([
+    BOGUS_FLOAT_VS.clone().into(),
+    ConstValueSource::new(42.0).into(),
+  ])
+  .into()]);
+  assert_none_exist(&SEARCHER, &vs)?;
+  assert_hits(&SEARCHER, FunctionQuery::new(vs), [0.0, 0.0])?;
+  Ok(())
+}
 
 #[test]
 #[ignore = "requires NormValueSource"]
@@ -352,19 +443,30 @@ fn test_num_docs() {}
 fn test_pow() {}
 
 #[test]
-#[ignore = "requires ProductFloatFunction"]
-fn test_product() {}
+fn test_product() -> Result<()> {
+  let vs = ProductFloatFunction::new([
+    ConstValueSource::new(2.0).into(),
+    ConstValueSource::new(3.0).into(),
+  ]);
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [6.0, 6.0])?;
+  assert_all_exist(&SEARCHER, &vs)?;
+  let vs = ProductFloatFunction::new([
+    BOGUS_FLOAT_VS.clone().into(),
+    ConstValueSource::new(3.0).into(),
+  ]);
+  assert_none_exist(&SEARCHER, &vs)
+}
 
 #[test]
 #[ignore = "requires QueryValueSource"]
 fn test_query_wraped_func_wraped_query() {}
 
 #[test]
-#[ignore = "requires QueryValueSource with two-phase scoring and a custom MultiFloatFunction"]
+#[ignore = "requires QueryValueSource with two-phase scoring and TFValueSource"]
 fn test_query() {}
 
 #[test]
-#[ignore = "requires RangeMapFloatFunction and SumFloatFunction"]
+#[ignore = "requires RangeMapFloatFunction"]
 fn test_range_map() {}
 
 #[test]
@@ -376,8 +478,19 @@ fn test_reciprocal() {}
 fn test_scale() {}
 
 #[test]
-#[ignore = "requires SumFloatFunction"]
-fn test_sum_float() {}
+fn test_sum_float() -> Result<()> {
+  let vs = SumFloatFunction::new([
+    ConstValueSource::new(1.0).into(),
+    ConstValueSource::new(2.0).into(),
+  ]);
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [3.0, 3.0])?;
+  assert_all_exist(&SEARCHER, &vs)?;
+  let vs = SumFloatFunction::new([
+    BOGUS_FLOAT_VS.clone().into(),
+    ConstValueSource::new(2.0).into(),
+  ]);
+  assert_none_exist(&SEARCHER, &vs)
+}
 
 #[test]
 #[ignore = "requires SumTotalTermFreqValueSource"]
@@ -388,8 +501,37 @@ fn test_sum_total_term_freq() {}
 fn test_term_freq() {}
 
 #[test]
-#[ignore = "requires MultiBoolFunction"]
-fn test_multi_bool_function() {}
+fn test_multi_bool_function() -> Result<()> {
+  // Verify toString and description.
+  let value_sources = vec![
+    ConstValueSource::new(4.1).into(),
+    ConstValueSource::new(1.2).into(),
+    DoubleFieldSource::new("some_double").into(),
+  ];
+  #[derive(Clone, Eq, PartialEq, Hash)]
+  struct Test;
+  impl MultiBoolFunction for Test {
+    fn name() -> &'static str {
+      "test"
+    }
+    fn func<V: FunctionValues>(_doc: i32, _values: &mut [V]) -> Result<bool> {
+      Ok(false)
+    }
+  }
+  let vs = MultiBoolFunctionSource::<Test>::new(value_sources);
+  assert_eq!(
+    "test(const(4.1),const(1.2),double(some_double))",
+    vs.description()
+  );
+  let leaf = &SEARCHER.get_leaf_contexts()?[0];
+  let mut fv = vs.get_values(leaf)?;
+  // The document ID does not matter here.
+  assert_eq!(
+    "test(const(4.1),const(1.2),double(some_double)=0.0)",
+    fv.to_string(1)?
+  );
+  Ok(())
+}
 
 #[test]
 #[ignore = "requires TFValueSource"]
@@ -400,8 +542,52 @@ fn test_tf() {}
 fn test_total_term_freq() {}
 
 #[test]
-#[ignore = "requires MultiFunction"]
-fn test_multi_function_helper_equivilence() {}
+fn test_multi_function_helper_equivilence() -> Result<()> {
+  // The two-argument versions should give the same results as the array versions.
+  // The actual document and index are irrelevant here.
+  let leaf = &SEARCHER.get_leaf_contexts()?[0];
+  let mut all_vs = ALL_EXIST_VS;
+  let mut none_vs = NONE_EXIST_VS;
+  all_vs.create_weight(&SEARCHER)?;
+  none_vs.create_weight(&SEARCHER)?;
+  let mut all = all_vs.get_values(leaf)?;
+  let mut none = none_vs.get_values(leaf)?;
+  let mut other_all = all;
+  let mut other_none = none;
+
+  // Quick sanity checks of explicit results.
+  assert!(all_exists_two(1, &mut all, &mut other_all)?);
+  assert!(all_exists(1, &mut [all, all])?);
+  assert!(any_exists_two(1, &mut all, &mut none)?);
+  assert!(any_exists(1, &mut [all, none])?);
+  assert!(!all_exists_two(1, &mut all, &mut none)?);
+  assert!(!all_exists(1, &mut [all, none])?);
+  assert!(!any_exists_two(1, &mut none, &mut other_none)?);
+  assert!(!any_exists(1, &mut [none, none])?);
+
+  // Verify all permutations. A redundant third argument must not change the result.
+  for mut first in [all, none] {
+    for mut second in [all, none] {
+      assert_eq!(
+        all_exists_two(1, &mut first, &mut second)?,
+        all_exists(1, &mut [first, second])?
+      );
+      assert_eq!(
+        any_exists_two(1, &mut first, &mut second)?,
+        any_exists(1, &mut [first, second])?
+      );
+      assert_eq!(
+        all_exists_two(1, &mut first, &mut second)?,
+        all_exists(1, &mut [first, second, second])?
+      );
+      assert_eq!(
+        any_exists_two(1, &mut first, &mut second)?,
+        any_exists(1, &mut [first, second, second])?
+      );
+    }
+  }
+  Ok(())
+}
 
 #[test]
 #[ignore = "requires ValueSource.asDoubleValuesSource and WrappedDoubleValuesSource"]
@@ -511,8 +697,8 @@ impl FloatDocValues for ExistsValues {
   }
 }
 impl FunctionValues for ExistsValues {
-  type Value = MutableValueFloat;
-  type RangeMatcher = FloatRange;
+  type Object = f32;
+  type RangeScorer = ValueSourceScorer<Self, FloatRange>;
 
   fn get_range_scorer<LR: LeafReader>(
     self,
@@ -521,7 +707,7 @@ impl FunctionValues for ExistsValues {
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
+  ) -> Result<Self::RangeScorer> {
     FloatRange::get_range_scorer(
       self,
       reader_context,

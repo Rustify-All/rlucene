@@ -19,7 +19,6 @@ use crate::core::index::bytes_ref_builder::BytesRefBuilder;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::util::error::lucene_error::Result;
-use crate::core::util::mutable::mutable_value_str::MutableValueStr;
 use crate::queries::function::docvalues::str_doc_values::StrDocValues;
 use crate::queries::function::function_values::FloatRange;
 use crate::queries::function::function_values::{FunctionValues, ValueFiller};
@@ -73,8 +72,8 @@ impl StrDocValues for LiteralValues {
 }
 
 impl FunctionValues for LiteralValues {
-  type Value = MutableValueStr;
-  type RangeMatcher = FloatRange;
+  type Object = String;
+  type RangeScorer = ValueSourceScorer<Self, FloatRange>;
   fn get_range_scorer<LR: LeafReader>(
     self,
     reader_context: &LeafReaderContext<LR>,
@@ -82,7 +81,7 @@ impl FunctionValues for LiteralValues {
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
+  ) -> Result<Self::RangeScorer> {
     FloatRange::get_range_scorer(
       self,
       reader_context,

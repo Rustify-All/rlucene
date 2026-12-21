@@ -18,7 +18,6 @@ use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::util::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
-use crate::core::util::mutable::mutable_value_double::MutableValueDouble;
 use crate::core::util::number::{Number, format_java_float};
 use crate::queries::function::docvalues::double_doc_values::{DoubleDocValues, DoubleRange};
 use crate::queries::function::function_values::{FunctionValues, ValueFiller};
@@ -73,8 +72,8 @@ impl DoubleDocValues for DoubleConstValues {
 }
 
 impl FunctionValues for DoubleConstValues {
-  type Value = MutableValueDouble;
-  type RangeMatcher = DoubleRange;
+  type Object = f64;
+  type RangeScorer = ValueSourceScorer<Self, DoubleRange>;
 
   // DoubleDocValues narrows doubleVal through int, whereas intVal below casts the cached long.
   fn byte_val(&mut self, doc: i32) -> Result<i8> {
@@ -124,7 +123,7 @@ impl FunctionValues for DoubleConstValues {
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
+  ) -> Result<Self::RangeScorer> {
     DoubleDocValues::get_range_scorer(
       self,
       reader_context,

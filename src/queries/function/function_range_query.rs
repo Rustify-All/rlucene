@@ -34,7 +34,6 @@ use crate::core::util::error::lucene_error::Result;
 use crate::core::util::ram_usage_estimator::QUERY_DEFAULT_RAM_BYTES_USED;
 use crate::queries::function::function_values::FunctionValues;
 use crate::queries::function::value_source::{ValueSource, ValueSourceEnum, dispatch_value_source};
-use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use std::fmt::{self, Debug, Formatter};
 use std::hash::{Hash, Hasher};
 
@@ -145,7 +144,7 @@ impl FunctionRangeWeight {
     &self,
     values: V,
     context: &LeafReaderContext<LR>,
-  ) -> Result<ValueSourceScorer<V, V::RangeMatcher>> {
+  ) -> Result<V::RangeScorer> {
     values.get_range_scorer(
       context,
       self.query.get_lower_val(),

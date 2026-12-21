@@ -17,10 +17,6 @@
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::util::error::lucene_error::Result;
-use crate::core::util::mutable::mutable_value_double::MutableValueDouble;
-use crate::core::util::mutable::mutable_value_float::MutableValueFloat;
-use crate::core::util::mutable::mutable_value_int::MutableValueInt;
-use crate::core::util::mutable::mutable_value_long::MutableValueLong;
 use crate::core::util::number::format_java_float;
 use crate::queries::function::docvalues::double_doc_values::DoubleDocValues;
 use crate::queries::function::docvalues::double_doc_values::DoubleRange;
@@ -57,8 +53,8 @@ fn check(expected: bool) -> Result<()> {
   }
 
   impl FunctionValues for FloatValues {
-    type Value = MutableValueFloat;
-    type RangeMatcher = FloatRange;
+    type Object = f32;
+    type RangeScorer = ValueSourceScorer<Self, FloatRange>;
 
     fn get_range_scorer<LR: LeafReader>(
       self,
@@ -67,7 +63,7 @@ fn check(expected: bool) -> Result<()> {
       upper_val: Option<&str>,
       include_lower: bool,
       include_upper: bool,
-    ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
+    ) -> Result<Self::RangeScorer> {
       FloatRange::get_range_scorer(
         self,
         reader_context,
@@ -136,8 +132,8 @@ fn check(expected: bool) -> Result<()> {
   }
 
   impl FunctionValues for DoubleValues {
-    type Value = MutableValueDouble;
-    type RangeMatcher = DoubleRange;
+    type Object = f64;
+    type RangeScorer = ValueSourceScorer<Self, DoubleRange>;
 
     fn byte_val(&mut self, doc: i32) -> Result<i8> {
       Ok(self.double_val(doc)? as i32 as i8)
@@ -190,7 +186,7 @@ fn check(expected: bool) -> Result<()> {
       upper_val: Option<&str>,
       include_lower: bool,
       include_upper: bool,
-    ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
+    ) -> Result<Self::RangeScorer> {
       DoubleDocValues::get_range_scorer(
         self,
         reader_context,
@@ -215,8 +211,8 @@ fn check(expected: bool) -> Result<()> {
   }
 
   impl FunctionValues for IntValues {
-    type Value = MutableValueInt;
-    type RangeMatcher = IntRange;
+    type Object = i32;
+    type RangeScorer = ValueSourceScorer<Self, IntRange>;
 
     fn byte_val(&mut self, doc: i32) -> Result<i8> {
       Ok(self.int_val(doc)? as i8)
@@ -265,7 +261,7 @@ fn check(expected: bool) -> Result<()> {
       upper_val: Option<&str>,
       include_lower: bool,
       include_upper: bool,
-    ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
+    ) -> Result<Self::RangeScorer> {
       IntDocValues::get_range_scorer(
         self,
         reader_context,
@@ -290,8 +286,8 @@ fn check(expected: bool) -> Result<()> {
   }
 
   impl FunctionValues for LongValues {
-    type Value = MutableValueLong;
-    type RangeMatcher = LongRange;
+    type Object = i64;
+    type RangeScorer = ValueSourceScorer<Self, LongRange>;
 
     fn byte_val(&mut self, doc: i32) -> Result<i8> {
       Ok(self.long_val(doc)? as i8)
@@ -344,7 +340,7 @@ fn check(expected: bool) -> Result<()> {
       upper_val: Option<&str>,
       include_lower: bool,
       include_upper: bool,
-    ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
+    ) -> Result<Self::RangeScorer> {
       LongDocValues::get_range_scorer(
         self,
         reader_context,

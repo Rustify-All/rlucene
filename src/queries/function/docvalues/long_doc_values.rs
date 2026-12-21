@@ -23,7 +23,7 @@ use crate::queries::function::value_source_scorer::{ValueSourceMatcher, ValueSou
 
 /// A [`FunctionValues`] implementation for long values. Implementations control
 /// how values are loaded through [`LongDocValues::long_val`].
-pub trait LongDocValues: Sized + FunctionValues<Value = MutableValueLong> {
+pub trait LongDocValues: Sized + FunctionValues<Object = i64> {
   fn long_val(values: &mut Self, doc: i32) -> Result<i64>;
 
   fn external_to_long(&self, ext_val: &str) -> Result<i64> {
@@ -91,6 +91,7 @@ pub struct LongRange {
   lower: i64,
   upper: i64,
 }
+
 impl<V: LongDocValues> ValueSourceMatcher<V> for LongRange {
   fn matches(&mut self, values: &mut V, doc: i32) -> Result<bool> {
     if !values.exists(doc)? {

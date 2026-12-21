@@ -107,8 +107,8 @@ pub struct BinaryFieldValues<D> {
 }
 
 impl<D: BinaryDocValues> FunctionValues for BinaryFieldValues<D> {
-  type Value = MutableValueStr;
-  type RangeMatcher = FloatRange;
+  type Object = String;
+  type RangeScorer = ValueSourceScorer<Self, FloatRange>;
   fn get_range_scorer<LR: LeafReader>(
     self,
     reader_context: &LeafReaderContext<LR>,
@@ -116,7 +116,7 @@ impl<D: BinaryDocValues> FunctionValues for BinaryFieldValues<D> {
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
+  ) -> Result<Self::RangeScorer> {
     FloatRange::get_range_scorer(
       self,
       reader_context,
@@ -188,7 +188,7 @@ struct BytesRefValueFiller<'a, V> {
   mval: MutableValueStr,
 }
 
-impl<V: FunctionValues<Value = MutableValueStr>> ValueFiller for BytesRefValueFiller<'_, V> {
+impl<V: FunctionValues<Object = String>> ValueFiller for BytesRefValueFiller<'_, V> {
   type Value = MutableValueStr;
 
   fn get_value(&self) -> &Self::Value {
@@ -204,8 +204,8 @@ impl<V: FunctionValues<Value = MutableValueStr>> ValueFiller for BytesRefValueFi
 }
 
 impl<B: BinaryDocValues, S: SortedDocValues> FunctionValues for BytesRefFieldValues<B, S> {
-  type Value = MutableValueStr;
-  type RangeMatcher = BytesRefRange;
+  type Object = String;
+  type RangeScorer = ValueSourceScorer<Self, BytesRefRange>;
 
   fn exists(&mut self, doc: i32) -> Result<bool> {
     match self {
@@ -260,7 +260,7 @@ impl<B: BinaryDocValues, S: SortedDocValues> FunctionValues for BytesRefFieldVal
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
+  ) -> Result<Self::RangeScorer> {
     let range = match &mut self {
       Self::Binary(_) => {
         let (lower, upper) = float_range_bounds(lower_val, upper_val)?;

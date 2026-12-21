@@ -15,14 +15,18 @@
  * limitations under the License.
  */
 use crate::core::util::HashCode;
-use crate::core::util::error::lucene_error::Result;
+use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::mutable::mutable_value_double::MutableValueDouble;
+use crate::core::util::mutable::mutable_value_float::MutableValueFloat;
+use crate::core::util::mutable::mutable_value_int::MutableValueInt;
+use crate::core::util::mutable::mutable_value_long::MutableValueLong;
+use crate::core::util::number::Number;
 use std::cmp::Ordering;
-use std::fmt::Display;
+use std::fmt::{self, Display, Formatter};
 
 /// Base class for all mutable values.
 ///
-/// `PartialEq` and `compare_to` take the same concrete type, so Java's class
-/// check is enforced at compile time.
+/// For concrete values, Rust enforces Java's class check at compile time.
 pub trait MutableValue: Sized + Display + HashCode + PartialEq {
   type Object;
 
@@ -42,5 +46,87 @@ pub trait MutableValue: Sized + Display + HashCode + PartialEq {
   /// NaNs together, even though `equals_same_type` uses numeric equality.
   fn compare_to(&self, other: &Self) -> Ordering {
     self.compare_same_type(other)
+  }
+}
+
+/// The numeric mutable values used by heterogeneous function arguments.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MutableValueEnum {
+  Double(MutableValueDouble),
+  Float(MutableValueFloat),
+  Int(MutableValueInt),
+  Long(MutableValueLong),
+}
+
+macro_rules! dispatch_mutable_value {
+  ($value:expr, |$v:ident| $body:expr) => {
+    match $value {
+      Self::Double($v) => $body,
+      Self::Float($v) => $body,
+      Self::Int($v) => $body,
+      Self::Long($v) => $body,
+    }
+  };
+}
+
+impl MutableValue for MutableValueEnum {
+  type Object = Number;
+
+  fn copy(&mut self, source: &Self) -> Result<()> {
+    if std::mem::discriminant(self) != std::mem::discriminant(source) {
+      return Err(LuceneError::illegal_argument(
+        "incompatible mutable value types",
+      ));
+    }
+    *self = *source;
+    Ok(())
+  }
+
+  fn duplicate(&self) -> Result<Self> {
+    Ok(*self)
+  }
+
+  fn equals_same_type(&self, other: &Self) -> bool {
+    self == other
+  }
+
+  fn compare_same_type(&self, other: &Self) -> Ordering {
+    match (self, other) {
+      (Self::Double(a), Self::Double(b)) => a.compare_same_type(b),
+      (Self::Float(a), Self::Float(b)) => a.compare_same_type(b),
+      (Self::Int(a), Self::Int(b)) => a.compare_same_type(b),
+      (Self::Long(a), Self::Long(b)) => a.compare_same_type(b),
+      // Java compares different classes by identity hash, then by class name.
+      // Rust has no Class object, so use the class names directly.
+      _ => {
+        let class_name = |value: &Self| match value {
+          Self::Double(_) => "MutableValueDouble",
+          Self::Float(_) => "MutableValueFloat",
+          Self::Int(_) => "MutableValueInt",
+          Self::Long(_) => "MutableValueLong",
+        };
+        class_name(self).cmp(class_name(other))
+      },
+    }
+  }
+
+  fn to_object(&self) -> Result<Option<Number>> {
+    dispatch_mutable_value!(self, |v| Ok(v.to_object()?.map(Number::from)))
+  }
+
+  fn exists(&self) -> bool {
+    dispatch_mutable_value!(self, |v| v.exists())
+  }
+}
+
+impl HashCode for MutableValueEnum {
+  fn hash_code(&self) -> i32 {
+    dispatch_mutable_value!(self, |v| v.hash_code())
+  }
+}
+
+impl Display for MutableValueEnum {
+  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    dispatch_mutable_value!(self, |v| Display::fmt(v, f))
   }
 }

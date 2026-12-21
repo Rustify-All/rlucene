@@ -115,8 +115,8 @@ impl<S, D: SortedDocValues> DocTermsIndexDocValues<S, D> {
 }
 
 impl<S: ValueSource, D: SortedDocValues> FunctionValues for DocTermsIndexDocValues<S, D> {
-  type Value = MutableValueStr;
-  type RangeMatcher = OrdRange;
+  type Object = String;
+  type RangeScorer = ValueSourceScorer<Self, OrdRange>;
 
   fn exists(&mut self, doc: i32) -> Result<bool> {
     Ok(self.get_ord_for_doc(doc)? >= 0)
@@ -164,7 +164,7 @@ impl<S: ValueSource, D: SortedDocValues> FunctionValues for DocTermsIndexDocValu
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>> {
+  ) -> Result<Self::RangeScorer> {
     let (lower, upper) = self.ord_range(lower_val, upper_val, include_lower, include_upper)?;
     ValueSourceScorer::new(reader_context, self, OrdRange(lower, upper), None)
   }

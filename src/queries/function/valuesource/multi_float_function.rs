@@ -1,0 +1,245 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+use super::multi_function;
+use crate::core::index::leaf_reader::LeafReader;
+use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::util::error::lucene_error::Result;
+use crate::core::util::number::format_java_float;
+use crate::queries::function::docvalues::float_doc_values::FloatDocValues;
+use crate::queries::function::function_values::{
+  FloatRange, FunctionValues, LeafFunctionValues, ValueFiller,
+};
+use crate::queries::function::value_source::ValueSource;
+use crate::queries::function::value_source_scorer::ValueSourceScorer;
+use std::marker::PhantomData;
+
+/// Base behavior for float functions of multiple arguments.
+pub trait MultiFloatFunction: ValueSource {
+  fn name() -> &'static str;
+
+  fn func<V: FunctionValues>(doc: i32, values: &mut [V]) -> Result<f32>;
+
+  /// By default, a document has a value only if all arguments have a value.
+  fn exists<V: FunctionValues>(doc: i32, values: &mut [V]) -> Result<bool> {
+    multi_function::all_exists(doc, values)
+  }
+}
+
+pub type LeafMultiFloatValues<F, LR> = MultiFloatValues<F, LeafFunctionValues<LR>>;
+
+pub struct MultiFloatValues<F, V> {
+  values: Vec<V>,
+  function: PhantomData<F>,
+}
+
+impl<F, V> MultiFloatValues<F, V> {
+  pub(super) fn new(values: Vec<V>) -> Self {
+    Self {
+      values,
+      function: PhantomData,
+    }
+  }
+}
+
+impl<F: MultiFloatFunction, V: FunctionValues> FloatDocValues for MultiFloatValues<F, V> {
+  fn float_val(values: &mut Self, doc: i32) -> Result<f32> {
+    F::func(doc, &mut values.values)
+  }
+}
+
+impl<F: MultiFloatFunction, V: FunctionValues> FunctionValues for MultiFloatValues<F, V> {
+  type Object = f32;
+  type RangeScorer = ValueSourceScorer<Self, FloatRange>;
+
+  fn byte_val(&mut self, doc: i32) -> Result<i8> {
+    Ok(self.float_val(doc)? as i32 as i8)
+  }
+
+  fn short_val(&mut self, doc: i32) -> Result<i16> {
+    Ok(self.float_val(doc)? as i32 as i16)
+  }
+
+  fn float_val(&mut self, doc: i32) -> Result<f32> {
+    FloatDocValues::float_val(self, doc)
+  }
+
+  fn int_val(&mut self, doc: i32) -> Result<i32> {
+    Ok(self.float_val(doc)? as i32)
+  }
+
+  fn long_val(&mut self, doc: i32) -> Result<i64> {
+    Ok(self.float_val(doc)? as i64)
+  }
+
+  fn bool_val(&mut self, doc: i32) -> Result<bool> {
+    Ok(self.float_val(doc)? != 0.0)
+  }
+
+  fn double_val(&mut self, doc: i32) -> Result<f64> {
+    Ok(self.float_val(doc)? as f64)
+  }
+
+  fn str_val(&mut self, doc: i32) -> Result<Option<String>> {
+    Ok(Some(format_java_float(self.float_val(doc)?)))
+  }
+
+  fn exists(&mut self, doc: i32) -> Result<bool> {
+    F::exists(doc, &mut self.values)
+  }
+
+  fn object_val(&mut self, doc: i32) -> Result<Option<f32>> {
+    if self.exists(doc)? {
+      Ok(Some(self.float_val(doc)?))
+    } else {
+      Ok(None)
+    }
+  }
+
+  fn to_string(&mut self, doc: i32) -> Result<String> {
+    multi_function::to_string(F::name(), &mut self.values, doc)
+  }
+
+  fn get_range_scorer<LR: LeafReader>(
+    self,
+    reader_context: &LeafReaderContext<LR>,
+    lower_val: Option<&str>,
+    upper_val: Option<&str>,
+    include_lower: bool,
+    include_upper: bool,
+  ) -> Result<Self::RangeScorer> {
+    FloatRange::get_range_scorer(
+      self,
+      reader_context,
+      lower_val,
+      upper_val,
+      include_lower,
+      include_upper,
+    )
+  }
+
+  fn get_value_filler(&mut self) -> impl ValueFiller {
+    FloatDocValues::get_value_filler(self)
+  }
+}
+
+#[cfg(not(test))]
+pub(crate) mod bulk {
+  use super::super::const_value_source::ConstValues;
+  use super::super::double_const_value_source::DoubleConstValues;
+  use super::super::double_field_source::{DoubleFieldSource, DoubleFieldValues};
+  use super::super::float_field_source::{FloatFieldSource, FloatFieldValues};
+  use super::super::int_field_source::{IntFieldSource, IntFieldValues};
+  use super::super::long_field_source::{LongFieldSource, LongFieldValues};
+  use super::super::max_float_function::MaxFloatFunction;
+  use super::super::min_float_function::MinFloatFunction;
+  use super::super::multi_valued_double_field_source::MultiValuedDoubleFieldSource;
+  use super::super::multi_valued_float_field_source::MultiValuedFloatFieldSource;
+  use super::super::multi_valued_int_field_source::MultiValuedIntFieldSource;
+  use super::super::multi_valued_long_field_source::MultiValuedLongFieldSource;
+  use super::super::product_float_function::ProductFloatFunction;
+  use super::super::sum_float_function::SumFloatFunction;
+  use super::{MultiFloatFunction, MultiFloatValues};
+
+  use crate::core::index::numeric_doc_values::NumericDocValues;
+  use crate::core::search::bulk_scorer::BulkScorer;
+  use crate::core::search::leaf_collector::LeafCollector;
+  use crate::core::search::sorted_numeric_selector::{
+    FilterNumericDocValuesImpl1, FilterNumericDocValuesImpl2,
+  };
+  use crate::core::search::weight::DefaultBulkScorer;
+  use crate::core::util::bits::Bits;
+  use crate::core::util::error::lucene_error::Result;
+  use crate::queries::function::function_query::AllScorer;
+  use crate::queries::function::function_values::{
+    FloatRange, FunctionValuesEnum, numeric_value_types,
+  };
+  use crate::queries::function::value_source_scorer::ValueSourceScorer;
+  // FunctionQuery and FunctionRangeQuery keep their existing scorers. When a scorer
+  // is consumed for bulk scoring, select the argument type before visiting any docs.
+  // Values are moved, never reopened or reordered. Nested functions keep their own
+  // argument lists, so the number of types does not depend on nesting depth.
+  type RangeScorer<V> = ValueSourceScorer<V, FloatRange>;
+
+  macro_rules! multi_float_bulk_scorer {
+    ($name:ident, $scorer:ident, $( $variant:ident: $ty:ty => $unpack:expr, )+) => {
+      pub(crate) enum $name<F, N, M> {
+        $( $variant(DefaultBulkScorer<$scorer<MultiFloatValues<F, $ty>>>), )+
+        Other(DefaultBulkScorer<$scorer<MultiFloatValues<F, FunctionValuesEnum<N, M>>>>),
+      }
+
+      impl<F: MultiFloatFunction, N: NumericDocValues, M: NumericDocValues>
+        From<$scorer<MultiFloatValues<F, FunctionValuesEnum<N, M>>>> for $name<F, N, M>
+      {
+        fn from(mut scorer: $scorer<MultiFloatValues<F, FunctionValuesEnum<N, M>>>) -> Self {
+          let values = &mut scorer.values_mut().values;
+          let Some((first, rest)) = values.split_first() else {
+            return Self::Other(DefaultBulkScorer::new(scorer));
+          };
+          let tag = std::mem::discriminant(first);
+          if rest.iter().any(|v| std::mem::discriminant(v) != tag) {
+            return Self::Other(DefaultBulkScorer::new(scorer));
+          }
+          match first {
+            $( FunctionValuesEnum::$variant(_) => {
+              let typed = std::mem::take(values).into_iter().map(|v| {
+                let FunctionValuesEnum::$variant(value) = v else { unreachable!() };
+                ($unpack)(value)
+              }).collect();
+              Self::$variant(DefaultBulkScorer::new(scorer.with_values(MultiFloatValues::new(typed))))
+            }, )+
+          }
+        }
+      }
+
+      impl<F: MultiFloatFunction, N: NumericDocValues, M: NumericDocValues> BulkScorer for $name<F, N, M> {
+        fn score<C: LeafCollector, B: Bits + ?Sized>(
+          &mut self, collector: &mut C, accept_docs: Option<&B>, min: i32, max: i32,
+        ) -> Result<i32> {
+          match self {
+            $( Self::$variant(bulk) => bulk.score(collector, accept_docs, min, max), )+
+            Self::Other(bulk) => bulk.score(collector, accept_docs, min, max),
+          }
+        }
+
+        fn cost(&mut self) -> Result<i64> {
+          match self {
+            $( Self::$variant(bulk) => bulk.cost(), )+
+            Self::Other(bulk) => bulk.cost(),
+          }
+        }
+      }
+    };
+  }
+
+  macro_rules! define_multi_float_bulk_scorers {
+    (
+      inline { $( $inline:ident: $inline_ty:ty => $inline_range:ident, )* }
+      boxed { $( $field:ident: $field_ty:ty => $field_range:ident, )* }
+    ) => {
+      define_multi_float_bulk_scorers! {
+        $( $inline: $inline_ty => std::convert::identity, )*
+        $( $field: $field_ty => |v: Box<_>| *v, )*
+      }
+    };
+    ($($values:tt)*) => {
+      multi_float_bulk_scorer!(MultiFloatBulkScorer, AllScorer, $($values)*);
+      multi_float_bulk_scorer!(MultiFloatRangeBulkScorer, RangeScorer, $($values)*);
+    };
+  }
+
+  numeric_value_types!(define_multi_float_bulk_scorers);
+}

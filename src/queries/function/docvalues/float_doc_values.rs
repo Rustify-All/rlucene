@@ -20,7 +20,7 @@ use crate::queries::function::function_values::{FunctionValues, ValueFiller};
 
 /// A [`FunctionValues`] implementation for float values. Implementations control
 /// how values are loaded through [`FloatDocValues::float_val`].
-pub trait FloatDocValues: Sized + FunctionValues<Value = MutableValueFloat> {
+pub trait FloatDocValues: Sized + FunctionValues<Object = f32> {
   fn float_val(values: &mut Self, doc: i32) -> Result<f32>;
 
   fn get_value_filler(values: &mut Self) -> impl ValueFiller {

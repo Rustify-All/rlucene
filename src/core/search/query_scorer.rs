@@ -101,7 +101,7 @@ use crate::queries::function::function_query::AllScorer;
 use crate::queries::function::function_score_query::{
   FunctionScoreScorer, MultiplicativeBoostValues, QueryBoostValues,
 };
-use crate::queries::function::function_values::FloatRange;
+use crate::queries::function::function_values::{FloatRange, FunctionValuesEnum};
 use crate::queries::function::index_reader_functions::TermFreqDoubleValues;
 use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use crate::queries::function::valuesource::const_value_source::ConstValues;
@@ -114,10 +114,19 @@ use crate::queries::function::valuesource::float_field_source::{
 };
 use crate::queries::function::valuesource::int_field_source::{IntFieldSource, IntFieldValues};
 use crate::queries::function::valuesource::long_field_source::{LongFieldSource, LongFieldValues};
+use crate::queries::function::valuesource::max_float_function::MaxFloatFunction;
+use crate::queries::function::valuesource::min_float_function::MinFloatFunction;
+use crate::queries::function::valuesource::multi_float_function::MultiFloatValues;
+#[cfg(not(test))]
+use crate::queries::function::valuesource::multi_float_function::bulk::{
+  MultiFloatBulkScorer, MultiFloatRangeBulkScorer,
+};
 use crate::queries::function::valuesource::multi_valued_double_field_source::MultiValuedDoubleFieldSource;
 use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
 use crate::queries::function::valuesource::multi_valued_int_field_source::MultiValuedIntFieldSource;
 use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
+use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
+use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 use crate::queries::payloads::average_payload_function::AveragePayloadFunction;
 use crate::queries::payloads::max_payload_function::MaxPayloadFunction;
 use crate::queries::payloads::min_payload_function::MinPayloadFunction;
@@ -274,14 +283,22 @@ macro_rules! scorer_dispatch {
   };
 }
 
+macro_rules! query_bulk_type {
+  ($ty:ty) => { crate::core::search::weight::DefaultBulkScorer<Box<$ty>> };
+  ($ty:ty, $bulk:ty) => { Box<$bulk> };
+}
+
 macro_rules! boxed_query_bulk {
+  ($variant:ident, $owner:ident, as $bulk:ty) => {
+    DefaultQueryBulkScorer::$variant(Box::new(<$bulk>::from(*$owner)))
+  };
   ($variant:ident, $owner:ident) => {
     DefaultQueryBulkScorer::$variant(crate::core::search::weight::DefaultBulkScorer::new($owner))
   };
-  ($variant:ident, $owner:ident, test) => {{
+  ($variant:ident, $owner:ident, test $(, as $bulk:ty)?) => {{
     #[cfg(not(test))]
     {
-      boxed_query_bulk!($variant, $owner)
+      boxed_query_bulk!($variant, $owner $(, as $bulk)?)
     }
     #[cfg(test)]
     {
@@ -292,11 +309,11 @@ macro_rules! boxed_query_bulk {
 
 // The `=> test` entries share the test-only bulk scorer while keeping their concrete query scorers.
 macro_rules! scorer_nodes {
-  (boxed { $( $(#[$attrs:meta])* $variant:ident: $ty:ty $(=> $erase_in:ident)?, )+ }
+  (boxed { $( $(#[$attrs:meta])* $variant:ident: $ty:ty $(as $bulk:ty)? $(=> $erase_in:ident)?, )+ }
    inline_constant_score { $( $inline:ident: $inline_ty:ty, )+ }) => {
     pub(crate) enum DefaultQueryBulkScorer<ST: ScorerTypes> {
       #[cfg(test)] Fixture(crate::core::search::weight::DefaultBulkScorer<Box<dyn crate::test_framework::core::search::test_scorer::TestScorer>>),
-      $( $(#[$attrs])* $(#[cfg(not($erase_in))])? $variant(crate::core::search::weight::DefaultBulkScorer<Box<$ty>>), )+
+      $( $(#[$attrs])* $(#[cfg(not($erase_in))])? $variant(query_bulk_type!($ty $(, $bulk)?)), )+
       $( #[cfg(not(test))] $inline(crate::core::search::weight::DefaultBulkScorer<$inline_ty>), )+
     }
     #[cfg(test)]
@@ -328,7 +345,7 @@ macro_rules! scorer_nodes {
         self.inner.into_default_bulk()
       }
     }
-    $( $(#[$attrs])* scorer_dispatch!($ty, owner, boxed_query_bulk!($variant, owner $(, $erase_in)?)); )+
+    $( $(#[$attrs])* scorer_dispatch!($ty, owner, boxed_query_bulk!($variant, owner $(, $erase_in)? $(, as $bulk)?)); )+
     $( scorer_dispatch!($inline_ty, owner, {
       #[cfg(not(test))]
       {
@@ -375,6 +392,16 @@ type OwnedSortedNumeric<ST> = SortedNumericDocValuesEnum3WithEmpty<
   <ST as ScorerTypes>::SortedNumeric,
   SingletonSortedNumericDocValues<<ST as ScorerTypes>::Numeric>,
 >;
+type QueryNumeric<ST> = NumericDocValuesWithEmpty<<ST as ScorerTypes>::Numeric>;
+type QuerySelectedNumeric<ST> = SelectedNumericDocValues<OwnedSortedNumeric<ST>>;
+type QueryMultiFloatValues<ST, F> =
+  MultiFloatValues<F, FunctionValuesEnum<QueryNumeric<ST>, QuerySelectedNumeric<ST>>>;
+#[cfg(not(test))]
+type QueryMultiFloatBulk<ST, F> =
+  MultiFloatBulkScorer<F, QueryNumeric<ST>, QuerySelectedNumeric<ST>>;
+#[cfg(not(test))]
+type QueryMultiFloatRangeBulk<ST, F> =
+  MultiFloatRangeBulkScorer<F, QueryNumeric<ST>, QuerySelectedNumeric<ST>>;
 type FieldFunctionMatchTwoPhase<ST, D> =
   FunctionMatchTwoPhaseIterator<FieldDoubleValues<<ST as ScorerTypes>::Numeric, D>>;
 type QueryFunctionMatch<ST> =
@@ -486,6 +513,10 @@ scorer_nodes! {
     BinaryRange: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<binary_range_field_range_query::BinaryRangeFieldRangeTPI<BinaryDocValuesWithEmpty<ST::Binary>>>> => test,
     BinaryRangeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<binary_range_field_range_query::BinaryRangeFieldRangeTPI<BinaryDocValuesWithEmpty<ST::Binary>>>> => test,
     FunctionConst: AllScorer<ConstValues> => test,
+    FunctionSumFloat: AllScorer<QueryMultiFloatValues<ST,SumFloatFunction>> as QueryMultiFloatBulk<ST,SumFloatFunction> => test,
+    FunctionProductFloat: AllScorer<QueryMultiFloatValues<ST,ProductFloatFunction>> as QueryMultiFloatBulk<ST,ProductFloatFunction> => test,
+    FunctionMaxFloat: AllScorer<QueryMultiFloatValues<ST,MaxFloatFunction>> as QueryMultiFloatBulk<ST,MaxFloatFunction> => test,
+    FunctionMinFloat: AllScorer<QueryMultiFloatValues<ST,MinFloatFunction>> as QueryMultiFloatBulk<ST,MinFloatFunction> => test,
     FunctionDoubleConst: AllScorer<DoubleConstValues> => test,
     FunctionInt: AllScorer<IntFieldValues<IntFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>> => test,
     FunctionFloat: AllScorer<FloatFieldValues<FloatFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>> => test,
@@ -496,6 +527,10 @@ scorer_nodes! {
     FunctionMultiValuedDouble: AllScorer<DoubleFieldValues<MultiValuedDoubleFieldSource,FilterNumericDocValuesImpl2<SelectedNumericDocValues<OwnedSortedNumeric<ST>>>>> => test,
     FunctionMultiValuedLong: AllScorer<LongFieldValues<MultiValuedLongFieldSource,SelectedNumericDocValues<OwnedSortedNumeric<ST>>>> => test,
     FunctionRangeConst: ValueSourceScorer<ConstValues,FloatRange> => test,
+    FunctionRangeSumFloat: ValueSourceScorer<QueryMultiFloatValues<ST,SumFloatFunction>,FloatRange> as QueryMultiFloatRangeBulk<ST,SumFloatFunction> => test,
+    FunctionRangeProductFloat: ValueSourceScorer<QueryMultiFloatValues<ST,ProductFloatFunction>,FloatRange> as QueryMultiFloatRangeBulk<ST,ProductFloatFunction> => test,
+    FunctionRangeMaxFloat: ValueSourceScorer<QueryMultiFloatValues<ST,MaxFloatFunction>,FloatRange> as QueryMultiFloatRangeBulk<ST,MaxFloatFunction> => test,
+    FunctionRangeMinFloat: ValueSourceScorer<QueryMultiFloatValues<ST,MinFloatFunction>,FloatRange> as QueryMultiFloatRangeBulk<ST,MinFloatFunction> => test,
     FunctionRangeDoubleConst: ValueSourceScorer<DoubleConstValues,DoubleRange> => test,
     FunctionRangeInt: ValueSourceScorer<IntFieldValues<IntFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>,IntRange> => test,
     FunctionRangeFloat: ValueSourceScorer<FloatFieldValues<FloatFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>,FloatRange> => test,

@@ -21,17 +21,23 @@ use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::util::error::lucene_error::Result;
 use crate::impl_from_for_enum;
-use crate::queries::function::function_values::FunctionValues;
+use crate::queries::function::function_values::{
+  FunctionValues, FunctionValuesEnum, LeafFunctionValues,
+};
 use crate::queries::function::valuesource::const_value_source::ConstValueSource;
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValueSource;
 use crate::queries::function::valuesource::double_field_source::DoubleFieldSource;
 use crate::queries::function::valuesource::float_field_source::FloatFieldSource;
 use crate::queries::function::valuesource::int_field_source::IntFieldSource;
 use crate::queries::function::valuesource::long_field_source::LongFieldSource;
+use crate::queries::function::valuesource::max_float_function::MaxFloatFunction;
+use crate::queries::function::valuesource::min_float_function::MinFloatFunction;
 use crate::queries::function::valuesource::multi_valued_double_field_source::MultiValuedDoubleFieldSource;
 use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
 use crate::queries::function::valuesource::multi_valued_int_field_source::MultiValuedIntFieldSource;
 use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
+use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
+use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 use std::fmt::Display;
 use std::hash::Hash;
 
@@ -66,6 +72,10 @@ pub trait ValueSource: Display + Eq + Hash {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum ValueSourceEnum {
   Const(ConstValueSource),
+  SumFloat(SumFloatFunction),
+  ProductFloat(ProductFloatFunction),
+  MaxFloat(MaxFloatFunction),
+  MinFloat(MinFloatFunction),
   DoubleConst(DoubleConstValueSource),
   Int(IntFieldSource),
   Float(FloatFieldSource),
@@ -79,6 +89,10 @@ pub enum ValueSourceEnum {
 
 impl_from_for_enum!(ValueSourceEnum,
   ConstValueSource => Const,
+  SumFloatFunction => SumFloat,
+  ProductFloatFunction => ProductFloat,
+  MaxFloatFunction => MaxFloat,
+  MinFloatFunction => MinFloat,
   DoubleConstValueSource => DoubleConst,
   IntFieldSource => Int,
   FloatFieldSource => Float,
@@ -95,6 +109,10 @@ macro_rules! dispatch_value_source {
     use $crate::queries::function::value_source::ValueSourceEnum;
     match $source {
       ValueSourceEnum::Const($vs) => $body,
+      ValueSourceEnum::SumFloat($vs) => $body,
+      ValueSourceEnum::ProductFloat($vs) => $body,
+      ValueSourceEnum::MaxFloat($vs) => $body,
+      ValueSourceEnum::MinFloat($vs) => $body,
       ValueSourceEnum::DoubleConst($vs) => $body,
       ValueSourceEnum::Int($vs) => $body,
       ValueSourceEnum::Float($vs) => $body,
@@ -109,8 +127,46 @@ macro_rules! dispatch_value_source {
 }
 pub(crate) use dispatch_value_source;
 
-impl ValueSourceEnum {
-  pub fn create_weight<IRC: IndexReaderContext + 'static, SIM: Similarity>(
+impl ValueSource for ValueSourceEnum {
+  type Values<LR: LeafReader> = LeafFunctionValues<LR>;
+
+  // A compound function may own children of unrelated types and arbitrary depth.
+  // Resolve the source once for each leaf. Top-level scorers keep concrete values.
+  fn get_values<LR: LeafReader + 'static>(
+    &self,
+    context: &LeafReaderContext<LR>,
+  ) -> Result<Self::Values<LR>> {
+    Ok(match self {
+      Self::Const(source) => FunctionValuesEnum::Const(source.get_values(context)?),
+      Self::SumFloat(source) => FunctionValuesEnum::SumFloat(source.get_values(context)?),
+      Self::ProductFloat(source) => FunctionValuesEnum::ProductFloat(source.get_values(context)?),
+      Self::MaxFloat(source) => FunctionValuesEnum::MaxFloat(source.get_values(context)?),
+      Self::MinFloat(source) => FunctionValuesEnum::MinFloat(source.get_values(context)?),
+      Self::DoubleConst(source) => FunctionValuesEnum::DoubleConst(source.get_values(context)?),
+      Self::Int(source) => FunctionValuesEnum::Int(Box::new(source.get_values(context)?)),
+      Self::Float(source) => FunctionValuesEnum::Float(Box::new(source.get_values(context)?)),
+      Self::Double(source) => FunctionValuesEnum::Double(Box::new(source.get_values(context)?)),
+      Self::Long(source) => FunctionValuesEnum::Long(Box::new(source.get_values(context)?)),
+      Self::MultiValuedInt(source) => {
+        FunctionValuesEnum::MultiValuedInt(Box::new(source.get_values(context)?))
+      },
+      Self::MultiValuedFloat(source) => {
+        FunctionValuesEnum::MultiValuedFloat(Box::new(source.get_values(context)?))
+      },
+      Self::MultiValuedDouble(source) => {
+        FunctionValuesEnum::MultiValuedDouble(Box::new(source.get_values(context)?))
+      },
+      Self::MultiValuedLong(source) => {
+        FunctionValuesEnum::MultiValuedLong(Box::new(source.get_values(context)?))
+      },
+    })
+  }
+
+  fn description(&self) -> String {
+    dispatch_value_source!(self, |source| source.description())
+  }
+
+  fn create_weight<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &mut self,
     searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<()> {

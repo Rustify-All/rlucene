@@ -16,14 +16,43 @@
  */
 use crate::core::index::byte_vector_values::ByteVectorValue;
 use crate::core::index::bytes_ref_builder::BytesRefBuilder;
+use crate::core::index::doc_values::{Numeric, SortedNumeric};
 use crate::core::index::float_vector_values::FloatVectorValue;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::index::numeric_doc_values::NumericDocValues;
 use crate::core::search::explanation::Explanation;
+use crate::core::search::scorer::Scorer;
+use crate::core::search::sorted_numeric_selector::{
+  FilterNumericDocValuesImpl1, FilterNumericDocValuesImpl2, SelectedNumericDocValues,
+};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-use crate::core::util::mutable::mutable_value::MutableValue;
+use crate::core::util::mutable::mutable_value::{MutableValue, MutableValueEnum};
+use crate::core::util::mutable::mutable_value_double::MutableValueDouble;
 use crate::core::util::mutable::mutable_value_float::MutableValueFloat;
+use crate::core::util::mutable::mutable_value_int::MutableValueInt;
+use crate::core::util::mutable::mutable_value_long::MutableValueLong;
+use crate::core::util::number::Number;
 use crate::queries::function::value_source_scorer::{ValueSourceMatcher, ValueSourceScorer};
+use crate::queries::function::valuesource::const_value_source::ConstValues;
+use crate::queries::function::valuesource::double_const_value_source::DoubleConstValues;
+use crate::queries::function::valuesource::double_field_source::{
+  DoubleFieldSource, DoubleFieldValues,
+};
+use crate::queries::function::valuesource::float_field_source::{
+  FloatFieldSource, FloatFieldValues,
+};
+use crate::queries::function::valuesource::int_field_source::{IntFieldSource, IntFieldValues};
+use crate::queries::function::valuesource::long_field_source::{LongFieldSource, LongFieldValues};
+use crate::queries::function::valuesource::max_float_function::MaxFloatFunction;
+use crate::queries::function::valuesource::min_float_function::MinFloatFunction;
+use crate::queries::function::valuesource::multi_float_function::MultiFloatValues;
+use crate::queries::function::valuesource::multi_valued_double_field_source::MultiValuedDoubleFieldSource;
+use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
+use crate::queries::function::valuesource::multi_valued_int_field_source::MultiValuedIntFieldSource;
+use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
+use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
+use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 
 /// Represents field values as different types. Normally created by a
 /// [`ValueSource`](super::value_source::ValueSource) for a particular field and reader.
@@ -32,13 +61,9 @@ use crate::queries::function::value_source_scorer::{ValueSourceMatcher, ValueSou
 // - Queries must be thread-safe.
 // - Queries often serve as cache keys and should not retain large objects.
 pub trait FunctionValues {
-  /// The mutable representation of the native value returned by [`Self::object_val`].
-  type Value: MutableValue
-  where
-    Self: Sized;
-  type RangeMatcher: ValueSourceMatcher<Self>
-  where
-    Self: Sized;
+  /// Native representation returned by [`Self::object_val`].
+  type Object;
+  type RangeScorer: Scorer;
 
   fn byte_val(&mut self, _doc: i32) -> Result<i8> {
     Err(LuceneError::unsupported_operation("byteVal"))
@@ -50,6 +75,16 @@ pub trait FunctionValues {
 
   fn float_val(&mut self, _doc: i32) -> Result<f32> {
     Err(LuceneError::unsupported_operation("floatVal"))
+  }
+
+  /// Min and max check existence before reading a value. An enum can perform
+  /// both operations in one dispatch.
+  fn float_val_if_exists(&mut self, doc: i32) -> Result<Option<f32>> {
+    if self.exists(doc)? {
+      Ok(Some(self.float_val(doc)?))
+    } else {
+      Ok(None)
+    }
   }
 
   fn int_val(&mut self, _doc: i32) -> Result<i32> {
@@ -97,9 +132,7 @@ pub trait FunctionValues {
   /// Returns the native representation of this document's value.
   // Most FunctionValues represent functions, so Java defaults to returning
   // floatVal(doc) as a Float. Rust implementations supply the concrete object type.
-  fn object_val(&mut self, doc: i32) -> Result<Option<<Self::Value as MutableValue>::Object>>
-  where
-    Self: Sized;
+  fn object_val(&mut self, doc: i32) -> Result<Option<Self::Object>>;
 
   /// Returns true if there is a value for this document.
   fn exists(&mut self, _doc: i32) -> Result<bool> {
@@ -208,9 +241,347 @@ pub trait FunctionValues {
     upper_val: Option<&str>,
     include_lower: bool,
     include_upper: bool,
-  ) -> Result<ValueSourceScorer<Self, Self::RangeMatcher>>
+  ) -> Result<Self::RangeScorer>
   where
     Self: Sized;
+}
+
+/// Values for the arguments of a compound function, in source order.
+/// Only field iterators are boxed. Nested functions already own their arguments in a Vec.
+pub enum FunctionValuesEnum<N, M> {
+  Const(ConstValues),
+  SumFloat(MultiFloatValues<SumFloatFunction, Self>),
+  ProductFloat(MultiFloatValues<ProductFloatFunction, Self>),
+  MaxFloat(MultiFloatValues<MaxFloatFunction, Self>),
+  MinFloat(MultiFloatValues<MinFloatFunction, Self>),
+  DoubleConst(DoubleConstValues),
+  Int(Box<IntFieldValues<IntFieldSource, N>>),
+  Float(Box<FloatFieldValues<FloatFieldSource, N>>),
+  Double(Box<DoubleFieldValues<DoubleFieldSource, N>>),
+  Long(Box<LongFieldValues<LongFieldSource, N>>),
+  MultiValuedInt(Box<IntFieldValues<MultiValuedIntFieldSource, M>>),
+  MultiValuedFloat(
+    Box<FloatFieldValues<MultiValuedFloatFieldSource, FilterNumericDocValuesImpl1<M>>>,
+  ),
+  MultiValuedDouble(
+    Box<DoubleFieldValues<MultiValuedDoubleFieldSource, FilterNumericDocValuesImpl2<M>>>,
+  ),
+  MultiValuedLong(Box<LongFieldValues<MultiValuedLongFieldSource, M>>),
+}
+
+pub type LeafFunctionValues<LR> =
+  FunctionValuesEnum<Numeric<LR>, SelectedNumericDocValues<SortedNumeric<LR>>>;
+
+/// Select the concrete function values once, before visiting documents.
+///
+/// Pass owned values to build a range scorer, or borrow them mutably to get a
+/// value filler. Keep the loop in the body so the scorer or filler retains
+/// its concrete type. The body must return the same type for every variant.
+///
+/// ```ignore
+/// dispatch_function_values!(&mut values, |v| {
+///   let mut filler = v.get_value_filler();
+///   for doc in docs {
+///     filler.fill_value(doc)?;
+///     collect(filler.get_value())?;
+///   }
+/// });
+/// ```
+#[macro_export]
+macro_rules! dispatch_function_values {
+  ($values:expr, $method:ident($($arg:expr),*)) => {
+    $crate::dispatch_function_values!($values, |v| v.$method($($arg),*))
+  };
+  ($values:expr, |$v:ident| $body:expr) => {
+    $crate::dispatch_function_values!(@numeric $values, |$v| {
+      Float => $body, Double => $body, Int => $body, Long => $body,
+    })
+  };
+  (@numeric $values:expr, |$v:ident| {
+    Float => $float:expr, Double => $double:expr, Int => $int:expr, Long => $long:expr,
+  }) => {{
+    use $crate::queries::function::function_values::FunctionValuesEnum;
+    match $values {
+      FunctionValuesEnum::Const($v) => $float,
+      FunctionValuesEnum::SumFloat($v) => $float,
+      FunctionValuesEnum::ProductFloat($v) => $float,
+      FunctionValuesEnum::MaxFloat($v) => $float,
+      FunctionValuesEnum::MinFloat($v) => $float,
+      FunctionValuesEnum::DoubleConst($v) => $double,
+      FunctionValuesEnum::Int($v) => $int,
+      FunctionValuesEnum::Float($v) => $float,
+      FunctionValuesEnum::Double($v) => $double,
+      FunctionValuesEnum::Long($v) => $long,
+      FunctionValuesEnum::MultiValuedInt($v) => $int,
+      FunctionValuesEnum::MultiValuedFloat($v) => $float,
+      FunctionValuesEnum::MultiValuedDouble($v) => $double,
+      FunctionValuesEnum::MultiValuedLong($v) => $long,
+    }
+  }};
+}
+
+impl<N: NumericDocValues, M: NumericDocValues> FunctionValues for FunctionValuesEnum<N, M> {
+  type Object = Number;
+  type RangeScorer = NumericRangeScorer<N, M>;
+
+  fn byte_val(&mut self, doc: i32) -> Result<i8> {
+    dispatch_function_values!(self, byte_val(doc))
+  }
+
+  fn short_val(&mut self, doc: i32) -> Result<i16> {
+    dispatch_function_values!(self, short_val(doc))
+  }
+
+  fn float_val(&mut self, doc: i32) -> Result<f32> {
+    dispatch_function_values!(self, float_val(doc))
+  }
+
+  fn float_val_if_exists(&mut self, doc: i32) -> Result<Option<f32>> {
+    dispatch_function_values!(self, float_val_if_exists(doc))
+  }
+
+  fn int_val(&mut self, doc: i32) -> Result<i32> {
+    dispatch_function_values!(self, int_val(doc))
+  }
+
+  fn long_val(&mut self, doc: i32) -> Result<i64> {
+    dispatch_function_values!(self, long_val(doc))
+  }
+
+  fn double_val(&mut self, doc: i32) -> Result<f64> {
+    dispatch_function_values!(self, double_val(doc))
+  }
+
+  fn str_val(&mut self, doc: i32) -> Result<Option<String>> {
+    dispatch_function_values!(self, str_val(doc))
+  }
+
+  fn bool_val(&mut self, doc: i32) -> Result<bool> {
+    dispatch_function_values!(self, bool_val(doc))
+  }
+
+  fn float_vector_val(&mut self, doc: i32) -> Result<Option<FloatVectorValue<'_>>> {
+    dispatch_function_values!(self, float_vector_val(doc))
+  }
+
+  fn byte_vector_val(&mut self, doc: i32) -> Result<Option<ByteVectorValue<'_>>> {
+    dispatch_function_values!(self, byte_vector_val(doc))
+  }
+
+  fn bytes_val(&mut self, doc: i32, target: &mut BytesRefBuilder<Vec<u8>>) -> Result<bool> {
+    dispatch_function_values!(self, bytes_val(doc, target))
+  }
+
+  fn object_val(&mut self, doc: i32) -> Result<Option<Number>> {
+    dispatch_function_values!(self, |v| Ok(v.object_val(doc)?.map(Number::from)))
+  }
+
+  fn exists(&mut self, doc: i32) -> Result<bool> {
+    dispatch_function_values!(self, exists(doc))
+  }
+
+  fn ord_val(&mut self, doc: i32) -> Result<i32> {
+    dispatch_function_values!(self, ord_val(doc))
+  }
+
+  fn num_ord(&self) -> Result<i32> {
+    dispatch_function_values!(self, num_ord())
+  }
+
+  fn cost(&self) -> f32 {
+    dispatch_function_values!(self, cost())
+  }
+
+  fn to_string(&mut self, doc: i32) -> Result<String> {
+    dispatch_function_values!(self, to_string(doc))
+  }
+
+  // A caller retaining the enum across calls needs a common mutable value.
+  // Loops under dispatch_function_values! use the native DocValues filler instead.
+  fn get_value_filler(&mut self) -> impl ValueFiller {
+    let mval = dispatch_function_values!(@numeric self, |_v| {
+      Float => MutableValueEnum::Float(MutableValueFloat::default()),
+      Double => MutableValueEnum::Double(MutableValueDouble::default()),
+      Int => MutableValueEnum::Int(MutableValueInt::default()),
+      Long => MutableValueEnum::Long(MutableValueLong::default()),
+    });
+    NumericValueFiller { values: self, mval }
+  }
+
+  fn byte_val_into(&mut self, doc: i32, vals: &mut [i8]) -> Result<()> {
+    dispatch_function_values!(self, byte_val_into(doc, vals))
+  }
+
+  fn short_val_into(&mut self, doc: i32, vals: &mut [i16]) -> Result<()> {
+    dispatch_function_values!(self, short_val_into(doc, vals))
+  }
+
+  fn float_val_into(&mut self, doc: i32, vals: &mut [f32]) -> Result<()> {
+    dispatch_function_values!(self, float_val_into(doc, vals))
+  }
+
+  fn int_val_into(&mut self, doc: i32, vals: &mut [i32]) -> Result<()> {
+    dispatch_function_values!(self, int_val_into(doc, vals))
+  }
+
+  fn long_val_into(&mut self, doc: i32, vals: &mut [i64]) -> Result<()> {
+    dispatch_function_values!(self, long_val_into(doc, vals))
+  }
+
+  fn double_val_into(&mut self, doc: i32, vals: &mut [f64]) -> Result<()> {
+    dispatch_function_values!(self, double_val_into(doc, vals))
+  }
+
+  fn str_val_into(&mut self, doc: i32, vals: &mut [Option<String>]) -> Result<()> {
+    dispatch_function_values!(self, str_val_into(doc, vals))
+  }
+
+  fn explain(&mut self, doc: i32) -> Result<Explanation> {
+    dispatch_function_values!(self, explain(doc))
+  }
+
+  fn get_range_scorer<LR: LeafReader>(
+    self,
+    reader_context: &LeafReaderContext<LR>,
+    lower_val: Option<&str>,
+    upper_val: Option<&str>,
+    include_lower: bool,
+    include_upper: bool,
+  ) -> Result<Self::RangeScorer> {
+    NumericRangeScorer::new(
+      self,
+      reader_context,
+      lower_val,
+      upper_val,
+      include_lower,
+      include_upper,
+    )
+  }
+}
+
+// The native values and range types are shared by the range and bulk scorers.
+// Only the field iterators are boxed in FunctionValuesEnum.
+macro_rules! numeric_value_types {
+  ($apply:ident) => {
+    $apply! {
+      inline {
+        Const: ConstValues => FloatRange,
+        SumFloat: MultiFloatValues<SumFloatFunction, FunctionValuesEnum<N, M>> => FloatRange,
+        ProductFloat: MultiFloatValues<ProductFloatFunction, FunctionValuesEnum<N, M>> => FloatRange,
+        MaxFloat: MultiFloatValues<MaxFloatFunction, FunctionValuesEnum<N, M>> => FloatRange,
+        MinFloat: MultiFloatValues<MinFloatFunction, FunctionValuesEnum<N, M>> => FloatRange,
+        DoubleConst: DoubleConstValues => DoubleRange,
+      }
+      boxed {
+        Int: IntFieldValues<IntFieldSource, N> => IntRange,
+        Float: FloatFieldValues<FloatFieldSource, N> => FloatRange,
+        Double: DoubleFieldValues<DoubleFieldSource, N> => DoubleRange,
+        Long: LongFieldValues<LongFieldSource, N> => LongRange,
+        MultiValuedInt: IntFieldValues<MultiValuedIntFieldSource, M> => IntRange,
+        MultiValuedFloat: FloatFieldValues<MultiValuedFloatFieldSource, FilterNumericDocValuesImpl1<M>> => FloatRange,
+        MultiValuedDouble: DoubleFieldValues<MultiValuedDoubleFieldSource, FilterNumericDocValuesImpl2<M>> => DoubleRange,
+        MultiValuedLong: LongFieldValues<MultiValuedLongFieldSource, M> => LongRange,
+      }
+    }
+  };
+}
+#[cfg(not(test))]
+pub(crate) use numeric_value_types;
+
+pub use range_scorer::NumericRangeScorer;
+
+mod range_scorer {
+  use super::*;
+  use crate::core::search::approximation_disi::{ApproximationBitSetAccess, ApproximationDISI};
+  use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
+  use crate::core::search::scorable::{ChildScorable, FixedScore, Scorable, either_scorable};
+  #[cfg(test)]
+  use crate::core::search::scorer::ScorerKind;
+  use crate::core::search::scorer::{TwoPhaseState, either_scorer};
+  use crate::core::search::two_phase_iterator::TwoPhaseIterator;
+  use crate::queries::function::docvalues::double_doc_values::DoubleRange;
+  use crate::queries::function::docvalues::int_doc_values::IntRange;
+  use crate::queries::function::docvalues::long_doc_values::LongRange;
+
+  // Each variant owns its native scorer. The two-phase iterator can now scan
+  // all candidates in next_doc or advance without rechecking the value type.
+  macro_rules! range_scorers {
+    (inline { $($inline:tt)* } boxed { $($fields:tt)* }) => {
+      range_scorers!($($inline)* $($fields)*);
+    };
+    ($($variant:ident: $values:ty => $range:ident,)+) => {
+      either_scorable!(pub RangeScorable { $($variant: $variant,)* });
+      either_scorer!(pub RangeScorer {
+        iter = DocIdSetIterator, two_phase = TwoPhaseIterator, scorable = RangeScorable;
+        $($variant: $variant,)*
+      });
+
+      pub type NumericRangeScorer<N, M> = RangeScorer<
+        $(ValueSourceScorer<$values, $range>,)*
+      >;
+
+      impl<N: NumericDocValues, M: NumericDocValues> NumericRangeScorer<N, M> {
+        pub(super) fn new<LR: LeafReader>(
+          values: FunctionValuesEnum<N, M>,
+          reader_context: &LeafReaderContext<LR>,
+          lower_val: Option<&str>,
+          upper_val: Option<&str>,
+          include_lower: bool,
+          include_upper: bool,
+        ) -> Result<Self> {
+          match values {
+            $(FunctionValuesEnum::$variant(v) => v.get_range_scorer(
+              reader_context, lower_val, upper_val, include_lower, include_upper,
+            ).map(Self::$variant),)*
+          }
+        }
+
+        /// Check a single document without advancing the approximation.
+        pub fn matches(&mut self, doc: i32) -> Result<bool> {
+          match self {
+            $(Self::$variant(scorer) => scorer.matches(doc),)*
+          }
+        }
+      }
+    };
+  }
+
+  numeric_value_types!(range_scorers);
+}
+
+struct NumericValueFiller<'a, N, M> {
+  values: &'a mut FunctionValuesEnum<N, M>,
+  mval: MutableValueEnum,
+}
+
+impl<N: NumericDocValues, M: NumericDocValues> ValueFiller for NumericValueFiller<'_, N, M> {
+  type Value = MutableValueEnum;
+
+  fn get_value(&self) -> &Self::Value {
+    &self.mval
+  }
+
+  fn fill_value(&mut self, doc: i32) -> Result<()> {
+    self.mval = dispatch_function_values!(@numeric self.values, |v| {
+      Float => MutableValueEnum::Float(MutableValueFloat {
+        value: v.float_val(doc)?,
+        exists: v.exists(doc)?,
+      }),
+      Double => MutableValueEnum::Double(MutableValueDouble {
+        value: v.double_val(doc)?,
+        exists: v.exists(doc)?,
+      }),
+      Int => MutableValueEnum::Int(MutableValueInt {
+        value: v.int_val(doc)?,
+        exists: v.exists(doc)?,
+      }),
+      Long => MutableValueEnum::Long(MutableValueLong {
+        value: v.long_val(doc)?,
+        exists: v.exists(doc)?,
+      }),
+    });
+    Ok(())
+  }
 }
 
 pub(super) fn float_range_bounds(

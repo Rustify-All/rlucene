@@ -214,6 +214,8 @@ macro_rules! either_scorable {
         }
     };
 }
+pub(crate) use either_scorable;
+
 either_scorable!(
     pub ScorableEnum2 { A: A, B: B }
 );

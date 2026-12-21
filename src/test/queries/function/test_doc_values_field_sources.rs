@@ -30,8 +30,6 @@ use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::search::sorted_numeric_selector::SortedNumericSelectorType;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
-use crate::core::util::mutable::mutable_value_long::MutableValueLong;
-use crate::core::util::mutable::mutable_value_str::MutableValueStr;
 use crate::core::util::packed::packed_ints::PackedInts;
 use crate::queries::function::function_values::FunctionValues;
 use crate::queries::function::value_source::ValueSource;
@@ -151,7 +149,7 @@ fn test_type(ty: DocValuesType) -> Result<()> {
   Ok(())
 }
 
-fn check_strings<I: FunctionValues, V: FunctionValues<Value = MutableValueStr>>(
+fn check_strings<I: FunctionValues, V: FunctionValues<Object = String>>(
   ids: &mut I,
   mut values: V,
   max_doc: i32,
@@ -177,7 +175,7 @@ fn check_strings<I: FunctionValues, V: FunctionValues<Value = MutableValueStr>>(
   Ok(())
 }
 
-fn check_numbers<I: FunctionValues, V: FunctionValues<Value = MutableValueLong>>(
+fn check_numbers<I: FunctionValues, V: FunctionValues<Object = i64>>(
   ids: &mut I,
   mut values: V,
   max_doc: i32,

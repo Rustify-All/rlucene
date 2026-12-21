@@ -23,7 +23,7 @@ use crate::queries::function::value_source_scorer::{ValueSourceMatcher, ValueSou
 
 /// A [`FunctionValues`] implementation for integer values. Implementations control
 /// how values are loaded through [`IntDocValues::int_val`].
-pub trait IntDocValues: Sized + FunctionValues<Value = MutableValueInt> {
+pub trait IntDocValues: Sized + FunctionValues<Object = i32> {
   fn int_val(values: &mut Self, doc: i32) -> Result<i32>;
 
   fn get_range_scorer<LR: LeafReader>(
@@ -87,6 +87,7 @@ pub struct IntRange {
   lower: i32,
   upper: i32,
 }
+
 impl<V: IntDocValues> ValueSourceMatcher<V> for IntRange {
   fn matches(&mut self, values: &mut V, doc: i32) -> Result<bool> {
     if !values.exists(doc)? {

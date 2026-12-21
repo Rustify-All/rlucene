@@ -119,6 +119,21 @@ pub struct AllScorer<V> {
   vals: V,
 }
 
+#[cfg(not(test))]
+impl<V> AllScorer<V> {
+  pub(super) fn values_mut(&mut self) -> &mut V {
+    &mut self.vals
+  }
+
+  pub(super) fn with_values<W>(self, vals: W) -> AllScorer<W> {
+    AllScorer {
+      boost: self.boost,
+      iterator: self.iterator,
+      vals,
+    }
+  }
+}
+
 impl<V> DocIdSetIterator for AllScorer<V> {
   fn doc_id(&self) -> i32 {
     self.iterator.doc_id()

@@ -23,7 +23,7 @@ use crate::queries::function::value_source_scorer::{ValueSourceMatcher, ValueSou
 
 /// A [`FunctionValues`] implementation for double values. Implementations control
 /// how values are loaded through [`DoubleDocValues::double_val`].
-pub trait DoubleDocValues: Sized + FunctionValues<Value = MutableValueDouble> {
+pub trait DoubleDocValues: Sized + FunctionValues<Object = f64> {
   fn double_val(values: &mut Self, doc: i32) -> Result<f64>;
 
   fn get_range_scorer<LR: LeafReader>(
@@ -95,6 +95,7 @@ pub struct DoubleRange {
   include_lower: bool,
   include_upper: bool,
 }
+
 impl<V: DoubleDocValues> ValueSourceMatcher<V> for DoubleRange {
   fn matches(&mut self, values: &mut V, doc: i32) -> Result<bool> {
     if !values.exists(doc)? {
