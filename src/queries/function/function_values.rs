@@ -18,7 +18,7 @@ use crate::core::index::binary_doc_values::BinaryDocValues;
 use crate::core::index::byte_vector_values::ByteVectorValue;
 use crate::core::index::bytes_ref_builder::BytesRefBuilder;
 use crate::core::index::doc_values::{
-  Binary, EmptyBinary, EmptySorted, Numeric, Sorted, SortedNumeric,
+  Binary, EmptyBinary, EmptyNumeric, EmptySorted, Numeric, Sorted, SortedNumeric,
 };
 use crate::core::index::float_vector_values::FloatVectorValue;
 use crate::core::index::leaf_reader::LeafReader;
@@ -67,6 +67,7 @@ use crate::queries::function::valuesource::multi_valued_double_field_source::Mul
 use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
 use crate::queries::function::valuesource::multi_valued_int_field_source::MultiValuedIntFieldSource;
 use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
+use crate::queries::function::valuesource::norm_value_source::NormValues;
 use crate::queries::function::valuesource::pow_float_function::PowFloatFunction;
 use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
 use crate::queries::function::valuesource::range_map_float_function::RangeMapFloatValues;
@@ -271,7 +272,14 @@ pub trait FunctionValues {
 
 /// Values for the arguments of a compound function, in source order.
 /// Field iterators and fixed-arity functions are boxed. Multi-argument functions own a Vec.
-pub enum FunctionValuesEnum<N, M, B = EmptyBinary, S = EmptySorted, T: Terms = EmptyTerms> {
+pub enum FunctionValuesEnum<
+  N,
+  M,
+  B = EmptyBinary,
+  S = EmptySorted,
+  T: Terms = EmptyTerms,
+  Norm = EmptyNumeric,
+> {
   Const(ConstValues),
   SumFloat(MultiFloatValues<SumFloatFunction, Self>),
   ProductFloat(MultiFloatValues<ProductFloatFunction, Self>),
@@ -288,6 +296,7 @@ pub enum FunctionValuesEnum<N, M, B = EmptyBinary, S = EmptySorted, T: Terms = E
   Literal(LiteralValues),
   TermFreq(Box<TermFreqValues<T>>),
   TF(Box<TFValues<T>>),
+  Norm(Box<NormValues<Norm>>),
   ConstInt(Box<ConstIntDocValues>),
   IDF(Box<ConstDoubleDocValues>),
   TotalTermFreq(TotalTermFreqValues),
@@ -312,6 +321,7 @@ pub type LeafFunctionValues<LR> = FunctionValuesEnum<
   Binary<LR>,
   Sorted<LR>,
   <LR as LeafReader>::Terms,
+  <LR as LeafReader>::NormNumericDocValues,
 >;
 
 /// Select the concrete function values once, before visiting documents.
@@ -362,6 +372,7 @@ macro_rules! dispatch_function_values {
       FunctionValuesEnum::Literal($v) => $literal,
       FunctionValuesEnum::TermFreq($v) => $int,
       FunctionValuesEnum::TF($v) => $float,
+      FunctionValuesEnum::Norm($v) => $float,
       FunctionValuesEnum::ConstInt($v) => $int,
       FunctionValuesEnum::IDF($v) => $double,
       FunctionValuesEnum::TotalTermFreq($v) => $long,
@@ -378,11 +389,17 @@ macro_rules! dispatch_function_values {
   }};
 }
 
-impl<N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues, T: Terms>
-  FunctionValues for FunctionValuesEnum<N, M, B, S, T>
+impl<
+  N: NumericDocValues,
+  M: NumericDocValues,
+  B: BinaryDocValues,
+  S: SortedDocValues,
+  T: Terms,
+  Norm: NumericDocValues,
+> FunctionValues for FunctionValuesEnum<N, M, B, S, T, Norm>
 {
   type Object = ValueObject;
-  type RangeScorer = NumericRangeScorer<N, M, B, S, T>;
+  type RangeScorer = NumericRangeScorer<N, M, B, S, T, Norm>;
 
   fn byte_val(&mut self, doc: i32) -> Result<i8> {
     dispatch_function_values!(self, byte_val(doc))
@@ -529,25 +546,26 @@ macro_rules! function_value_types {
     $apply! {
       inline {
         Const: ConstValues => FloatRange,
-        SumFloat: MultiFloatValues<SumFloatFunction, FunctionValuesEnum<N, M, B, S, T>> => FloatRange,
-        ProductFloat: MultiFloatValues<ProductFloatFunction, FunctionValuesEnum<N, M, B, S, T>> => FloatRange,
-        MaxFloat: MultiFloatValues<MaxFloatFunction, FunctionValuesEnum<N, M, B, S, T>> => FloatRange,
-        MinFloat: MultiFloatValues<MinFloatFunction, FunctionValuesEnum<N, M, B, S, T>> => FloatRange,
+        SumFloat: MultiFloatValues<SumFloatFunction, FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
+        ProductFloat: MultiFloatValues<ProductFloatFunction, FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
+        MaxFloat: MultiFloatValues<MaxFloatFunction, FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
+        MinFloat: MultiFloatValues<MinFloatFunction, FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
         Literal: LiteralValues => FloatRange,
         TotalTermFreq: TotalTermFreqValues => LongRange,
         DoubleConst: DoubleConstValues => DoubleRange,
       }
       boxed {
-        DivFloat: DualFloatValues<DivFloatFunction, FunctionValuesEnum<N, M, B, S, T>> => FloatRange,
-        PowFloat: DualFloatValues<PowFloatFunction, FunctionValuesEnum<N, M, B, S, T>> => FloatRange,
-        LinearFloat: LinearFloatValues<FunctionValuesEnum<N, M, B, S, T>> => FloatRange,
-        ReciprocalFloat: ReciprocalFloatValues<FunctionValuesEnum<N, M, B, S, T>> => FloatRange,
-        ScaleFloat: ScaleFloatValues<FunctionValuesEnum<N, M, B, S, T>> => FloatRange,
-        RangeMapFloat: RangeMapFloatValues<FunctionValuesEnum<N, M, B, S, T>> => FloatRange,
-        If: IfValues<FunctionValuesEnum<N, M, B, S, T>> => FloatRange,
+        DivFloat: DualFloatValues<DivFloatFunction, FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
+        PowFloat: DualFloatValues<PowFloatFunction, FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
+        LinearFloat: LinearFloatValues<FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
+        ReciprocalFloat: ReciprocalFloatValues<FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
+        ScaleFloat: ScaleFloatValues<FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
+        RangeMapFloat: RangeMapFloatValues<FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
+        If: IfValues<FunctionValuesEnum<N, M, B, S, T, Norm>> => FloatRange,
         BytesRef: BytesRefFieldValues<B, S> => BytesRefRange,
         TermFreq: TermFreqValues<T> => IntRange,
         TF: TFValues<T> => FloatRange,
+        Norm: NormValues<Norm> => FloatRange,
         ConstInt: ConstIntDocValues => IntRange,
         IDF: ConstDoubleDocValues => DoubleRange,
         Int: IntFieldValues<IntFieldSource, N> => IntRange,
@@ -593,13 +611,13 @@ mod range_scorer {
         $($variant: $variant,)*
       });
 
-      pub type NumericRangeScorer<N, M, B = EmptyBinary, S = EmptySorted, T = EmptyTerms> = RangeScorer<
+      pub type NumericRangeScorer<N, M, B = EmptyBinary, S = EmptySorted, T = EmptyTerms, Norm = EmptyNumeric> = RangeScorer<
         $(ValueSourceScorer<$values, $range>,)*
       >;
 
-      impl<N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues, T: Terms> NumericRangeScorer<N, M, B, S, T> {
+      impl<N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues, T: Terms, Norm: NumericDocValues> NumericRangeScorer<N, M, B, S, T, Norm> {
         pub(super) fn new<LR: LeafReader>(
-          values: FunctionValuesEnum<N, M, B, S, T>,
+          values: FunctionValuesEnum<N, M, B, S, T, Norm>,
           reader_context: &LeafReaderContext<LR>,
           lower_val: Option<&str>,
           upper_val: Option<&str>,
@@ -626,13 +644,19 @@ mod range_scorer {
   function_value_types!(range_scorers);
 }
 
-struct FunctionValueFiller<'a, N, M, B, S, T: Terms> {
-  values: &'a mut FunctionValuesEnum<N, M, B, S, T>,
+struct FunctionValueFiller<'a, N, M, B, S, T: Terms, Norm> {
+  values: &'a mut FunctionValuesEnum<N, M, B, S, T, Norm>,
   mval: MutableValueEnum,
 }
 
-impl<N: NumericDocValues, M: NumericDocValues, B: BinaryDocValues, S: SortedDocValues, T: Terms>
-  ValueFiller for FunctionValueFiller<'_, N, M, B, S, T>
+impl<
+  N: NumericDocValues,
+  M: NumericDocValues,
+  B: BinaryDocValues,
+  S: SortedDocValues,
+  T: Terms,
+  Norm: NumericDocValues,
+> ValueFiller for FunctionValueFiller<'_, N, M, B, S, T, Norm>
 {
   type Value = MutableValueEnum;
 

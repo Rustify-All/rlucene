@@ -25,5 +25,6 @@ mod test_function_range_query;
 mod test_function_score_explanations;
 mod test_function_score_query;
 mod test_index_reader_functions;
+mod test_long_norm_value_source;
 mod test_sorted_set_field_source;
 mod test_value_sources;

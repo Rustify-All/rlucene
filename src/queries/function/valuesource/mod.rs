@@ -43,6 +43,7 @@ pub mod multi_valued_double_field_source;
 pub mod multi_valued_float_field_source;
 pub mod multi_valued_int_field_source;
 pub mod multi_valued_long_field_source;
+pub mod norm_value_source;
 pub mod num_docs_value_source;
 pub mod pow_float_function;
 pub mod product_float_function;

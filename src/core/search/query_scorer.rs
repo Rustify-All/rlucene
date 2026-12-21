@@ -140,6 +140,7 @@ use crate::queries::function::valuesource::multi_valued_double_field_source::Mul
 use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
 use crate::queries::function::valuesource::multi_valued_int_field_source::MultiValuedIntFieldSource;
 use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
+use crate::queries::function::valuesource::norm_value_source::NormValues;
 use crate::queries::function::valuesource::pow_float_function::PowFloatFunction;
 use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
 use crate::queries::function::valuesource::range_map_float_function::RangeMapFloatValues;
@@ -424,6 +425,7 @@ type QueryFunctionValues<ST> = FunctionValuesEnum<
   QueryBinary<ST>,
   QuerySorted<ST>,
   <ST as ScorerTypes>::Terms,
+  <ST as ScorerTypes>::Norm,
 >;
 type QueryBytesRefValues<ST> = BytesRefFieldValues<QueryBinary<ST>, QuerySorted<ST>>;
 type QueryIfValues<ST> = IfValues<QueryFunctionValues<ST>>;
@@ -440,7 +442,8 @@ macro_rules! function_bulk_types {
   ($( $alias:ident<$st:ident $(, $f:ident)?> = $bulk:ident, )+) => {
     $(
       type $alias<$st $(, $f)?> = $bulk<
-        $($f,)? QueryNumeric<$st>, QuerySelectedNumeric<$st>, QueryBinary<$st>, QuerySorted<$st>, <$st as ScorerTypes>::Terms,
+        $($f,)? QueryNumeric<$st>, QuerySelectedNumeric<$st>, QueryBinary<$st>, QuerySorted<$st>,
+        <$st as ScorerTypes>::Terms, <$st as ScorerTypes>::Norm,
       >;
     )+
   };
@@ -591,6 +594,7 @@ scorer_nodes! {
     FunctionIDF: AllScorer<ConstDoubleDocValues> => test,
     FunctionTermFreq: AllScorer<TermFreqValues<ST::Terms>> => test,
     FunctionTF: AllScorer<TFValues<ST::Terms>> => test,
+    FunctionNorm: AllScorer<NormValues<ST::Norm>> => test,
     FunctionConstInt: AllScorer<ConstIntDocValues> => test,
     FunctionTotalTermFreq: AllScorer<TotalTermFreqValues> => test,
     FunctionDoubleConst: AllScorer<DoubleConstValues> => test,
@@ -619,6 +623,7 @@ scorer_nodes! {
     FunctionRangeIDF: ValueSourceScorer<ConstDoubleDocValues,DoubleRange> => test,
     FunctionRangeTermFreq: ValueSourceScorer<TermFreqValues<ST::Terms>,IntRange> => test,
     FunctionRangeTF: ValueSourceScorer<TFValues<ST::Terms>,FloatRange> => test,
+    FunctionRangeNorm: ValueSourceScorer<NormValues<ST::Norm>,FloatRange> => test,
     FunctionRangeConstInt: ValueSourceScorer<ConstIntDocValues,IntRange> => test,
     FunctionRangeTotalTermFreq: ValueSourceScorer<TotalTermFreqValues,LongRange> => test,
     FunctionRangeDoubleConst: ValueSourceScorer<DoubleConstValues,DoubleRange> => test,

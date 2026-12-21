@@ -79,6 +79,7 @@ use crate::queries::function::valuesource::multi_valued_double_field_source::Mul
 use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
 use crate::queries::function::valuesource::multi_valued_int_field_source::MultiValuedIntFieldSource;
 use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
+use crate::queries::function::valuesource::norm_value_source::NormValueSource;
 use crate::queries::function::valuesource::num_docs_value_source::NumDocsValueSource;
 use crate::queries::function::valuesource::pow_float_function::PowFloatFunction;
 use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
@@ -508,8 +509,21 @@ fn test_min_float() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires NormValueSource"]
-fn test_norm() {}
+fn test_norm() -> Result<()> {
+  // No norm field, so this is independent of the indexed similarity.
+  let searcher = new_searcher_with_reader_and_similarity(
+    SEARCHER.get_index_reader().clone(),
+    Arc::new(classic_similarity::new()),
+  )?;
+  let vs = NormValueSource::new("byte");
+  assert_hits(&searcher, FunctionQuery::new(vs.clone()), [1.0, 1.0])?;
+
+  // The value source exists regardless of the presence of norms.
+  assert_all_exist(&searcher, &vs)?;
+
+  let vs = NormValueSource::new("text");
+  assert_all_exist(&searcher, &vs)
+}
 
 #[test]
 fn test_num_docs() -> Result<()> {
