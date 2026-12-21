@@ -24,9 +24,14 @@ use crate::core::document::sorted_numeric_doc_values_field::SortedNumericDocValu
 use crate::core::document::stored_field::StoredField;
 use crate::core::document::text_field::{TYPE_NOT_STORED, TYPE_STORED};
 use crate::core::index::BytesRef;
+use crate::core::search::sorted_numeric_selector::SortedNumericSelectorType;
 use crate::core::store::directory::DirEnum;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::numeric_utils::NumericUtils;
+use crate::queries::function::valuesource::float_field_source::FloatFieldSource;
+use crate::queries::function::valuesource::int_field_source::IntFieldSource;
+use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
+use crate::queries::function::valuesource::multi_valued_int_field_source::MultiValuedIntFieldSource;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_field, new_index_writer_config, new_log_merge_policy,
@@ -59,7 +64,6 @@ const DOC_TEXT_LINES: [&str; 14] = [
 /// Setup for function tests.
 pub(super) trait FunctionTestSetup {
   /// Allows for slight differences in the order of score computation.
-  #[allow(dead_code)] // Used by function score tests when ported.
   const TEST_SCORE_TOLERANCE_DELTA: f32 = 0.001;
 
   const ID_FIELD: &'static str = "id";
@@ -79,6 +83,30 @@ pub(super) trait FunctionTestSetup {
 
   /// Multi-valued field that yields the same value as [`Self::FLOAT_FIELD`] with the MAX selector.
   const FLOAT_FIELD_MV_MAX: &'static str = "fff_max";
+
+  fn int_value_source() -> IntFieldSource {
+    IntFieldSource::new(Self::INT_FIELD)
+  }
+
+  fn int_mv_min_value_source() -> MultiValuedIntFieldSource {
+    MultiValuedIntFieldSource::new(Self::INT_FIELD_MV_MIN, SortedNumericSelectorType::Min)
+  }
+
+  fn int_mv_max_value_source() -> MultiValuedIntFieldSource {
+    MultiValuedIntFieldSource::new(Self::INT_FIELD_MV_MAX, SortedNumericSelectorType::Max)
+  }
+
+  fn float_value_source() -> FloatFieldSource {
+    FloatFieldSource::new(Self::FLOAT_FIELD)
+  }
+
+  fn float_mv_min_value_source() -> MultiValuedFloatFieldSource {
+    MultiValuedFloatFieldSource::new(Self::FLOAT_FIELD_MV_MIN, SortedNumericSelectorType::Min)
+  }
+
+  fn float_mv_max_value_source() -> MultiValuedFloatFieldSource {
+    MultiValuedFloatFieldSource::new(Self::FLOAT_FIELD_MV_MAX, SortedNumericSelectorType::Max)
+  }
 
   fn create_index<R: Rng + ?Sized>(random: &mut R, do_multi_segment: bool) -> Result<Arc<DirEnum>> {
     log("TEST: setUp");
@@ -236,7 +264,6 @@ pub(super) trait FunctionTestSetup {
   }
 
   /// Extracts the expected score from a document ID, so `ID7` yields `7.0`.
-  #[allow(dead_code)] // Used by function score tests when ported.
   fn expected_field_score(doc_id_field_val: &str) -> Result<f32> {
     doc_id_field_val
       .get(2..)
@@ -248,7 +275,7 @@ pub(super) trait FunctionTestSetup {
 }
 
 // Enable the test_log_verbose feature to print debug messages.
-fn log(message: impl Display) {
+pub(super) fn log(message: impl Display) {
   if cfg!(feature = "test_log_verbose") {
     println!("{message}");
   }

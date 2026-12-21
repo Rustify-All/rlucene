@@ -176,6 +176,7 @@ define_nodes! {
   unified {
     FunctionMatch: crate::queries::function::function_match_query::FunctionMatchWeight<IRC, SIM>,
     Function: crate::queries::function::function_query::FunctionWeight,
+    FunctionRange: crate::queries::function::function_range_query::FunctionRangeWeight,
     FunctionScore: crate::queries::function::function_score_query::FunctionScoreWeight<IRC, SIM>,
     DisjunctionMax: search::disjunction_max_query::DisjunctionMaxWeight<IRC, SIM>,
     IndexSortRange: search::index_sort_sorted_numeric_doc_values_range_query::IndexSortSortedNumericDocValuesRangeQueryWeight<IRC, SIM>,

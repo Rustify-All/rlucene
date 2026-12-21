@@ -93,12 +93,17 @@ use crate::core::util::bit_set_iterator::BitSetIterator;
 use crate::core::util::doc_id_set_builder::OwnedDocIdSetBuilderIterator;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::fixed_bit_set::FixedBitSet;
+use crate::queries::function::docvalues::double_doc_values::DoubleRange;
+use crate::queries::function::docvalues::int_doc_values::IntRange;
+use crate::queries::function::docvalues::long_doc_values::LongRange;
 use crate::queries::function::function_match_query::FunctionMatchTwoPhaseIterator;
 use crate::queries::function::function_query::AllScorer;
 use crate::queries::function::function_score_query::{
   FunctionScoreScorer, MultiplicativeBoostValues, QueryBoostValues,
 };
+use crate::queries::function::function_values::FloatRange;
 use crate::queries::function::index_reader_functions::TermFreqDoubleValues;
+use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use crate::queries::function::valuesource::const_value_source::ConstValues;
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValues;
 use crate::queries::function::valuesource::double_field_source::{
@@ -490,6 +495,16 @@ scorer_nodes! {
     FunctionMultiValuedFloat: AllScorer<FloatFieldValues<MultiValuedFloatFieldSource,FilterNumericDocValuesImpl1<SelectedNumericDocValues<OwnedSortedNumeric<ST>>>>> => test,
     FunctionMultiValuedDouble: AllScorer<DoubleFieldValues<MultiValuedDoubleFieldSource,FilterNumericDocValuesImpl2<SelectedNumericDocValues<OwnedSortedNumeric<ST>>>>> => test,
     FunctionMultiValuedLong: AllScorer<LongFieldValues<MultiValuedLongFieldSource,SelectedNumericDocValues<OwnedSortedNumeric<ST>>>> => test,
+    FunctionRangeConst: ValueSourceScorer<ConstValues,FloatRange> => test,
+    FunctionRangeDoubleConst: ValueSourceScorer<DoubleConstValues,DoubleRange> => test,
+    FunctionRangeInt: ValueSourceScorer<IntFieldValues<IntFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>,IntRange> => test,
+    FunctionRangeFloat: ValueSourceScorer<FloatFieldValues<FloatFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>,FloatRange> => test,
+    FunctionRangeDouble: ValueSourceScorer<DoubleFieldValues<DoubleFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>,DoubleRange> => test,
+    FunctionRangeLong: ValueSourceScorer<LongFieldValues<LongFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>,LongRange> => test,
+    FunctionRangeMultiValuedInt: ValueSourceScorer<IntFieldValues<MultiValuedIntFieldSource,SelectedNumericDocValues<OwnedSortedNumeric<ST>>>,IntRange> => test,
+    FunctionRangeMultiValuedFloat: ValueSourceScorer<FloatFieldValues<MultiValuedFloatFieldSource,FilterNumericDocValuesImpl1<SelectedNumericDocValues<OwnedSortedNumeric<ST>>>>,FloatRange> => test,
+    FunctionRangeMultiValuedDouble: ValueSourceScorer<DoubleFieldValues<MultiValuedDoubleFieldSource,FilterNumericDocValuesImpl2<SelectedNumericDocValues<OwnedSortedNumeric<ST>>>>,DoubleRange> => test,
+    FunctionRangeMultiValuedLong: ValueSourceScorer<LongFieldValues<MultiValuedLongFieldSource,SelectedNumericDocValues<OwnedSortedNumeric<ST>>>,LongRange> => test,
     FunctionMatchDoubleField: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FieldFunctionMatchTwoPhase<ST, DoubleBitsDecoder>>> => test,
     FunctionMatchDoubleFieldTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<FieldFunctionMatchTwoPhase<ST, DoubleBitsDecoder>>> => test,
     FunctionMatchFloatField: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<FieldFunctionMatchTwoPhase<ST, FloatBitsDecoder>>> => test,
