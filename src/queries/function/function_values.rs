@@ -57,6 +57,7 @@ use crate::queries::function::valuesource::multi_valued_long_field_source::Multi
 use crate::queries::function::valuesource::pow_float_function::PowFloatFunction;
 use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
 use crate::queries::function::valuesource::reciprocal_float_function::ReciprocalFloatValues;
+use crate::queries::function::valuesource::scale_float_function::ScaleFloatValues;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 
 /// Represents field values as different types. Normally created by a
@@ -252,7 +253,7 @@ pub trait FunctionValues {
 }
 
 /// Values for the arguments of a compound function, in source order.
-/// Field iterators and recursive pairs are boxed. Multi-argument functions own a Vec.
+/// Field iterators and fixed-arity functions are boxed. Multi-argument functions own a Vec.
 pub enum FunctionValuesEnum<N, M> {
   Const(ConstValues),
   SumFloat(MultiFloatValues<SumFloatFunction, Self>),
@@ -263,6 +264,7 @@ pub enum FunctionValuesEnum<N, M> {
   PowFloat(Box<DualFloatValues<PowFloatFunction, Self>>),
   LinearFloat(Box<LinearFloatValues<Self>>),
   ReciprocalFloat(Box<ReciprocalFloatValues<Self>>),
+  ScaleFloat(Box<ScaleFloatValues<Self>>),
   DoubleConst(DoubleConstValues),
   Int(Box<IntFieldValues<IntFieldSource, N>>),
   Float(Box<FloatFieldValues<FloatFieldSource, N>>),
@@ -320,6 +322,7 @@ macro_rules! dispatch_function_values {
       FunctionValuesEnum::PowFloat($v) => $float,
       FunctionValuesEnum::LinearFloat($v) => $float,
       FunctionValuesEnum::ReciprocalFloat($v) => $float,
+      FunctionValuesEnum::ScaleFloat($v) => $float,
       FunctionValuesEnum::DoubleConst($v) => $double,
       FunctionValuesEnum::Int($v) => $int,
       FunctionValuesEnum::Float($v) => $float,
@@ -490,6 +493,7 @@ macro_rules! numeric_value_types {
         PowFloat: DualFloatValues<PowFloatFunction, FunctionValuesEnum<N, M>> => FloatRange,
         LinearFloat: LinearFloatValues<FunctionValuesEnum<N, M>> => FloatRange,
         ReciprocalFloat: ReciprocalFloatValues<FunctionValuesEnum<N, M>> => FloatRange,
+        ScaleFloat: ScaleFloatValues<FunctionValuesEnum<N, M>> => FloatRange,
         Int: IntFieldValues<IntFieldSource, N> => IntRange,
         Float: FloatFieldValues<FloatFieldSource, N> => FloatRange,
         Double: DoubleFieldValues<DoubleFieldSource, N> => DoubleRange,

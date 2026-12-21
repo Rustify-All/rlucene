@@ -75,6 +75,7 @@ use crate::queries::function::valuesource::multi_valued_long_field_source::Multi
 use crate::queries::function::valuesource::pow_float_function::PowFloatFunction;
 use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
 use crate::queries::function::valuesource::reciprocal_float_function::ReciprocalFloatFunction;
+use crate::queries::function::valuesource::scale_float_function::ScaleFloatFunction;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 use std::fmt::{self, Display, Formatter};
 
@@ -502,8 +503,13 @@ fn test_reciprocal() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires ScaleFloatFunction"]
-fn test_scale() {}
+fn test_scale() -> Result<()> {
+  let vs = ScaleFloatFunction::new(IntFieldSource::new("int"), 0.0, 1.0);
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [0.0, 1.0])?;
+  assert_all_exist(&SEARCHER, &vs)?;
+  let vs = ScaleFloatFunction::new(BOGUS_INT_VS.clone(), 0.0, 1.0);
+  assert_none_exist(&SEARCHER, &vs)
+}
 
 #[test]
 fn test_sum_float() -> Result<()> {

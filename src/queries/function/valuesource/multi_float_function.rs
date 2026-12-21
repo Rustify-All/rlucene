@@ -156,6 +156,7 @@ pub(crate) mod bulk {
   use super::super::pow_float_function::PowFloatFunction;
   use super::super::product_float_function::ProductFloatFunction;
   use super::super::reciprocal_float_function::ReciprocalFloatValues;
+  use super::super::scale_float_function::ScaleFloatValues;
   use super::super::sum_float_function::SumFloatFunction;
   use super::{MultiFloatFunction, MultiFloatValues};
 
@@ -294,7 +295,9 @@ pub(crate) mod bulk {
       single_float_bulk_scorer!(LinearFloatBulkScorer, AllScorer, LinearFloatValues, $($values)*);
       single_float_bulk_scorer!(LinearFloatRangeBulkScorer, RangeScorer, LinearFloatValues, $($values)*);
       single_float_bulk_scorer!(ReciprocalFloatBulkScorer, AllScorer, ReciprocalFloatValues, $($values)*);
+      single_float_bulk_scorer!(ScaleFloatBulkScorer, AllScorer, ScaleFloatValues, $($values)*);
       single_float_bulk_scorer!(ReciprocalFloatRangeBulkScorer, RangeScorer, ReciprocalFloatValues, $($values)*);
+      single_float_bulk_scorer!(ScaleFloatRangeBulkScorer, RangeScorer, ScaleFloatValues, $($values)*);
     };
   }
 
