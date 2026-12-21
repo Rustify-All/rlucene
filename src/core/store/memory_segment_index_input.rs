@@ -915,7 +915,7 @@ impl MemorySegmentIndexInput {
 }
 
 impl DataInput for MemorySegmentIndexInput {
-  #[inline]
+  #[inline(always)]
   fn read_vint(&mut self) -> Result<i32> {
     let position = self.position.get_mut();
     let state = self.state.get_mut();
