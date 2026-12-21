@@ -145,6 +145,7 @@ pub(crate) mod bulk {
   use super::super::dual_float_function::{DualFloatFunction, DualFloatValues};
   use super::super::float_field_source::{FloatFieldSource, FloatFieldValues};
   use super::super::int_field_source::{IntFieldSource, IntFieldValues};
+  use super::super::linear_float_function::LinearFloatValues;
   use super::super::long_field_source::{LongFieldSource, LongFieldValues};
   use super::super::max_float_function::MaxFloatFunction;
   use super::super::min_float_function::MinFloatFunction;
@@ -154,6 +155,7 @@ pub(crate) mod bulk {
   use super::super::multi_valued_long_field_source::MultiValuedLongFieldSource;
   use super::super::pow_float_function::PowFloatFunction;
   use super::super::product_float_function::ProductFloatFunction;
+  use super::super::reciprocal_float_function::ReciprocalFloatValues;
   use super::super::sum_float_function::SumFloatFunction;
   use super::{MultiFloatFunction, MultiFloatValues};
 
@@ -194,12 +196,52 @@ pub(crate) mod bulk {
   type RangeScorer<V> = ValueSourceScorer<V, FloatRange>;
 
   macro_rules! float_bulk_scorer {
+    ($name:ident, $scorer:ident, [$($f:ident: $function:ident)?],
+     $( $variant:ident: $values:ty, )+) => {
+      pub(crate) enum $name<$($f,)? N, M> {
+        $( $variant(DefaultBulkScorer<$scorer<$values>>), )+
+      }
+
+      impl<$($f: $function,)? N: NumericDocValues, M: NumericDocValues>
+        BulkScorer for $name<$($f,)? N, M> {
+        fn score<C: LeafCollector, B: Bits + ?Sized>(
+          &mut self, collector: &mut C, accept_docs: Option<&B>, min: i32, max: i32,
+        ) -> Result<i32> {
+          match self {
+            $( Self::$variant(bulk) => bulk.score(collector, accept_docs, min, max), )+
+          }
+        }
+
+        fn cost(&mut self) -> Result<i64> {
+          match self {
+            $( Self::$variant(bulk) => bulk.cost(), )+
+          }
+        }
+      }
+    };
+  }
+
+  macro_rules! typed_bulk_scorer {
+    ($scorer:ident, $variant:ident, $unpack:expr) => {{
+      let typed = $scorer.map_values(|values| {
+        values.map_args(|arg| {
+          let FunctionValuesEnum::$variant(value) = arg else {
+            unreachable!()
+          };
+          ($unpack)(value)
+        })
+      });
+      Self::$variant(DefaultBulkScorer::new(typed))
+    }};
+  }
+
+  macro_rules! multi_float_bulk_scorer {
     ($name:ident, $scorer:ident, $function:ident, $values:ident,
      $( $variant:ident: $ty:ty => $unpack:expr, )+) => {
-      pub(crate) enum $name<F, N, M> {
-        $( $variant(DefaultBulkScorer<$scorer<$values<F, $ty>>>), )+
-        Other(DefaultBulkScorer<$scorer<$values<F, FunctionValuesEnum<N, M>>>>),
-      }
+      float_bulk_scorer!($name, $scorer, [F: $function],
+        $( $variant: $values<F, $ty>, )+
+        Other: $values<F, FunctionValuesEnum<N, M>>,
+      );
 
       impl<F: $function, N: NumericDocValues, M: NumericDocValues>
         From<$scorer<$values<F, FunctionValuesEnum<N, M>>>> for $name<F, N, M>
@@ -207,33 +249,27 @@ pub(crate) mod bulk {
         fn from(mut scorer: $scorer<$values<F, FunctionValuesEnum<N, M>>>) -> Self {
           match scorer.values_mut().first_if_same_type() {
             $( Some(FunctionValuesEnum::$variant(_)) => {
-              let typed = scorer.map_values(|values| {
-                values.map_args(|arg| {
-                  let FunctionValuesEnum::$variant(value) = arg else { unreachable!() };
-                  ($unpack)(value)
-                })
-              });
-              Self::$variant(DefaultBulkScorer::new(typed))
+              typed_bulk_scorer!(scorer, $variant, $unpack)
             }, )+
             None => Self::Other(DefaultBulkScorer::new(scorer)),
           }
         }
       }
+    };
+  }
 
-      impl<F: $function, N: NumericDocValues, M: NumericDocValues> BulkScorer for $name<F, N, M> {
-        fn score<C: LeafCollector, B: Bits + ?Sized>(
-          &mut self, collector: &mut C, accept_docs: Option<&B>, min: i32, max: i32,
-        ) -> Result<i32> {
-          match self {
-            $( Self::$variant(bulk) => bulk.score(collector, accept_docs, min, max), )+
-            Self::Other(bulk) => bulk.score(collector, accept_docs, min, max),
-          }
-        }
+  // A single source always has a concrete type. No mixed-argument fallback is needed.
+  macro_rules! single_float_bulk_scorer {
+    ($name:ident, $scorer:ident, $values:ident,
+     $( $variant:ident: $ty:ty => $unpack:expr, )+) => {
+      float_bulk_scorer!($name, $scorer, [], $( $variant: $values<$ty>, )+);
 
-        fn cost(&mut self) -> Result<i64> {
-          match self {
-            $( Self::$variant(bulk) => bulk.cost(), )+
-            Self::Other(bulk) => bulk.cost(),
+      impl<N: NumericDocValues, M: NumericDocValues>
+        From<$scorer<$values<FunctionValuesEnum<N, M>>>> for $name<N, M>
+      {
+        fn from(mut scorer: $scorer<$values<FunctionValuesEnum<N, M>>>) -> Self {
+          match &scorer.values_mut().vals {
+            $( FunctionValuesEnum::$variant(_) => typed_bulk_scorer!(scorer, $variant, $unpack), )+
           }
         }
       }
@@ -251,10 +287,14 @@ pub(crate) mod bulk {
       }
     };
     ($($values:tt)*) => {
-      float_bulk_scorer!(MultiFloatBulkScorer, AllScorer, MultiFloatFunction, MultiFloatValues, $($values)*);
-      float_bulk_scorer!(MultiFloatRangeBulkScorer, RangeScorer, MultiFloatFunction, MultiFloatValues, $($values)*);
-      float_bulk_scorer!(DualFloatBulkScorer, AllScorer, DualFloatFunction, DualFloatValues, $($values)*);
-      float_bulk_scorer!(DualFloatRangeBulkScorer, RangeScorer, DualFloatFunction, DualFloatValues, $($values)*);
+      multi_float_bulk_scorer!(MultiFloatBulkScorer, AllScorer, MultiFloatFunction, MultiFloatValues, $($values)*);
+      multi_float_bulk_scorer!(MultiFloatRangeBulkScorer, RangeScorer, MultiFloatFunction, MultiFloatValues, $($values)*);
+      multi_float_bulk_scorer!(DualFloatBulkScorer, AllScorer, DualFloatFunction, DualFloatValues, $($values)*);
+      multi_float_bulk_scorer!(DualFloatRangeBulkScorer, RangeScorer, DualFloatFunction, DualFloatValues, $($values)*);
+      single_float_bulk_scorer!(LinearFloatBulkScorer, AllScorer, LinearFloatValues, $($values)*);
+      single_float_bulk_scorer!(LinearFloatRangeBulkScorer, RangeScorer, LinearFloatValues, $($values)*);
+      single_float_bulk_scorer!(ReciprocalFloatBulkScorer, AllScorer, ReciprocalFloatValues, $($values)*);
+      single_float_bulk_scorer!(ReciprocalFloatRangeBulkScorer, RangeScorer, ReciprocalFloatValues, $($values)*);
     };
   }
 

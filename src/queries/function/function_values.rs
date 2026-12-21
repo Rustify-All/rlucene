@@ -45,6 +45,7 @@ use crate::queries::function::valuesource::float_field_source::{
   FloatFieldSource, FloatFieldValues,
 };
 use crate::queries::function::valuesource::int_field_source::{IntFieldSource, IntFieldValues};
+use crate::queries::function::valuesource::linear_float_function::LinearFloatValues;
 use crate::queries::function::valuesource::long_field_source::{LongFieldSource, LongFieldValues};
 use crate::queries::function::valuesource::max_float_function::MaxFloatFunction;
 use crate::queries::function::valuesource::min_float_function::MinFloatFunction;
@@ -55,6 +56,7 @@ use crate::queries::function::valuesource::multi_valued_int_field_source::MultiV
 use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
 use crate::queries::function::valuesource::pow_float_function::PowFloatFunction;
 use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
+use crate::queries::function::valuesource::reciprocal_float_function::ReciprocalFloatValues;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 
 /// Represents field values as different types. Normally created by a
@@ -259,6 +261,8 @@ pub enum FunctionValuesEnum<N, M> {
   MinFloat(MultiFloatValues<MinFloatFunction, Self>),
   DivFloat(Box<DualFloatValues<DivFloatFunction, Self>>),
   PowFloat(Box<DualFloatValues<PowFloatFunction, Self>>),
+  LinearFloat(Box<LinearFloatValues<Self>>),
+  ReciprocalFloat(Box<ReciprocalFloatValues<Self>>),
   DoubleConst(DoubleConstValues),
   Int(Box<IntFieldValues<IntFieldSource, N>>),
   Float(Box<FloatFieldValues<FloatFieldSource, N>>),
@@ -314,6 +318,8 @@ macro_rules! dispatch_function_values {
       FunctionValuesEnum::MinFloat($v) => $float,
       FunctionValuesEnum::DivFloat($v) => $float,
       FunctionValuesEnum::PowFloat($v) => $float,
+      FunctionValuesEnum::LinearFloat($v) => $float,
+      FunctionValuesEnum::ReciprocalFloat($v) => $float,
       FunctionValuesEnum::DoubleConst($v) => $double,
       FunctionValuesEnum::Int($v) => $int,
       FunctionValuesEnum::Float($v) => $float,
@@ -482,6 +488,8 @@ macro_rules! numeric_value_types {
       boxed {
         DivFloat: DualFloatValues<DivFloatFunction, FunctionValuesEnum<N, M>> => FloatRange,
         PowFloat: DualFloatValues<PowFloatFunction, FunctionValuesEnum<N, M>> => FloatRange,
+        LinearFloat: LinearFloatValues<FunctionValuesEnum<N, M>> => FloatRange,
+        ReciprocalFloat: ReciprocalFloatValues<FunctionValuesEnum<N, M>> => FloatRange,
         Int: IntFieldValues<IntFieldSource, N> => IntRange,
         Float: FloatFieldValues<FloatFieldSource, N> => FloatRange,
         Double: DoubleFieldValues<DoubleFieldSource, N> => DoubleRange,

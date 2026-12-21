@@ -115,13 +115,16 @@ use crate::queries::function::valuesource::float_field_source::{
   FloatFieldSource, FloatFieldValues,
 };
 use crate::queries::function::valuesource::int_field_source::{IntFieldSource, IntFieldValues};
+use crate::queries::function::valuesource::linear_float_function::LinearFloatValues;
 use crate::queries::function::valuesource::long_field_source::{LongFieldSource, LongFieldValues};
 use crate::queries::function::valuesource::max_float_function::MaxFloatFunction;
 use crate::queries::function::valuesource::min_float_function::MinFloatFunction;
 use crate::queries::function::valuesource::multi_float_function::MultiFloatValues;
 #[cfg(not(test))]
 use crate::queries::function::valuesource::multi_float_function::bulk::{
-  DualFloatBulkScorer, DualFloatRangeBulkScorer, MultiFloatBulkScorer, MultiFloatRangeBulkScorer,
+  DualFloatBulkScorer, DualFloatRangeBulkScorer, LinearFloatBulkScorer, LinearFloatRangeBulkScorer,
+  MultiFloatBulkScorer, MultiFloatRangeBulkScorer, ReciprocalFloatBulkScorer,
+  ReciprocalFloatRangeBulkScorer,
 };
 use crate::queries::function::valuesource::multi_valued_double_field_source::MultiValuedDoubleFieldSource;
 use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
@@ -129,6 +132,7 @@ use crate::queries::function::valuesource::multi_valued_int_field_source::MultiV
 use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
 use crate::queries::function::valuesource::pow_float_function::PowFloatFunction;
 use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
+use crate::queries::function::valuesource::reciprocal_float_function::ReciprocalFloatValues;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 use crate::queries::payloads::average_payload_function::AveragePayloadFunction;
 use crate::queries::payloads::max_payload_function::MaxPayloadFunction;
@@ -412,6 +416,21 @@ type QueryDualFloatBulk<ST, F> = DualFloatBulkScorer<F, QueryNumeric<ST>, QueryS
 #[cfg(not(test))]
 type QueryDualFloatRangeBulk<ST, F> =
   DualFloatRangeBulkScorer<F, QueryNumeric<ST>, QuerySelectedNumeric<ST>>;
+type QueryLinearFloatValues<ST> =
+  LinearFloatValues<FunctionValuesEnum<QueryNumeric<ST>, QuerySelectedNumeric<ST>>>;
+#[cfg(not(test))]
+type QueryLinearFloatBulk<ST> = LinearFloatBulkScorer<QueryNumeric<ST>, QuerySelectedNumeric<ST>>;
+#[cfg(not(test))]
+type QueryLinearFloatRangeBulk<ST> =
+  LinearFloatRangeBulkScorer<QueryNumeric<ST>, QuerySelectedNumeric<ST>>;
+type QueryReciprocalFloatValues<ST> =
+  ReciprocalFloatValues<FunctionValuesEnum<QueryNumeric<ST>, QuerySelectedNumeric<ST>>>;
+#[cfg(not(test))]
+type QueryReciprocalFloatBulk<ST> =
+  ReciprocalFloatBulkScorer<QueryNumeric<ST>, QuerySelectedNumeric<ST>>;
+#[cfg(not(test))]
+type QueryReciprocalFloatRangeBulk<ST> =
+  ReciprocalFloatRangeBulkScorer<QueryNumeric<ST>, QuerySelectedNumeric<ST>>;
 type FieldFunctionMatchTwoPhase<ST, D> =
   FunctionMatchTwoPhaseIterator<FieldDoubleValues<<ST as ScorerTypes>::Numeric, D>>;
 type QueryFunctionMatch<ST> =
@@ -529,6 +548,8 @@ scorer_nodes! {
     FunctionMinFloat: AllScorer<QueryMultiFloatValues<ST,MinFloatFunction>> as QueryMultiFloatBulk<ST,MinFloatFunction> => test,
     FunctionDivFloat: AllScorer<QueryDualFloatValues<ST,DivFloatFunction>> as QueryDualFloatBulk<ST,DivFloatFunction> => test,
     FunctionPowFloat: AllScorer<QueryDualFloatValues<ST,PowFloatFunction>> as QueryDualFloatBulk<ST,PowFloatFunction> => test,
+    FunctionLinearFloat: AllScorer<QueryLinearFloatValues<ST>> as QueryLinearFloatBulk<ST> => test,
+    FunctionReciprocalFloat: AllScorer<QueryReciprocalFloatValues<ST>> as QueryReciprocalFloatBulk<ST> => test,
     FunctionDoubleConst: AllScorer<DoubleConstValues> => test,
     FunctionInt: AllScorer<IntFieldValues<IntFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>> => test,
     FunctionFloat: AllScorer<FloatFieldValues<FloatFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>> => test,
@@ -545,6 +566,8 @@ scorer_nodes! {
     FunctionRangeMinFloat: ValueSourceScorer<QueryMultiFloatValues<ST,MinFloatFunction>,FloatRange> as QueryMultiFloatRangeBulk<ST,MinFloatFunction> => test,
     FunctionRangeDivFloat: ValueSourceScorer<QueryDualFloatValues<ST,DivFloatFunction>,FloatRange> as QueryDualFloatRangeBulk<ST,DivFloatFunction> => test,
     FunctionRangePowFloat: ValueSourceScorer<QueryDualFloatValues<ST,PowFloatFunction>,FloatRange> as QueryDualFloatRangeBulk<ST,PowFloatFunction> => test,
+    FunctionRangeLinearFloat: ValueSourceScorer<QueryLinearFloatValues<ST>,FloatRange> as QueryLinearFloatRangeBulk<ST> => test,
+    FunctionRangeReciprocalFloat: ValueSourceScorer<QueryReciprocalFloatValues<ST>,FloatRange> as QueryReciprocalFloatRangeBulk<ST> => test,
     FunctionRangeDoubleConst: ValueSourceScorer<DoubleConstValues,DoubleRange> => test,
     FunctionRangeInt: ValueSourceScorer<IntFieldValues<IntFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>,IntRange> => test,
     FunctionRangeFloat: ValueSourceScorer<FloatFieldValues<FloatFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>,FloatRange> => test,

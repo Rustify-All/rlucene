@@ -58,6 +58,7 @@ use crate::queries::function::valuesource::double_const_value_source::DoubleCons
 use crate::queries::function::valuesource::double_field_source::DoubleFieldSource;
 use crate::queries::function::valuesource::float_field_source::FloatFieldSource;
 use crate::queries::function::valuesource::int_field_source::IntFieldSource;
+use crate::queries::function::valuesource::linear_float_function::LinearFloatFunction;
 use crate::queries::function::valuesource::long_field_source::LongFieldSource;
 use crate::queries::function::valuesource::max_float_function::MaxFloatFunction;
 use crate::queries::function::valuesource::min_float_function::MinFloatFunction;
@@ -73,6 +74,7 @@ use crate::queries::function::valuesource::multi_valued_int_field_source::MultiV
 use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
 use crate::queries::function::valuesource::pow_float_function::PowFloatFunction;
 use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
+use crate::queries::function::valuesource::reciprocal_float_function::ReciprocalFloatFunction;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 use std::fmt::{self, Display, Formatter};
 
@@ -323,8 +325,13 @@ fn test_int_multi_valued() -> Result<()> {
 fn test_join_doc_freq() {}
 
 #[test]
-#[ignore = "requires LinearFloatFunction"]
-fn test_linear_float() {}
+fn test_linear_float() -> Result<()> {
+  let vs = LinearFloatFunction::new(ConstValueSource::new(2.0), 3.0, 1.0);
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [7.0, 7.0])?;
+  assert_all_exist(&SEARCHER, &vs)?;
+  let vs = LinearFloatFunction::new(BOGUS_FLOAT_VS.clone(), 3.0, 1.0);
+  assert_none_exist(&SEARCHER, &vs)
+}
 
 #[test]
 fn test_long() -> Result<()> {
@@ -486,8 +493,13 @@ fn test_query() {}
 fn test_range_map() {}
 
 #[test]
-#[ignore = "requires ReciprocalFloatFunction"]
-fn test_reciprocal() {}
+fn test_reciprocal() -> Result<()> {
+  let vs = ReciprocalFloatFunction::new(ConstValueSource::new(2.0), 3.0, 1.0, 4.0);
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [0.1, 0.1])?;
+  assert_all_exist(&SEARCHER, &vs)?;
+  let vs = ReciprocalFloatFunction::new(BOGUS_FLOAT_VS.clone(), 3.0, 1.0, 4.0);
+  assert_none_exist(&SEARCHER, &vs)
+}
 
 #[test]
 #[ignore = "requires ScaleFloatFunction"]
