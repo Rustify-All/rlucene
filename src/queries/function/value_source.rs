@@ -53,6 +53,7 @@ use crate::queries::function::valuesource::scale_float_function::ScaleFloatFunct
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 use crate::queries::function::valuesource::sum_total_term_freq_value_source::SumTotalTermFreqValueSource;
 use crate::queries::function::valuesource::term_freq_value_source::TermFreqValueSource;
+use crate::queries::function::valuesource::tf_value_source::TFValueSource;
 use crate::queries::function::valuesource::total_term_freq_value_source::TotalTermFreqValueSource;
 use std::fmt::Display;
 use std::hash::Hash;
@@ -103,6 +104,7 @@ pub enum ValueSourceEnum {
   Literal(LiteralValueSource),
   IDF(IDFValueSource),
   TermFreq(TermFreqValueSource),
+  TF(TFValueSource),
   DocFreq(DocFreqValueSource),
   MaxDoc(MaxDocValueSource),
   NumDocs(NumDocsValueSource),
@@ -136,6 +138,7 @@ impl_from_for_enum!(ValueSourceEnum,
   LiteralValueSource => Literal,
   IDFValueSource => IDF,
   TermFreqValueSource => TermFreq,
+  TFValueSource => TF,
   DocFreqValueSource => DocFreq,
   MaxDocValueSource => MaxDoc,
   NumDocsValueSource => NumDocs,
@@ -172,6 +175,7 @@ macro_rules! dispatch_value_source {
       ValueSourceEnum::Literal($vs) => $body,
       ValueSourceEnum::IDF($vs) => $body,
       ValueSourceEnum::TermFreq($vs) => $body,
+      ValueSourceEnum::TF($vs) => $body,
       ValueSourceEnum::DocFreq($vs) => $body,
       ValueSourceEnum::MaxDoc($vs) => $body,
       ValueSourceEnum::NumDocs($vs) => $body,
@@ -225,6 +229,7 @@ impl ValueSource for ValueSourceEnum {
       Self::Literal(source) => FunctionValuesEnum::Literal(source.get_values(context)?),
       Self::IDF(source) => FunctionValuesEnum::IDF(Box::new(source.get_values(context)?)),
       Self::TermFreq(source) => FunctionValuesEnum::TermFreq(Box::new(source.get_values(context)?)),
+      Self::TF(source) => FunctionValuesEnum::TF(Box::new(source.get_values(context)?)),
       Self::DocFreq(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),
       Self::MaxDoc(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),
       Self::NumDocs(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),

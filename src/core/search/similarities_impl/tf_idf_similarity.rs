@@ -345,6 +345,11 @@ impl TFIDFSimilarity {
     }
   }
 
+  /// Computes the score factor based on the term frequency in a document.
+  pub fn tf(&self, freq: f32) -> f32 {
+    self.sub.tf(freq)
+  }
+
   /// Computes the inverse document frequency for a term in a field.
   /// See [`TFIDFSimilarityBase::idf`] for the inputs and scoring contract.
   pub fn idf(&self, doc_freq: i64, doc_count: i64) -> f32 {

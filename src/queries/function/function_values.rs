@@ -74,6 +74,7 @@ use crate::queries::function::valuesource::reciprocal_float_function::Reciprocal
 use crate::queries::function::valuesource::scale_float_function::ScaleFloatValues;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 use crate::queries::function::valuesource::term_freq_value_source::TermFreqValues;
+use crate::queries::function::valuesource::tf_value_source::TFValues;
 use crate::queries::function::valuesource::total_term_freq_value_source::TotalTermFreqValues;
 
 /// Represents field values as different types. Normally created by a
@@ -286,6 +287,7 @@ pub enum FunctionValuesEnum<N, M, B = EmptyBinary, S = EmptySorted, T: Terms = E
   BytesRef(Box<BytesRefFieldValues<B, S>>),
   Literal(LiteralValues),
   TermFreq(Box<TermFreqValues<T>>),
+  TF(Box<TFValues<T>>),
   ConstInt(Box<ConstIntDocValues>),
   IDF(Box<ConstDoubleDocValues>),
   TotalTermFreq(TotalTermFreqValues),
@@ -359,6 +361,7 @@ macro_rules! dispatch_function_values {
       FunctionValuesEnum::BytesRef($v) => $bytes,
       FunctionValuesEnum::Literal($v) => $literal,
       FunctionValuesEnum::TermFreq($v) => $int,
+      FunctionValuesEnum::TF($v) => $float,
       FunctionValuesEnum::ConstInt($v) => $int,
       FunctionValuesEnum::IDF($v) => $double,
       FunctionValuesEnum::TotalTermFreq($v) => $long,
@@ -544,6 +547,7 @@ macro_rules! function_value_types {
         If: IfValues<FunctionValuesEnum<N, M, B, S, T>> => FloatRange,
         BytesRef: BytesRefFieldValues<B, S> => BytesRefRange,
         TermFreq: TermFreqValues<T> => IntRange,
+        TF: TFValues<T> => FloatRange,
         ConstInt: ConstIntDocValues => IntRange,
         IDF: ConstDoubleDocValues => DoubleRange,
         Int: IntFieldValues<IntFieldSource, N> => IntRange,

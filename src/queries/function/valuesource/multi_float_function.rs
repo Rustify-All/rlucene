@@ -164,6 +164,7 @@ pub(crate) mod bulk {
   use super::super::scale_float_function::ScaleFloatValues;
   use super::super::sum_float_function::SumFloatFunction;
   use super::super::term_freq_value_source::TermFreqValues;
+  use super::super::tf_value_source::TFValues;
   use super::super::total_term_freq_value_source::TotalTermFreqValues;
   use super::{MultiFloatFunction, MultiFloatValues};
 

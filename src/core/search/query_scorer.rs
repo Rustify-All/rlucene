@@ -147,6 +147,7 @@ use crate::queries::function::valuesource::reciprocal_float_function::Reciprocal
 use crate::queries::function::valuesource::scale_float_function::ScaleFloatValues;
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 use crate::queries::function::valuesource::term_freq_value_source::TermFreqValues;
+use crate::queries::function::valuesource::tf_value_source::TFValues;
 use crate::queries::function::valuesource::total_term_freq_value_source::TotalTermFreqValues;
 use crate::queries::payloads::average_payload_function::AveragePayloadFunction;
 use crate::queries::payloads::max_payload_function::MaxPayloadFunction;
@@ -589,6 +590,7 @@ scorer_nodes! {
     FunctionLiteral: AllScorer<LiteralValues> => test,
     FunctionIDF: AllScorer<ConstDoubleDocValues> => test,
     FunctionTermFreq: AllScorer<TermFreqValues<ST::Terms>> => test,
+    FunctionTF: AllScorer<TFValues<ST::Terms>> => test,
     FunctionConstInt: AllScorer<ConstIntDocValues> => test,
     FunctionTotalTermFreq: AllScorer<TotalTermFreqValues> => test,
     FunctionDoubleConst: AllScorer<DoubleConstValues> => test,
@@ -616,6 +618,7 @@ scorer_nodes! {
     FunctionRangeLiteral: ValueSourceScorer<LiteralValues,FloatRange> => test,
     FunctionRangeIDF: ValueSourceScorer<ConstDoubleDocValues,DoubleRange> => test,
     FunctionRangeTermFreq: ValueSourceScorer<TermFreqValues<ST::Terms>,IntRange> => test,
+    FunctionRangeTF: ValueSourceScorer<TFValues<ST::Terms>,FloatRange> => test,
     FunctionRangeConstInt: ValueSourceScorer<ConstIntDocValues,IntRange> => test,
     FunctionRangeTotalTermFreq: ValueSourceScorer<TotalTermFreqValues,LongRange> => test,
     FunctionRangeDoubleConst: ValueSourceScorer<DoubleConstValues,DoubleRange> => test,

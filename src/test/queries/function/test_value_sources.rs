@@ -88,6 +88,7 @@ use crate::queries::function::valuesource::scale_float_function::ScaleFloatFunct
 use crate::queries::function::valuesource::sum_float_function::SumFloatFunction;
 use crate::queries::function::valuesource::sum_total_term_freq_value_source::SumTotalTermFreqValueSource;
 use crate::queries::function::valuesource::term_freq_value_source::TermFreqValueSource;
+use crate::queries::function::valuesource::tf_value_source::TFValueSource;
 use crate::queries::function::valuesource::total_term_freq_value_source::TotalTermFreqValueSource;
 use std::fmt::{self, Display, Formatter};
 
@@ -548,7 +549,7 @@ fn test_product() -> Result<()> {
 fn test_query_wraped_func_wraped_query() {}
 
 #[test]
-#[ignore = "requires QueryValueSource with two-phase scoring and TFValueSource"]
+#[ignore = "requires QueryValueSource with two-phase scoring"]
 fn test_query() {}
 
 #[test]
@@ -673,8 +674,30 @@ fn test_multi_bool_function() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires TFValueSource"]
-fn test_tf() {}
+fn test_tf() -> Result<()> {
+  // No norm field (so agnostic to indexed similarity).
+  let searcher = new_searcher_with_reader_and_similarity(
+    SEARCHER.get_index_reader().clone(),
+    Arc::new(classic_similarity::new()),
+  )?;
+
+  let vs = TFValueSource::new("bogus", "bogus", "text", BytesRef::from_string("test"));
+  assert_hits(
+    &searcher,
+    FunctionQuery::new(vs.clone()),
+    [3.0_f64.sqrt() as f32, 1.0_f64.sqrt() as f32],
+  )?;
+  assert_all_exist(&searcher, &vs)?;
+
+  let vs = TFValueSource::new("bogus", "bogus", "string", BytesRef::from_string("bar"));
+  assert_hits(&searcher, FunctionQuery::new(vs.clone()), [0.0, 1.0])?;
+  assert_all_exist(&searcher, &vs)?;
+
+  // Even when the field is missing, the value exists and is zero.
+  let vs = TFValueSource::new("bogus", "bogus", "bogus", BytesRef::from_string("bogus"));
+  assert_hits(&searcher, FunctionQuery::new(vs.clone()), [0.0, 0.0])?;
+  assert_all_exist(&searcher, &vs)
+}
 
 #[test]
 fn test_total_term_freq() -> Result<()> {
