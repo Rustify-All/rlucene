@@ -27,6 +27,7 @@ use crate::queries::function::function_values::{
 use crate::queries::function::valuesource::bytes_ref_field_source::BytesRefFieldSource;
 use crate::queries::function::valuesource::const_value_source::ConstValueSource;
 use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
+use crate::queries::function::valuesource::doc_freq_value_source::DocFreqValueSource;
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValueSource;
 use crate::queries::function::valuesource::double_field_source::DoubleFieldSource;
 use crate::queries::function::valuesource::float_field_source::FloatFieldSource;
@@ -35,12 +36,14 @@ use crate::queries::function::valuesource::int_field_source::IntFieldSource;
 use crate::queries::function::valuesource::linear_float_function::LinearFloatFunction;
 use crate::queries::function::valuesource::literal_value_source::LiteralValueSource;
 use crate::queries::function::valuesource::long_field_source::LongFieldSource;
+use crate::queries::function::valuesource::max_doc_value_source::MaxDocValueSource;
 use crate::queries::function::valuesource::max_float_function::MaxFloatFunction;
 use crate::queries::function::valuesource::min_float_function::MinFloatFunction;
 use crate::queries::function::valuesource::multi_valued_double_field_source::MultiValuedDoubleFieldSource;
 use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
 use crate::queries::function::valuesource::multi_valued_int_field_source::MultiValuedIntFieldSource;
 use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
+use crate::queries::function::valuesource::num_docs_value_source::NumDocsValueSource;
 use crate::queries::function::valuesource::pow_float_function::PowFloatFunction;
 use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
 use crate::queries::function::valuesource::range_map_float_function::RangeMapFloatFunction;
@@ -94,6 +97,9 @@ pub enum ValueSourceEnum {
   If(IfFunction),
   BytesRef(BytesRefFieldSource),
   Literal(LiteralValueSource),
+  DocFreq(DocFreqValueSource),
+  MaxDoc(MaxDocValueSource),
+  NumDocs(NumDocsValueSource),
   DoubleConst(DoubleConstValueSource),
   Int(IntFieldSource),
   Float(FloatFieldSource),
@@ -120,6 +126,9 @@ impl_from_for_enum!(ValueSourceEnum,
   IfFunction => If,
   BytesRefFieldSource => BytesRef,
   LiteralValueSource => Literal,
+  DocFreqValueSource => DocFreq,
+  MaxDocValueSource => MaxDoc,
+  NumDocsValueSource => NumDocs,
   DoubleConstValueSource => DoubleConst,
   IntFieldSource => Int,
   FloatFieldSource => Float,
@@ -149,6 +158,9 @@ macro_rules! dispatch_value_source {
       ValueSourceEnum::If($vs) => $body,
       ValueSourceEnum::BytesRef($vs) => $body,
       ValueSourceEnum::Literal($vs) => $body,
+      ValueSourceEnum::DocFreq($vs) => $body,
+      ValueSourceEnum::MaxDoc($vs) => $body,
+      ValueSourceEnum::NumDocs($vs) => $body,
       ValueSourceEnum::DoubleConst($vs) => $body,
       ValueSourceEnum::Int($vs) => $body,
       ValueSourceEnum::Float($vs) => $body,
@@ -195,6 +207,9 @@ impl ValueSource for ValueSourceEnum {
       Self::If(source) => FunctionValuesEnum::If(Box::new(source.get_values(context)?)),
       Self::BytesRef(source) => FunctionValuesEnum::BytesRef(Box::new(source.get_values(context)?)),
       Self::Literal(source) => FunctionValuesEnum::Literal(source.get_values(context)?),
+      Self::DocFreq(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),
+      Self::MaxDoc(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),
+      Self::NumDocs(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),
       Self::DoubleConst(source) => FunctionValuesEnum::DoubleConst(source.get_values(context)?),
       Self::Int(source) => FunctionValuesEnum::Int(Box::new(source.get_values(context)?)),
       Self::Float(source) => FunctionValuesEnum::Float(Box::new(source.get_values(context)?)),

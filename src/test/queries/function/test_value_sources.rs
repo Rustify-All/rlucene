@@ -55,6 +55,7 @@ use crate::queries::function::value_source::ValueSource;
 use crate::queries::function::valuesource::bytes_ref_field_source::BytesRefFieldSource;
 use crate::queries::function::valuesource::const_value_source::ConstValueSource;
 use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
+use crate::queries::function::valuesource::doc_freq_value_source::DocFreqValueSource;
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValueSource;
 use crate::queries::function::valuesource::double_field_source::DoubleFieldSource;
 use crate::queries::function::valuesource::float_field_source::FloatFieldSource;
@@ -63,6 +64,7 @@ use crate::queries::function::valuesource::int_field_source::IntFieldSource;
 use crate::queries::function::valuesource::linear_float_function::LinearFloatFunction;
 use crate::queries::function::valuesource::literal_value_source::LiteralValueSource;
 use crate::queries::function::valuesource::long_field_source::LongFieldSource;
+use crate::queries::function::valuesource::max_doc_value_source::MaxDocValueSource;
 use crate::queries::function::valuesource::max_float_function::MaxFloatFunction;
 use crate::queries::function::valuesource::min_float_function::MinFloatFunction;
 use crate::queries::function::valuesource::multi_bool_function::{
@@ -75,6 +77,7 @@ use crate::queries::function::valuesource::multi_valued_double_field_source::Mul
 use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
 use crate::queries::function::valuesource::multi_valued_int_field_source::MultiValuedIntFieldSource;
 use crate::queries::function::valuesource::multi_valued_long_field_source::MultiValuedLongFieldSource;
+use crate::queries::function::valuesource::num_docs_value_source::NumDocsValueSource;
 use crate::queries::function::valuesource::pow_float_function::PowFloatFunction;
 use crate::queries::function::valuesource::product_float_function::ProductFloatFunction;
 use crate::queries::function::valuesource::range_map_float_function::RangeMapFloatFunction;
@@ -250,8 +253,11 @@ fn test_div() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires DocFreqValueSource"]
-fn test_doc_freq() {}
+fn test_doc_freq() -> Result<()> {
+  let vs = DocFreqValueSource::new("bogus", "bogus", "text", BytesRef::from_string("test"));
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [2.0, 2.0])?;
+  assert_all_exist(&SEARCHER, &vs)
+}
 
 #[test]
 fn test_double_const() -> Result<()> {
@@ -391,8 +397,11 @@ fn test_long_multi_valued() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires MaxDocValueSource"]
-fn test_max_doc() {}
+fn test_max_doc() -> Result<()> {
+  let vs = MaxDocValueSource::new();
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [2.0, 2.0])?;
+  assert_all_exist(&SEARCHER, &vs)
+}
 
 #[test]
 fn test_max_float() -> Result<()> {
@@ -489,8 +498,11 @@ fn test_min_float() -> Result<()> {
 fn test_norm() {}
 
 #[test]
-#[ignore = "requires NumDocsValueSource"]
-fn test_num_docs() {}
+fn test_num_docs() -> Result<()> {
+  let vs = NumDocsValueSource::new();
+  assert_hits(&SEARCHER, FunctionQuery::new(vs.clone()), [2.0, 2.0])?;
+  assert_all_exist(&SEARCHER, &vs)
+}
 
 #[test]
 fn test_pow() -> Result<()> {

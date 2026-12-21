@@ -141,6 +141,7 @@ pub(crate) mod bulk {
   use super::super::bytes_ref_field_source::BytesRefFieldValues;
   use super::super::const_value_source::ConstValues;
   use super::super::div_float_function::DivFloatFunction;
+  use super::super::doc_freq_value_source::ConstIntDocValues;
   use super::super::double_const_value_source::DoubleConstValues;
   use super::super::double_field_source::{DoubleFieldSource, DoubleFieldValues};
   use super::super::dual_float_function::{DualFloatFunction, DualFloatValues};

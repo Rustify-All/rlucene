@@ -109,6 +109,7 @@ use crate::queries::function::valuesource::bytes_ref_field_source::{
 };
 use crate::queries::function::valuesource::const_value_source::ConstValues;
 use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
+use crate::queries::function::valuesource::doc_freq_value_source::ConstIntDocValues;
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValues;
 use crate::queries::function::valuesource::double_field_source::{
   DoubleFieldSource, DoubleFieldValues,
@@ -577,6 +578,7 @@ scorer_nodes! {
     FunctionIf: AllScorer<QueryIfValues<ST>> as QueryIfBulk<ST> => test,
     FunctionBytesRef: AllScorer<QueryBytesRefValues<ST>> => test,
     FunctionLiteral: AllScorer<LiteralValues> => test,
+    FunctionConstInt: AllScorer<ConstIntDocValues> => test,
     FunctionDoubleConst: AllScorer<DoubleConstValues> => test,
     FunctionInt: AllScorer<IntFieldValues<IntFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>> => test,
     FunctionFloat: AllScorer<FloatFieldValues<FloatFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>> => test,
@@ -600,6 +602,7 @@ scorer_nodes! {
     FunctionRangeIf: ValueSourceScorer<QueryIfValues<ST>,FloatRange> as QueryIfRangeBulk<ST> => test,
     FunctionRangeBytesRef: ValueSourceScorer<QueryBytesRefValues<ST>,BytesRefRange> => test,
     FunctionRangeLiteral: ValueSourceScorer<LiteralValues,FloatRange> => test,
+    FunctionRangeConstInt: ValueSourceScorer<ConstIntDocValues,IntRange> => test,
     FunctionRangeDoubleConst: ValueSourceScorer<DoubleConstValues,DoubleRange> => test,
     FunctionRangeInt: ValueSourceScorer<IntFieldValues<IntFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>,IntRange> => test,
     FunctionRangeFloat: ValueSourceScorer<FloatFieldValues<FloatFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>,FloatRange> => test,

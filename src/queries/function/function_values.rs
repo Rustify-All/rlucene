@@ -43,6 +43,7 @@ use crate::queries::function::valuesource::bytes_ref_field_source::{
 };
 use crate::queries::function::valuesource::const_value_source::ConstValues;
 use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
+use crate::queries::function::valuesource::doc_freq_value_source::ConstIntDocValues;
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValues;
 use crate::queries::function::valuesource::double_field_source::{
   DoubleFieldSource, DoubleFieldValues,
@@ -279,6 +280,7 @@ pub enum FunctionValuesEnum<N, M, B = EmptyBinary, S = EmptySorted> {
   If(Box<IfValues<Self>>),
   BytesRef(Box<BytesRefFieldValues<B, S>>),
   Literal(LiteralValues),
+  ConstInt(Box<ConstIntDocValues>),
   DoubleConst(DoubleConstValues),
   Int(Box<IntFieldValues<IntFieldSource, N>>),
   Float(Box<FloatFieldValues<FloatFieldSource, N>>),
@@ -347,6 +349,7 @@ macro_rules! dispatch_function_values {
       FunctionValuesEnum::If($v) => $if_values,
       FunctionValuesEnum::BytesRef($v) => $bytes,
       FunctionValuesEnum::Literal($v) => $literal,
+      FunctionValuesEnum::ConstInt($v) => $int,
       FunctionValuesEnum::DoubleConst($v) => $double,
       FunctionValuesEnum::Int($v) => $int,
       FunctionValuesEnum::Float($v) => $float,
@@ -527,6 +530,7 @@ macro_rules! function_value_types {
         RangeMapFloat: RangeMapFloatValues<FunctionValuesEnum<N, M, B, S>> => FloatRange,
         If: IfValues<FunctionValuesEnum<N, M, B, S>> => FloatRange,
         BytesRef: BytesRefFieldValues<B, S> => BytesRefRange,
+        ConstInt: ConstIntDocValues => IntRange,
         Int: IntFieldValues<IntFieldSource, N> => IntRange,
         Float: FloatFieldValues<FloatFieldSource, N> => FloatRange,
         Double: DoubleFieldValues<DoubleFieldSource, N> => DoubleRange,
