@@ -348,9 +348,16 @@ pub fn get_terms<IR>(reader: IR, field: &str) -> Result<Option<TermsType<IR>>>
 where
   IR: IndexReader,
 {
-  let max_doc = reader.max_doc()?;
-  let reader = reader.get_context()?;
-  let leaves = reader.leaves()?;
+  get_terms_from_context(&reader.get_context()?, field)
+}
+
+/// Reuse an existing top-level context instead of rebuilding the reader's leaves.
+pub(crate) fn get_terms_from_context<IRC: IndexReaderContext>(
+  context: &IRC,
+  field: &str,
+) -> Result<Option<MultiTermsType<<IRC::LeafReader as LeafReader>::Terms>>> {
+  let max_doc = context.reader().max_doc()?;
+  let leaves = context.leaves()?;
 
   if leaves.len() == 1 {
     return match leaves[0].reader().terms(field)? {

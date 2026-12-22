@@ -112,6 +112,7 @@ use crate::queries::function::valuesource::bytes_ref_field_source::{
 use crate::queries::function::valuesource::const_knn_byte_vector_value_source::ConstKnnByteVectorValueSource;
 use crate::queries::function::valuesource::const_knn_float_value_source::ConstKnnFloatValueSource;
 use crate::queries::function::valuesource::const_value_source::ConstValues;
+use crate::queries::function::valuesource::def_function::DefValues;
 use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
 use crate::queries::function::valuesource::doc_freq_value_source::{
   ConstDoubleDocValues, ConstIntDocValues,
@@ -129,6 +130,7 @@ use crate::queries::function::valuesource::float_knn_vector_field_source::FloatK
 use crate::queries::function::valuesource::float_vector_similarity_function::FloatVectorSimilarityFunction;
 use crate::queries::function::valuesource::if_function::IfValues;
 use crate::queries::function::valuesource::int_field_source::{IntFieldSource, IntFieldValues};
+use crate::queries::function::valuesource::join_doc_freq_value_source::JoinDocFreqValues;
 use crate::queries::function::valuesource::linear_float_function::LinearFloatValues;
 use crate::queries::function::valuesource::literal_value_source::LiteralValues;
 use crate::queries::function::valuesource::long_field_source::{LongFieldSource, LongFieldValues};
@@ -137,12 +139,12 @@ use crate::queries::function::valuesource::min_float_function::MinFloatFunction;
 use crate::queries::function::valuesource::multi_float_function::MultiFloatValues;
 #[cfg(not(test))]
 use crate::queries::function::valuesource::multi_float_function::bulk::{
-  ByteVectorBulkScorer, ByteVectorRangeBulkScorer, DualFloatBulkScorer, DualFloatRangeBulkScorer,
-  FloatVectorBulkScorer, FloatVectorRangeBulkScorer, IfBulkScorer, IfRangeBulkScorer,
-  LinearFloatBulkScorer, LinearFloatRangeBulkScorer, MultiFloatBulkScorer,
-  MultiFloatRangeBulkScorer, RangeMapFloatBulkScorer, RangeMapFloatRangeBulkScorer,
-  ReciprocalFloatBulkScorer, ReciprocalFloatRangeBulkScorer, ScaleFloatBulkScorer,
-  ScaleFloatRangeBulkScorer,
+  ByteVectorBulkScorer, ByteVectorRangeBulkScorer, DefBulkScorer, DefRangeBulkScorer,
+  DualFloatBulkScorer, DualFloatRangeBulkScorer, FloatVectorBulkScorer, FloatVectorRangeBulkScorer,
+  IfBulkScorer, IfRangeBulkScorer, LinearFloatBulkScorer, LinearFloatRangeBulkScorer,
+  MultiFloatBulkScorer, MultiFloatRangeBulkScorer, RangeMapFloatBulkScorer,
+  RangeMapFloatRangeBulkScorer, ReciprocalFloatBulkScorer, ReciprocalFloatRangeBulkScorer,
+  ScaleFloatBulkScorer, ScaleFloatRangeBulkScorer,
 };
 use crate::queries::function::valuesource::multi_valued_double_field_source::MultiValuedDoubleFieldSource;
 use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
@@ -160,6 +162,7 @@ use crate::queries::function::valuesource::tf_value_source::TFValues;
 use crate::queries::function::valuesource::total_term_freq_value_source::TotalTermFreqValues;
 use crate::queries::function::valuesource::vector_field_function::VectorFieldFunction;
 use crate::queries::function::valuesource::vector_similarity_function::VectorSimilarityValues;
+use crate::queries::function::valuesource::vector_value_source::VectorValues;
 use crate::queries::payloads::average_payload_function::AveragePayloadFunction;
 use crate::queries::payloads::max_payload_function::MaxPayloadFunction;
 use crate::queries::payloads::min_payload_function::MinPayloadFunction;
@@ -436,6 +439,7 @@ type QueryFunctionValues<ST> = FunctionValuesEnum<
 >;
 type QueryBytesRefValues<ST> = BytesRefFieldValues<QueryBinary<ST>, QuerySorted<ST>>;
 type QueryIfValues<ST> = IfValues<QueryFunctionValues<ST>>;
+type QueryDefValues<ST> = DefValues<QueryFunctionValues<ST>>;
 type QueryMultiFloatValues<ST, F> = MultiFloatValues<F, QueryFunctionValues<ST>>;
 type QueryDualFloatValues<ST, F> = DualFloatValues<F, QueryFunctionValues<ST>>;
 type QueryVectorValues<ST, F> = VectorSimilarityValues<F, QueryFunctionValues<ST>>;
@@ -466,6 +470,8 @@ function_bulk_types! {
   QueryFloatVectorRangeBulk<ST> = FloatVectorRangeBulkScorer,
   QueryIfBulk<ST> = IfBulkScorer,
   QueryIfRangeBulk<ST> = IfRangeBulkScorer,
+  QueryDefBulk<ST> = DefBulkScorer,
+  QueryDefRangeBulk<ST> = DefRangeBulkScorer,
   QueryMultiFloatBulk<ST, F> = MultiFloatBulkScorer,
   QueryMultiFloatRangeBulk<ST, F> = MultiFloatRangeBulkScorer,
   QueryDualFloatBulk<ST, F> = DualFloatBulkScorer,
@@ -602,6 +608,9 @@ scorer_nodes! {
     FunctionScaleFloat: AllScorer<QueryScaleFloatValues<ST>> as QueryScaleFloatBulk<ST> => test,
     FunctionRangeMapFloat: AllScorer<QueryRangeMapFloatValues<ST>> as QueryRangeMapFloatBulk<ST> => test,
     FunctionIf: AllScorer<QueryIfValues<ST>> as QueryIfBulk<ST> => test,
+    FunctionDef: AllScorer<QueryDefValues<ST>> as QueryDefBulk<ST> => test,
+    FunctionVector: AllScorer<VectorValues<QueryFunctionValues<ST>>> => test,
+    FunctionJoinDocFreq: AllScorer<JoinDocFreqValues<QuerySorted<ST>,ST::Terms>> => test,
     FunctionBytesRef: AllScorer<QueryBytesRefValues<ST>> => test,
     FunctionLiteral: AllScorer<LiteralValues> => test,
     FunctionIDF: AllScorer<ConstDoubleDocValues> => test,
@@ -638,6 +647,9 @@ scorer_nodes! {
     FunctionRangeScaleFloat: ValueSourceScorer<QueryScaleFloatValues<ST>,FloatRange> as QueryScaleFloatRangeBulk<ST> => test,
     FunctionRangeRangeMapFloat: ValueSourceScorer<QueryRangeMapFloatValues<ST>,FloatRange> as QueryRangeMapFloatRangeBulk<ST> => test,
     FunctionRangeIf: ValueSourceScorer<QueryIfValues<ST>,FloatRange> as QueryIfRangeBulk<ST> => test,
+    FunctionRangeDef: ValueSourceScorer<QueryDefValues<ST>,FloatRange> as QueryDefRangeBulk<ST> => test,
+    FunctionRangeVector: ValueSourceScorer<VectorValues<QueryFunctionValues<ST>>,FloatRange> => test,
+    FunctionRangeJoinDocFreq: ValueSourceScorer<JoinDocFreqValues<QuerySorted<ST>,ST::Terms>,IntRange> => test,
     FunctionRangeBytesRef: ValueSourceScorer<QueryBytesRefValues<ST>,BytesRefRange> => test,
     FunctionRangeLiteral: ValueSourceScorer<LiteralValues,FloatRange> => test,
     FunctionRangeIDF: ValueSourceScorer<ConstDoubleDocValues,DoubleRange> => test,

@@ -148,6 +148,7 @@ pub(crate) mod bulk {
   use super::super::const_knn_byte_vector_value_source::ConstKnnByteVectorValueSource;
   use super::super::const_knn_float_value_source::ConstKnnFloatValueSource;
   use super::super::const_value_source::ConstValues;
+  use super::super::def_function::DefValues;
   use super::super::div_float_function::DivFloatFunction;
   use super::super::doc_freq_value_source::{ConstDoubleDocValues, ConstIntDocValues};
   use super::super::double_const_value_source::DoubleConstValues;
@@ -159,6 +160,7 @@ pub(crate) mod bulk {
   use super::super::float_vector_similarity_function::FloatVectorSimilarityFunction;
   use super::super::if_function::IfValues;
   use super::super::int_field_source::{IntFieldSource, IntFieldValues};
+  use super::super::join_doc_freq_value_source::JoinDocFreqValues;
   use super::super::linear_float_function::LinearFloatValues;
   use super::super::literal_value_source::LiteralValues;
   use super::super::long_field_source::{LongFieldSource, LongFieldValues};
@@ -180,6 +182,7 @@ pub(crate) mod bulk {
   use super::super::total_term_freq_value_source::TotalTermFreqValues;
   use super::super::vector_field_function::VectorFieldFunction;
   use super::super::vector_similarity_function::VectorSimilarityValues;
+  use super::super::vector_value_source::VectorValues;
   use super::{MultiFloatFunction, MultiFloatValues};
 
   use crate::core::index::binary_doc_values::BinaryDocValues;
@@ -208,12 +211,7 @@ pub(crate) mod bulk {
 
   impl<F, V> MultiFloatValues<F, V> {
     fn first_if_same_type(&self) -> Option<&V> {
-      let (first, rest) = self.values.split_first()?;
-      let tag = std::mem::discriminant(first);
-      rest
-        .iter()
-        .all(|v| std::mem::discriminant(v) == tag)
-        .then_some(first)
+      super::super::multi_function::first_if_same_type(&self.values)
     }
 
     fn map_args<W>(self, map: impl FnMut(V) -> W) -> MultiFloatValues<F, W> {
@@ -421,6 +419,8 @@ pub(crate) mod bulk {
       multi_float_bulk_scorer!(RangeMapFloatRangeBulkScorer, RangeScorer, RangeMapFloatValues, $($values)*);
       multi_float_bulk_scorer!(IfBulkScorer, AllScorer, IfValues, $($values)*);
       multi_float_bulk_scorer!(IfRangeBulkScorer, RangeScorer, IfValues, $($values)*);
+      multi_float_bulk_scorer!(DefBulkScorer, AllScorer, DefValues, $($values)*);
+      multi_float_bulk_scorer!(DefRangeBulkScorer, RangeScorer, DefValues, $($values)*);
       single_float_bulk_scorer!(LinearFloatBulkScorer, AllScorer, LinearFloatValues, $($values)*);
       single_float_bulk_scorer!(LinearFloatRangeBulkScorer, RangeScorer, LinearFloatValues, $($values)*);
       single_float_bulk_scorer!(ReciprocalFloatBulkScorer, AllScorer, ReciprocalFloatValues, $($values)*);

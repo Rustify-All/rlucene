@@ -51,6 +51,7 @@ use crate::queries::function::valuesource::bytes_ref_field_source::{
 use crate::queries::function::valuesource::const_knn_byte_vector_value_source::ConstKnnByteVectorValueSource;
 use crate::queries::function::valuesource::const_knn_float_value_source::ConstKnnFloatValueSource;
 use crate::queries::function::valuesource::const_value_source::ConstValues;
+use crate::queries::function::valuesource::def_function::DefValues;
 use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
 use crate::queries::function::valuesource::doc_freq_value_source::{
   ConstDoubleDocValues, ConstIntDocValues,
@@ -68,6 +69,7 @@ use crate::queries::function::valuesource::float_knn_vector_field_source::FloatK
 use crate::queries::function::valuesource::float_vector_similarity_function::FloatVectorSimilarityFunction;
 use crate::queries::function::valuesource::if_function::IfValues;
 use crate::queries::function::valuesource::int_field_source::{IntFieldSource, IntFieldValues};
+use crate::queries::function::valuesource::join_doc_freq_value_source::JoinDocFreqValues;
 use crate::queries::function::valuesource::linear_float_function::LinearFloatValues;
 use crate::queries::function::valuesource::literal_value_source::LiteralValues;
 use crate::queries::function::valuesource::long_field_source::{LongFieldSource, LongFieldValues};
@@ -90,6 +92,7 @@ use crate::queries::function::valuesource::tf_value_source::TFValues;
 use crate::queries::function::valuesource::total_term_freq_value_source::TotalTermFreqValues;
 use crate::queries::function::valuesource::vector_field_function::VectorFieldFunction;
 use crate::queries::function::valuesource::vector_similarity_function::VectorSimilarityValues;
+use crate::queries::function::valuesource::vector_value_source::VectorValues;
 
 /// Represents field values as different types. Normally created by a
 /// [`ValueSource`](super::value_source::ValueSource) for a particular field and reader.
@@ -307,6 +310,9 @@ pub enum FunctionValuesEnum<
   ScaleFloat(Box<ScaleFloatValues<Self>>),
   RangeMapFloat(Box<RangeMapFloatValues<Self>>),
   If(Box<IfValues<Self>>),
+  Def(DefValues<Self>),
+  Vector(VectorValues<Self>),
+  JoinDocFreq(Box<JoinDocFreqValues<S, T>>),
   BytesRef(Box<BytesRefFieldValues<B, S>>),
   Literal(LiteralValues),
   TermFreq(Box<TermFreqValues<T>>),
@@ -371,12 +377,12 @@ macro_rules! dispatch_function_values {
   ($values:expr, |$v:ident| $body:expr) => {
     $crate::dispatch_function_values!(@typed $values, |$v| {
       Float => $body, Double => $body, Int => $body, Long => $body,
-      If => $body, BytesRef => $body, Literal => $body,
+      ValueObject => $body, BytesRef => $body, Literal => $body,
     })
   };
   (@typed $values:expr, |$v:ident| {
     Float => $float:expr, Double => $double:expr, Int => $int:expr, Long => $long:expr,
-    If => $if_values:expr, BytesRef => $bytes:expr, Literal => $literal:expr,
+    ValueObject => $object:expr, BytesRef => $bytes:expr, Literal => $literal:expr,
   }) => {{
     use $crate::queries::function::function_values::FunctionValuesEnum;
     match $values {
@@ -391,7 +397,10 @@ macro_rules! dispatch_function_values {
       FunctionValuesEnum::ReciprocalFloat($v) => $float,
       FunctionValuesEnum::ScaleFloat($v) => $float,
       FunctionValuesEnum::RangeMapFloat($v) => $float,
-      FunctionValuesEnum::If($v) => $if_values,
+      FunctionValuesEnum::If($v) => $object,
+      FunctionValuesEnum::Def($v) => $object,
+      FunctionValuesEnum::Vector($v) => $float,
+      FunctionValuesEnum::JoinDocFreq($v) => $int,
       FunctionValuesEnum::BytesRef($v) => $bytes,
       FunctionValuesEnum::Literal($v) => $literal,
       FunctionValuesEnum::TermFreq($v) => $int,
@@ -488,7 +497,7 @@ impl<
       Double => Ok(v.object_val(doc)?.map(ValueObject::Double)),
       Int => Ok(v.object_val(doc)?.map(ValueObject::Int)),
       Long => Ok(v.object_val(doc)?.map(ValueObject::Long)),
-      If => v.object_val(doc),
+      ValueObject => v.object_val(doc),
       BytesRef => Ok(v.object_val(doc)?.map(ValueObject::Str)),
       Literal => Ok(v.object_val(doc)?.map(ValueObject::Str)),
     })
@@ -522,7 +531,7 @@ impl<
       Double => MutableValueEnum::Double(MutableValueDouble::default()),
       Int => MutableValueEnum::Int(MutableValueInt::default()),
       Long => MutableValueEnum::Long(MutableValueLong::default()),
-      If => MutableValueEnum::Float(MutableValueFloat::default()),
+      ValueObject => MutableValueEnum::Float(MutableValueFloat::default()),
       BytesRef => MutableValueEnum::Str(MutableValueStr::default()),
       Literal => MutableValueEnum::Str(MutableValueStr::default()),
     });
@@ -593,6 +602,8 @@ macro_rules! function_value_types {
         ProductFloat: MultiFloatValues<ProductFloatFunction, $values> => FloatRange,
         MaxFloat: MultiFloatValues<MaxFloatFunction, $values> => FloatRange,
         MinFloat: MultiFloatValues<MinFloatFunction, $values> => FloatRange,
+        Def: DefValues<$values> => FloatRange,
+        Vector: VectorValues<$values> => FloatRange,
         Literal: LiteralValues => FloatRange,
         TotalTermFreq: TotalTermFreqValues => LongRange,
         DoubleConst: DoubleConstValues => DoubleRange,
@@ -605,6 +616,7 @@ macro_rules! function_value_types {
         ScaleFloat: ScaleFloatValues<$values> => FloatRange,
         RangeMapFloat: RangeMapFloatValues<$values> => FloatRange,
         If: IfValues<$values> => FloatRange,
+        JoinDocFreq: JoinDocFreqValues<S, T> => IntRange,
         BytesRef: BytesRefFieldValues<B, S> => BytesRefRange,
         TermFreq: TermFreqValues<T> => IntRange,
         TF: TFValues<T> => FloatRange,
@@ -746,8 +758,8 @@ impl<
         value: v.long_val(doc)?,
         exists: v.exists(doc)?,
       }),
-      // IfFunction inherits the default float filler, which does not check exists.
-      If => MutableValueEnum::Float(MutableValueFloat {
+      // IfFunction and DefFunction inherit the default float filler, which does not check exists.
+      ValueObject => MutableValueEnum::Float(MutableValueFloat {
         value: v.float_val(doc)?,
         exists: true,
       }),

@@ -30,6 +30,7 @@ use crate::queries::function::valuesource::bytes_ref_field_source::BytesRefField
 use crate::queries::function::valuesource::const_knn_byte_vector_value_source::ConstKnnByteVectorValueSource;
 use crate::queries::function::valuesource::const_knn_float_value_source::ConstKnnFloatValueSource;
 use crate::queries::function::valuesource::const_value_source::ConstValueSource;
+use crate::queries::function::valuesource::def_function::DefFunction;
 use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
 use crate::queries::function::valuesource::doc_freq_value_source::DocFreqValueSource;
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValueSource;
@@ -41,6 +42,7 @@ use crate::queries::function::valuesource::float_vector_similarity_function::Flo
 use crate::queries::function::valuesource::idf_value_source::IDFValueSource;
 use crate::queries::function::valuesource::if_function::IfFunction;
 use crate::queries::function::valuesource::int_field_source::IntFieldSource;
+use crate::queries::function::valuesource::join_doc_freq_value_source::JoinDocFreqValueSource;
 use crate::queries::function::valuesource::linear_float_function::LinearFloatFunction;
 use crate::queries::function::valuesource::literal_value_source::LiteralValueSource;
 use crate::queries::function::valuesource::long_field_source::LongFieldSource;
@@ -63,6 +65,7 @@ use crate::queries::function::valuesource::sum_total_term_freq_value_source::Sum
 use crate::queries::function::valuesource::term_freq_value_source::TermFreqValueSource;
 use crate::queries::function::valuesource::tf_value_source::TFValueSource;
 use crate::queries::function::valuesource::total_term_freq_value_source::TotalTermFreqValueSource;
+use crate::queries::function::valuesource::vector_value_source::VectorValueSource;
 use std::fmt::Display;
 use std::hash::Hash;
 
@@ -110,6 +113,9 @@ pub enum ValueSourceEnum {
   ScaleFloat(ScaleFloatFunction),
   RangeMapFloat(RangeMapFloatFunction),
   If(IfFunction),
+  Def(DefFunction),
+  Vector(VectorValueSource),
+  JoinDocFreq(JoinDocFreqValueSource),
   BytesRef(BytesRefFieldSource),
   Literal(LiteralValueSource),
   IDF(IDFValueSource),
@@ -152,6 +158,9 @@ impl_from_for_enum!(ValueSourceEnum,
   ScaleFloatFunction => ScaleFloat,
   RangeMapFloatFunction => RangeMapFloat,
   IfFunction => If,
+  DefFunction => Def,
+  VectorValueSource => Vector,
+  JoinDocFreqValueSource => JoinDocFreq,
   BytesRefFieldSource => BytesRef,
   LiteralValueSource => Literal,
   IDFValueSource => IDF,
@@ -209,6 +218,9 @@ macro_rules! dispatch_value_source {
       ValueSourceEnum::ScaleFloat($vs) => $body,
       ValueSourceEnum::RangeMapFloat($vs) => $body,
       ValueSourceEnum::If($vs) => $body,
+      ValueSourceEnum::Def($vs) => $body,
+      ValueSourceEnum::Vector($vs) => $body,
+      ValueSourceEnum::JoinDocFreq($vs) => $body,
       ValueSourceEnum::BytesRef($vs) => $body,
       ValueSourceEnum::Literal($vs) => $body,
       ValueSourceEnum::IDF($vs) => $body,
@@ -278,6 +290,11 @@ impl ValueSource for ValueSourceEnum {
         FunctionValuesEnum::RangeMapFloat(Box::new(source.get_values(searcher, context)?))
       },
       Self::If(source) => FunctionValuesEnum::If(Box::new(source.get_values(searcher, context)?)),
+      Self::Def(source) => FunctionValuesEnum::Def(source.get_values(searcher, context)?),
+      Self::Vector(source) => FunctionValuesEnum::Vector(source.get_values(searcher, context)?),
+      Self::JoinDocFreq(source) => {
+        FunctionValuesEnum::JoinDocFreq(Box::new(source.get_values(searcher, context)?))
+      },
       Self::BytesRef(source) => {
         FunctionValuesEnum::BytesRef(Box::new(source.get_values(searcher, context)?))
       },

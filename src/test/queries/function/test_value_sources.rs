@@ -64,6 +64,7 @@ use crate::queries::function::valuesource::float_field_source::FloatFieldSource;
 use crate::queries::function::valuesource::idf_value_source::IDFValueSource;
 use crate::queries::function::valuesource::if_function::IfFunction;
 use crate::queries::function::valuesource::int_field_source::IntFieldSource;
+use crate::queries::function::valuesource::join_doc_freq_value_source::JoinDocFreqValueSource;
 use crate::queries::function::valuesource::linear_float_function::LinearFloatFunction;
 use crate::queries::function::valuesource::literal_value_source::LiteralValueSource;
 use crate::queries::function::valuesource::long_field_source::LongFieldSource;
@@ -381,8 +382,16 @@ fn test_int_multi_valued() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires JoinDocFreqValueSource"]
-fn test_join_doc_freq() {}
+fn test_join_doc_freq() -> Result<()> {
+  assert_hits(
+    &SEARCHER,
+    FunctionQuery::new(JoinDocFreqValueSource::new("string", "text")),
+    [2.0, 0.0],
+  )?;
+
+  // TODO: What should the rules be for exists()?
+  Ok(())
+}
 
 #[test]
 fn test_linear_float() -> Result<()> {
