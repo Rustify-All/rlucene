@@ -65,7 +65,7 @@ use crate::core::index::{CODEC_FILE_PATTERN, IndexFileNames};
 use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, NO_MORE_DOCS};
 use crate::core::store::IO_CONTEXT_DEFAULT;
 use crate::core::store::data_input_ext::DataInputExt;
-use crate::core::store::directory::{DirEnum, Directory};
+use crate::core::store::directory::{DirEnum, Directory, DirectoryEnum};
 use crate::core::store::dummy::dummy_index_output::DummyIndexOutput;
 use crate::core::store::flush_info::FlushInfo;
 use crate::core::store::random_access_input::RandomAccessInputWrapper;
@@ -1241,7 +1241,7 @@ pub trait BaseIndexFileFormatTestCase: Sized {
 
     let analyzer = MockAnalyzer::new(random);
     let config = new_index_writer_config_with_analyzer(random, analyzer)?;
-    let writer = IndexWriter::new(directory.clone(), config)?;
+    let writer = IndexWriter::new(Arc::new(DirectoryEnum::custom(directory.clone())), config)?;
     let num_docs = at_least(random, 100);
     for _ in 0..num_docs {
       let mut document = Document::new();

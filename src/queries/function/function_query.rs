@@ -80,8 +80,10 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM> for Fu
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let supplier = dispatch_value_source!(&self.query.func, |func| {
+    let supplier = dispatch_value_source!(scorer, &self.query.func, |func| {
       let scorer = AllScorer::new(context, func, self.boost)?;
+      #[cfg(test)]
+      let scorer = crate::core::search::query::QueryWeightSsScorer::<IRC, SIM>::for_test(scorer);
       DefaultScorerSupplier::new(scorer).into()
     });
     Ok(Some(supplier))
@@ -96,7 +98,7 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM> for Fu
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    dispatch_value_source!(&self.query.func, |func| {
+    dispatch_value_source!(scorer, &self.query.func, |func| {
       let mut scorer = AllScorer::new(context, func, self.boost)?;
       scorer.explain(doc, &self.query.func)
     })

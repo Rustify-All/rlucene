@@ -296,7 +296,27 @@ where
     }
 
     let scorer = scorer_supplier()?;
+    // Reuse the same traversal for all collector and filter combinations in tests.
+    #[cfg(test)]
+    let (knn_collector, accept_docs) = (
+      knn_collector as &mut dyn KnnCollector,
+      accept_docs.as_ref().map(|bits| bits as &dyn Bits),
+    );
+    self.search_with_scorer(field_entry, knn_collector, accept_docs, scorer)
+  }
 
+  fn search_with_scorer<RS, KC, B>(
+    &self,
+    field_entry: &FieldEntry,
+    knn_collector: &mut KC,
+    accept_docs: Option<B>,
+    scorer: RS,
+  ) -> Result<()>
+  where
+    RS: RandomVectorScorer,
+    KC: KnnCollector + ?Sized,
+    B: Bits,
+  {
     let k = knn_collector.k();
     let accepted_ords = scorer.get_accept_ords(accept_docs)?;
 

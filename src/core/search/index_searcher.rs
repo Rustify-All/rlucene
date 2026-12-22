@@ -621,7 +621,7 @@ where
     Self: Sync,
     CM: CollectorManager,
     CM::C: Send,
-    F: FnOnce(CM::C) -> Result<CM::T>,
+    F: FnOnce(&CM, CM::C) -> Result<CM::T>,
   {
     let weight = self.create_weight(query, score_mode, 1.0)?;
     let initialized_slices;
@@ -634,7 +634,7 @@ where
     };
     if leaf_slices.is_empty() {
       debug_assert!(self.reader_context.leaves()?.is_empty());
-      return reduce_single(first_collector);
+      return reduce_single(collector_manager, first_collector);
     }
 
     if let [slice] = leaf_slices.as_slice() {
@@ -649,7 +649,7 @@ where
         Ok(result) => result?,
         failure => crate::core::util::IOUtils::rethrow_always(failure)?,
       };
-      return reduce_single(collector);
+      return reduce_single(collector_manager, collector);
     }
 
     let mut collectors = Vec::with_capacity(leaf_slices.len());
@@ -1382,7 +1382,7 @@ where
       searcher,
       query,
       collector_manager,
-      |collector| collector_manager.reduce(vec![collector]),
+      IndexSearcherDefaults::reduce_single::<CM>,
     )
   }
 
@@ -1710,7 +1710,7 @@ where
         searcher,
         query,
         collector_manager,
-        |collector| collector_manager.reduce(vec![collector]),
+        IndexSearcherDefaults::reduce_single::<CM>,
       ),
       #[cfg(test)]
       Self::GetSlices(hook) => {
@@ -2062,7 +2062,7 @@ impl IndexSearcherDefaults {
       query => ConstantScoreQuery::new(query),
     };
     if matches!(&searcher.hook, IndexSearcherHook::Default) {
-      return Self::search_with_collector_manager(searcher, query.into(), &v, |collector| {
+      return Self::search_with_collector_manager(searcher, query.into(), &v, |_, collector| {
         Ok(collector.get_total_hits())
       });
     }
@@ -2154,6 +2154,14 @@ impl IndexSearcherDefaults {
     searcher.search_after_field_with_score(None, query, n, sort, false)
   }
 
+  // Share one reducer across searcher hooks so each hook does not specialize the search loop.
+  fn reduce_single<CM: CollectorManager>(
+    collector_manager: &CM,
+    collector: CM::C,
+  ) -> Result<CM::T> {
+    collector_manager.reduce(vec![collector])
+  }
+
   pub(crate) fn search_with_collector_manager<IRC, CM, SIM, F>(
     searcher: &IndexSearcher<IRC, SIM>,
     mut query: Query,
@@ -2166,7 +2174,7 @@ impl IndexSearcherDefaults {
     IndexSearcher<IRC, SIM>: Sync,
     CM: CollectorManager,
     CM::C: Send,
-    F: FnOnce(CM::C) -> Result<CM::T>,
+    F: FnOnce(&CM, CM::C) -> Result<CM::T>,
   {
     let first_collector = collector_manager.new_collector()?;
     let needs_scores = first_collector.score_mode().needs_scores();

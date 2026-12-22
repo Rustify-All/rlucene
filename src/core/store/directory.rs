@@ -1322,31 +1322,45 @@ impl CloseableRef for MockDirWrapper {
 }
 
 #[cfg(test)]
-struct RawTestIndexInput(<RawDirWrapper as Directory>::IndexInput);
+struct RawTestIndexInput<I>(I);
 
 #[cfg(test)]
-impl Display for RawTestIndexInput {
+impl IndexInputEnum {
+  // Keep each test wrapper's reads and slices, sharing the codec types above it.
+  pub(crate) fn for_test<I>(input: I) -> Self
+  where
+    I: IndexInput<IndexInput = I, RandomAccessSlice: Send + Sync + 'static> + Send + Sync + 'static,
+  {
+    Self::custom(RawTestIndexInput(input))
+  }
+}
+
+#[cfg(test)]
+impl<I: IndexInput> Display for RawTestIndexInput<I> {
   fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
     self.0.fmt(f)
   }
 }
 
 #[cfg(test)]
-impl CloseableRef for RawTestIndexInput {
+impl<I: IndexInput> CloseableRef for RawTestIndexInput<I> {
   fn close(&self) -> Result<()> {
     self.0.close()
   }
 }
 
 #[cfg(test)]
-impl TryClone for RawTestIndexInput {
+impl<I: IndexInput> TryClone for RawTestIndexInput<I> {
   fn try_clone(&self) -> Result<Self> {
     Ok(Self(self.0.try_clone()?))
   }
 }
 
 #[cfg(test)]
-impl DataInput for RawTestIndexInput {
+impl<I> DataInput for RawTestIndexInput<I>
+where
+  I: IndexInput<IndexInput = I, RandomAccessSlice: Send + Sync + 'static> + Send + Sync + 'static,
+{
   fn read_byte(&mut self) -> Result<u8> {
     DataInput::read_byte(&mut self.0)
   }
@@ -1431,12 +1445,18 @@ impl DataInput for RawTestIndexInput {
 }
 
 #[cfg(test)]
-impl DataInputExt for RawTestIndexInput {
+impl<I> DataInputExt for RawTestIndexInput<I>
+where
+  I: IndexInput<IndexInput = I, RandomAccessSlice: Send + Sync + 'static> + Send + Sync + 'static,
+{
   crate::core::store::data_input_ext::impl_index_input_ext!();
 }
 
 #[cfg(test)]
-impl IndexInput for RawTestIndexInput {
+impl<I> IndexInput for RawTestIndexInput<I>
+where
+  I: IndexInput<IndexInput = I, RandomAccessSlice: Send + Sync + 'static> + Send + Sync + 'static,
+{
   type IndexInput = IndexInputEnum;
 
   fn get_file_pointer(&self) -> Result<usize> {
@@ -1502,7 +1522,10 @@ impl IndexInput for RawTestIndexInput {
 }
 
 #[cfg(test)]
-impl ErasedIndexInput for RawTestIndexInput {
+impl<I> ErasedIndexInput for RawTestIndexInput<I>
+where
+  I: IndexInput<IndexInput = I, RandomAccessSlice: Send + Sync + 'static> + Send + Sync + 'static,
+{
   fn try_clone_index_input(&self) -> Result<IndexInputEnum> {
     Ok(IndexInputEnum::custom(self.try_clone()?))
   }
@@ -1607,9 +1630,9 @@ impl Directory for DirEnum {
 
   fn open_input(&self, name: &str, context: &IOContext) -> Result<Self::IndexInput> {
     match self {
-      Self::A(directory) => Ok(IndexInputEnum::custom(RawTestIndexInput(
-        directory.open_input(name, context)?,
-      ))),
+      Self::A(directory) => directory
+        .open_input(name, context)
+        .map(IndexInputEnum::for_test),
       Self::B(directory) => directory.open_input(name, context),
     }
   }

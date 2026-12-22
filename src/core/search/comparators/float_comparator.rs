@@ -219,7 +219,7 @@ where
       comparator.bottom,
       comparator.top_value,
       &mut comparator.base,
-      |comparator| comparator.get_numeric_doc_values(self.context_reader.as_ref()),
+      NumericComparator::doc_values_supplier(self.context_reader.as_ref()),
     )
   }
 
@@ -274,7 +274,7 @@ where
       comparator.bottom,
       comparator.top_value,
       &mut comparator.base,
-      |comparator| comparator.get_numeric_doc_values(self.context_reader.as_ref()),
+      NumericComparator::doc_values_supplier(self.context_reader.as_ref()),
     )
   }
 
@@ -296,7 +296,7 @@ where
       comparator.bottom,
       comparator.top_value,
       &mut comparator.base,
-      |comparator| comparator.get_numeric_doc_values(self.context_reader.as_ref()),
+      NumericComparator::doc_values_supplier(self.context_reader.as_ref()),
     )
   }
 }

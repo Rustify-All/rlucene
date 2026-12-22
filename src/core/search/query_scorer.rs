@@ -241,15 +241,10 @@ macro_rules! scorer_dispatch {
         Scorable::cost(self)
       }
       fn get_children(&mut self) -> Result<Vec<ChildScorable<QueryChildScorable<'_, ST>>>> {
-        Scorable::get_children(self).map(|children| {
-          children
-            .into_iter()
-            .map(|child| ChildScorable {
-              child: child.child.into_query_child(),
-              relationship: child.relationship,
-            })
-            .collect()
-        })
+        Ok(ChildScorable::map_children(
+          Scorable::get_children(self)?,
+          IntoQueryChild::into_query_child,
+        ))
       }
       fn scoring_doc_id(&mut self) -> Result<i32> {
         Scorer::scoring_doc_id(self)
@@ -1036,15 +1031,10 @@ impl<'a, ST: ScorerTypes> Scorable for QueryChildScorable<'a, ST> {
       Self::Scorer(s) => s.get_children(),
       Self::Empty(_) => Ok(vec![]),
       #[cfg(test)]
-      Self::Fixture(s) => s.get_children().map(|children| {
-        children
-          .into_iter()
-          .map(|child| ChildScorable {
-            child: QueryChildScorable::Fixture(child.child),
-            relationship: child.relationship,
-          })
-          .collect()
-      }),
+      Self::Fixture(s) => Ok(ChildScorable::map_children(
+        s.get_children()?,
+        QueryChildScorable::Fixture,
+      )),
     }
   }
   #[cfg(test)]

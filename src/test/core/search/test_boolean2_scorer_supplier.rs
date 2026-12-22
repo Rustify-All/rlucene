@@ -31,7 +31,6 @@ use crate::core::index::composite_reader_context::CompositeReaderContext;
 use crate::core::index::index_reader_context::IRCLeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 
-use crate::core::index::standard_directory_reader::StandardDirectoryReader;
 use crate::core::search::boolean_clause::Occur;
 use crate::core::search::boolean_scorer_supplier::BooleanScorerSupplier;
 use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
@@ -42,16 +41,14 @@ use crate::core::search::scorable::{FixedScore, Scorable};
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::scorer::{Scorer, TwoPhaseState};
 use crate::core::search::scorer_supplier::ScorerSupplier;
-use crate::core::store::nio_fs_directory::NIOFSDirectory;
-use crate::core::store::{FSDirectory, NativeFSLockFactory};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::test_framework::core::util::DummyCR;
 use rand::RngExt;
 use rand::prelude::IndexedRandom;
 
 #[allow(dead_code)] // for quick search
 struct TestBoolean2ScorerSupplier;
-type DummyIRC =
-  CompositeReaderContext<StandardDirectoryReader<FSDirectory<NativeFSLockFactory, NIOFSDirectory>>>;
+type DummyIRC = CompositeReaderContext<DummyCR>;
 
 pub(crate) struct FakeScorer {
   it: AllDISI,

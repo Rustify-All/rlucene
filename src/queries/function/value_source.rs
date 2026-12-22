@@ -177,6 +177,18 @@ impl_from_for_enum!(ValueSourceEnum,
 );
 
 macro_rules! dispatch_value_source {
+  // Test builds can reuse the same FunctionValuesEnum used for nested functions.
+  (scorer, $source:expr, |$vs:ident| $body:expr) => {{
+    #[cfg(test)]
+    {
+      let $vs = $source;
+      $body
+    }
+    #[cfg(not(test))]
+    {
+      dispatch_value_source!($source, |$vs| $body)
+    }
+  }};
   ($source:expr, |$vs:ident| $body:expr) => {{
     use $crate::queries::function::value_source::ValueSourceEnum;
     match $source {

@@ -109,6 +109,59 @@ impl<V> NumericComparator<V> {
     }
   }
 
+  // All three competitive-iterator updates use the same lazy reader lookup.
+  pub(crate) fn doc_values_supplier<LR: LeafReader>(
+    reader: Option<&LR>,
+  ) -> impl FnOnce(&Self) -> Result<NumericLeafComparatorDocValues<LR>> {
+    move |comparator| comparator.get_numeric_doc_values(reader)
+  }
+
+  fn get_point_values<LR: LeafReader>(
+    &self,
+    context: &LeafReaderContext<LR>,
+  ) -> Result<Option<LR::PointValues>> {
+    let field = &self.field;
+
+    let point_values = if self.pruning != Pruning::None {
+      context.reader().get_point_values(field)?
+    } else {
+      None
+    };
+
+    if point_values.is_some() {
+      if let Some(info) = context
+        .reader()
+        .get_field_infos()?
+        .field_info_by_name(field)?
+      {
+        if info.get_point_dimension_count() == 0 {
+          return Err(LuceneError::illegal_state(format!(
+            "Field {} doesn't index points according to FieldInfos yet returns non-null PointValues",
+            field
+          )));
+        } else if info.get_point_dimension_count() > 1 {
+          return Err(LuceneError::illegal_argument(format!(
+            "Field {} is indexed with multiple dimensions, sorting is not supported",
+            field
+          )));
+        } else if info.get_point_num_bytes() != self.bytes_count {
+          return Err(LuceneError::illegal_argument(format!(
+            "Field {} is indexed with {} bytes per dimension, but expected {}",
+            field,
+            info.get_point_num_bytes(),
+            self.bytes_count
+          )));
+        }
+      } else {
+        return Err(LuceneError::illegal_state(format!(
+          "Field {} has no FieldInfo but returned non-null PointValues",
+          field
+        )));
+      }
+    }
+    Ok(point_values)
+  }
+
   pub(crate) fn set_top_value(&mut self) {
     self.top_value_set = true;
   }
@@ -206,45 +259,8 @@ where
   where
     LR: LeafReader<PointValues = PV>,
   {
-    let field = &parent.field;
-
-    let point_values = if parent.pruning != Pruning::None {
-      context.reader().get_point_values(field)?
-    } else {
-      None
-    };
-
+    let point_values = parent.get_point_values(context)?;
     let (enable_skipping, max_doc, competitive_iterator) = if point_values.is_some() {
-      if let Some(info) = context
-        .reader()
-        .get_field_infos()?
-        .field_info_by_name(field)?
-      {
-        if info.get_point_dimension_count() == 0 {
-          return Err(LuceneError::illegal_state(format!(
-            "Field {} doesn't index points according to FieldInfos yet returns non-null PointValues",
-            field
-          )));
-        } else if info.get_point_dimension_count() > 1 {
-          return Err(LuceneError::illegal_argument(format!(
-            "Field {} is indexed with multiple dimensions, sorting is not supported",
-            field
-          )));
-        } else if info.get_point_num_bytes() != parent.bytes_count {
-          return Err(LuceneError::illegal_argument(format!(
-            "Field {} is indexed with {} bytes per dimension, but expected {}",
-            field,
-            info.get_point_num_bytes(),
-            parent.bytes_count
-          )));
-        }
-      } else {
-        return Err(LuceneError::illegal_state(format!(
-          "Field {} has no FieldInfo but returned non-null PointValues",
-          field
-        )));
-      }
-
       let max_doc = context.reader().max_doc()?;
       let competitive_iterator = Some(CompetitiveIterator::new(CompetitiveIteratorType::A(
         AllDISI::new(max_doc),

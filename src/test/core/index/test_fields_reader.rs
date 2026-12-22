@@ -32,8 +32,10 @@ use crate::core::index::merge_policy::MergePolicy;
 use crate::core::index::stored_fields::StoredFields;
 use crate::core::index::vector_encoding::VectorEncoding;
 use crate::core::index::vector_similarity_function::VectorSimilarityFunction;
-use crate::core::store::directory::{DirEnum, Directory};
-use crate::core::store::{BufferedIndexInput, BufferedIndexInputBase, IOContext, IndexInput};
+use crate::core::store::directory::{DirEnum, Directory, DirectoryEnum};
+use crate::core::store::{
+  BufferedIndexInput, BufferedIndexInputBase, IOContext, IndexInput, IndexInputEnum,
+};
 use crate::core::util::HasIdentity;
 use crate::core::util::clone::TryClone;
 use crate::core::util::close::{Closeable, CloseableRef};
@@ -169,7 +171,8 @@ fn test_exceptions() -> Result<()> {
     &mut random,
     create_temp_dir_with_prefix("testfieldswriterexceptions")?,
   )?;
-  let dir = Arc::new(FaultyFSDirectory::new(fs_dir));
+  let faulty = Arc::new(FaultyFSDirectory::new(fs_dir));
+  let dir = Arc::new(DirectoryEnum::custom(faulty.clone()));
   let mock = MockAnalyzer::new(&mut random);
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, mock)?;
   iwc.set_open_mode(OpenMode::Create);
@@ -183,7 +186,7 @@ fn test_exceptions() -> Result<()> {
   writer.close()?;
 
   let reader = directory_reader::open(dir.clone())?;
-  dir.start_failing();
+  faulty.start_failing();
 
   let mut exc = false;
 
@@ -257,6 +260,7 @@ where
 impl<D> Directory for FaultyFSDirectory<D>
 where
   D: Directory,
+  D::IndexInput: 'static,
 {
   fn list_all(&self) -> Result<Vec<String>> {
     self.in_.list_all()
@@ -297,13 +301,13 @@ where
     self.in_.rename(source, dest)
   }
 
-  type IndexInput = BufferedIndexInput<FaultyIndexInput<D::IndexInput>>;
+  type IndexInput = IndexInputEnum;
 
   fn open_input(&self, name: &str, context: &IOContext) -> Result<Self::IndexInput> {
     let input = self.in_.open_input(name, context)?;
     let resource_desc = format!("FaultyIndexInput({input})");
     let faulty = FaultyIndexInput::new(self.do_fail.clone(), input);
-    BufferedIndexInput::with_buffer_size(faulty, &resource_desc, 1024)
+    BufferedIndexInput::with_buffer_size(faulty, &resource_desc, 1024).map(IndexInputEnum::for_test)
   }
 
   type Lock = D::Lock;

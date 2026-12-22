@@ -282,12 +282,7 @@ where
     {
       let buffered = FloatRowsScorer {
         parent: scorer,
-        row: |node: usize| {
-          rows
-            .get(node)
-            .map(Box::as_ref)
-            .filter(|v| v.len() == dimension)
-        },
+        row: buffered_rows(rows, dimension),
         dimension,
         prefetch_stride: Constants::cache_line_size() / size_of::<f32>(),
       };
@@ -678,27 +673,45 @@ struct FloatRowsScorer<'a, S, F> {
   prefetch_stride: usize,
 }
 
-impl<S, F> FloatRowsScorer<'_, S, F> {
-  fn prefetch_rows(&self, rows: &[&[f32]]) {
-    // Unaligned rows can extend into an extra cache line.
-    for row in rows {
-      if let Some(&last) = row.last() {
-        std::hint::black_box(last);
-      }
+// The lookup depends only on the rows, independently of the graph and collector types.
+fn buffered_rows<'a>(
+  rows: &'a [Box<[f32]>],
+  dimension: usize,
+) -> impl Fn(usize) -> Option<&'a [f32]> {
+  move |node| {
+    rows
+      .get(node)
+      .map(Box::as_ref)
+      .filter(|v| v.len() == dimension)
+  }
+}
+
+fn mapped_rows<'a>(values: &'a [f32], dimension: usize) -> impl Fn(usize) -> Option<&'a [f32]> {
+  move |node| {
+    let start = node.checked_mul(dimension)?;
+    values.get(start..start.checked_add(dimension)?)
+  }
+}
+
+#[cfg_attr(not(test), inline)]
+fn prefetch_rows(rows: &[&[f32]], dimension: usize, stride: usize) {
+  // Unaligned rows can extend into an extra cache line.
+  for row in rows {
+    if let Some(&last) = row.last() {
+      std::hint::black_box(last);
     }
-    // Advance across neighbors before returning to a row so independent
-    // cache misses can overlap. Scoring still consumes each full row in order.
-    let stride = self.prefetch_stride;
-    let width = PREFETCH_LINES_PER_BLOCK * stride;
-    for block in 0..self.dimension / width {
-      let i = block * width;
-      for row in rows {
-        // The stride is a power of two. Read adjacent floats on either side
-        // of the last cache line boundary, even when the row is unaligned.
-        let line_offset = (row.as_ptr().addr() / size_of::<f32>()) & (stride - 1);
-        let boundary = i + 3 * stride - line_offset;
-        std::hint::black_box([row[i], row[boundary - 1], row[boundary], row[i + stride]]);
-      }
+  }
+  // Advance across neighbors before returning to a row so independent
+  // cache misses can overlap. Scoring still consumes each full row in order.
+  let width = PREFETCH_LINES_PER_BLOCK * stride;
+  for block in 0..dimension / width {
+    let i = block * width;
+    for row in rows {
+      // The stride is a power of two. Read adjacent floats on either side
+      // of the last cache line boundary, even when the row is unaligned.
+      let line_offset = (row.as_ptr().addr() / size_of::<f32>()) & (stride - 1);
+      let boundary = i + 3 * stride - line_offset;
+      std::hint::black_box([row[i], row[boundary - 1], row[boundary], row[i + stride]]);
     }
   }
 }
@@ -714,7 +727,7 @@ where
 
   fn prefetch(&self, node: usize) {
     if let Some(row) = (self.row)(node) {
-      self.prefetch_rows(&[row]);
+      prefetch_rows(&[row], self.dimension, self.prefetch_stride);
     }
   }
 
@@ -728,7 +741,7 @@ where
     let rows = &mut batch.rows;
     rows.clear();
     rows.extend(nodes.filter_map(|node| (self.row)(node)));
-    self.prefetch_rows(rows);
+    prefetch_rows(rows, self.dimension, self.prefetch_stride);
   }
 
   #[inline]
@@ -766,10 +779,7 @@ where
     let dimension = vectors.dimension();
     let mapped = FloatRowsScorer {
       parent: scorer,
-      row: |node: usize| {
-        let start = node.checked_mul(dimension)?;
-        values.get(start..start.checked_add(dimension)?)
-      },
+      row: mapped_rows(values, dimension),
       dimension,
       prefetch_stride: Constants::cache_line_size() / size_of::<f32>(),
     };

@@ -25,7 +25,8 @@ use crate::core::store::fs_lock_factory;
 use crate::core::store::mmap_directory::MMapDirectory;
 use crate::core::store::single_instance_lock_factory::SingleInstanceLockFactory;
 use crate::core::store::{
-  ByteArrayDataInput, ByteBuffersDirectory, DataInput, DataOutput, IOContext, IndexInputEnum2,
+  ByteArrayDataInput, ByteBuffersDirectory, DataInput, DataOutput, IOContext, IndexInputEnum,
+  IndexInputEnum2,
 };
 use crate::core::util::HasIdentity;
 use crate::core::util::clone::TryClone;
@@ -220,6 +221,8 @@ where
 impl<D> Directory for PreventCloseDirectoryWrapper<D>
 where
   D: Directory,
+  D::IndexInput: 'static,
+  <D::IndexInput as crate::core::store::IndexInput>::RandomAccessSlice: 'static,
 {
   fn list_all(&self) -> Result<Vec<String>> {
     self.in_.list_all()
@@ -260,10 +263,13 @@ where
     self.in_.rename(source, dest)
   }
 
-  type IndexInput = D::IndexInput;
+  type IndexInput = IndexInputEnum;
 
   fn open_input(&self, name: &str, context: &IOContext) -> Result<Self::IndexInput> {
-    self.in_.open_input(name, context)
+    self
+      .in_
+      .open_input(name, context)
+      .map(IndexInputEnum::for_test)
   }
 
   type Lock = D::Lock;

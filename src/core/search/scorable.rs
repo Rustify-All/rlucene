@@ -121,6 +121,20 @@ impl<T> ChildScorable<T> {
       relationship,
     }
   }
+
+  // Share the conversion across parent scorers that return the same child type.
+  pub(crate) fn map_children<U, F>(children: Vec<Self>, map: F) -> Vec<ChildScorable<U>>
+  where
+    F: Fn(T) -> U,
+  {
+    children
+      .into_iter()
+      .map(|child| ChildScorable {
+        child: map(child.child),
+        relationship: child.relationship,
+      })
+      .collect()
+  }
 }
 
 impl<T> Scorable for &mut T
@@ -191,7 +205,7 @@ macro_rules! either_scorable {
 
             fn get_children(&mut self) -> Result<Vec<ChildScorable<Self::Child<'_>>>> {
                 match self {
-                    $( Self::$Variant(inner) => inner.get_children().map(|children| children.into_iter().map(|child| ChildScorable { child: $name::$Variant(child.child), relationship: child.relationship }).collect()), )+
+                    $( Self::$Variant(inner) => Ok(ChildScorable::map_children(inner.get_children()?, $name::$Variant)), )+
                 }
             }
 

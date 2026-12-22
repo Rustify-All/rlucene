@@ -43,7 +43,7 @@ use crate::core::index::two_phase_commit::TwoPhaseCommit;
 use crate::core::search::index_searcher::{self, IndexSearcher};
 use crate::core::search::term_query::TermQuery;
 use crate::core::store::byte_buffers_directory::ByteBuffersDirectory;
-use crate::core::store::directory::{DirEnum, Directory, DirectoryEnum2};
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::store::single_instance_lock_factory::SingleInstanceLockFactory;
 use crate::core::util::Comparator;
 use crate::core::util::close::{Closeable, CloseableRef};
@@ -440,8 +440,7 @@ fn test_add_indexes_and_do_deletes_threads() -> Result<()> {
   let num_iter = if is_night_mode() { 2 } else { 1 };
   let num_dirs = if is_night_mode() { 3 } else { 2 };
 
-  let main_directory = new_directory_shared(&mut random)?;
-  let main_dir = Arc::new(AddDirectoriesDirectory::A(main_directory));
+  let main_dir = new_directory_shared(&mut random)?;
 
   let analyzer = MockAnalyzer::new(&mut random);
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
@@ -487,16 +486,13 @@ fn test_add_indexes_and_do_deletes_threads() -> Result<()> {
   main_dir.close()
 }
 
-type AddDirectoriesDirectory =
-  DirectoryEnum2<Arc<DirEnum>, Arc<ByteBuffersDirectory<SingleInstanceLockFactory>>>;
-
 struct AddDirectoriesThreads {
-  add_dir: Arc<AddDirectoriesDirectory>,
+  add_dir: Arc<DirEnum>,
   num_dirs: usize,
   threads: Vec<thread::JoinHandle<()>>,
-  main_writer: Arc<IndexWriter<AddDirectoriesDirectory>>,
+  main_writer: Arc<IndexWriter<DirEnum>>,
   failures: Arc<Mutex<Vec<String>>>,
-  readers: Vec<Arc<StandardDirectoryReader<AddDirectoriesDirectory>>>,
+  readers: Vec<Arc<StandardDirectoryReader<DirEnum>>>,
   count: Arc<AtomicUsize>,
   num_add_indexes: Arc<AtomicUsize>,
 }
@@ -504,16 +500,11 @@ struct AddDirectoriesThreads {
 impl AddDirectoriesThreads {
   const NUM_INIT_DOCS: usize = 100;
 
-  fn new<R>(
-    random: &mut R,
-    num_dirs: usize,
-    main_writer: Arc<IndexWriter<AddDirectoriesDirectory>>,
-  ) -> Result<Self>
+  fn new<R>(random: &mut R, num_dirs: usize, main_writer: Arc<IndexWriter<DirEnum>>) -> Result<Self>
   where
     R: rand::Rng + ?Sized,
   {
-    let add_directory = new_directory_shared(random)?;
-    let add_dir = Arc::new(AddDirectoriesDirectory::A(add_directory));
+    let add_dir = new_directory_shared(random)?;
     let analyzer = MockAnalyzer::new(random);
     let mut config = new_index_writer_config_with_analyzer(random, analyzer)?;
     config
@@ -593,10 +584,7 @@ impl AddDirectoriesThreads {
           let mut random = random_from_seed(seed);
           let mut dirs = Vec::with_capacity(num_dirs);
           for _ in 0..num_dirs {
-            dirs.push(Arc::new(AddDirectoriesDirectory::B(TestUtil::ram_copy_of(
-              &mut random,
-              add_dir.as_ref(),
-            )?)));
+            dirs.push(TestUtil::ram_copy_of(&mut random, add_dir.as_ref())?);
           }
           // let mut j = 0;
           // loop {
@@ -638,9 +626,9 @@ impl AddDirectoriesThreads {
 
   fn do_body(
     j: usize,
-    dirs: &[Arc<AddDirectoriesDirectory>],
-    main_writer: &IndexWriter<AddDirectoriesDirectory>,
-    readers: &[Arc<StandardDirectoryReader<AddDirectoriesDirectory>>],
+    dirs: &[Arc<ByteBuffersDirectory<SingleInstanceLockFactory>>],
+    main_writer: &IndexWriter<DirEnum>,
+    readers: &[Arc<StandardDirectoryReader<DirEnum>>],
     num_add_indexes: &AtomicUsize,
     count: &AtomicUsize,
   ) -> Result<()> {

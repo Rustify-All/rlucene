@@ -20,7 +20,7 @@
 use crate::core::search::approximation_disi::ApproximationBitSetAccess;
 use crate::core::search::approximation_disi::ApproximationDISI;
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
-use crate::core::search::scorable::Scorable;
+use crate::core::search::scorable::{ChildScorable, Scorable};
 use crate::core::search::scorer::{Scorer, TwoPhaseState};
 use crate::core::search::two_phase_iterator::TwoPhaseIterator;
 use crate::core::util::error::lucene_error::Result;
@@ -281,9 +281,7 @@ pub trait TestScorable {
   fn erased_min_score(&mut self, score: f32) -> Result<()>;
   fn erased_set_score(&mut self, score: f32) -> Result<()>;
   fn erased_cost(&self) -> Result<i64>;
-  fn erased_children(
-    &mut self,
-  ) -> Result<Vec<crate::core::search::scorable::ChildScorable<Box<dyn TestScorable + '_>>>>;
+  fn erased_children(&mut self) -> Result<Vec<ChildScorable<Box<dyn TestScorable + '_>>>>;
   fn erased_any(&mut self) -> &mut dyn std::any::Any;
   fn erased_type_name(&self) -> &'static str;
 }
@@ -303,19 +301,11 @@ impl<S: Scorable> TestScorable for S {
   fn erased_cost(&self) -> Result<i64> {
     Scorable::cost(self)
   }
-  fn erased_children(
-    &mut self,
-  ) -> Result<Vec<crate::core::search::scorable::ChildScorable<Box<dyn TestScorable + '_>>>> {
-    Ok(
-      self
-        .get_children()?
-        .into_iter()
-        .map(|c| crate::core::search::scorable::ChildScorable {
-          child: Box::new(c.child) as Box<dyn TestScorable>,
-          relationship: c.relationship,
-        })
-        .collect(),
-    )
+  fn erased_children(&mut self) -> Result<Vec<ChildScorable<Box<dyn TestScorable + '_>>>> {
+    fn erase<'a, C: Scorable + 'a>(child: C) -> Box<dyn TestScorable + 'a> {
+      Box::new(child)
+    }
+    Ok(ChildScorable::map_children(self.get_children()?, erase))
   }
   fn erased_any(&mut self) -> &mut dyn std::any::Any {
     self.as_any()
@@ -343,9 +333,7 @@ macro_rules! fixture_scorable {
       fn cost(&self) -> Result<i64> {
         self.erased_cost()
       }
-      fn get_children(
-        &mut self,
-      ) -> Result<Vec<crate::core::search::scorable::ChildScorable<Self::Child<'_>>>> {
+      fn get_children(&mut self) -> Result<Vec<ChildScorable<Self::Child<'_>>>> {
         self.erased_children()
       }
       fn as_any(&mut self) -> &mut dyn std::any::Any {

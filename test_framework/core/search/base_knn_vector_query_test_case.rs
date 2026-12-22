@@ -735,7 +735,7 @@ pub trait BaseKnnVectorQueryTestCase {
     // format implementation.
     let mut iwc = IndexWriterConfig::new()?;
     iwc.set_codec(TestUtil::get_default_codec());
-    let writer = RandomIndexWriter::with_config(random, Arc::new(directory.clone()), iwc);
+    let writer = RandomIndexWriter::with_config(random, directory.clone().into(), iwc);
     for i in 0..num_docs {
       let mut doc = Document::new();
       doc.add(self.get_knn_vector_field("field", self.random_vector(random, dimension))?);
@@ -746,7 +746,7 @@ pub trait BaseKnnVectorQueryTestCase {
     writer.force_merge(random, 1)?;
     writer.close(random)?;
 
-    let reader = directory_reader::open(Arc::new(directory.clone()))?;
+    let reader = directory_reader::open(directory.clone().into())?;
     let searcher = new_searcher_with_reader(reader)?;
     for _ in 0..num_iters {
       let lower = random.random_range(0..500);

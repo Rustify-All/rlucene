@@ -25,9 +25,9 @@ use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::segment_reader::DefaultLeafReader;
 use crate::core::index::standard_directory_reader::StandardDirectoryReader;
 use crate::core::search::index_searcher::{DefaultIndexSearcher, IndexSearcher};
-use crate::core::store::directory::DirEnum;
+use crate::core::store::directory::{DirEnum, MaybeNrtDirEnum, RawDirEnum, RawDirWrapper};
+use crate::core::store::fs_lock_factory;
 use crate::core::store::nio_fs_directory::NIOFSDirectory;
-use crate::core::store::{FSDirectory, NativeFSLockFactory};
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -59,15 +59,22 @@ pub type DefaultIndexSearchCR<
 pub type DefaultIndexSearchLR<
   SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,
 > = DefaultIndexSearcher<LeafReaderContext<DefaultLRReader>, SIM>;
-pub type DummyCR = StandardDirectoryReader<FSDirectory<NativeFSLockFactory, NIOFSDirectory>>;
+pub type DummyCR = DefaultCRReader;
 
-pub(crate) fn dummy_directory() -> Result<Arc<FSDirectory<NativeFSLockFactory, NIOFSDirectory>>> {
-  let temp_dir = TempDir::new()?;
-  Ok(Arc::new(NIOFSDirectory::new(temp_dir.keep())?))
+pub(crate) fn dummy_directory() -> Result<Arc<DirEnum>> {
+  // Keep the NIO directory but reuse the reader and writer types of the other search tests.
+  let directory = NIOFSDirectory::with_lock_factory(
+    TempDir::new()?.keep(),
+    Arc::new(fs_lock_factory::get_default().into()),
+  )?;
+  Ok(Arc::new(DirEnum::A(Box::new(RawDirWrapper::new(
+    &mut lucene_test_case::random(),
+    MaybeNrtDirEnum::Raw(RawDirEnum::Nio(directory)),
+  )))))
 }
 
 pub(crate) fn dummy_index_searcher(
-  dir: Arc<FSDirectory<NativeFSLockFactory, NIOFSDirectory>>,
+  dir: Arc<DirEnum>,
 ) -> Result<DefaultIndexSearcher<CompositeReaderContext<DummyCR>>> {
   let iw = IndexWriter::new(dir, IndexWriterConfig::new()?)?;
   let mut doc = Document::new();

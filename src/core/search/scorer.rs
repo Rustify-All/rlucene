@@ -205,7 +205,7 @@ macro_rules! either_scorer {
             #[inline]
             fn get_children(&mut self) -> Result<Vec<ChildScorable<Self::Child<'_>>>> {
                 match self {
-                    $( Self::$Variant(inner) => inner.get_children().map(|children| children.into_iter().map(|child| ChildScorable { child: $scorable_ty::$Variant(child.child), relationship: child.relationship }).collect()), )+
+                    $( Self::$Variant(inner) => Ok(ChildScorable::map_children(inner.get_children()?, $scorable_ty::$Variant)), )+
                 }
             }
 

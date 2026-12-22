@@ -71,10 +71,21 @@ impl TaskExecutor {
     I: IntoIterator<Item = F>,
   {
     let callables = callables.into_iter();
-    let mut tasks = smallvec::SmallVec::<[Task<F, T>; 1]>::with_capacity(callables.size_hint().0);
+    let mut tasks = smallvec::SmallVec::<[Task<_, T>; 1]>::with_capacity(callables.size_hint().0);
     for callable in callables {
+      // Share the executor and Rayon scheduling code across test searchers.
+      #[cfg(test)]
+      let callable: Box<dyn FnOnce() -> Result<T> + Send + '_> = Box::new(callable);
       tasks.push(Task::new(callable));
     }
+    self.invoke_tasks(tasks)
+  }
+
+  fn invoke_tasks<T, F>(&self, mut tasks: smallvec::SmallVec<[Task<F, T>; 1]>) -> Result<Vec<T>>
+  where
+    T: Send,
+    F: FnOnce() -> Result<T> + Send,
+  {
     let count = tasks.len();
 
     if count > 1

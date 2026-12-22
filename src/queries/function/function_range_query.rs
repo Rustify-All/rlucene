@@ -166,7 +166,7 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM> for Fu
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    dispatch_value_source!(&self.query.value_source, |source| {
+    dispatch_value_source!(scorer, &self.query.value_source, |source| {
       let mut function_values = source.get_values(context)?;
       // Check this document directly. Advancing to the next match may require a linear scan.
       let mut scorer = self.get_range_scorer(source.get_values(context)?, context)?;
@@ -193,9 +193,11 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM> for Fu
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let supplier = dispatch_value_source!(&self.query.value_source, |source| {
+    let supplier = dispatch_value_source!(scorer, &self.query.value_source, |source| {
       let function_values = source.get_values(context)?;
       let scorer = self.get_range_scorer(function_values, context)?;
+      #[cfg(test)]
+      let scorer = crate::core::search::query::QueryWeightSsScorer::<IRC, SIM>::for_test(scorer);
       DefaultScorerSupplier::new(scorer).into()
     });
     Ok(Some(supplier))

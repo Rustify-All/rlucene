@@ -66,8 +66,8 @@ use crate::test_framework::core::util::lucene_test_case::{
   new_string_field, new_text_field, random,
 };
 
-use crate::core::store::directory::Directory;
-use crate::core::store::index_input::IndexInput;
+use crate::core::store::directory::{Directory, DirectoryEnum};
+use crate::core::store::index_input::{IndexInput, IndexInputEnum};
 use crate::core::store::io_context::IOContext;
 use crate::core::store::random_access_input::RandomAccessInputWrapper;
 use crate::core::util::HasIdentity;
@@ -1022,7 +1022,10 @@ fn test_force_merge_dv_update_file_with_concurrent_flush() -> Result<()> {
   let temp_dir = create_temp_dir_with_prefix("testForceMergeDVUpdateFileWithConcurrentFlush")?;
   let path = temp_dir.path().to_path_buf();
   let fs_directory = new_fs_directory(&mut random, temp_dir)?;
-  let mock_directory = Arc::new(MockAssertFileExistDirectory::new(fs_directory, path));
+  let mock_directory = Arc::new(DirectoryEnum::custom(MockAssertFileExistDirectory::new(
+    fs_directory,
+    path,
+  )));
 
   let mock_merge_policy = OneMergeWrappingMergePolicy::new(
     SoftDeletesRetentionMergePolicy::new(
@@ -1108,7 +1111,10 @@ fn test_merge_dv_update_file_on_get_reader_with_concurrent_flush() -> Result<()>
     create_temp_dir_with_prefix("testMergeDVUpdateFileOnGetReaderWithConcurrentFlush")?;
   let path = temp_dir.path().to_path_buf();
   let fs_directory = new_fs_directory(&mut random, temp_dir)?;
-  let mock_directory = Arc::new(MockAssertFileExistDirectory::new(fs_directory, path));
+  let mock_directory = Arc::new(DirectoryEnum::custom(MockAssertFileExistDirectory::new(
+    fs_directory,
+    path,
+  )));
 
   let analyzer = MockAnalyzer::new(&mut random);
   let mut first_config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
@@ -1204,7 +1210,10 @@ fn test_merge_dv_update_file_on_commit_with_concurrent_flush() -> Result<()> {
   let temp_dir = create_temp_dir_with_prefix("testMergeDVUpdateFileOnCommitWithConcurrentFlush")?;
   let path = temp_dir.path().to_path_buf();
   let fs_directory = new_fs_directory(&mut random, temp_dir)?;
-  let mock_directory = Arc::new(MockAssertFileExistDirectory::new(fs_directory, path));
+  let mock_directory = Arc::new(DirectoryEnum::custom(MockAssertFileExistDirectory::new(
+    fs_directory,
+    path,
+  )));
 
   let analyzer = MockAnalyzer::new(&mut random);
   let mut first_config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
@@ -1294,7 +1303,10 @@ fn test_force_merge_with_pending_hard_and_soft_delete_file() -> Result<()> {
   let temp_dir = create_temp_dir_with_prefix("testForceMergeWithPendingHardAndSoftDeleteFile")?;
   let path = temp_dir.path().to_path_buf();
   let fs_directory = new_fs_directory(&mut random, temp_dir)?;
-  let mock_directory = Arc::new(MockAssertFileExistDirectory::new(fs_directory, path));
+  let mock_directory = Arc::new(DirectoryEnum::custom(MockAssertFileExistDirectory::new(
+    fs_directory,
+    path,
+  )));
 
   let mock_merge_policy = OneMergeWrappingMergePolicy::new(
     OnlyForceMergeMergePolicy::new(TieredMergePolicy::new()),
@@ -1504,7 +1516,7 @@ where
 impl<D> Directory for MockAssertFileExistDirectory<D>
 where
   D: Directory,
-  D::IndexInput: IndexInput<IndexInput = D::IndexInput>,
+  D::IndexInput: 'static,
 {
   fn list_all(&self) -> Result<Vec<String>> {
     self.in_.list_all()
@@ -1545,14 +1557,12 @@ where
     self.in_.rename(source, dest)
   }
 
-  type IndexInput = MockAssertFileExistIndexInput<D::IndexInput>;
+  type IndexInput = IndexInputEnum;
 
   fn open_input(&self, name: &str, context: &IOContext) -> Result<Self::IndexInput> {
     let index_input = self.in_.open_input(name, context)?;
-    Ok(MockAssertFileExistIndexInput::new(
-      name.to_string(),
-      index_input,
-      self.path.join(name),
+    Ok(IndexInputEnum::for_test(
+      MockAssertFileExistIndexInput::new(name.to_string(), index_input, self.path.join(name)),
     ))
   }
 

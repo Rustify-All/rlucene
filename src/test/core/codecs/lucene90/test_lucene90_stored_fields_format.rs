@@ -26,9 +26,9 @@ use crate::core::index::index_writer_config::IndexWriterConfig;
 use crate::core::index::live_index_writer_config::LiveIndexWriterConfig;
 use crate::core::index::stored_fields::StoredFields;
 use crate::core::store::data_input_ext::DataInputExt;
-use crate::core::store::directory::Directory;
+use crate::core::store::directory::{Directory, DirectoryEnum};
 use crate::core::store::random_access_input::RandomAccessInputWrapper;
-use crate::core::store::{DataInput, IOContext, IndexInput};
+use crate::core::store::{DataInput, IOContext, IndexInput, IndexInputEnum};
 use crate::core::util::HasIdentity;
 use crate::core::util::clone::TryClone;
 use crate::core::util::close::{Closeable, CloseableRef};
@@ -167,7 +167,10 @@ pub(super) trait TestLucene90StoredFieldsFormatTests:
   {
     let orig_dir = new_directory(random)?;
     let counter = Arc::new(AtomicUsize::new(0));
-    let dir = Arc::new(CountingPrefetchDirectory::new(orig_dir, counter.clone()));
+    let dir = Arc::new(DirectoryEnum::custom(CountingPrefetchDirectory::new(
+      orig_dir,
+      counter.clone(),
+    )));
 
     let mut iwc = IndexWriterConfig::new()?;
     iwc.set_codec(DummyCompressingCodec::new(1 << 10, 2, false, 16)?);
@@ -253,6 +256,7 @@ where
 impl<D> Directory for CountingPrefetchDirectory<D>
 where
   D: Directory,
+  D::IndexInput: 'static,
 {
   fn list_all(&self) -> Result<Vec<String>> {
     self.in_.list_all()
@@ -293,11 +297,14 @@ where
     self.in_.rename(source, dest)
   }
 
-  type IndexInput = CountingPrefetchIndexInput<D::IndexInput>;
+  type IndexInput = IndexInputEnum;
 
   fn open_input(&self, name: &str, context: &IOContext) -> Result<Self::IndexInput> {
     let v = self.in_.open_input(name, context)?;
-    Ok(CountingPrefetchIndexInput::new(self.count.clone(), v))
+    Ok(IndexInputEnum::for_test(CountingPrefetchIndexInput::new(
+      self.count.clone(),
+      v,
+    )))
   }
 
   type Lock = D::Lock;
