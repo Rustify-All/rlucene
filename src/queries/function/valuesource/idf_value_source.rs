@@ -25,16 +25,14 @@ use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::queries::function::value_source::ValueSource;
 use std::fmt::{self, Display};
-use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 /// Returns the inverse document frequency for every document.
 ///
 /// The similarity configured for the field must be a TFIDFSimilarity.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct IDFValueSource {
   source: DocFreqValueSource,
-  idf: Option<f32>,
 }
 
 impl IDFValueSource {
@@ -46,7 +44,6 @@ impl IDFValueSource {
   ) -> Self {
     Self {
       source: DocFreqValueSource::new(field, val, indexed_field, indexed_bytes),
-      idf: None,
     }
   }
 
@@ -62,44 +59,21 @@ impl ValueSource for IDFValueSource {
     format!("{}({},{})", self.name(), self.source.field, self.source.val)
   }
 
-  fn get_values<LR: LeafReader>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    _reader_context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
-    let idf = self.idf.ok_or_else(|| {
-      LuceneError::unsupported_operation("requires a TFIDFSimilarity (such as ClassicSimilarity)")
-    })?;
-    Ok(ConstDoubleDocValues::new(f64::from(idf), self))
-  }
-
-  fn create_weight<IRC: IndexReaderContext + 'static, SIM: Similarity>(
-    &mut self,
     searcher: &IndexSearcher<IRC, SIM>,
-  ) -> Result<()> {
-    // Cache the statistic on this weight's copy of the source. As in getValues,
-    // report an unsupported similarity only when values are requested.
-    self.idf = if let Some(sim) = searcher.get_similarity().as_tfidf(&self.source.field) {
-      let reader = searcher.get_index_reader();
-      let doc_freq = reader.doc_freq(&self.source.term)?;
-      Some(sim.idf(i64::from(doc_freq), i64::from(reader.max_doc()?)))
-    } else {
-      None
-    };
-    Ok(())
-  }
-}
-
-impl PartialEq for IDFValueSource {
-  fn eq(&self, other: &Self) -> bool {
-    self.source == other.source
-  }
-}
-
-impl Eq for IDFValueSource {}
-
-impl Hash for IDFValueSource {
-  fn hash<H: Hasher>(&self, state: &mut H) {
-    self.source.hash(state)
+    _reader_context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
+    let similarity = searcher
+      .get_similarity()
+      .as_tfidf(&self.source.field)
+      .ok_or_else(|| {
+        LuceneError::unsupported_operation("requires a TFIDFSimilarity (such as ClassicSimilarity)")
+      })?;
+    let reader = searcher.get_index_reader();
+    let doc_freq = reader.doc_freq(&self.source.term)?;
+    let idf = similarity.idf(i64::from(doc_freq), i64::from(reader.max_doc()?));
+    Ok(ConstDoubleDocValues::new(f64::from(idf), self))
   }
 }
 

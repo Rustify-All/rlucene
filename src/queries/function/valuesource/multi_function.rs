@@ -16,8 +16,10 @@
  */
 //! Helpers for functions that combine several value sources.
 
-use crate::core::index::leaf_reader::LeafReader;
+use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::util::error::lucene_error::Result;
 use crate::queries::function::function_values::{FunctionValues, LeafFunctionValues};
 use crate::queries::function::value_source::{ValueSource, ValueSourceEnum};
@@ -74,13 +76,14 @@ pub fn description(name: &str, sources: &[ValueSourceEnum]) -> String {
   )
 }
 
-pub fn vals_arr<LR: LeafReader + 'static>(
+pub fn vals_arr<IRC: IndexReaderContext + 'static, SIM: Similarity>(
   sources: &[ValueSourceEnum],
-  context: &LeafReaderContext<LR>,
-) -> Result<Vec<LeafFunctionValues<LR>>> {
+  searcher: &IndexSearcher<IRC, SIM>,
+  context: &LeafReaderContext<IRC::LeafReader>,
+) -> Result<Vec<LeafFunctionValues<IRC::LeafReader>>> {
   sources
     .iter()
-    .map(|source| source.get_values(context))
+    .map(|source| source.get_values(searcher, context))
     .collect()
 }
 

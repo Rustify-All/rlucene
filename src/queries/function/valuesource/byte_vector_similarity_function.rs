@@ -17,11 +17,14 @@
 use super::vector_similarity_function::{
   VectorSimilarityFunction, VectorSimilarityFunctionBase, VectorSimilarityValues,
 };
+use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::vector_similarity_function::{
   VectorSimilarity, VectorSimilarityFunction as Similarity,
 };
+use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::similarities_impl::similarities::Similarity as SearchSimilarity;
 use crate::core::util::error::lucene_error::Result;
 use crate::queries::function::function_values::{FunctionValues, LeafFunctionValues};
 use crate::queries::function::value_source::{ValueSource, ValueSourceEnum};
@@ -66,11 +69,12 @@ impl VectorSimilarityFunction for ByteVectorSimilarityFunction {
 impl ValueSource for ByteVectorSimilarityFunction {
   type Values<LR: LeafReader> = VectorSimilarityValues<Self, LeafFunctionValues<LR>>;
 
-  fn get_values<LR: LeafReader + 'static>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: SearchSimilarity>(
     &self,
-    context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
-    self.0.get_values(self.clone(), context)
+    searcher: &IndexSearcher<IRC, SIM>,
+    context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
+    self.0.get_values(searcher, self.clone(), context)
   }
 
   fn description(&self) -> String {

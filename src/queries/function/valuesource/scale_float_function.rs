@@ -14,14 +14,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::core::index::index_reader::IndexReader;
+use crate::core::index::index_reader::{Identity, IndexReader};
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::util::CoreHelper;
-use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::error::lucene_error::Result;
 use crate::core::util::number::format_java_float;
 use crate::queries::function::docvalues::float_doc_values::FloatDocValues;
 use crate::queries::function::function_values::{
@@ -42,7 +42,7 @@ pub struct ScaleFloatFunction {
   source: Box<ValueSourceEnum>,
   min: f32,
   max: f32,
-  scale_info: Option<ScaleInfo>,
+  scale_info: Option<(Identity, ScaleInfo)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -72,7 +72,7 @@ impl ScaleFloatFunction {
     for leaf in leaves {
       let max_doc = leaf.reader().max_doc()?;
       dispatch_value_source!(self.source.as_ref(), |source| {
-        let mut vals = source.get_values(leaf)?;
+        let mut vals = source.get_values(searcher, leaf)?;
         for i in 0..max_doc {
           if !vals.exists(i)? {
             continue;
@@ -114,13 +114,16 @@ impl ValueSource for ScaleFloatFunction {
     )
   }
 
-  fn get_values<LR: LeafReader + 'static>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
-    let info = self
-      .scale_info
-      .ok_or_else(|| LuceneError::illegal_state("createWeight must be called before getValues"))?;
+    searcher: &IndexSearcher<IRC, SIM>,
+    context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
+    let reader_id = searcher.get_top_reader_context().base().id();
+    let info = match &self.scale_info {
+      Some((id, info)) if id == reader_id => *info,
+      _ => self.create_scale_info(searcher)?,
+    };
 
     let scale = if info.max_val - info.min_val == 0.0 {
       0.0
@@ -129,7 +132,7 @@ impl ValueSource for ScaleFloatFunction {
     };
 
     Ok(ScaleFloatValues {
-      vals: self.source.get_values(context)?,
+      vals: self.source.get_values(searcher, context)?,
       scale,
       min: self.min,
       max: self.max,
@@ -143,9 +146,10 @@ impl ValueSource for ScaleFloatFunction {
     searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<()> {
     self.source.create_weight(searcher)?;
-    // Only the searcher exposes all leaves. Keep Java's context entry on this
-    // weight's private copy of the source so each leaf uses the same range.
-    self.scale_info = Some(self.create_scale_info(searcher)?);
+    // A weight shares its immutable range across all leaves. Direct callers
+    // without a prepared weight can still compute it in get_values.
+    let reader_id = searcher.get_top_reader_context().base().id();
+    self.scale_info = Some((reader_id.clone(), self.create_scale_info(searcher)?));
     Ok(())
   }
 }

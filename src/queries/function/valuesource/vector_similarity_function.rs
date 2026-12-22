@@ -15,11 +15,14 @@
  * limitations under the License.
  */
 use super::multi_function::all_exists_two;
+use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::vector_similarity_function::{
   VectorSimilarity, VectorSimilarityFunction as Similarity,
 };
+use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::similarities_impl::similarities::Similarity as SearchSimilarity;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::number::format_java_float;
 use crate::queries::function::function_values::{FloatRange, FunctionValues, LeafFunctionValues};
@@ -57,13 +60,18 @@ impl VectorSimilarityFunctionBase {
     }
   }
 
-  pub(super) fn get_values<F: VectorSimilarityFunction, LR: LeafReader + 'static>(
+  pub(super) fn get_values<
+    F: VectorSimilarityFunction,
+    IRC: IndexReaderContext + 'static,
+    SIM: SearchSimilarity,
+  >(
     &self,
+    searcher: &IndexSearcher<IRC, SIM>,
     source: F,
-    reader_context: &LeafReaderContext<LR>,
-  ) -> Result<VectorSimilarityValues<F, LeafFunctionValues<LR>>> {
-    let vector1_vals = self.vector1.get_values(reader_context)?;
-    let vector2_vals = self.vector2.get_values(reader_context)?;
+    reader_context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<VectorSimilarityValues<F, LeafFunctionValues<IRC::LeafReader>>> {
+    let vector1_vals = self.vector1.get_values(searcher, reader_context)?;
+    let vector2_vals = self.vector2.get_values(searcher, reader_context)?;
     Ok(VectorSimilarityValues {
       vector1_vals,
       vector2_vals,

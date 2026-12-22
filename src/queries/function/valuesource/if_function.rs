@@ -55,14 +55,15 @@ impl BoolFunction for IfFunction {}
 impl ValueSource for IfFunction {
   type Values<LR: LeafReader> = IfValues<LeafFunctionValues<LR>>;
 
-  fn get_values<LR: LeafReader + 'static>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    searcher: &IndexSearcher<IRC, SIM>,
+    context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     Ok(IfValues {
-      if_vals: self.if_source.get_values(context)?,
-      true_vals: self.true_source.get_values(context)?,
-      false_vals: self.false_source.get_values(context)?,
+      if_vals: self.if_source.get_values(searcher, context)?,
+      true_vals: self.true_source.get_values(searcher, context)?,
+      false_vals: self.false_source.get_values(searcher, context)?,
     })
   }
 

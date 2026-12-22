@@ -15,8 +15,11 @@
  * limitations under the License.
  */
 use crate::core::index::float_vector_values::FloatVectorValue;
+use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
@@ -55,7 +58,11 @@ impl ConstKnnFloatValueSource {
 impl ValueSource for ConstKnnFloatValueSource {
   type Values<LR: LeafReader> = ConstKnnFloatValueSource;
 
-  fn get_values<LR: LeafReader>(&self, _context: &LeafReaderContext<LR>) -> Result<Self> {
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
+    &self,
+    _searcher: &IndexSearcher<IRC, SIM>,
+    _context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self> {
     Ok(self.clone())
   }
 

@@ -74,12 +74,13 @@ impl ValueSource for PowFloatFunction {
     )
   }
 
-  fn get_values<LR: LeafReader + 'static>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
-    let a_vals = self.a.get_values(context)?;
-    let b_vals = self.b.get_values(context)?;
+    searcher: &IndexSearcher<IRC, SIM>,
+    context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
+    let a_vals = self.a.get_values(searcher, context)?;
+    let b_vals = self.b.get_values(searcher, context)?;
     Ok(DualFloatValues::new(a_vals, b_vals))
   }
 

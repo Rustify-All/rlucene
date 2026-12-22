@@ -61,12 +61,14 @@ impl ValueSource for SumFloatFunction {
     multi_function::description(Self::name(), &self.sources)
   }
 
-  fn get_values<LR: LeafReader + 'static>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    searcher: &IndexSearcher<IRC, SIM>,
+    context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     Ok(MultiFloatValues::new(multi_function::vals_arr(
       &self.sources,
+      searcher,
       context,
     )?))
   }

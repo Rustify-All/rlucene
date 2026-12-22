@@ -62,12 +62,13 @@ impl ValueSource for LinearFloatFunction {
     )
   }
 
-  fn get_values<LR: LeafReader + 'static>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    searcher: &IndexSearcher<IRC, SIM>,
+    context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     Ok(LinearFloatValues {
-      vals: self.source.get_values(context)?,
+      vals: self.source.get_values(searcher, context)?,
       slope: self.slope,
       intercept: self.intercept,
     })

@@ -66,10 +66,11 @@ impl ValueSource for TotalTermFreqValueSource {
     format!("{}({},{})", self.name(), self.field, self.val)
   }
 
-  fn get_values<LR: LeafReader>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    _reader_context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    _searcher: &IndexSearcher<IRC, SIM>,
+    _reader_context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     self
       .values
       .clone()

@@ -65,12 +65,13 @@ impl ReciprocalFloatFunction {
 impl ValueSource for ReciprocalFloatFunction {
   type Values<LR: LeafReader> = ReciprocalFloatValues<LeafFunctionValues<LR>>;
 
-  fn get_values<LR: LeafReader + 'static>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    searcher: &IndexSearcher<IRC, SIM>,
+    context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     Ok(ReciprocalFloatValues {
-      vals: self.source.get_values(context)?,
+      vals: self.source.get_values(searcher, context)?,
       m: self.m,
       a: self.a,
       b: self.b,

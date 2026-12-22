@@ -23,6 +23,8 @@ use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::sorted_doc_values::SortedDocValues;
+use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::mutable::mutable_value_str::MutableValueStr;
 use crate::queries::function::docvalues::doc_terms_index_doc_values::DocTermsIndexDocValues;
@@ -59,10 +61,11 @@ impl BytesRefFieldSource {
 impl ValueSource for BytesRefFieldSource {
   type Values<LR: LeafReader> = BytesRefFieldValues<Binary<LR>, Sorted<LR>>;
 
-  fn get_values<LR: LeafReader>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    reader_context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    _searcher: &IndexSearcher<IRC, SIM>,
+    reader_context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     let field = self.get_field();
     let field_infos = reader_context.reader().get_field_infos()?;
     let field_info = field_infos.field_info_by_name(field)?;

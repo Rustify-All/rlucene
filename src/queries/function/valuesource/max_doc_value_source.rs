@@ -21,21 +21,19 @@ use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::similarities_impl::similarities::Similarity;
-use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::error::lucene_error::Result;
 use crate::queries::function::value_source::ValueSource;
 use std::fmt::{self, Display};
 use std::hash::{Hash, Hasher};
 
 /// Returns the value of [`IndexReader::max_doc`] for every document. This is the number of
 /// documents including deletions.
-#[derive(Clone, Debug, Default)]
-pub struct MaxDocValueSource {
-  max_doc: Option<i32>,
-}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MaxDocValueSource;
 
 impl MaxDocValueSource {
   pub fn new() -> Self {
-    Self::default()
+    Self
   }
 
   pub fn name(&self) -> &'static str {
@@ -50,32 +48,15 @@ impl ValueSource for MaxDocValueSource {
     format!("{}()", self.name())
   }
 
-  fn create_weight<IRC: IndexReaderContext + 'static, SIM: Similarity>(
-    &mut self,
-    searcher: &IndexSearcher<IRC, SIM>,
-  ) -> Result<()> {
-    self.max_doc = Some(searcher.get_index_reader().max_doc()?);
-    Ok(())
-  }
-
-  fn get_values<LR: LeafReader>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    _reader_context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
-    let max_doc = self
-      .max_doc
-      .ok_or_else(|| LuceneError::illegal_state("createWeight must be called before getValues"))?;
+    searcher: &IndexSearcher<IRC, SIM>,
+    _reader_context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
+    let max_doc = searcher.get_index_reader().max_doc()?;
     Ok(ConstIntDocValues::new(max_doc, self))
   }
 }
-
-impl PartialEq for MaxDocValueSource {
-  fn eq(&self, _other: &Self) -> bool {
-    true
-  }
-}
-
-impl Eq for MaxDocValueSource {}
 
 impl Hash for MaxDocValueSource {
   fn hash<H: Hasher>(&self, state: &mut H) {

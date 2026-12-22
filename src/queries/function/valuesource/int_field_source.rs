@@ -19,6 +19,8 @@ use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::numeric_doc_values::NumericDocValues;
+use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::sort_field::{SortField, SortFieldType};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::queries::function::docvalues::int_doc_values::IntDocValues;
@@ -60,10 +62,11 @@ impl ValueSource for IntFieldSource {
     format!("int({})", self.get_field())
   }
 
-  fn get_values<LR: LeafReader>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    reader_context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    _searcher: &IndexSearcher<IRC, SIM>,
+    reader_context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     let arr = self.get_numeric_doc_values(reader_context)?;
     Ok(IntFieldValues::new(self.clone(), arr))
   }

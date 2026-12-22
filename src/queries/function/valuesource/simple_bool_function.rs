@@ -57,12 +57,13 @@ impl<F: SimpleBoolFunction, S: ValueSource> BoolFunction for SimpleBoolFunctionS
 impl<F: SimpleBoolFunction, S: ValueSource> ValueSource for SimpleBoolFunctionSource<F, S> {
   type Values<LR: LeafReader> = SimpleBoolValues<F, S::Values<LR>>;
 
-  fn get_values<LR: LeafReader + 'static>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    searcher: &IndexSearcher<IRC, SIM>,
+    context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     Ok(SimpleBoolValues {
-      vals: self.source.get_values(context)?,
+      vals: self.source.get_values(searcher, context)?,
       function: PhantomData,
     })
   }

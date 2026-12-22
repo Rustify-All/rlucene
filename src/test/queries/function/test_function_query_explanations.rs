@@ -61,7 +61,7 @@ fn test_map_function() -> Result<()> {
   );
   assert_eq!(
     "map(const(3.0),min=0.0,max=1.0,target=const(2.0),defaultVal=const(4.0))",
-    rff.get_values(leaf)?.to_string(123)?
+    rff.get_values(&CONTEXT.searcher, leaf)?.to_string(123)?
   );
 
   // No default value, so the source value is used.
@@ -69,7 +69,7 @@ fn test_map_function() -> Result<()> {
   assert_eq!("map(const(3.0),0.0,1.0,const(2.0),null)", rff.description());
   assert_eq!(
     "map(const(3.0),min=0.0,max=1.0,target=const(2.0),defaultVal=null)",
-    rff.get_values(leaf)?.to_string(123)?
+    rff.get_values(&CONTEXT.searcher, leaf)?.to_string(123)?
   );
   Ok(())
 }

@@ -27,6 +27,7 @@ use crate::core::index::directory_reader;
 use crate::core::index::doc_values_type::DocValuesType;
 use crate::core::index::index_reader::IndexReader;
 use crate::core::index::index_reader_context::IndexReaderContext;
+use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::sorted_numeric_selector::SortedNumericSelectorType;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
@@ -109,16 +110,16 @@ fn test_type(ty: DocValuesType) -> Result<()> {
   }
   iw.close(&mut random)?;
   let rd = directory_reader::open(d.clone())?;
-  let context = (&rd).get_context()?;
-  for leaf in context.leaves()? {
-    let mut ids = LongFieldSource::new("id").get_values(leaf)?;
+  let searcher = IndexSearcher::new(rd.get_context()?)?;
+  for leaf in searcher.get_leaf_contexts()? {
+    let mut ids = LongFieldSource::new("id").get_values(&searcher, leaf)?;
     let max_doc = leaf.reader().max_doc()?;
 
     // Select the concrete FunctionValues once per leaf.
     match ty {
       DocValuesType::Binary | DocValuesType::Sorted => {
         let vs = BytesRefFieldSource::new("dv");
-        match vs.get_values(leaf)? {
+        match vs.get_values(&searcher, leaf)? {
           BytesRefFieldValues::Binary(values) => {
             check_strings(&mut ids, values, max_doc, &strings, ty)?
           },
@@ -129,7 +130,7 @@ fn test_type(ty: DocValuesType) -> Result<()> {
       },
       DocValuesType::Numeric => {
         let vs = LongFieldSource::new("dv");
-        check_numbers(&mut ids, vs.get_values(leaf)?, max_doc, &numbers)?;
+        check_numbers(&mut ids, vs.get_values(&searcher, leaf)?, max_doc, &numbers)?;
       },
       DocValuesType::SortedNumeric => {
         // We index only one value per document, so MIN and MAX should work the same way.
@@ -139,12 +140,12 @@ fn test_type(ty: DocValuesType) -> Result<()> {
           SortedNumericSelectorType::Max
         };
         let vs = MultiValuedLongFieldSource::new("dv", selector);
-        check_numbers(&mut ids, vs.get_values(leaf)?, max_doc, &numbers)?;
+        check_numbers(&mut ids, vs.get_values(&searcher, leaf)?, max_doc, &numbers)?;
       },
       _ => unreachable!(),
     }
   }
-  rd.close()?;
+  searcher.get_index_reader().close()?;
   d.close()?;
   Ok(())
 }

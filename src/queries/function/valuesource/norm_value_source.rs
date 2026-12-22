@@ -22,7 +22,7 @@ use crate::core::index::numeric_doc_values::NumericDocValues;
 use crate::core::search::collection_statistics::CollectionStatistics;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::similarities_impl::similarities::{SimScorer, Similarity};
-use crate::core::search::similarities_impl::tf_idf_similarity::{TFIDFScorer, TFIDFSimilarity};
+use crate::core::search::similarities_impl::tf_idf_similarity::TFIDFScorer;
 use crate::core::search::term_statistics::TermStatistics;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::number::format_java_float;
@@ -31,25 +31,22 @@ use crate::queries::function::function_values::{FloatRange, FunctionValues, Valu
 use crate::queries::function::value_source::ValueSource;
 use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use std::fmt::{self, Display};
-use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 /// Returns the decoded norm for every document.
 ///
-/// The configured similarity for the field must be a [`TFIDFSimilarity`].
+/// The configured similarity for the field must be a `TFIDFSimilarity`.
 /// The TF contribution must be 1 when freq is 1, and the IDF contribution
 /// must be 1 when docFreq and docCount are both 1.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct NormValueSource {
   field: Arc<str>,
-  similarity: Option<TFIDFSimilarity>,
 }
 
 impl NormValueSource {
   pub fn new<F: Into<Arc<str>>>(field: F) -> Self {
     Self {
       field: field.into(),
-      similarity: None,
     }
   }
 
@@ -65,22 +62,17 @@ impl ValueSource for NormValueSource {
     format!("{}({})", self.name(), self.field)
   }
 
-  fn create_weight<IRC: IndexReaderContext + 'static, SIM: Similarity>(
-    &mut self,
-    searcher: &IndexSearcher<IRC, SIM>,
-  ) -> Result<()> {
-    // The weight's copy of the source holds the similarity in place of Java's searcher context.
-    self.similarity = searcher.get_similarity().as_tfidf(&self.field);
-    Ok(())
-  }
-
-  fn get_values<LR: LeafReader>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    reader_context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
-    let similarity = self.similarity.as_ref().ok_or_else(|| {
-      LuceneError::unsupported_operation("requires a TFIDFSimilarity (such as ClassicSimilarity)")
-    })?;
+    searcher: &IndexSearcher<IRC, SIM>,
+    reader_context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
+    let similarity = searcher
+      .get_similarity()
+      .as_tfidf(&self.field)
+      .ok_or_else(|| {
+        LuceneError::unsupported_operation("requires a TFIDFSimilarity (such as ClassicSimilarity)")
+      })?;
     // This only works if tf(1) and idf(1, 1) both contribute 1.
     let sim_scorer = similarity.scorer(
       1.0,
@@ -197,20 +189,6 @@ impl<N: NumericDocValues> FunctionValues for NormValues<N> {
 
   fn get_value_filler(&mut self) -> impl ValueFiller {
     FloatDocValues::get_value_filler(self)
-  }
-}
-
-impl PartialEq for NormValueSource {
-  fn eq(&self, other: &Self) -> bool {
-    self.field == other.field
-  }
-}
-
-impl Eq for NormValueSource {}
-
-impl Hash for NormValueSource {
-  fn hash<H: Hasher>(&self, state: &mut H) {
-    self.field.hash(state)
   }
 }
 

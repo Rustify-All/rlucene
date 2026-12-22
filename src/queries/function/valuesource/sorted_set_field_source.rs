@@ -18,6 +18,8 @@ use crate::core::index::doc_values::{DocValues, SortedSet};
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::sorted_set_selector::{
   SortedDocValuesWrap, SortedSetSelector, SortedSetSelectorType,
 };
@@ -63,10 +65,11 @@ impl SortedSetFieldSource {
 impl ValueSource for SortedSetFieldSource {
   type Values<LR: LeafReader> = DocTermsIndexDocValues<Self, SortedDocValuesWrap<SortedSet<LR>>>;
 
-  fn get_values<LR: LeafReader>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    reader_context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    _searcher: &IndexSearcher<IRC, SIM>,
+    reader_context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     let sorted_set = DocValues::get_sorted_set(reader_context.reader(), self.get_field())?;
     let view = SortedSetSelector::wrap(sorted_set, self.selector)?;
     Ok(DocTermsIndexDocValues::new(self.clone(), view))

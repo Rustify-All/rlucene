@@ -55,12 +55,13 @@ impl<F: SimpleFloatFunction, S: ValueSource> SimpleFloatFunctionSource<F, S> {
 impl<F: SimpleFloatFunction, S: ValueSource> ValueSource for SimpleFloatFunctionSource<F, S> {
   type Values<LR: LeafReader> = SimpleFloatValues<F, S::Values<LR>>;
 
-  fn get_values<LR: LeafReader + 'static>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    searcher: &IndexSearcher<IRC, SIM>,
+    context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     Ok(SimpleFloatValues {
-      vals: self.base.source.get_values(context)?,
+      vals: self.base.source.get_values(searcher, context)?,
       function: PhantomData,
     })
   }

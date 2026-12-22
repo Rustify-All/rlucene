@@ -18,6 +18,8 @@ use crate::core::index::doc_values::{DocValues, SortedNumeric};
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::sort_field::SortFieldType;
 use crate::core::search::sorted_numeric_selector::{
   FilterNumericDocValuesImpl2, SelectedNumericDocValues, SortedNumericSelector,
@@ -76,10 +78,11 @@ impl ValueSource for MultiValuedDoubleFieldSource {
     format!("double({},{selector})", self.get_field())
   }
 
-  fn get_values<LR: LeafReader>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    reader_context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    _searcher: &IndexSearcher<IRC, SIM>,
+    reader_context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     let arr = self.get_numeric_doc_values(reader_context)?;
     Ok(DoubleFieldValues::new(self.clone(), arr))
   }

@@ -21,7 +21,7 @@ use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::{BytesRef, term::Term};
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::similarities_impl::similarities::Similarity;
-use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::error::lucene_error::Result;
 use crate::core::util::number::format_java_float;
 use crate::queries::function::docvalues::double_doc_values::{DoubleDocValues, DoubleRange};
 use crate::queries::function::docvalues::int_doc_values::{IntDocValues, IntRange};
@@ -38,7 +38,6 @@ pub struct DocFreqValueSource {
   pub(super) field: Arc<str>,
   pub(super) val: Arc<str>,
   pub(super) term: Arc<Term>,
-  doc_freq: Option<i32>,
 }
 
 impl DocFreqValueSource {
@@ -52,7 +51,6 @@ impl DocFreqValueSource {
       field: field.into(),
       val: val.into(),
       term: Arc::new(Term::new(indexed_field, indexed_bytes)),
-      doc_freq: None,
     }
   }
 
@@ -68,23 +66,13 @@ impl ValueSource for DocFreqValueSource {
     format!("{}({},{})", self.name(), self.field, self.val)
   }
 
-  fn get_values<LR: LeafReader>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    _reader_context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
-    let doc_freq = self
-      .doc_freq
-      .ok_or_else(|| LuceneError::illegal_state("createWeight must be called before getValues"))?;
-    Ok(ConstIntDocValues::new(doc_freq, self))
-  }
-
-  // Cache the top-level statistic on the weight's private copy of this source.
-  fn create_weight<IRC: IndexReaderContext + 'static, SIM: Similarity>(
-    &mut self,
     searcher: &IndexSearcher<IRC, SIM>,
-  ) -> Result<()> {
-    self.doc_freq = Some(searcher.get_index_reader().doc_freq(&self.term)?);
-    Ok(())
+    _reader_context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
+    let doc_freq = searcher.get_index_reader().doc_freq(&self.term)?;
+    Ok(ConstIntDocValues::new(doc_freq, self))
   }
 }
 

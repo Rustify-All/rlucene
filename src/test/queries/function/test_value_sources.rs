@@ -21,6 +21,7 @@ use crate::core::document::string_field::StringField;
 use crate::core::document::text_field::TextField;
 use crate::core::index::BytesRef;
 use crate::core::search::field_value_hit_queue::TopFieldScoreDoc;
+use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::query::Query;
 use crate::core::search::score_doc::ScoreDoc;
 use crate::core::search::similarities_impl::classic_similarity;
@@ -678,7 +679,7 @@ fn test_multi_bool_function() -> Result<()> {
     vs.description()
   );
   let leaf = &SEARCHER.get_leaf_contexts()?[0];
-  let mut fv = vs.get_values(leaf)?;
+  let mut fv = vs.get_values(&SEARCHER, leaf)?;
   // The document ID does not matter here.
   assert_eq!(
     "test(const(4.1),const(1.2),double(some_double)=0.0)",
@@ -729,8 +730,8 @@ fn test_multi_function_helper_equivilence() -> Result<()> {
   let mut none_vs = NONE_EXIST_VS;
   all_vs.create_weight(&SEARCHER)?;
   none_vs.create_weight(&SEARCHER)?;
-  let mut all = all_vs.get_values(leaf)?;
-  let mut none = none_vs.get_values(leaf)?;
+  let mut all = all_vs.get_values(&SEARCHER, leaf)?;
+  let mut none = none_vs.get_values(&SEARCHER, leaf)?;
   let mut other_all = all;
   let mut other_none = none;
 
@@ -806,8 +807,8 @@ fn assert_exists<E: ValueSource + Clone, A: ValueSource + Clone, SIM: Similarity
   expected.create_weight(searcher)?;
   actual.create_weight(searcher)?;
   for leaf in searcher.get_leaf_contexts()? {
-    let mut expected_vals = expected.get_values(leaf)?;
-    let mut actual_vals = actual.get_values(leaf)?;
+    let mut expected_vals = expected.get_values(searcher, leaf)?;
+    let mut actual_vals = actual.get_values(searcher, leaf)?;
     for i in 0..leaf.reader().max_doc()? {
       assert_eq!(
         expected_vals.exists(i)?,
@@ -861,9 +862,10 @@ impl ValueSource for ExistsValueSource {
       "NONE_EXIST".into()
     }
   }
-  fn get_values<LR: LeafReader>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    _reader_context: &LeafReaderContext<LR>,
+    _searcher: &IndexSearcher<IRC, SIM>,
+    _reader_context: &LeafReaderContext<IRC::LeafReader>,
   ) -> Result<ExistsValues> {
     Ok(ExistsValues(self.0))
   }

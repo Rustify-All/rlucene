@@ -23,6 +23,8 @@ use crate::core::index::postings_enum::PostingsEnum;
 use crate::core::index::terms::{Terms, TermsEnum2Type, TermsPosting, get_terms};
 use crate::core::index::terms_enum::TermsEnum;
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
+use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::util::error::lucene_error::Result;
 use crate::queries::function::docvalues::int_doc_values::{IntDocValues, IntRange};
 use crate::queries::function::function_values::{FunctionValues, ValueFiller};
@@ -63,10 +65,11 @@ impl ValueSource for TermFreqValueSource {
     format!("{}({},{})", self.name(), self.source.field, self.source.val)
   }
 
-  fn get_values<LR: LeafReader>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    reader_context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    _searcher: &IndexSearcher<IRC, SIM>,
+    reader_context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     let terms = get_terms(reader_context.reader(), self.source.term.field())?;
     let mut values = TermFreqValues {
       vs: self.clone(),

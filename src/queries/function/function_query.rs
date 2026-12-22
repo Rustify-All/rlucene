@@ -14,9 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::core::index::index_reader::Identity;
+use crate::core::index::index_reader::{Identity, IndexReader};
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
-use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::search::approximation_disi::{ApproximationBitSetAccess, ApproximationDISI};
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
@@ -75,13 +74,13 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM> for Fu
   fn scorer_supplier(
     &self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
-    _searcher: &IndexSearcher<IRC, SIM>,
+    searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<Option<Self::ScorerSupplier>>
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
     let supplier = dispatch_value_source!(scorer, &self.query.func, |func| {
-      let scorer = AllScorer::new(context, func, self.boost)?;
+      let scorer = AllScorer::new(searcher, context, func, self.boost)?;
       #[cfg(test)]
       let scorer = crate::core::search::query::QueryWeightSsScorer::<IRC, SIM>::for_test(scorer);
       DefaultScorerSupplier::new(scorer).into()
@@ -93,13 +92,13 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM> for Fu
     &self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
     doc: i32,
-    _searcher: &IndexSearcher<IRC, SIM>,
+    searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<Explanation>
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
     dispatch_value_source!(scorer, &self.query.func, |func| {
-      let mut scorer = AllScorer::new(context, func, self.boost)?;
+      let mut scorer = AllScorer::new(searcher, context, func, self.boost)?;
       scorer.explain(doc, &self.query.func)
     })
   }
@@ -180,15 +179,20 @@ impl<V: FunctionValues> Scorer for AllScorer<V> {
 }
 
 impl<V: FunctionValues> AllScorer<V> {
-  fn new<LR: LeafReader + 'static, S: ValueSource<Values<LR> = V>>(
-    context: &LeafReaderContext<LR>,
+  fn new<
+    IRC: IndexReaderContext + 'static,
+    SIM: Similarity,
+    S: ValueSource<Values<IRC::LeafReader> = V>,
+  >(
+    searcher: &IndexSearcher<IRC, SIM>,
+    context: &LeafReaderContext<IRC::LeafReader>,
     func: &S,
     boost: f32,
   ) -> Result<Self> {
     Ok(Self {
       boost,
       iterator: AllDISI::new(context.reader().max_doc()?),
-      vals: func.get_values(context)?,
+      vals: func.get_values(searcher, context)?,
     })
   }
 

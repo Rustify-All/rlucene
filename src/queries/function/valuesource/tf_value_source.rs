@@ -35,16 +35,14 @@ use crate::queries::function::function_values::{FloatRange, FunctionValues, Valu
 use crate::queries::function::value_source::ValueSource;
 use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use std::fmt::{self, Display};
-use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 /// Returns [`TFIDFSimilarity::tf`] for every document.
 ///
 /// The similarity configured for the field must be a TFIDFSimilarity.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct TFValueSource {
   term_freq: TermFreqValueSource,
-  similarity: Option<TFIDFSimilarity>,
 }
 
 impl TFValueSource {
@@ -56,7 +54,6 @@ impl TFValueSource {
   ) -> Self {
     Self {
       term_freq: TermFreqValueSource::new(field, val, indexed_field, indexed_bytes),
-      similarity: None,
     }
   }
 
@@ -73,15 +70,19 @@ impl ValueSource for TFValueSource {
     format!("{}({},{})", self.name(), source.field, source.val)
   }
 
-  fn get_values<LR: LeafReader>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    reader_context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    searcher: &IndexSearcher<IRC, SIM>,
+    reader_context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     let term = &self.term_freq.source.term;
     let terms = get_terms(reader_context.reader(), term.field())?;
-    let similarity = self.similarity.clone().ok_or_else(|| {
-      LuceneError::unsupported_operation("requires a TFIDFSimilarity (such as ClassicSimilarity)")
-    })?;
+    let similarity = searcher
+      .get_similarity()
+      .as_tfidf(term.field())
+      .ok_or_else(|| {
+        LuceneError::unsupported_operation("requires a TFIDFSimilarity (such as ClassicSimilarity)")
+      })?;
 
     let mut values = TFValues {
       term: term.clone(),
@@ -94,16 +95,6 @@ impl ValueSource for TFValueSource {
     };
     values.reset()?;
     Ok(values)
-  }
-
-  fn create_weight<IRC: IndexReaderContext + 'static, SIM: Similarity>(
-    &mut self,
-    searcher: &IndexSearcher<IRC, SIM>,
-  ) -> Result<()> {
-    // The weight's copy of the source holds the similarity in place of Java's searcher context.
-    let indexed_field = self.term_freq.source.term.field();
-    self.similarity = searcher.get_similarity().as_tfidf(indexed_field);
-    Ok(())
   }
 }
 
@@ -250,20 +241,6 @@ impl<T: Terms> FunctionValues for TFValues<T> {
 
   fn get_value_filler(&mut self) -> impl ValueFiller {
     FloatDocValues::get_value_filler(self)
-  }
-}
-
-impl PartialEq for TFValueSource {
-  fn eq(&self, other: &Self) -> bool {
-    self.term_freq == other.term_freq
-  }
-}
-
-impl Eq for TFValueSource {}
-
-impl Hash for TFValueSource {
-  fn hash<H: Hasher>(&self, state: &mut H) {
-    self.term_freq.hash(state)
   }
 }
 

@@ -16,8 +16,11 @@
  */
 use crate::core::index::BytesRef;
 use crate::core::index::bytes_ref_builder::BytesRefBuilder;
+use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::util::error::lucene_error::Result;
 use crate::queries::function::docvalues::str_doc_values::StrDocValues;
 use crate::queries::function::function_values::FloatRange;
@@ -51,10 +54,11 @@ impl LiteralValueSource {
 impl ValueSource for LiteralValueSource {
   type Values<LR: LeafReader> = LiteralValues;
 
-  fn get_values<LR: LeafReader>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    _reader_context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    _searcher: &IndexSearcher<IRC, SIM>,
+    _reader_context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     Ok(LiteralValues(self.clone()))
   }
 

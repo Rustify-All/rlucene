@@ -59,12 +59,13 @@ impl<F: MultiBoolFunction> BoolFunction for MultiBoolFunctionSource<F> {}
 impl<F: MultiBoolFunction> ValueSource for MultiBoolFunctionSource<F> {
   type Values<LR: LeafReader> = MultiBoolValues<F, LeafFunctionValues<LR>>;
 
-  fn get_values<LR: LeafReader + 'static>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    ctx: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    searcher: &IndexSearcher<IRC, SIM>,
+    ctx: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     Ok(MultiBoolValues {
-      values: multi_function::vals_arr(&self.sources, ctx)?,
+      values: multi_function::vals_arr(&self.sources, searcher, ctx)?,
       function: PhantomData,
     })
   }

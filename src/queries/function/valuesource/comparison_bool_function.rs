@@ -76,12 +76,13 @@ impl<F: ComparisonBoolFunction, L: ValueSource, R: ValueSource> ValueSource
 {
   type Values<LR: LeafReader> = ComparisonBoolValues<F, L::Values<LR>, R::Values<LR>>;
 
-  fn get_values<LR: LeafReader + 'static>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
-    let lhs_val = self.lhs.get_values(context)?;
-    let rhs_val = self.rhs.get_values(context)?;
+    searcher: &IndexSearcher<IRC, SIM>,
+    context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
+    let lhs_val = self.lhs.get_values(searcher, context)?;
+    let rhs_val = self.rhs.get_values(searcher, context)?;
     Ok(ComparisonBoolValues {
       lhs_val,
       rhs_val,

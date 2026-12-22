@@ -161,15 +161,15 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM> for Fu
     &self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
     doc: i32,
-    _searcher: &IndexSearcher<IRC, SIM>,
+    searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<Explanation>
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
     dispatch_value_source!(scorer, &self.query.value_source, |source| {
-      let mut function_values = source.get_values(context)?;
+      let mut function_values = source.get_values(searcher, context)?;
       // Check this document directly. Advancing to the next match may require a linear scan.
-      let mut scorer = self.get_range_scorer(source.get_values(context)?, context)?;
+      let mut scorer = self.get_range_scorer(source.get_values(searcher, context)?, context)?;
       if scorer.matches(doc)? {
         scorer.advance(doc)?;
         Ok(Explanation::match_(
@@ -188,13 +188,13 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM> for Fu
   fn scorer_supplier(
     &self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
-    _searcher: &IndexSearcher<IRC, SIM>,
+    searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<Option<Self::ScorerSupplier>>
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
     let supplier = dispatch_value_source!(scorer, &self.query.value_source, |source| {
-      let function_values = source.get_values(context)?;
+      let function_values = source.get_values(searcher, context)?;
       let scorer = self.get_range_scorer(function_values, context)?;
       #[cfg(test)]
       let scorer = crate::core::search::query::QueryWeightSsScorer::<IRC, SIM>::for_test(scorer);

@@ -71,12 +71,14 @@ use std::hash::Hash;
 pub trait ValueSource: Display + Eq + Hash {
   type Values<LR: LeafReader>: FunctionValues;
 
-  /// Gets the values for this reader. Values must be consumed in nondecreasing
+  /// Gets values for a leaf of this searcher. The searcher supplies the top-level
+  /// context shared by all child sources. Consume values in nondecreasing
   /// document ID order. Call this method again to restart iteration.
-  fn get_values<LR: LeafReader + 'static>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    reader_context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>>;
+    searcher: &IndexSearcher<IRC, SIM>,
+    reader_context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>>;
 
   /// Describes the field for use in [`FunctionValues::explain`].
   /// [`Display`] should use the same description.
@@ -244,79 +246,110 @@ impl ValueSource for ValueSourceEnum {
 
   // A compound function may own children of unrelated types and arbitrary depth.
   // Resolve the source once for each leaf. Top-level scorers keep concrete values.
-  fn get_values<LR: LeafReader + 'static>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    searcher: &IndexSearcher<IRC, SIM>,
+    context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     Ok(match self {
-      Self::Const(source) => FunctionValuesEnum::Const(source.get_values(context)?),
-      Self::SumFloat(source) => FunctionValuesEnum::SumFloat(source.get_values(context)?),
-      Self::ProductFloat(source) => FunctionValuesEnum::ProductFloat(source.get_values(context)?),
-      Self::MaxFloat(source) => FunctionValuesEnum::MaxFloat(source.get_values(context)?),
-      Self::MinFloat(source) => FunctionValuesEnum::MinFloat(source.get_values(context)?),
-      Self::DivFloat(source) => FunctionValuesEnum::DivFloat(Box::new(source.get_values(context)?)),
-      Self::PowFloat(source) => FunctionValuesEnum::PowFloat(Box::new(source.get_values(context)?)),
+      Self::Const(source) => FunctionValuesEnum::Const(source.get_values(searcher, context)?),
+      Self::SumFloat(source) => FunctionValuesEnum::SumFloat(source.get_values(searcher, context)?),
+      Self::ProductFloat(source) => {
+        FunctionValuesEnum::ProductFloat(source.get_values(searcher, context)?)
+      },
+      Self::MaxFloat(source) => FunctionValuesEnum::MaxFloat(source.get_values(searcher, context)?),
+      Self::MinFloat(source) => FunctionValuesEnum::MinFloat(source.get_values(searcher, context)?),
+      Self::DivFloat(source) => {
+        FunctionValuesEnum::DivFloat(Box::new(source.get_values(searcher, context)?))
+      },
+      Self::PowFloat(source) => {
+        FunctionValuesEnum::PowFloat(Box::new(source.get_values(searcher, context)?))
+      },
       Self::LinearFloat(source) => {
-        FunctionValuesEnum::LinearFloat(Box::new(source.get_values(context)?))
+        FunctionValuesEnum::LinearFloat(Box::new(source.get_values(searcher, context)?))
       },
       Self::ReciprocalFloat(source) => {
-        FunctionValuesEnum::ReciprocalFloat(Box::new(source.get_values(context)?))
+        FunctionValuesEnum::ReciprocalFloat(Box::new(source.get_values(searcher, context)?))
       },
       Self::ScaleFloat(source) => {
-        FunctionValuesEnum::ScaleFloat(Box::new(source.get_values(context)?))
+        FunctionValuesEnum::ScaleFloat(Box::new(source.get_values(searcher, context)?))
       },
       Self::RangeMapFloat(source) => {
-        FunctionValuesEnum::RangeMapFloat(Box::new(source.get_values(context)?))
+        FunctionValuesEnum::RangeMapFloat(Box::new(source.get_values(searcher, context)?))
       },
-      Self::If(source) => FunctionValuesEnum::If(Box::new(source.get_values(context)?)),
-      Self::BytesRef(source) => FunctionValuesEnum::BytesRef(Box::new(source.get_values(context)?)),
-      Self::Literal(source) => FunctionValuesEnum::Literal(source.get_values(context)?),
-      Self::IDF(source) => FunctionValuesEnum::IDF(Box::new(source.get_values(context)?)),
-      Self::TermFreq(source) => FunctionValuesEnum::TermFreq(Box::new(source.get_values(context)?)),
-      Self::TF(source) => FunctionValuesEnum::TF(Box::new(source.get_values(context)?)),
-      Self::Norm(source) => FunctionValuesEnum::Norm(Box::new(source.get_values(context)?)),
+      Self::If(source) => FunctionValuesEnum::If(Box::new(source.get_values(searcher, context)?)),
+      Self::BytesRef(source) => {
+        FunctionValuesEnum::BytesRef(Box::new(source.get_values(searcher, context)?))
+      },
+      Self::Literal(source) => FunctionValuesEnum::Literal(source.get_values(searcher, context)?),
+      Self::IDF(source) => FunctionValuesEnum::IDF(Box::new(source.get_values(searcher, context)?)),
+      Self::TermFreq(source) => {
+        FunctionValuesEnum::TermFreq(Box::new(source.get_values(searcher, context)?))
+      },
+      Self::TF(source) => FunctionValuesEnum::TF(Box::new(source.get_values(searcher, context)?)),
+      Self::Norm(source) => {
+        FunctionValuesEnum::Norm(Box::new(source.get_values(searcher, context)?))
+      },
       Self::ByteKnnVectorField(source) => {
-        FunctionValuesEnum::ByteKnnVectorField(Box::new(source.get_values(context)?))
+        FunctionValuesEnum::ByteKnnVectorField(Box::new(source.get_values(searcher, context)?))
       },
       Self::FloatKnnVectorField(source) => {
-        FunctionValuesEnum::FloatKnnVectorField(Box::new(source.get_values(context)?))
+        FunctionValuesEnum::FloatKnnVectorField(Box::new(source.get_values(searcher, context)?))
       },
       Self::ConstKnnByteVector(source) => {
-        FunctionValuesEnum::ConstKnnByteVector(source.get_values(context)?)
+        FunctionValuesEnum::ConstKnnByteVector(source.get_values(searcher, context)?)
       },
-      Self::ConstKnnFloat(source) => FunctionValuesEnum::ConstKnnFloat(source.get_values(context)?),
+      Self::ConstKnnFloat(source) => {
+        FunctionValuesEnum::ConstKnnFloat(source.get_values(searcher, context)?)
+      },
       Self::ByteVectorSimilarity(source) => {
-        FunctionValuesEnum::ByteVectorSimilarity(Box::new(source.get_values(context)?))
+        FunctionValuesEnum::ByteVectorSimilarity(Box::new(source.get_values(searcher, context)?))
       },
       Self::FloatVectorSimilarity(source) => {
-        FunctionValuesEnum::FloatVectorSimilarity(Box::new(source.get_values(context)?))
+        FunctionValuesEnum::FloatVectorSimilarity(Box::new(source.get_values(searcher, context)?))
       },
-      Self::DocFreq(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),
-      Self::MaxDoc(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),
-      Self::NumDocs(source) => FunctionValuesEnum::ConstInt(Box::new(source.get_values(context)?)),
-      Self::TotalTermFreq(source) => FunctionValuesEnum::TotalTermFreq(source.get_values(context)?),
+      Self::DocFreq(source) => {
+        FunctionValuesEnum::ConstInt(Box::new(source.get_values(searcher, context)?))
+      },
+      Self::MaxDoc(source) => {
+        FunctionValuesEnum::ConstInt(Box::new(source.get_values(searcher, context)?))
+      },
+      Self::NumDocs(source) => {
+        FunctionValuesEnum::ConstInt(Box::new(source.get_values(searcher, context)?))
+      },
+      Self::TotalTermFreq(source) => {
+        FunctionValuesEnum::TotalTermFreq(source.get_values(searcher, context)?)
+      },
       Self::SumTotalTermFreq(source) => {
-        FunctionValuesEnum::TotalTermFreq(source.get_values(context)?)
+        FunctionValuesEnum::TotalTermFreq(source.get_values(searcher, context)?)
       },
-      Self::DoubleConst(source) => FunctionValuesEnum::DoubleConst(source.get_values(context)?),
+      Self::DoubleConst(source) => {
+        FunctionValuesEnum::DoubleConst(source.get_values(searcher, context)?)
+      },
       Self::EnumField(source) => {
-        FunctionValuesEnum::EnumField(Box::new(source.get_values(context)?))
+        FunctionValuesEnum::EnumField(Box::new(source.get_values(searcher, context)?))
       },
-      Self::Int(source) => FunctionValuesEnum::Int(Box::new(source.get_values(context)?)),
-      Self::Float(source) => FunctionValuesEnum::Float(Box::new(source.get_values(context)?)),
-      Self::Double(source) => FunctionValuesEnum::Double(Box::new(source.get_values(context)?)),
-      Self::Long(source) => FunctionValuesEnum::Long(Box::new(source.get_values(context)?)),
+      Self::Int(source) => FunctionValuesEnum::Int(Box::new(source.get_values(searcher, context)?)),
+      Self::Float(source) => {
+        FunctionValuesEnum::Float(Box::new(source.get_values(searcher, context)?))
+      },
+      Self::Double(source) => {
+        FunctionValuesEnum::Double(Box::new(source.get_values(searcher, context)?))
+      },
+      Self::Long(source) => {
+        FunctionValuesEnum::Long(Box::new(source.get_values(searcher, context)?))
+      },
       Self::MultiValuedInt(source) => {
-        FunctionValuesEnum::MultiValuedInt(Box::new(source.get_values(context)?))
+        FunctionValuesEnum::MultiValuedInt(Box::new(source.get_values(searcher, context)?))
       },
       Self::MultiValuedFloat(source) => {
-        FunctionValuesEnum::MultiValuedFloat(Box::new(source.get_values(context)?))
+        FunctionValuesEnum::MultiValuedFloat(Box::new(source.get_values(searcher, context)?))
       },
       Self::MultiValuedDouble(source) => {
-        FunctionValuesEnum::MultiValuedDouble(Box::new(source.get_values(context)?))
+        FunctionValuesEnum::MultiValuedDouble(Box::new(source.get_values(searcher, context)?))
       },
       Self::MultiValuedLong(source) => {
-        FunctionValuesEnum::MultiValuedLong(Box::new(source.get_values(context)?))
+        FunctionValuesEnum::MultiValuedLong(Box::new(source.get_values(searcher, context)?))
       },
     })
   }

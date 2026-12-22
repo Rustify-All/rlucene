@@ -94,16 +94,17 @@ impl ValueSource for RangeMapFloatFunction {
     )
   }
 
-  fn get_values<LR: LeafReader + 'static>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
-    let vals = self.source.get_values(context)?;
-    let targets = self.target.get_values(context)?;
+    searcher: &IndexSearcher<IRC, SIM>,
+    context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
+    let vals = self.source.get_values(searcher, context)?;
+    let targets = self.target.get_values(searcher, context)?;
     let defaults = self
       .default_val
       .as_ref()
-      .map(|source| source.get_values(context))
+      .map(|source| source.get_values(searcher, context))
       .transpose()?;
     Ok(RangeMapFloatValues {
       vals,
@@ -119,9 +120,8 @@ impl ValueSource for RangeMapFloatFunction {
     searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<()> {
     self.source.create_weight(searcher)?;
-    // Java can initialize reader statistics lazily in getValues. Here the
-    // searcher is available only during weight creation, including for a
-    // nested ScaleFloatFunction in either branch.
+    // Either branch can contain a total term frequency that needs the weight's
+    // precomputed value before get_values is called.
     self.target.create_weight(searcher)?;
     if let Some(default_val) = &mut self.default_val {
       default_val.create_weight(searcher)?;

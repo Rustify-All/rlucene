@@ -21,6 +21,8 @@ use crate::core::index::knn_vector_values::DocIndexIterator;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::vector_encoding::VectorEncoding;
+use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::util::error::lucene_error::Result;
 use crate::queries::function::function_values::{FloatRange, FunctionValues};
 use crate::queries::function::value_source::ValueSource;
@@ -45,10 +47,11 @@ impl FloatKnnVectorFieldSource {
 impl ValueSource for FloatKnnVectorFieldSource {
   type Values<LR: LeafReader> = VectorFieldFunction<Self, LR::FloatVectorValues>;
 
-  fn get_values<LR: LeafReader>(
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &self,
-    context: &LeafReaderContext<LR>,
-  ) -> Result<Self::Values<LR>> {
+    _searcher: &IndexSearcher<IRC, SIM>,
+    context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<Self::Values<IRC::LeafReader>> {
     let reader = context.reader();
     let vectors = reader.get_float_vector_values(&self.field_name)?;
     if vectors.is_none() {
