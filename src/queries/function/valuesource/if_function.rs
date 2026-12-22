@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use super::bool_function::BoolFunction;
 use crate::core::index::bytes_ref_builder::BytesRefBuilder;
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
@@ -48,6 +49,8 @@ impl IfFunction {
     }
   }
 }
+
+impl BoolFunction for IfFunction {}
 
 impl ValueSource for IfFunction {
   type Values<LR: LeafReader> = IfValues<LeafFunctionValues<LR>>;

@@ -121,6 +121,7 @@ use crate::queries::function::valuesource::double_field_source::{
   DoubleFieldSource, DoubleFieldValues,
 };
 use crate::queries::function::valuesource::dual_float_function::DualFloatValues;
+use crate::queries::function::valuesource::enum_field_source::EnumFieldValues;
 use crate::queries::function::valuesource::float_field_source::{
   FloatFieldSource, FloatFieldValues,
 };
@@ -616,6 +617,7 @@ scorer_nodes! {
     FunctionConstInt: AllScorer<ConstIntDocValues> => test,
     FunctionTotalTermFreq: AllScorer<TotalTermFreqValues> => test,
     FunctionDoubleConst: AllScorer<DoubleConstValues> => test,
+    FunctionEnumField: AllScorer<EnumFieldValues<NumericDocValuesWithEmpty<ST::Numeric>>> => test,
     FunctionInt: AllScorer<IntFieldValues<IntFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>> => test,
     FunctionFloat: AllScorer<FloatFieldValues<FloatFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>> => test,
     FunctionDouble: AllScorer<DoubleFieldValues<DoubleFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>> => test,
@@ -651,6 +653,7 @@ scorer_nodes! {
     FunctionRangeConstInt: ValueSourceScorer<ConstIntDocValues,IntRange> => test,
     FunctionRangeTotalTermFreq: ValueSourceScorer<TotalTermFreqValues,LongRange> => test,
     FunctionRangeDoubleConst: ValueSourceScorer<DoubleConstValues,DoubleRange> => test,
+    FunctionRangeEnumField: ValueSourceScorer<EnumFieldValues<NumericDocValuesWithEmpty<ST::Numeric>>,IntRange> => test,
     FunctionRangeInt: ValueSourceScorer<IntFieldValues<IntFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>,IntRange> => test,
     FunctionRangeFloat: ValueSourceScorer<FloatFieldValues<FloatFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>,FloatRange> => test,
     FunctionRangeDouble: ValueSourceScorer<DoubleFieldValues<DoubleFieldSource,NumericDocValuesWithEmpty<ST::Numeric>>,DoubleRange> => test,

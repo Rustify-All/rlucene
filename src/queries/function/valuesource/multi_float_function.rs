@@ -153,6 +153,7 @@ pub(crate) mod bulk {
   use super::super::double_const_value_source::DoubleConstValues;
   use super::super::double_field_source::{DoubleFieldSource, DoubleFieldValues};
   use super::super::dual_float_function::{DualFloatFunction, DualFloatValues};
+  use super::super::enum_field_source::EnumFieldValues;
   use super::super::float_field_source::{FloatFieldSource, FloatFieldValues};
   use super::super::float_knn_vector_field_source::FloatKnnVectorFieldSource;
   use super::super::float_vector_similarity_function::FloatVectorSimilarityFunction;

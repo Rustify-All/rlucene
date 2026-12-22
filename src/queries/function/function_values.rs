@@ -60,6 +60,7 @@ use crate::queries::function::valuesource::double_field_source::{
   DoubleFieldSource, DoubleFieldValues,
 };
 use crate::queries::function::valuesource::dual_float_function::DualFloatValues;
+use crate::queries::function::valuesource::enum_field_source::EnumFieldValues;
 use crate::queries::function::valuesource::float_field_source::{
   FloatFieldSource, FloatFieldValues,
 };
@@ -321,6 +322,7 @@ pub enum FunctionValuesEnum<
   IDF(Box<ConstDoubleDocValues>),
   TotalTermFreq(TotalTermFreqValues),
   DoubleConst(DoubleConstValues),
+  EnumField(Box<EnumFieldValues<N>>),
   Int(Box<IntFieldValues<IntFieldSource, N>>),
   Float(Box<FloatFieldValues<FloatFieldSource, N>>),
   Double(Box<DoubleFieldValues<DoubleFieldSource, N>>),
@@ -405,6 +407,7 @@ macro_rules! dispatch_function_values {
       FunctionValuesEnum::IDF($v) => $double,
       FunctionValuesEnum::TotalTermFreq($v) => $long,
       FunctionValuesEnum::DoubleConst($v) => $double,
+      FunctionValuesEnum::EnumField($v) => $int,
       FunctionValuesEnum::Int($v) => $int,
       FunctionValuesEnum::Float($v) => $float,
       FunctionValuesEnum::Double($v) => $double,
@@ -612,6 +615,7 @@ macro_rules! function_value_types {
         FloatVectorSimilarity: VectorSimilarityValues<FloatVectorSimilarityFunction, $values> => FloatRange,
         ConstInt: ConstIntDocValues => IntRange,
         IDF: ConstDoubleDocValues => DoubleRange,
+        EnumField: EnumFieldValues<N> => IntRange,
         Int: IntFieldValues<IntFieldSource, N> => IntRange,
         Float: FloatFieldValues<FloatFieldSource, N> => FloatRange,
         Double: DoubleFieldValues<DoubleFieldSource, N> => DoubleRange,

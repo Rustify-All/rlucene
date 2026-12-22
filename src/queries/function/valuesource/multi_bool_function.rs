@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use super::bool_function::BoolFunction;
 use super::multi_function;
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
@@ -52,6 +53,8 @@ impl<F: MultiBoolFunction> MultiBoolFunctionSource<F> {
     }
   }
 }
+
+impl<F: MultiBoolFunction> BoolFunction for MultiBoolFunctionSource<F> {}
 
 impl<F: MultiBoolFunction> ValueSource for MultiBoolFunctionSource<F> {
   type Values<LR: LeafReader> = MultiBoolValues<F, LeafFunctionValues<LR>>;

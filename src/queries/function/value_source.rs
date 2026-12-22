@@ -34,6 +34,7 @@ use crate::queries::function::valuesource::div_float_function::DivFloatFunction;
 use crate::queries::function::valuesource::doc_freq_value_source::DocFreqValueSource;
 use crate::queries::function::valuesource::double_const_value_source::DoubleConstValueSource;
 use crate::queries::function::valuesource::double_field_source::DoubleFieldSource;
+use crate::queries::function::valuesource::enum_field_source::EnumFieldSource;
 use crate::queries::function::valuesource::float_field_source::FloatFieldSource;
 use crate::queries::function::valuesource::float_knn_vector_field_source::FloatKnnVectorFieldSource;
 use crate::queries::function::valuesource::float_vector_similarity_function::FloatVectorSimilarityFunction;
@@ -125,6 +126,7 @@ pub enum ValueSourceEnum {
   TotalTermFreq(TotalTermFreqValueSource),
   SumTotalTermFreq(SumTotalTermFreqValueSource),
   DoubleConst(DoubleConstValueSource),
+  EnumField(EnumFieldSource),
   Int(IntFieldSource),
   Float(FloatFieldSource),
   Double(DoubleFieldSource),
@@ -166,6 +168,7 @@ impl_from_for_enum!(ValueSourceEnum,
   TotalTermFreqValueSource => TotalTermFreq,
   SumTotalTermFreqValueSource => SumTotalTermFreq,
   DoubleConstValueSource => DoubleConst,
+  EnumFieldSource => EnumField,
   IntFieldSource => Int,
   FloatFieldSource => Float,
   DoubleFieldSource => Double,
@@ -222,6 +225,7 @@ macro_rules! dispatch_value_source {
       ValueSourceEnum::TotalTermFreq($vs) => $body,
       ValueSourceEnum::SumTotalTermFreq($vs) => $body,
       ValueSourceEnum::DoubleConst($vs) => $body,
+      ValueSourceEnum::EnumField($vs) => $body,
       ValueSourceEnum::Int($vs) => $body,
       ValueSourceEnum::Float($vs) => $body,
       ValueSourceEnum::Double($vs) => $body,
@@ -295,6 +299,9 @@ impl ValueSource for ValueSourceEnum {
         FunctionValuesEnum::TotalTermFreq(source.get_values(context)?)
       },
       Self::DoubleConst(source) => FunctionValuesEnum::DoubleConst(source.get_values(context)?),
+      Self::EnumField(source) => {
+        FunctionValuesEnum::EnumField(Box::new(source.get_values(context)?))
+      },
       Self::Int(source) => FunctionValuesEnum::Int(Box::new(source.get_values(context)?)),
       Self::Float(source) => FunctionValuesEnum::Float(Box::new(source.get_values(context)?)),
       Self::Double(source) => FunctionValuesEnum::Double(Box::new(source.get_values(context)?)),

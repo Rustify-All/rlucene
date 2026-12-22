@@ -34,26 +34,10 @@ pub trait IntDocValues: Sized + FunctionValues<Object = i32> {
     include_lower: bool,
     include_upper: bool,
   ) -> Result<ValueSourceScorer<Self, IntRange>> {
-    // Adjust the endpoints so all ranges use the same comparisons.
-    let lower = if let Some(s) = lower_val {
-      let mut lower = s.parse::<i32>()?;
-      if !include_lower && lower < i32::MAX {
-        lower += 1;
-      }
-      lower
-    } else {
-      i32::MIN
-    };
-    let upper = if let Some(s) = upper_val {
-      let mut upper = s.parse::<i32>()?;
-      if !include_upper && upper > i32::MIN {
-        upper -= 1;
-      }
-      upper
-    } else {
-      i32::MAX
-    };
-    ValueSourceScorer::new(reader_context, values, IntRange { lower, upper }, None)
+    let lower = lower_val.map(str::parse).transpose()?;
+    let upper = upper_val.map(str::parse).transpose()?;
+    let range = IntRange::new(lower, upper, include_lower, include_upper);
+    ValueSourceScorer::new(reader_context, values, range, None)
   }
 
   fn get_value_filler(values: &mut Self) -> impl ValueFiller {
@@ -86,6 +70,28 @@ impl<V: IntDocValues> ValueFiller for IntValueFiller<'_, V> {
 pub struct IntRange {
   lower: i32,
   upper: i32,
+}
+
+impl IntRange {
+  pub(crate) fn new(
+    lower: Option<i32>,
+    upper: Option<i32>,
+    include_lower: bool,
+    include_upper: bool,
+  ) -> Self {
+    // Adjust the endpoints so all ranges use the same comparisons.
+    let lower = match lower {
+      None => i32::MIN,
+      Some(n) if !include_lower => n.saturating_add(1),
+      Some(n) => n,
+    };
+    let upper = match upper {
+      None => i32::MAX,
+      Some(n) if !include_upper => n.saturating_sub(1),
+      Some(n) => n,
+    };
+    Self { lower, upper }
+  }
 }
 
 impl<V: IntDocValues> ValueSourceMatcher<V> for IntRange {
