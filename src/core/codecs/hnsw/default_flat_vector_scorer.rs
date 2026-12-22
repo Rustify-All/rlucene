@@ -420,6 +420,31 @@ where
   }
 
   #[inline]
+  fn score_mapped_float(
+    &self,
+    node: usize,
+    vector: &[f32],
+    batch: &mut NeighborBatch<'_>,
+  ) -> Result<f32> {
+    // Other similarities still perform their ordinary per-node comparison.
+    if FV::HAS_HEAP_ROWS
+      && let Some(scale) = Sim::SCORE_FROM_DOT
+    {
+      let target = self.vectors.vector_value(self.ord)?;
+      if target.len() == vector.len()
+        && let Some(dot) = batch.take_dot(target.as_ref(), vector)
+      {
+        debug_assert!(dot.is_finite());
+        return Ok(scale(dot));
+      }
+      return self
+        .similarity_function
+        .compare_f32(target.as_ref(), vector);
+    }
+    self.score(node)
+  }
+
+  #[inline]
   fn prefetch(&self, node: usize) {
     if self.vectors1.is_none() && self.vectors2.is_none() {
       self.vectors.prefetch_vector(node);
