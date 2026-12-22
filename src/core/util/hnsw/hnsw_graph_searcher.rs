@@ -359,16 +359,14 @@ where
       self.graph_seek(&mut graph, level, top_node)?;
       let (mut neighbors, mut fallback_graph) = if borrow_neighbors {
         let (neighbors, upto) = graph.borrow_neighbors()?;
+        let nodes = &neighbors.nodes()[..neighbors.size()];
         if prefetch_neighbors {
           // Borrow the remaining neighbors without advancing the graph cursor.
-          let remaining = neighbors
-            .nodes()
-            .get(*upto..neighbors.size())
-            .unwrap_or_default();
-          let mut nodes = self.unvisited_neighbors(remaining.iter().map(|&node| node as usize));
-          scorer.prefetch_neighbors(&mut nodes, &mut batch);
+          let remaining = nodes.get(*upto..).unwrap_or_default();
+          let mut unvisited = self.unvisited_neighbors(remaining.iter().map(|&node| node as usize));
+          scorer.prefetch_neighbors(&mut unvisited, &mut batch);
         }
-        (Some((neighbors, upto)), None)
+        (Some((nodes, upto)), None)
       } else {
         if prefetch_neighbors {
           let mut nodes = self.unvisited_neighbors(graph.decoded_neighbors().iter().copied());
@@ -386,11 +384,9 @@ where
           };
           let current = **upto;
           **upto += 1;
-          if current < neighbors.size() {
-            neighbors.nodes()[current] as usize
-          } else {
-            NO_MORE_DOCS as usize
-          }
+          neighbors
+            .get(current)
+            .map_or(NO_MORE_DOCS as usize, |&node| node as usize)
         } else {
           let Some(graph) = fallback_graph.as_mut() else {
             return Err(LuceneError::illegal_state("graph traversal not retained"));
@@ -413,8 +409,7 @@ where
           && !prefetch_neighbors
           && T::HAS_BORROWED_NEIGHBORS
           && let Some((next_neighbors, next_upto)) = neighbors.as_ref()
-          && **next_upto < next_neighbors.size()
-          && let Some(&next_node) = next_neighbors.nodes().get(**next_upto)
+          && let Some(&next_node) = next_neighbors.get(**next_upto)
         {
           scorer.prefetch(next_node as usize);
         }
