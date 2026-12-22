@@ -69,6 +69,12 @@ pub trait RandomVectorScorer {
   /// Returns an error if the scoring fails (e.g., I/O error).
   fn score(&self, node: usize) -> Result<f32>;
 
+  /// Optional immutable rows and dimension for graph construction. Rows must
+  /// match the ordinals used by score. Other scorers retain per-node access.
+  fn buffered_float_vectors(&self) -> Option<(&[Box<[f32]>], usize)> {
+    None
+  }
+
   /// Optional concrete immutable context for fresh owning float scorers.
   fn mapped_float_vectors(&self) -> Option<MappedFloatVectors> {
     None

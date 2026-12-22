@@ -214,7 +214,7 @@ where
         found_better = false;
         self.graph_seek(graph, level, current_ep)?;
         if prefetch_neighbors {
-          let mut nodes = self.unvisited_neighbors(graph.decoded_neighbors());
+          let mut nodes = self.unvisited_neighbors(graph.decoded_neighbors().iter().copied());
           scorer.prefetch_neighbors(&mut nodes, &mut batch);
         }
         let mut friend_ord: usize;
@@ -275,15 +275,33 @@ where
     let accept_ords = accept_ords.as_ref();
     #[cfg(test)]
     let accept_ords = accept_ords.as_ref().map(|bits| bits as &dyn Bits);
+    if DEFAULT_HOOK
+      && T::HAS_BORROWED_NEIGHBORS
+      && let Some((rows, dimension)) = scorer.buffered_float_vectors()
+    {
+      let buffered = FloatRowsScorer {
+        parent: scorer,
+        row: |node: usize| {
+          rows
+            .get(node)
+            .map(Box::as_ref)
+            .filter(|v| v.len() == dimension)
+        },
+        dimension,
+        prefetch_stride: Constants::cache_line_size() / size_of::<f32>(),
+      };
+      return self.search_level_impl(results, &buffered, level, eps, graph, accept_ords);
+    }
     self.search_level_impl(results, scorer, level, eps, graph, accept_ords)
   }
 
   // Only already decoded, unvisited neighbors can receive hints.
   // The scoring loop owns both the cursor and visited updates.
-  fn unvisited_neighbors<'a>(&'a self, nodes: &'a [usize]) -> impl Iterator<Item = usize> + 'a {
+  fn unvisited_neighbors<'a, I>(&'a self, nodes: I) -> impl Iterator<Item = usize> + 'a
+  where
+    I: Iterator<Item = usize> + 'a,
+  {
     nodes
-      .iter()
-      .copied()
       .filter(|&node| node < self.visited.length() && matches!(self.visited.get(node), Ok(false)))
   }
 
@@ -334,13 +352,23 @@ where
 
       let top_node = self.candidates.pop()?;
       self.graph_seek(&mut graph, level, top_node)?;
-      if prefetch_neighbors {
-        let mut nodes = self.unvisited_neighbors(graph.decoded_neighbors());
-        scorer.prefetch_neighbors(&mut nodes, &mut batch);
-      }
       let (mut neighbors, mut fallback_graph) = if borrow_neighbors {
-        (Some(graph.borrow_neighbors()?), None)
+        let (neighbors, upto) = graph.borrow_neighbors()?;
+        if prefetch_neighbors {
+          // Borrow the remaining neighbors without advancing the graph cursor.
+          let remaining = neighbors
+            .nodes()
+            .get(*upto..neighbors.size())
+            .unwrap_or_default();
+          let mut nodes = self.unvisited_neighbors(remaining.iter().map(|&node| node as usize));
+          scorer.prefetch_neighbors(&mut nodes, &mut batch);
+        }
+        (Some((neighbors, upto)), None)
       } else {
+        if prefetch_neighbors {
+          let mut nodes = self.unvisited_neighbors(graph.decoded_neighbors().iter().copied());
+          scorer.prefetch_neighbors(&mut nodes, &mut batch);
+        }
         (None, Some(&mut graph))
       };
       let mut friend_ord;
@@ -377,6 +405,7 @@ where
         }
 
         if DEFAULT_HOOK
+          && !prefetch_neighbors
           && T::HAS_BORROWED_NEIGHBORS
           && let Some((next_neighbors, next_upto)) = neighbors.as_ref()
           && **next_upto < next_neighbors.size()
@@ -637,20 +666,16 @@ where
 
   Ok(knn_collector)
 }
-struct MappedFloatScorer<'a, S> {
+
+/// The row lookup borrows either an in-memory vector or a slice of a mapped file.
+struct FloatRowsScorer<'a, S, F> {
   parent: &'a S,
-  vectors: &'a [f32],
+  row: F,
   dimension: usize,
   prefetch_stride: usize,
 }
 
-impl<S> MappedFloatScorer<'_, S> {
-  #[inline]
-  fn row(&self, node: usize) -> Option<&[f32]> {
-    let start = node.checked_mul(self.dimension)?;
-    self.vectors.get(start..start.checked_add(self.dimension)?)
-  }
-
+impl<S, F> FloatRowsScorer<'_, S, F> {
   fn prefetch_rows(&self, rows: &[&[f32]]) {
     // Unaligned rows can extend into an extra cache line.
     for row in rows {
@@ -675,13 +700,17 @@ impl<S> MappedFloatScorer<'_, S> {
   }
 }
 
-impl<S: RandomVectorScorer> traversal::TraversalScorer for MappedFloatScorer<'_, S> {
+impl<'rows, S, F> traversal::TraversalScorer for FloatRowsScorer<'rows, S, F>
+where
+  S: RandomVectorScorer,
+  F: Fn(usize) -> Option<&'rows [f32]>,
+{
   fn supports_neighbor_prefetch(&self) -> bool {
     true
   }
 
   fn prefetch(&self, node: usize) {
-    if let Some(row) = self.row(node) {
+    if let Some(row) = (self.row)(node) {
       self.prefetch_rows(&[row]);
     }
   }
@@ -695,13 +724,13 @@ impl<S: RandomVectorScorer> traversal::TraversalScorer for MappedFloatScorer<'_,
     batch.next = 0;
     let rows = &mut batch.rows;
     rows.clear();
-    rows.extend(nodes.filter_map(|node| self.row(node)));
+    rows.extend(nodes.filter_map(|node| (self.row)(node)));
     self.prefetch_rows(rows);
   }
 
   #[inline]
   fn score(&self, node: usize, batch: &mut NeighborBatch<'_>) -> Result<f32> {
-    if let Some(vector) = self.row(node) {
+    if let Some(vector) = (self.row)(node) {
       self.parent.score_mapped_float(node, vector, batch)
     } else {
       self.parent.score(node)
@@ -731,10 +760,14 @@ where
   if let Some(vectors) = scorer.mapped_float_vectors()
     && let Some(values) = vectors.as_slice()
   {
-    let mapped = MappedFloatScorer {
+    let dimension = vectors.dimension();
+    let mapped = FloatRowsScorer {
       parent: scorer,
-      vectors: values,
-      dimension: vectors.dimension(),
+      row: |node: usize| {
+        let start = node.checked_mul(dimension)?;
+        values.get(start..start.checked_add(dimension)?)
+      },
+      dimension,
       prefetch_stride: Constants::cache_line_size() / size_of::<f32>(),
     };
     search_with_searcher_impl(&mapped, knn_collector, graph, graph_searcher, accept_ords)

@@ -411,6 +411,14 @@ impl<FV, Sim: VectorSimilarity> RandomVectorScorer for RandomVectorScorerF32Impl
 where
   FV: FloatVectorValues,
 {
+  fn buffered_float_vectors(&self) -> Option<(&[Box<[f32]>], usize)> {
+    if !FV::HAS_HEAP_ROWS || self.vectors1.is_some() || self.vectors2.is_some() {
+      return None;
+    }
+    let rows = self.vectors.get_vectors().ok()?;
+    Some((rows, self.vectors.dimension()))
+  }
+
   #[inline]
   fn prefetch(&self, node: usize) {
     if self.vectors1.is_none() && self.vectors2.is_none() {

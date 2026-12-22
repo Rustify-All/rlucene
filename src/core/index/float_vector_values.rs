@@ -119,6 +119,10 @@ impl From<FloatVectorValue<'_>> for VectorValueEnum {
 
 /// This trait provides access to per-document floating point vector values indexed as [`KnnFloatVectorField`](crate::core::document::knn_float_vector_field::KnnFloatVectorField).
 pub trait FloatVectorValues: KnnVectorValues {
+  /// Opt in only if get_vectors exposes the same immutable rows as vector_value.
+  /// Providers with reusable read buffers must keep the default.
+  const HAS_HEAP_ROWS: bool = false;
+
   /// The concrete slice carrier for this provider. Borrowed heap values can return
   /// `&[f32]`; buffered values keep their guard or independent snapshot.
   type VectorValue<'v>: std::ops::Deref<Target = [f32]> + Into<FloatVectorValue<'v>>
@@ -299,6 +303,8 @@ impl KnnVectorValues for FloatVectorValuesImpl {
 }
 
 impl FloatVectorValues for FloatVectorValuesImpl {
+  const HAS_HEAP_ROWS: bool = true;
+
   #[inline]
   fn prefetch_vector(&self, target_ord: usize) {
     if let Some(row) = self.vectors.get(target_ord)
