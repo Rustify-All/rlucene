@@ -28,7 +28,7 @@ use crate::core::index::index_reader::IndexReader;
 use crate::core::index::index_writer::IndexWriter;
 use crate::core::index::index_writer_config::IndexWriterConfig;
 use crate::core::search::similarities_impl::similarities::Similarity;
-use crate::core::store::directory::{DirEnum, MaybeNrtDirEnum, MockDirWrapper};
+use crate::core::store::directory::{DirEnum, MaybeNrtDirEnum};
 use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attributes};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
@@ -172,7 +172,7 @@ impl PayloadHelper {
   ) -> Result<(Self, DefaultIndexSearchLR<SIM>)> {
     let directory = new_directory_impl(random, DirectoryImpl::ByteBuffersDirectory)?;
     let directory = MockDirectoryWrapper::new(random, MaybeNrtDirEnum::Raw(directory));
-    let directory = Arc::new(DirEnum::B(MockDirWrapper::from_inner(directory)));
+    let directory = Arc::new(DirEnum::B(directory));
     let analyzer: Box<dyn Analyzer> = Box::new(PayloadAnalyzer::new());
 
     // TODO: randomize this

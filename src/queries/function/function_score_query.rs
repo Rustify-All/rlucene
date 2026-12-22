@@ -381,6 +381,8 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM>
         scores,
         boost: self.boost,
       };
+      #[cfg(test)]
+      let scorer = crate::core::search::query::QueryWeightSsScorer::<IRC, SIM>::for_test(scorer);
       DefaultScorerSupplier::new(scorer).into()
     });
     Ok(Some(supplier))
