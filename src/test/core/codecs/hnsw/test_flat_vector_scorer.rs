@@ -310,38 +310,52 @@ fn test_buffered_graph_scores_match_individual_scores() -> Result<()> {
   use crate::core::index::float_vector_values::{FloatVectorValues, from_floats};
   use crate::core::index::vector_similarity_function::DotProductSimilarity;
   use crate::core::search::knn_collector::KnnCollector;
+  use crate::core::util::constants::Constants;
   use crate::core::util::fixed_bit_set::FixedBitSet;
   use crate::core::util::hnsw::hnsw_graph_searcher::HnswGraphSearcher;
   use crate::core::util::hnsw::neighbor_queue::NeighborQueue;
   use crate::core::util::hnsw::on_heap_hnsw_graph::OnHeapHnswGraph;
 
-  let mut vectors = from_floats(33);
-  let mut graph = OnHeapHnswGraph::new(8, -1);
-  for node in 0..8 {
-    graph.add_node(0, node)?;
-    let row = (0..33).map(|i| ((node + i) % 5) as f32 / 25.0).collect();
-    vectors.get_vectors_mut()?.push(row);
-  }
-  for node in 1..8 {
-    graph.get_neighbors_mut(0, 0)?.add_in_order(node, 1.0)?;
-  }
+  let block = 4 * Constants::cache_line_size() / size_of::<f32>();
+  let two_blocks = 2 * block;
+  for dimension in [
+    block - 1,
+    block,
+    block + 1,
+    two_blocks - 1,
+    two_blocks,
+    two_blocks + 1,
+  ] {
+    let mut vectors = from_floats(dimension);
+    let mut graph = OnHeapHnswGraph::new(8, -1);
+    for node in 0..8 {
+      graph.add_node(0, node)?;
+      let row = (0..dimension)
+        .map(|i| ((node + i) % 5) as f32 / 64.0)
+        .collect();
+      vectors.get_vectors_mut()?.push(row);
+    }
+    for node in 1..8 {
+      graph.get_neighbors_mut(0, 0)?.add_in_order(node, 1.0)?;
+    }
 
-  let supplier =
-    DefaultFlatVectorScorer.get_float_scorer_supplier(DotProductSimilarity, vectors)?;
-  let scorer = supplier.scorer(0)?;
-  assert!(scorer.buffered_float_vectors().is_some());
-  let mut searcher = HnswGraphSearcher::new(NeighborQueue::new(8)?, FixedBitSet::new(8));
-  // Node 2 is already visited. The six remaining rows form a batch and a short tail.
-  let mut results = searcher.search_level(&scorer, 8, 0, &[0, 2], &mut graph)?;
-  assert_eq!(results.visited_count(), 8);
-  let mut seen = [false; 8];
-  while results.size() > 0 {
-    let score = results.minimum_score();
-    let node = results.pop_node()?;
-    assert!(!seen[node]);
-    seen[node] = true;
-    assert_eq!(score.to_bits(), scorer.score(node)?.to_bits());
+    let supplier =
+      DefaultFlatVectorScorer.get_float_scorer_supplier(DotProductSimilarity, vectors)?;
+    let scorer = supplier.scorer(0)?;
+    assert!(scorer.buffered_float_vectors().is_some());
+    let mut searcher = HnswGraphSearcher::new(NeighborQueue::new(8)?, FixedBitSet::new(8));
+    // Node 2 is already visited. With prefetch, six rows form a batch and a short tail.
+    let mut results = searcher.search_level(&scorer, 8, 0, &[0, 2], &mut graph)?;
+    assert_eq!(results.visited_count(), 8);
+    let mut seen = [false; 8];
+    while results.size() > 0 {
+      let score = results.minimum_score();
+      let node = results.pop_node()?;
+      assert!(!seen[node]);
+      seen[node] = true;
+      assert_eq!(score.to_bits(), scorer.score(node)?.to_bits());
+    }
+    assert!(seen.into_iter().all(|v| v));
   }
-  assert!(seen.into_iter().all(|v| v));
   Ok(())
 }

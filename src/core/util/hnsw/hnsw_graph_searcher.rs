@@ -290,7 +290,12 @@ where
         dimension,
         prefetch_stride: Constants::cache_line_size() / size_of::<f32>(),
       };
-      return self.search_level_impl(results, &buffered, level, eps, graph, accept_ords);
+      // Collect neighbors only if the interleaved reads reuse the row list
+      // across blocks. For a single pass, use the existing per-node hint.
+      let block = PREFETCH_LINES_PER_BLOCK * buffered.prefetch_stride;
+      if dimension / block > 1 {
+        return self.search_level_impl(results, &buffered, level, eps, graph, accept_ords);
+      }
     }
     self.search_level_impl(results, scorer, level, eps, graph, accept_ords)
   }
@@ -667,6 +672,8 @@ where
   Ok(knn_collector)
 }
 
+const PREFETCH_LINES_PER_BLOCK: usize = 4;
+
 /// The row lookup borrows either an in-memory vector or a slice of a mapped file.
 struct FloatRowsScorer<'a, S, F> {
   parent: &'a S,
@@ -686,7 +693,7 @@ impl<S, F> FloatRowsScorer<'_, S, F> {
     // Advance across neighbors before returning to a row so independent
     // cache misses can overlap. Scoring still consumes each full row in order.
     let stride = self.prefetch_stride;
-    let width = 4 * stride;
+    let width = PREFETCH_LINES_PER_BLOCK * stride;
     for block in 0..self.dimension / width {
       let i = block * width;
       for row in rows {
