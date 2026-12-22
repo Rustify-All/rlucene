@@ -23,6 +23,7 @@ use crate::test_framework::core::search::base_explanation_test_case::{
   BaseExplanationTestCase, BaseExplanationTestContext, FIELD,
 };
 use crate::test_framework::core::search::check_hits::CheckHits;
+use crate::test_framework::core::search::similarity::search_similarity;
 use crate::test_framework::core::util::DefaultIndexSearchCRShared;
 use crate::test_framework::core::util::lucene_test_case::random;
 use parking_lot::Mutex;
@@ -84,7 +85,7 @@ impl BaseExplanationTestCase for TestComplexExplanationsOfNonMatches {
     let searcher =
       crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
         searcher.get_index_reader().clone(),
-        std::sync::Arc::new(crate::core::search::similarities_impl::classic_similarity::new()),
+        search_similarity(crate::core::search::similarities_impl::classic_similarity::new()),
       )?;
     CheckHits::check_no_match_explanations(q.into_query(), FIELD, &searcher, exp_doc_nrs)
   }

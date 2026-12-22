@@ -35,7 +35,7 @@ use crate::core::index::index_writer::IndexWriter;
 use crate::core::index::serial_merge_scheduler::SerialMergeScheduler;
 use crate::core::index::term::Term;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
-use crate::core::store::directory::{Directory, MockDirWrapper};
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::util::attribute_source::Attributes;
 use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
@@ -48,8 +48,8 @@ use crate::test_framework::core::store::mock_directory_wrapper::{
   MockDirectoryWrapper, Throttling,
 };
 use crate::test_framework::core::util::lucene_test_case::{
-  at_least, new_field, new_index_writer_config_with_analyzer, new_mock_directory, new_string_field,
-  new_text_field, random, random_from_seed, random_multiplier,
+  at_least, new_field, new_index_writer_config_with_analyzer, new_mock_directory_shared,
+  new_string_field, new_text_field, random, random_from_seed, random_multiplier,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use parking_lot::Mutex;
@@ -67,7 +67,7 @@ use std::sync::Arc;
 #[allow(dead_code)] // for quick search
 struct TestIndexWriterExceptions2;
 
-type TestDirectory = MockDirWrapper;
+type TestDirectory = DirEnum;
 
 struct Exceptions2Analyzer {
   analyzer_seed: u64,
@@ -124,9 +124,9 @@ fn test_basics() -> Result<()> {
   let mut random = random();
 
   // disable slow things: we don't rely upon sleeps here.
-  let dir: Arc<TestDirectory> = Arc::new(new_mock_directory(&mut random)?);
-  dir.set_throttling(Throttling::Never);
-  dir.set_use_slow_open_closers(false);
+  let dir: Arc<TestDirectory> = new_mock_directory_shared(&mut random)?;
+  dir.as_mock().set_throttling(Throttling::Never);
+  dir.as_mock().set_use_slow_open_closers(false);
 
   // log all errors we hit, in case we fail (for debugging)
   let mut exception_log = String::new();

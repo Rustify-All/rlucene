@@ -21,9 +21,7 @@ use crate::core::index::index_reader::IndexReader;
 use crate::core::search::field_value_hit_queue::TopFieldScoreDoc;
 use crate::core::search::query::Query;
 use crate::core::search::score_doc::ScoreDoc;
-use crate::core::search::similarities_impl::{
-  classic_similarity, tf_idf_similarity::TFIDFSimilarity,
-};
+use crate::core::search::similarities_impl::classic_similarity;
 use crate::core::search::sort::Sort;
 use crate::core::search::sort_field::{SortField, SortFieldType};
 use crate::core::search::top_docs::TopDocsLike;
@@ -35,6 +33,7 @@ use crate::queries::function::valuesource::norm_value_source::NormValueSource;
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::check_hits::CheckHits;
+use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
 use crate::test_framework::core::util::DefaultIndexSearchCR;
 use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_index_writer_config_with_analyzer, new_log_merge_policy,
@@ -44,7 +43,7 @@ use std::sync::Arc;
 
 struct TestLongNormValueSource {
   dir: Arc<DirEnum>,
-  searcher: DefaultIndexSearchCR<TFIDFSimilarity>,
+  searcher: DefaultIndexSearchCR<SearchSimilarity>,
 }
 
 impl TestLongNormValueSource {
@@ -70,7 +69,8 @@ impl TestLongNormValueSource {
     iw.add_document_with_similarity(&mut random, doc, &similarity)?;
 
     let reader = iw.get_reader(&mut random)?;
-    let searcher = new_searcher_with_similarity(&mut random, reader, Arc::new(similarity))?;
+    let searcher =
+      new_searcher_with_similarity(&mut random, reader, search_similarity(similarity))?;
     iw.close(&mut random)?;
     Ok(Self { dir, searcher })
   }
@@ -95,7 +95,7 @@ fn test_norm() -> Result<()> {
 }
 
 fn assert_hits(
-  searcher: &DefaultIndexSearchCR<TFIDFSimilarity>,
+  searcher: &DefaultIndexSearchCR<SearchSimilarity>,
   q: Query,
   scores: [f32; 2],
 ) -> Result<()> {

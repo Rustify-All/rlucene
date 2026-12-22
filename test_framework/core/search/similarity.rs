@@ -14,13 +14,63 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::core::index::field_invert_state::FieldInvertState;
 use crate::core::search::collection_statistics::CollectionStatistics;
 use crate::core::search::explanation::Explanation;
 use crate::core::search::similarities_impl::classic_similarity::idf_explain;
+use crate::core::search::similarities_impl::similarities::{BoxSimScorer, Similarity};
 use crate::core::search::similarities_impl::tf_idf_similarity::{
   TFIDFSimilarity, TFIDFSimilarityBase, TFIDFSubEnum,
 };
 use crate::core::search::term_statistics::TermStatistics;
+use crate::core::util::error::lucene_error::Result;
+use std::fmt::{Display, Formatter};
+use std::sync::Arc;
+
+// Share the same searcher type for custom test similarities. The selected
+// similarity still constructs the scorer and computes norms for each field.
+pub(crate) type SearchSimilarity = Box<dyn Similarity<SimScorer = BoxSimScorer>>;
+
+pub(crate) fn search_similarity<S: Similarity>(similarity: S) -> Arc<SearchSimilarity> {
+  Arc::new(Box::new(BoxedScorerSimilarity(similarity)))
+}
+
+struct BoxedScorerSimilarity<S>(S);
+
+impl<S: Similarity> Display for BoxedScorerSimilarity<S> {
+  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+    self.0.fmt(f)
+  }
+}
+
+impl<S: Similarity> Similarity for BoxedScorerSimilarity<S> {
+  fn as_tfidf(&self, field: &str) -> Option<TFIDFSimilarity> {
+    self.0.as_tfidf(field)
+  }
+
+  fn get_discount_overlaps(&self) -> bool {
+    self.0.get_discount_overlaps()
+  }
+
+  fn compute_norm(&self, state: &FieldInvertState) -> Result<i64> {
+    self.0.compute_norm(state)
+  }
+
+  type SimScorer = BoxSimScorer;
+
+  fn scorer(
+    &self,
+    boost: f32,
+    collection_stats: &CollectionStatistics,
+    term_stats: &[TermStatistics],
+  ) -> Result<BoxSimScorer> {
+    Ok(Box::new(self.0.scorer(
+      boost,
+      collection_stats,
+      term_stats,
+    )?))
+  }
+}
 
 #[derive(Clone, Default)]
 pub struct SimpleSimilarity1;

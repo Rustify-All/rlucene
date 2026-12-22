@@ -88,8 +88,8 @@ use crate::test_framework::core::util::failure_context::{
 };
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, get_only_leaf_reader, is_night_mode, new_directory_shared, new_field,
-  new_index_writer_config, new_index_writer_config_with_analyzer, new_mock_directory, new_searcher,
-  new_string_field, new_text_field, random, random_from_seed, random_multiplier,
+  new_index_writer_config, new_index_writer_config_with_analyzer, new_mock_directory_shared,
+  new_searcher, new_string_field, new_text_field, random, random_from_seed, random_multiplier,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use parking_lot::Mutex;
@@ -1480,10 +1480,10 @@ fn test_exception_from_token_stream() -> Result<()> {
 #[test]
 fn test_documents_writer_abort() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   let failure = FailOnlyOnFlush::default();
   failure.do_fail.store(true, Ordering::SeqCst);
-  dir.fail_on(Box::new(failure));
+  dir.as_mock().fail_on(Box::new(failure));
 
   let analyzer = MockAnalyzer::new(&mut random);
   let mut config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
@@ -1813,9 +1813,9 @@ fn test_documents_writer_exception_threads() -> Result<()> {
 #[test]
 fn test_exception_during_sync() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   let failure = FailOnlyInSync::default();
-  dir.fail_on(Box::new(failure.clone()));
+  dir.as_mock().fail_on(Box::new(failure.clone()));
 
   let analyzer = MockAnalyzer::new(&mut random);
   let mut config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
@@ -1866,8 +1866,8 @@ fn test_exceptions_during_commit() -> Result<()> {
 
   let mut random = random();
   for failure in failures {
-    let dir = Arc::new(new_mock_directory(&mut random)?);
-    dir.set_fail_on_create_output(false);
+    let dir = new_mock_directory_shared(&mut random)?;
+    dir.as_mock().set_fail_on_create_output(false);
     let file_count = dir.list_all()?.len();
     let analyzer = MockAnalyzer::new(&mut random);
     let config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
@@ -1875,7 +1875,7 @@ fn test_exceptions_during_commit() -> Result<()> {
     let mut doc = Document::new();
     doc.add(TextField::from_string("field", "a field", Store::Yes)?);
     writer.add_document(doc)?;
-    dir.fail_on(Box::new(failure.clone()));
+    dir.as_mock().fail_on(Box::new(failure.clone()));
     assert!(writer.close().is_err());
     assert!(
       failure.fail_on_commit.load(Ordering::SeqCst)
@@ -2183,11 +2183,11 @@ fn test_term_vector_exceptions() -> Result<()> {
   let num = at_least(&mut random, 1);
   'iters: for _ in 0..num {
     for failure in &failures {
-      let dir = Arc::new(new_mock_directory(&mut random)?);
+      let dir = new_mock_directory_shared(&mut random)?;
       let analyzer = MockAnalyzer::new(&mut random);
       let config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
       let writer = IndexWriter::new(dir.clone(), config)?;
-      dir.fail_on(Box::new(failure.clone()));
+      dir.as_mock().fail_on(Box::new(failure.clone()));
       let num_docs = 10 + random.random_range(0..30);
       let mut field_types = HashMap::new();
       for _ in 0..num_docs {
@@ -2531,9 +2531,9 @@ fn test_exception_on_ctor() -> Result<()> {
   let mut random = random();
   // FilterDirectory forwarding is not available, so install the openInput failure
   // directly on MockDirectoryWrapper.
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   let failure = UOEDirectoryFailure::default();
-  dir.fail_on(Box::new(failure.clone()));
+  dir.as_mock().fail_on(Box::new(failure.clone()));
   let writer = IndexWriter::new(dir.clone(), new_index_writer_config(&mut random)?)?;
   writer.add_document(Document::new())?;
   writer.close()?;
@@ -2554,10 +2554,10 @@ fn test_too_many_file_exception() -> Result<()> {
   let mut random = random();
   // Create a failure that randomly returns a "too many open files" I/O error.
   let failure = TooManyFilesFailure::new(random.random());
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   // The error is only returned while opening input.
-  dir.set_fail_on_open_input(true);
-  dir.fail_on(Box::new(failure.clone()));
+  dir.as_mock().set_fail_on_open_input(true);
+  dir.as_mock().fail_on(Box::new(failure.clone()));
 
   // Create an index with one document
   let analyzer = MockAnalyzer::new(&mut random);
@@ -2638,7 +2638,7 @@ fn test_exception_during_rollback() -> Result<()> {
   };
 
   // Info stream that returns an error during rollback.
-  let dir = Arc::new(new_mock_directory(&mut random)?); // we want to ensure we don't leak any locks or file handles
+  let dir = new_mock_directory_shared(&mut random)?; // we want to ensure we don't leak any locks or file handles
   let mut config = IndexWriterConfig::new()?;
   config.set_info_stream(InfoStreamEnum::Custom(Box::new(EvilRollbackInfoStream {
     message_to_fail_on,
@@ -2692,8 +2692,10 @@ fn test_random_exception_during_rollback() -> Result<()> {
   // fail in random places on i/o
   let num_iters = random_multiplier() * 75;
   for _ in 0..num_iters {
-    let dir = Arc::new(new_mock_directory(&mut random)?);
-    dir.fail_on(Box::new(RandomRollbackFailure::new(random.random())));
+    let dir = new_mock_directory_shared(&mut random)?;
+    dir
+      .as_mock()
+      .fail_on(Box::new(RandomRollbackFailure::new(random.random())));
 
     let config = IndexWriterConfig::new()?;
     let writer = IndexWriter::new(dir.clone(), config)?;
@@ -2736,9 +2738,9 @@ fn test_random_exception_during_rollback() -> Result<()> {
 #[ignore = "nightly"]
 fn test_merge_exception_is_tragic() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   let did_fail = Arc::new(AtomicBool::new(false));
-  dir.fail_on(Box::new(MergeFailure {
+  dir.as_mock().fail_on(Box::new(MergeFailure {
     random: Arc::new(Mutex::new(StdRng::seed_from_u64(random.random()))),
     did_fail: did_fail.clone(),
     do_fail: false,
@@ -2818,13 +2820,13 @@ fn test_only_rollback_once_on_exception() -> Result<()> {
 #[test]
 fn test_exception_on_sync_metadata() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   let mut config = new_index_writer_config(&mut random)?;
   config.set_commit_on_close(false);
   let writer = IndexWriter::new(dir.clone(), config)?;
   writer.commit()?;
   let maybe_fail_delete = Arc::new(AtomicBool::new(false));
-  dir.fail_on(Box::new(SyncMetadataFailure {
+  dir.as_mock().fail_on(Box::new(SyncMetadataFailure {
     random: Arc::new(Mutex::new(StdRng::seed_from_u64(random.random()))),
     maybe_fail_delete: maybe_fail_delete.clone(),
     do_fail: false,

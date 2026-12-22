@@ -65,8 +65,6 @@ use num_bigint::BigInt;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fmt::{Display, Formatter};
-#[cfg(test)]
-use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 /// A [`Directory`] provides an abstraction layer for storing a list of files.
@@ -1295,137 +1293,7 @@ impl Directory for MaybeNrtDirEnum {
 #[cfg(test)]
 pub(crate) type RawDirWrapper = RawDirectoryWrapper<MaybeNrtDirEnum>;
 #[cfg(test)]
-type MockDirWrapperInner = MockDirectoryWrapper<MaybeNrtDirEnum>;
-#[cfg(test)]
-#[derive(Clone)]
-pub(crate) struct MockDirWrapper(MockDirWrapperInner);
-
-#[cfg(test)]
-impl MockDirWrapper {
-  pub(crate) fn from_inner(directory: MockDirWrapperInner) -> Self {
-    Self(directory)
-  }
-}
-
-#[cfg(test)]
-impl Deref for MockDirWrapper {
-  type Target = MockDirWrapperInner;
-
-  fn deref(&self) -> &Self::Target {
-    &self.0
-  }
-}
-
-#[cfg(test)]
-impl DerefMut for MockDirWrapper {
-  fn deref_mut(&mut self) -> &mut Self::Target {
-    &mut self.0
-  }
-}
-
-#[cfg(test)]
-impl Display for MockDirWrapper {
-  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-    self.0.fmt(f)
-  }
-}
-
-#[cfg(test)]
-impl HasIdentity for MockDirWrapper {
-  fn identity(&self) -> &Identity {
-    self.0.identity()
-  }
-}
-
-#[cfg(test)]
-impl Directory for MockDirWrapper {
-  fn list_all(&self) -> Result<Vec<String>> {
-    self.0.list_all()
-  }
-
-  fn delete_file(&self, name: &str) -> Result<()> {
-    self.0.delete_file(name)
-  }
-
-  fn file_length(&self, name: &str) -> Result<usize> {
-    self.0.file_length(name)
-  }
-
-  type IndexOutput = IndexOutputEnum;
-
-  fn create_output(&self, name: &str, context: &IOContext) -> Result<Self::IndexOutput> {
-    self.0.create_output(name, context)
-  }
-
-  fn create_temp_output(
-    &self,
-    prefix: &str,
-    suffix: &str,
-    context: &IOContext,
-  ) -> Result<Self::IndexOutput> {
-    self.0.create_temp_output(prefix, suffix, context)
-  }
-
-  fn sync(&self, names: &[String]) -> Result<()> {
-    self.0.sync(names)
-  }
-
-  fn sync_metadata(&self) -> Result<()> {
-    self.0.sync_metadata()
-  }
-
-  fn rename(&self, source: &str, dest: &str) -> Result<()> {
-    self.0.rename(source, dest)
-  }
-
-  type IndexInput = IndexInputEnum;
-
-  fn open_input(&self, name: &str, context: &IOContext) -> Result<Self::IndexInput> {
-    self.0.open_input(name, context)
-  }
-
-  fn open_checksum_input(
-    &self,
-    name: &str,
-  ) -> Result<BufferedChecksumIndexInput<Self::IndexInput>> {
-    Ok(BufferedChecksumIndexInput::new(
-      self.open_input(name, &IOContext::read_once_io_context()?)?,
-    ))
-  }
-
-  type Lock = <MockDirWrapperInner as Directory>::Lock;
-
-  fn obtain_lock(&self, name: &str) -> Result<Self::Lock> {
-    self.0.obtain_lock(name)
-  }
-
-  fn copy_from<D>(&self, from: &D, src: &str, dest: &str, context: &IOContext) -> Result<()>
-  where
-    D: Directory + ?Sized,
-  {
-    self.0.copy_from(from, src, dest, context)
-  }
-
-  fn get_pending_deletions(&self) -> Result<HashSet<String>> {
-    self.0.get_pending_deletions()
-  }
-
-  #[cfg(test)]
-  fn is_fs_directory(&self) -> bool {
-    self.0.is_fs_directory()
-  }
-
-  fn ensure_open(&self) -> Result<()> {
-    self.0.ensure_open()
-  }
-}
-
-#[cfg(test)]
-impl CloseableRef for MockDirWrapper {
-  fn close(&self) -> Result<()> {
-    self.0.close()
-  }
-}
+pub(crate) type MockDirWrapper = MockDirectoryWrapper<MaybeNrtDirEnum>;
 
 #[cfg(test)]
 struct RawTestIndexInput<I>(I);
@@ -1759,11 +1627,14 @@ impl Directory for DirEnum {
     &self,
     name: &str,
   ) -> Result<BufferedChecksumIndexInput<Self::IndexInput>> {
-    if let Self::Custom(directory) = self {
-      return directory.open_checksum_input(name);
+    match self {
+      Self::A(_) => {
+        let input = self.open_input(name, IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
+        Ok(BufferedChecksumIndexInput::new(input))
+      },
+      Self::B(directory) => directory.open_checksum_input(name),
+      Self::Custom(directory) => directory.open_checksum_input(name),
     }
-    let input = self.open_input(name, IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
-    Ok(BufferedChecksumIndexInput::new(input))
   }
 
   type Lock = <RawDirWrapper as Directory>::Lock;
@@ -1829,7 +1700,21 @@ impl CloseableRef for DirEnum {
 }
 
 #[cfg(test)]
+impl From<MockDirWrapper> for DirEnum {
+  fn from(directory: MockDirWrapper) -> Self {
+    Self::B(directory)
+  }
+}
+
+#[cfg(test)]
 impl DirEnum {
+  pub(crate) fn as_mock(&self) -> &MockDirWrapper {
+    match self {
+      Self::B(directory) => directory,
+      _ => unreachable!("new_mock_directory always returns a mock directory"),
+    }
+  }
+
   pub(crate) fn custom<D: ErasedDirectory + 'static>(directory: D) -> Self {
     Self::Custom(DirectoryEnum::custom(directory))
   }

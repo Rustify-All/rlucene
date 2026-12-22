@@ -30,8 +30,8 @@ use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::util::line_file_docs::LineFileDocs;
 use crate::test_framework::core::util::lucene_test_case::{
-  is_night_mode, new_directory_shared, new_index_writer_config_with_analyzer, new_mock_directory,
-  random,
+  is_night_mode, new_directory_shared, new_index_writer_config_with_analyzer,
+  new_mock_directory_shared, random,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use rand::{Rng, RngExt};
@@ -108,7 +108,7 @@ where
 {
   // use ramdir explicit, as we do evil things like try to generate broken files, deletes must
   // work.
-  let dir_copy = Arc::new(new_mock_directory(random)?);
+  let dir_copy = new_mock_directory_shared(random)?;
   dir_copy.set_check_index_on_close(false);
 
   let result = (|| -> Result<()> {

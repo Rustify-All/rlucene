@@ -19,8 +19,8 @@ use crate::core::document::field::Store;
 use crate::core::document::field_type::FieldType;
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, new_directory_shared, new_index_writer_config, new_index_writer_config_with_analyzer,
-  new_io_context, new_log_merge_policy_with_merge_factor_cfs, new_mock_directory, new_string_field,
-  new_text_field, random, slow_file_exists,
+  new_io_context, new_log_merge_policy_with_merge_factor_cfs, new_mock_directory_shared,
+  new_string_field, new_text_field, random, slow_file_exists,
 };
 use rand::{Rng, RngExt};
 use std::collections::HashMap;
@@ -298,14 +298,14 @@ fn test_virus_scanner_doesnt_corrupt_index() -> Result<()> {
 #[test]
 fn test_no_segments_dot_gen_inflation() -> Result<()> {
   let mut random = random();
-  let dir = new_mock_directory(&mut random)?;
+  let dir = new_mock_directory_shared(&mut random)?;
 
   // empty commit
-  let writer = IndexWriter::new(Arc::new(dir.clone()), IndexWriterConfig::new()?)?;
+  let writer = IndexWriter::new(dir.clone(), IndexWriterConfig::new()?)?;
   writer.close()?;
   drop(writer);
 
-  let mut sis = SegmentInfos::read_latest_commit(Arc::new(dir.clone()))?;
+  let mut sis = SegmentInfos::read_latest_commit(dir.clone())?;
   assert_eq!(1, sis.get_generation());
 
   // no inflation
@@ -318,15 +318,15 @@ fn test_no_segments_dot_gen_inflation() -> Result<()> {
 #[test]
 fn test_segments_inflation() -> Result<()> {
   let mut random = random();
-  let dir = new_mock_directory(&mut random)?;
+  let dir = new_mock_directory_shared(&mut random)?;
   dir.set_check_index_on_close(false);
 
   // empty commit
-  let writer = IndexWriter::new(Arc::new(dir.clone()), IndexWriterConfig::new()?)?;
+  let writer = IndexWriter::new(dir.clone(), IndexWriterConfig::new()?)?;
   writer.close()?;
   drop(writer);
 
-  let mut sis = SegmentInfos::read_latest_commit(Arc::new(dir.clone()))?;
+  let mut sis = SegmentInfos::read_latest_commit(dir.clone())?;
   assert_eq!(1, sis.get_generation());
 
   // add trash commit
@@ -355,14 +355,14 @@ fn test_segments_inflation() -> Result<()> {
 #[test]
 fn test_segment_name_inflation() -> Result<()> {
   let mut random = random();
-  let dir = new_mock_directory(&mut random)?;
+  let dir = new_mock_directory_shared(&mut random)?;
 
   // empty commit
-  let writer = IndexWriter::new(Arc::new(dir.clone()), IndexWriterConfig::new()?)?;
+  let writer = IndexWriter::new(dir.clone(), IndexWriterConfig::new()?)?;
   writer.close()?;
   drop(writer);
 
-  let mut sis = SegmentInfos::read_latest_commit(Arc::new(dir.clone()))?;
+  let mut sis = SegmentInfos::read_latest_commit(dir.clone())?;
   assert_eq!(0, sis.counter);
 
   // no inflation
@@ -390,12 +390,12 @@ fn test_segment_name_inflation() -> Result<()> {
   assert_eq!(4, sis.counter);
 
   // ensure we write _4 segment next
-  let writer = IndexWriter::new(Arc::new(dir.clone()), IndexWriterConfig::new()?)?;
+  let writer = IndexWriter::new(dir.clone(), IndexWriterConfig::new()?)?;
   writer.add_document(Document::new())?;
   writer.commit()?;
   writer.close()?;
   drop(writer);
-  sis = SegmentInfos::read_latest_commit(Arc::new(dir.clone()))?;
+  sis = SegmentInfos::read_latest_commit(dir.clone())?;
   assert_eq!("_4", sis.info(0).unwrap().info.name.as_ref());
   assert_eq!(5, sis.counter);
 
@@ -405,17 +405,17 @@ fn test_segment_name_inflation() -> Result<()> {
 #[test]
 fn test_generation_inflation() -> Result<()> {
   let mut random = random();
-  let dir = new_mock_directory(&mut random)?;
+  let dir = new_mock_directory_shared(&mut random)?;
 
   // initial commit
-  let writer = IndexWriter::new(Arc::new(dir.clone()), IndexWriterConfig::new()?)?;
+  let writer = IndexWriter::new(dir.clone(), IndexWriterConfig::new()?)?;
   writer.add_document(Document::new())?;
   writer.commit()?;
   writer.close()?;
   drop(writer);
 
   // no deletes: start at 1
-  let mut sis = SegmentInfos::read_latest_commit(Arc::new(dir.clone()))?;
+  let mut sis = SegmentInfos::read_latest_commit(dir.clone())?;
   assert_eq!(1, sis.info(0).unwrap().get_next_del_gen());
 
   // no inflation
@@ -439,15 +439,15 @@ fn test_generation_inflation() -> Result<()> {
 #[test]
 fn test_trashy_file() -> Result<()> {
   let mut random = random();
-  let dir = new_mock_directory(&mut random)?;
+  let dir = new_mock_directory_shared(&mut random)?;
   dir.set_check_index_on_close(false);
 
   // empty commit
-  let writer = IndexWriter::new(Arc::new(dir.clone()), IndexWriterConfig::new()?)?;
+  let writer = IndexWriter::new(dir.clone(), IndexWriterConfig::new()?)?;
   writer.close()?;
   drop(writer);
 
-  let mut sis = SegmentInfos::read_latest_commit(Arc::new(dir.clone()))?;
+  let mut sis = SegmentInfos::read_latest_commit(dir.clone())?;
   assert_eq!(1, sis.get_generation());
 
   // add trash file
@@ -467,17 +467,17 @@ fn test_trashy_file() -> Result<()> {
 #[test]
 fn test_trashy_gen_file() -> Result<()> {
   let mut random = random();
-  let dir = new_mock_directory(&mut random)?;
+  let dir = new_mock_directory_shared(&mut random)?;
 
   // initial commit
-  let writer = IndexWriter::new(Arc::new(dir.clone()), IndexWriterConfig::new()?)?;
+  let writer = IndexWriter::new(dir.clone(), IndexWriterConfig::new()?)?;
   writer.add_document(Document::new())?;
   writer.commit()?;
   writer.close()?;
   drop(writer);
 
   // no deletes: start at 1
-  let mut sis = SegmentInfos::read_latest_commit(Arc::new(dir.clone()))?;
+  let mut sis = SegmentInfos::read_latest_commit(dir.clone())?;
   assert_eq!(1, sis.info(0).unwrap().get_next_del_gen());
 
   // add trash file
@@ -515,14 +515,14 @@ where
 fn test_exc_in_dec_ref() -> Result<()> {
   // LUCENE-5919
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
 
   // disable slow things: we don't rely upon sleeps here.
-  dir.set_throttling(Throttling::Never);
-  dir.set_use_slow_open_closers(false);
+  dir.as_mock().set_throttling(Throttling::Never);
+  dir.as_mock().set_use_slow_open_closers(false);
 
   let do_fail_exc = Arc::new(AtomicBool::new(false));
-  dir.fail_on(Box::new(FailInDecRef {
+  dir.as_mock().fail_on(Box::new(FailInDecRef {
     do_fail: false,
     do_fail_exc: do_fail_exc.clone(),
   }));
@@ -597,9 +597,9 @@ fn test_exc_in_delete_file() -> Result<()> {
     if cfg!(feature = "test_log_verbose") {
       println!("TEST: iter={iter}");
     }
-    let dir = Arc::new(new_mock_directory(&mut random)?);
+    let dir = new_mock_directory_shared(&mut random)?;
     let do_fail_exc = Arc::new(AtomicBool::new(false));
-    dir.fail_on(Box::new(FailInDeleteFile {
+    dir.as_mock().fail_on(Box::new(FailInDeleteFile {
       do_fail: false,
       do_fail_exc: do_fail_exc.clone(),
     }));
@@ -714,9 +714,9 @@ where
 #[test]
 fn test_throw_exception_while_delete_commits() -> Result<()> {
   let mut random = random();
-  let dir = new_mock_directory(&mut random)?;
+  let dir = new_mock_directory_shared(&mut random)?;
   let fail_on_delete_commits = Arc::new(AtomicBool::new(false));
-  dir.fail_on(Box::new(FailOnDeleteCommits::new(
+  dir.as_mock().fail_on(Box::new(FailOnDeleteCommits::new(
     fail_on_delete_commits.clone(),
   )));
 
@@ -725,7 +725,7 @@ fn test_throw_exception_while_delete_commits() -> Result<()> {
   let mut config = new_index_writer_config_with_analyzer(&mut random, mock)?;
   config.set_index_deletion_policy(snapshot_deletion_policy.clone());
 
-  let writer = IndexWriter::new(Arc::new(dir.clone()), config)?;
+  let writer = IndexWriter::new(dir.clone(), config)?;
   writer.add_document(Document::new())?;
   writer.commit()?;
 

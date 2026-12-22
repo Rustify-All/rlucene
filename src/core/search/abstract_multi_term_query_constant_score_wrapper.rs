@@ -21,6 +21,8 @@ use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::term::Term;
 use crate::core::index::term_states::{TermStateEnum, TermStates};
 use crate::core::index::terms::{Terms, TermsPosting};
+#[cfg(not(test))]
+pub(crate) use crate::core::index::terms_enum as rewrite;
 use crate::core::index::terms_enum::TermsEnum;
 use crate::core::index::{BytesRef, BytesRefValue};
 use crate::core::search::boolean_clause::Occur;
@@ -56,6 +58,8 @@ use crate::core::search::weight::{DefaultBulkScorer, Weight};
 use crate::core::util::bytes_ref_iterator::BytesRefIterator;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::impl_from_for_enum;
+#[cfg(test)]
+pub(crate) use crate::test_framework::core::search::multi_term::rewrite;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -187,6 +191,9 @@ SIM: Similarity,
     (&self.q).into()
   }
 
+  #[cfg(test)]
+  type ScorerSupplier = crate::test_framework::core::search::multi_term::RewriteSupplier<Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>>;
+  #[cfg(not(test))]
   type ScorerSupplier = ScorerSupplierImpl<
     Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>,
     Q::TermsEnum<Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>>,
@@ -226,12 +233,15 @@ SIM: Similarity,
     } else {
       estimate_cost(&terms, self.q.get_terms_count())?
     };
-    let v = ScorerSupplierImpl::<_, _, Q>::new(
+    let v = Self::ScorerSupplier::new(
       cost,
       self.score_mode,
       terms,
       collected_terms,
+      #[cfg(not(test))]
       terms_enum,
+      #[cfg(test)]
+      Box::new(terms_enum),
       self.base.score(),
       collect_result,
       self.q.get_field().to_string(),
@@ -353,7 +363,7 @@ pub trait RewritingWeightBase {
   where
     SIM: Similarity,
     T: Terms,
-    TE: TermsEnum<PostingsEnum = <T::TermsEnum as TermsEnum>::PostingsEnum>,
+    TE: rewrite::TermsEnum<PostingsEnum = TermsPosting<T>>,
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync;
 }
@@ -413,7 +423,7 @@ where
   SIM: Similarity,
   IRC: IndexReaderContext + 'static,
   T: Terms<TermsEnum = <<IRCLeafReader<IRC> as LeafReader>::Terms as Terms>::TermsEnum>,
-  TE: TermsEnum<PostingsEnum = TermsPosting<T>>,
+  TE: rewrite::TermsEnum<PostingsEnum = TermsPosting<T>>,
   TermsPosting<T>: 'static,
 {
   type Scorer = ScorerEnum4<

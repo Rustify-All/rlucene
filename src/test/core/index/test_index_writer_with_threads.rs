@@ -50,7 +50,8 @@ use crate::test_framework::core::util::failure_context::{
 use crate::test_framework::core::util::line_file_docs::LineFileDocs;
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, is_night_mode, new_directory_shared, new_index_writer_config_with_analyzer,
-  new_log_merge_policy_with_merge_factor, new_mock_directory, random, random_from_seed, rarely,
+  new_log_merge_policy_with_merge_factor, new_mock_directory_shared, random, random_from_seed,
+  rarely,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use parking_lot::Mutex;
@@ -136,7 +137,7 @@ fn test_immediate_disk_full_with_threads() -> Result<()> {
   let num_iterations = if is_night_mode() { 10 } else { 1 };
   let mut random = random();
   for iter in 0..num_iterations {
-    let dir = Arc::new(new_mock_directory(&mut random)?);
+    let dir = new_mock_directory_shared(&mut random)?;
     let analyzer = MockAnalyzer::new(&mut random);
     let mut config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
     config.set_max_buffered_docs(2);
@@ -146,7 +147,9 @@ fn test_immediate_disk_full_with_threads() -> Result<()> {
     config.set_merge_policy(new_log_merge_policy_with_merge_factor(&mut random, 4)?);
     config.set_commit_on_close(false);
     let writer = IndexWriter::new(dir.clone(), config)?;
-    dir.set_max_size_in_bytes(4 * 1024 + 20 * iter as i64);
+    dir
+      .as_mock()
+      .set_max_size_in_bytes(4 * 1024 + 20 * iter as i64);
 
     let sync_start = Barrier::new(NUM_THREADS + 1);
     let add_counts = [const { AtomicUsize::new(0) }; NUM_THREADS];
@@ -167,7 +170,7 @@ fn test_immediate_disk_full_with_threads() -> Result<()> {
     })?;
 
     // Make sure once disk space is avail again, we can cleanly close:
-    dir.set_max_size_in_bytes(0);
+    dir.as_mock().set_max_size_in_bytes(0);
     match writer.commit() {
       Ok(_) => {},
       Err(error) if matches!(error.kind(), LuceneErrorKind::AlreadyClosed(_)) => {
@@ -285,7 +288,7 @@ where
     if cfg!(feature = "test_log_verbose") {
       println!("TEST: iter={iter}");
     }
-    let dir = Arc::new(new_mock_directory(&mut random)?);
+    let dir = new_mock_directory_shared(&mut random)?;
 
     let analyzer = MockAnalyzer::new(&mut random);
     let mut config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
@@ -308,7 +311,7 @@ where
       }
       sync_start.wait();
 
-      dir.fail_on(Box::new(failure.clone()));
+      dir.as_mock().fail_on(Box::new(failure.clone()));
       failure.set_do_fail();
 
       for thread in threads {
@@ -374,7 +377,7 @@ where
   F: Failure<MockDirectoryDelegate> + Clone + 'static,
 {
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
 
   let analyzer = MockAnalyzer::new(&mut random);
   let mut config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
@@ -401,7 +404,7 @@ where
     writer.add_document(&mut doc)?;
   }
 
-  dir.fail_on(Box::new(failure.clone()));
+  dir.as_mock().fail_on(Box::new(failure.clone()));
   failure.set_do_fail();
   let result = (|| -> Result<()> {
     writer.add_document(&mut doc)?;

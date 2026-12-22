@@ -127,7 +127,7 @@ use crate::test_framework::core::util::lucene_test_case::{
   at_least, create_temp_dir, get_only_leaf_reader, new_directory, new_directory_shared, new_field,
   new_fs_directory, new_fs_directory_with_lock_factory, new_index_writer_config,
   new_index_writer_config_with_analyzer, new_io_context, new_log_merge_policy,
-  new_log_merge_policy_with_merge_factor, new_merge_policy, new_mock_directory,
+  new_log_merge_policy_with_merge_factor, new_merge_policy, new_mock_directory_shared,
   new_searcher_with_reader, new_snapshot_index_writer_config, new_string_field, new_text_field,
   random, random_from_seed, rarely, slow_file_exists,
 };
@@ -3922,9 +3922,9 @@ fn test_hold_lock_on_largest_writer() -> Result<()> {
 #[test]
 fn test_check_pending_flush_post_update() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   let flushing_threads = Arc::new(Mutex::new(HashSet::new()));
-  dir.fail_on(Box::new(FlushFailure {
+  dir.as_mock().fail_on(Box::new(FlushFailure {
     flushing_threads: Arc::clone(&flushing_threads),
     do_fail: false,
   }));
@@ -6216,7 +6216,7 @@ fn test_parent_field_is_already_used() -> Result<()> {
 fn test_parent_field_empty_index() -> Result<()> {
   let mut random = random();
 
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
 
   {
     let mock = MockAnalyzer::new(&mut random);
@@ -6318,10 +6318,10 @@ fn test_doc_values_skipping_index_without_doc_values() -> Result<()> {
     field_type.set_doc_values_type(doc_values_type)?;
     field_type.set_doc_values_skip_index_type(DocValuesSkipIndexType::Range)?;
     field_type.freeze();
-    let dir = new_mock_directory(&mut random)?;
+    let dir = new_mock_directory_shared(&mut random)?;
     let mock = MockAnalyzer::new(&mut random);
     let iwc = IndexWriterConfig::with_analyzer(mock)?;
-    let writer = IndexWriter::new(Arc::new(dir.clone()), iwc)?;
+    let writer = IndexWriter::new(dir.clone(), iwc)?;
 
     let mut doc1 = Document::new();
     doc1.add(Field::from_binary("test", vec![0u8; 10], field_type)?);

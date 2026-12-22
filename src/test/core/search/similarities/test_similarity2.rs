@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 use crate::core::index::index_reader::IndexReader;
+use crate::test_framework::core::search::similarity::search_similarity;
 use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_field, new_index_writer_config, new_log_merge_policy,
   new_searcher_with_reader, new_text_field, random,
@@ -43,7 +44,7 @@ pub struct TestSimilarity2;
 
 macro_rules! for_each_similarity {
   ($sim:ident, $body:block) => {{
-    let $sim = Arc::new(classic_similarity::new());
+    let $sim = search_similarity(classic_similarity::new());
     $body
   }
   {
@@ -52,7 +53,7 @@ macro_rules! for_each_similarity {
   }};
   ($sim:ident, $i:ident, $body:block) => {{
     let $i = 0;
-    let $sim = Arc::new(classic_similarity::new());
+    let $sim = search_similarity(classic_similarity::new());
     $body
   }
   {

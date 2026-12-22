@@ -27,7 +27,7 @@ use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::util::lucene_test_case::{
-  new_index_writer_config_with_analyzer, new_mock_directory, new_searcher_with_wrap, random,
+  new_index_writer_config_with_analyzer, new_mock_directory_shared, new_searcher_with_wrap, random,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use std::sync::Arc;
@@ -40,7 +40,7 @@ struct TestForTooMuchCloning;
 #[test]
 fn test() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   let mut tmp = TieredMergePolicy::new();
   tmp.set_max_merge_at_once(2)?;
   let analyzer = MockAnalyzer::new(&mut random);
@@ -63,14 +63,14 @@ fn test() -> Result<()> {
   w.close(&mut random)?;
   // println!("merge clone count={}", dir.get_input_clone_count());
   assert!(
-    dir.get_input_clone_count() < 500,
+    dir.as_mock().get_input_clone_count() < 500,
     "too many calls to IndexInput::try_clone during merging: {}",
-    dir.get_input_clone_count()
+    dir.as_mock().get_input_clone_count()
   );
 
   let s = new_searcher_with_wrap(&mut random, r.clone(), true)?;
   // important: set this after newSearcher, it might have run checkindex
-  let clone_count = dir.get_input_clone_count();
+  let clone_count = dir.as_mock().get_input_clone_count();
   // dir.set_verbose_clone(true);
 
   // MTQ that matches all terms so the AUTO_REWRITE should
@@ -87,7 +87,7 @@ fn test() -> Result<()> {
     10,
   )?;
   assert!(hits.total_hits.value > 0);
-  let query_clone_count = dir.get_input_clone_count() - clone_count;
+  let query_clone_count = dir.as_mock().get_input_clone_count() - clone_count;
   // println!("query clone count={query_clone_count}");
   // It is rather difficult to reliably predict how many query clone calls will be performed. One
   // important factor is the number of segment partitions being searched, but it depends as well

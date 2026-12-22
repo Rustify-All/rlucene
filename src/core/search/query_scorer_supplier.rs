@@ -26,6 +26,7 @@ use crate::core::util::error::lucene_error::Result;
 use crate::core::{document, search};
 
 type PointValues<IRC> = <IRCLeafReader<IRC> as LeafReader>::PointValues;
+#[cfg(not(test))]
 type RewriteSupplier<IRC, Q> =
   search::abstract_multi_term_query_constant_score_wrapper::ScorerSupplierImpl<
     std::rc::Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>,
@@ -95,13 +96,14 @@ define_nodes! {
     MergePoint: search::point_in_set_query::MergePointScorerSupplier<PointValues<IRC>>,
     SinglePoint: search::point_in_set_query::SinglePointScorerSupplier<PointValues<IRC>>,
     Synonym: search::synonym_query::SynonymScorerSupplier<IRCLeafReader<IRC>, SIM>,
-    RewritePrefix: RewriteSupplier<IRC, search::prefix_query::PrefixQuery>,
-    RewriteFuzzy: RewriteSupplier<IRC, search::fuzzy_query::FuzzyQuery>,
-    RewriteAutomaton: RewriteSupplier<IRC, search::automaton_query::AutomatonQuery>,
-    RewriteRegexp: RewriteSupplier<IRC, search::regexp_query::RegexpQuery>,
-    RewriteWildcard: RewriteSupplier<IRC, search::wildcard_query::WildcardQuery>,
-    RewriteTermRange: RewriteSupplier<IRC, search::term_range_query::TermRangeQuery>,
-    RewriteTermSet: RewriteSupplier<IRC, search::term_in_set_query::TermInSetQuery>,
+    #[cfg(test)] Rewrite: crate::test_framework::core::search::multi_term::RewriteSupplier<std::rc::Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>>,
+    #[cfg(not(test))] RewritePrefix: RewriteSupplier<IRC, search::prefix_query::PrefixQuery>,
+    #[cfg(not(test))] RewriteFuzzy: RewriteSupplier<IRC, search::fuzzy_query::FuzzyQuery>,
+    #[cfg(not(test))] RewriteAutomaton: RewriteSupplier<IRC, search::automaton_query::AutomatonQuery>,
+    #[cfg(not(test))] RewriteRegexp: RewriteSupplier<IRC, search::regexp_query::RegexpQuery>,
+    #[cfg(not(test))] RewriteWildcard: RewriteSupplier<IRC, search::wildcard_query::WildcardQuery>,
+    #[cfg(not(test))] RewriteTermRange: RewriteSupplier<IRC, search::term_range_query::TermRangeQuery>,
+    #[cfg(not(test))] RewriteTermSet: RewriteSupplier<IRC, search::term_in_set_query::TermInSetQuery>,
     VectorScores: search::abstract_vector_similarity_query::VectorSimilarityScorerSupplier<search::abstract_vector_similarity_query::DocsIteratorImpl>,
     VectorFiltered: FilteredVectorSupplier<IRC, SIM>,
     CacheMiss: search::lru_query_cache::ScorerSupplierImpl1<<IRCLeafReader<IRC> as LeafReader>::CacheHelper, IRC, SIM>,
@@ -119,9 +121,6 @@ define_nodes! {
     #[cfg(test)] TestLRU: crate::test_framework::core::search::query::TestLRUScorerSupplier,
     #[cfg(test)] DVCache: crate::test_framework::core::search::query::DVCacheScorerSupplier,
     #[cfg(test)] MaxScoreWrapper: crate::test_framework::core::search::query::ScorerSupplierImpl<IRC, SIM>,
-    #[cfg(test)] RewriteBoostCheckingQuery: RewriteSupplier<IRC, crate::test_framework::core::search::multi_term::BoostCheckingQuery>,
-    #[cfg(test)] RewriteDumbPrefixQuery: RewriteSupplier<IRC, crate::test_framework::core::search::multi_term::DumbPrefixQuery>,
-    #[cfg(test)] RewriteDumbRegexpQuery: RewriteSupplier<IRC, crate::test_framework::core::search::multi_term::DumbRegexpQuery>,
   }
   inline {
     DocValues: search::doc_values_rewrite_method::DocValuesScorerSupplier,

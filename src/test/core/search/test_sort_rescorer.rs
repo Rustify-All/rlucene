@@ -22,9 +22,7 @@ use crate::core::index::stored_fields::StoredFields;
 use crate::core::index::term::Term;
 use crate::core::search::double_values_source::{self, DoubleValuesSource};
 use crate::core::search::rescorer::Rescorer;
-use crate::core::search::similarities_impl::{
-  classic_similarity, tf_idf_similarity::TFIDFSimilarity,
-};
+use crate::core::search::similarities_impl::classic_similarity;
 use crate::core::search::sort::Sort;
 use crate::core::search::sort_field::{SortField, SortFieldType};
 use crate::core::search::sort_rescorer::SortRescorer;
@@ -34,6 +32,7 @@ use crate::core::store::directory::DirEnum;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
+use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
 use crate::test_framework::core::util::DefaultIndexSearchCR;
 use crate::test_framework::core::util::lucene_test_case::{
   at_least_usize, new_directory_shared, new_index_writer_config, new_searcher,
@@ -45,7 +44,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 struct TestSortRescorer {
-  searcher: DefaultIndexSearchCR<TFIDFSimilarity>,
+  searcher: DefaultIndexSearchCR<SearchSimilarity>,
   dir: Arc<DirEnum>,
 }
 impl TestSortRescorer {
@@ -113,7 +112,7 @@ impl TestSortRescorer {
 
     let reader = iw.get_reader(&mut random)?;
     // TODO: Use a randomized searcher once the fixed score order is reliable.
-    let searcher = new_searcher_with_reader_and_similarity(reader, Arc::new(similarity))?;
+    let searcher = new_searcher_with_reader_and_similarity(reader, search_similarity(similarity))?;
     iw.close(&mut random)?;
     Ok(Self { searcher, dir })
   }

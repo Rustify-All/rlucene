@@ -30,6 +30,7 @@ use crate::core::search::term_query::TermQuery;
 use crate::core::search::top_docs::TopDocsLike;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
+use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
 use crate::test_framework::core::util::DefaultIndexSearchCR;
 use crate::test_framework::core::util::lucene_test_case::{
   is_light_mode, new_directory_shared, new_index_writer_config,
@@ -45,26 +46,13 @@ pub struct TestConjunctions;
 const F1: &str = "title";
 const F2: &str = "body";
 
-static LIGHT_SEARCHER: LazyLock<
-  Arc<
-    DefaultIndexSearchCR<
-      crate::core::search::similarities_impl::raw_tf_similarity::RawTFSimilarity,
-    >,
-  >,
-> = LazyLock::new(|| {
-  let mut random = random();
-  Arc::new(build_set_up(&mut random).expect("failed to initialize TestConjunctions"))
-});
+static LIGHT_SEARCHER: LazyLock<Arc<DefaultIndexSearchCR<SearchSimilarity>>> =
+  LazyLock::new(|| {
+    let mut random = random();
+    Arc::new(build_set_up(&mut random).expect("failed to initialize TestConjunctions"))
+  });
 
-fn set_up<R>(
-  random: &mut R,
-) -> Result<
-  Arc<
-    DefaultIndexSearchCR<
-      crate::core::search::similarities_impl::raw_tf_similarity::RawTFSimilarity,
-    >,
-  >,
->
+fn set_up<R>(random: &mut R) -> Result<Arc<DefaultIndexSearchCR<SearchSimilarity>>>
 where
   R: Rng + ?Sized,
 {
@@ -75,11 +63,7 @@ where
   Ok(Arc::new(build_set_up(random)?))
 }
 
-fn build_set_up<R>(
-  random: &mut R,
-) -> Result<
-  DefaultIndexSearchCR<crate::core::search::similarities_impl::raw_tf_similarity::RawTFSimilarity>,
->
+fn build_set_up<R>(random: &mut R) -> Result<DefaultIndexSearchCR<SearchSimilarity>>
 where
   R: Rng + ?Sized,
 {
@@ -109,7 +93,7 @@ where
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       reader,
-      std::sync::Arc::new(RawTFSimilarity::default()),
+      search_similarity(RawTFSimilarity::default()),
     )?;
 
   Ok(searcher)

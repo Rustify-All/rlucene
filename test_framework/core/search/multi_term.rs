@@ -515,3 +515,109 @@ impl crate::core::util::accountable::Accountable for DumbRegexpQuery {
     Ok(crate::core::util::ram_usage_estimator::QUERY_DEFAULT_RAM_BYTES_USED)
   }
 }
+
+pub use rewrite::RewriteSupplier;
+
+pub mod rewrite {
+  use crate::core::index::postings_enum::PostingsEnum;
+  use crate::core::index::term_states::TermStateEnum;
+  use crate::core::index::terms::TermsPosting;
+  use crate::core::index::terms_enum::TermsEnum as ConcreteTermsEnum;
+  use crate::core::index::{BytesRefValue, BytesRefValueEnum};
+  use crate::core::util::error::lucene_error::Result;
+
+  // Once the initial terms have been collected, the two constant-score rewrites
+  // only need this forward cursor. Keep the original postings type for reuse.
+  pub trait TermsEnum {
+    type PostingsEnum: PostingsEnum;
+    fn next(&mut self) -> Result<Option<BytesRefValueEnum<'_>>>;
+    fn term(&self) -> Result<BytesRefValueEnum<'_>>;
+    fn doc_freq(&mut self) -> Result<i32>;
+    fn total_term_freq(&mut self) -> Result<i64>;
+    fn term_state(&mut self) -> Result<TermStateEnum>;
+    fn try_reuse_postings(&mut self, reuse: &mut Self::PostingsEnum, flags: i32) -> Result<bool>;
+    fn postings_with_flags(
+      &mut self,
+      reuse: Option<Self::PostingsEnum>,
+      flags: i32,
+    ) -> Result<Self::PostingsEnum>;
+  }
+
+  impl<T: ConcreteTermsEnum> TermsEnum for T {
+    type PostingsEnum = T::PostingsEnum;
+
+    fn next(&mut self) -> Result<Option<BytesRefValueEnum<'_>>> {
+      Ok(
+        crate::core::util::bytes_ref_iterator::BytesRefIterator::next(self)?
+          .map(BytesRefValue::into_value),
+      )
+    }
+
+    fn term(&self) -> Result<BytesRefValueEnum<'_>> {
+      Ok(ConcreteTermsEnum::term(self)?.into_value())
+    }
+
+    fn doc_freq(&mut self) -> Result<i32> {
+      ConcreteTermsEnum::doc_freq(self)
+    }
+
+    fn total_term_freq(&mut self) -> Result<i64> {
+      ConcreteTermsEnum::total_term_freq(self)
+    }
+
+    fn term_state(&mut self) -> Result<TermStateEnum> {
+      ConcreteTermsEnum::term_state(self)
+    }
+
+    fn try_reuse_postings(&mut self, reuse: &mut Self::PostingsEnum, flags: i32) -> Result<bool> {
+      ConcreteTermsEnum::try_reuse_postings(self, reuse, flags)
+    }
+
+    fn postings_with_flags(
+      &mut self,
+      reuse: Option<Self::PostingsEnum>,
+      flags: i32,
+    ) -> Result<Self::PostingsEnum> {
+      ConcreteTermsEnum::postings_with_flags(self, reuse, flags)
+    }
+  }
+
+  pub type RewriteSupplier<T> =
+    crate::core::search::abstract_multi_term_query_constant_score_wrapper::ScorerSupplierImpl<
+      T,
+      Box<dyn TermsEnum<PostingsEnum = TermsPosting<T>>>,
+      (),
+    >;
+
+  impl<P: PostingsEnum> TermsEnum for Box<dyn TermsEnum<PostingsEnum = P>> {
+    type PostingsEnum = P;
+
+    fn next(&mut self) -> Result<Option<BytesRefValueEnum<'_>>> {
+      self.as_mut().next()
+    }
+
+    fn term(&self) -> Result<BytesRefValueEnum<'_>> {
+      self.as_ref().term()
+    }
+
+    fn doc_freq(&mut self) -> Result<i32> {
+      self.as_mut().doc_freq()
+    }
+
+    fn total_term_freq(&mut self) -> Result<i64> {
+      self.as_mut().total_term_freq()
+    }
+
+    fn term_state(&mut self) -> Result<TermStateEnum> {
+      self.as_mut().term_state()
+    }
+
+    fn try_reuse_postings(&mut self, reuse: &mut P, flags: i32) -> Result<bool> {
+      self.as_mut().try_reuse_postings(reuse, flags)
+    }
+
+    fn postings_with_flags(&mut self, reuse: Option<P>, flags: i32) -> Result<P> {
+      self.as_mut().postings_with_flags(reuse, flags)
+    }
+  }
+}

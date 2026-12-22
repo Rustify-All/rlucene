@@ -43,6 +43,7 @@ use crate::core::util::io_utils::IOUtils;
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::analysis::mock_tokenizer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
+use crate::test_framework::core::search::similarity::search_similarity;
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, at_least_usize, new_directory_shared, new_index_writer_config_with_analyzer,
   new_merge_policy_with_mock_mp, new_searcher_with_reader, new_string_field, new_text_field,
@@ -626,7 +627,7 @@ fn test_single_query_exact_match_scores_highest() -> Result<()> {
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       reader,
-      Arc::new(classic_similarity::new()),
+      search_similarity(classic_similarity::new()),
     )?;
 
   writer.close(&mut random)?;
@@ -676,7 +677,7 @@ fn test_multiple_queries_idf_works() -> Result<()> {
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       reader,
-      Arc::new(classic_similarity::new()),
+      search_similarity(classic_similarity::new()),
     )?;
 
   writer.close(&mut random)?;

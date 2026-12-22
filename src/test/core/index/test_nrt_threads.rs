@@ -20,7 +20,7 @@ use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::standard_directory_reader::StandardDirectoryReader;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
 use crate::core::search::index_searcher::IndexSearcher;
-use crate::core::store::directory::{Directory, MockDirWrapper};
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::index::threaded_indexing_and_searching_test_case::{
@@ -35,7 +35,7 @@ use rayon::ThreadPool;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-type TestDirectory = MockDirWrapper;
+type TestDirectory = DirEnum;
 type TestDirectoryReader = StandardDirectoryReader<TestDirectory>;
 type TestIndexSearcher = ThreadedIndexSearcher<TestDirectoryReader>;
 
@@ -84,7 +84,7 @@ impl ThreadedIndexingAndSearchingTestCase for TestNRTThreads {
         *self.fixed_searcher.write() = None;
         reader.close()?;
         writer.commit()?;
-        let open_deleted_files = self.state.directory().get_open_deleted_files();
+        let open_deleted_files = self.state.directory().as_mock().get_open_deleted_files();
         if !open_deleted_files.is_empty() {
           eprintln!("OBD files: {open_deleted_files:?}");
         }
@@ -102,7 +102,7 @@ impl ThreadedIndexingAndSearchingTestCase for TestNRTThreads {
     *self.fixed_searcher.write() = None;
     reader.close()?;
 
-    let open_deleted_files = self.state.directory().get_open_deleted_files();
+    let open_deleted_files = self.state.directory().as_mock().get_open_deleted_files();
     if !open_deleted_files.is_empty() {
       eprintln!("OBD files: {open_deleted_files:?}");
     }
@@ -114,7 +114,7 @@ impl ThreadedIndexingAndSearchingTestCase for TestNRTThreads {
 
   fn get_directory(&self, directory: Arc<Self::Directory>) -> Arc<Self::Directory> {
     if !self.use_non_nrt_readers {
-      directory.set_assert_no_delete_open_file(true);
+      directory.as_mock().set_assert_no_delete_open_file(true);
     }
     directory
   }

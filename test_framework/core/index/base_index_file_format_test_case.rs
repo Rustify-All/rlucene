@@ -1064,7 +1064,7 @@ pub trait BaseIndexFileFormatTestCase: Sized {
     dir.set_throttling(Throttling::Never);
     dir.set_use_slow_open_closers(false);
     dir.set_random_io_exception_rate(0.001); // More rare.
-    let dir = std::sync::Arc::new(dir);
+    let directory = Arc::new(DirEnum::B(dir.clone()));
 
     // Log all errors we hit, in case we fail (for debugging).
     let mut exception_log = Vec::new();
@@ -1076,7 +1076,7 @@ pub trait BaseIndexFileFormatTestCase: Sized {
     config.set_codec(self.get_codec()?);
 
     let num_docs = at_least(random, 500);
-    let mut writer = IndexWriter::new(dir.clone(), config)?;
+    let mut writer = IndexWriter::new(directory.clone(), config)?;
     let result = (|| {
       let mut allow_already_closed = false;
       let mut field_to_type = HashMap::new();
@@ -1111,7 +1111,7 @@ pub trait BaseIndexFileFormatTestCase: Sized {
             let mut config = new_index_writer_config_with_analyzer(random, analyzer)?;
             config.set_merge_scheduler(SerialMergeScheduler::new());
             config.set_codec(self.get_codec()?);
-            writer = IndexWriter::new(dir.clone(), config)?;
+            writer = IndexWriter::new(directory.clone(), config)?;
           },
           Err(error) if error.is_io_error() => {
             self.handle_fake_io_exception(error, &mut exception_log)?;
@@ -1139,8 +1139,8 @@ pub trait BaseIndexFileFormatTestCase: Sized {
           };
 
           let flush_result = flush_result.and_then(|_| {
-            if directory_reader::index_exists(dir.as_ref())? {
-              TestUtil::check_index(random, dir.clone())?;
+            if directory_reader::index_exists(directory.as_ref())? {
+              TestUtil::check_index(random, directory.clone())?;
             }
             Ok(())
           });
@@ -1157,7 +1157,7 @@ pub trait BaseIndexFileFormatTestCase: Sized {
               let mut config = new_index_writer_config_with_analyzer(random, analyzer)?;
               config.set_merge_scheduler(SerialMergeScheduler::new());
               config.set_codec(self.get_codec()?);
-              writer = IndexWriter::new(dir.clone(), config)?;
+              writer = IndexWriter::new(directory.clone(), config)?;
             },
             Err(error) if error.is_io_error() => {
               self.handle_fake_io_exception(error, &mut exception_log)?;

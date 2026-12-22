@@ -24,7 +24,7 @@ use crate::core::index::index_writer::IndexWriter;
 use crate::core::index::live_index_writer_config::LiveIndexWriterConfig;
 use crate::core::index::merge_scheduler::MergeSchedulerEnum;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
-use crate::core::store::directory::{Directory, MockDirWrapper};
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::store::no_lock_factory::NoLockFactory;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
@@ -40,7 +40,7 @@ use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 
-type CrashDirectory = MockDirWrapper;
+type CrashDirectory = DirEnum;
 type CrashIndexWriter = IndexWriter<CrashDirectory>;
 
 #[allow(dead_code)] // for quick search
@@ -51,7 +51,10 @@ fn init_index(
   initial_commit: bool,
   field_to_type: &mut HashMap<String, FieldType>,
 ) -> Result<Arc<CrashIndexWriter>> {
-  let dir = Arc::new(new_mock_directory_with_lock_factory(random, NoLockFactory)?);
+  let dir = Arc::new(DirEnum::B(new_mock_directory_with_lock_factory(
+    random,
+    NoLockFactory,
+  )?));
   init_index_with_directory(random, dir, initial_commit, true, field_to_type)
 }
 
@@ -95,9 +98,9 @@ fn init_index_with_directory(
 fn crash(writer: &CrashIndexWriter) -> Result<()> {
   let dir = writer.get_directory();
   TestUtil::sync_concurrent_merges(writer)?;
-  dir.crash()?;
+  dir.as_mock().crash()?;
   TestUtil::sync_concurrent_merges(writer)?;
-  dir.clear_crash();
+  dir.as_mock().clear_crash();
   Ok(())
 }
 
@@ -113,7 +116,7 @@ fn test_crash_while_indexing() -> Result<()> {
 
   // We create leftover files because merging could be
   // running when we crash:
-  dir.set_assert_no_unrefenced_files_on_close(false);
+  dir.as_mock().set_assert_no_unrefenced_files_on_close(false);
 
   crash(writer.as_ref())?;
 
@@ -144,7 +147,7 @@ fn test_writer_after_crash() -> Result<()> {
 
   // We create leftover files because merging could be
   // running / store files could be open when we crash:
-  dir.set_assert_no_unrefenced_files_on_close(false);
+  dir.as_mock().set_assert_no_unrefenced_files_on_close(false);
 
   crash(writer.as_ref())?;
   writer = init_index_with_directory(&mut random, dir.clone(), false, true, &mut field_to_type)?;
@@ -174,7 +177,7 @@ fn test_crash_after_reopen() -> Result<()> {
 
   // We create leftover files because merging could be
   // running when we crash:
-  dir.set_assert_no_unrefenced_files_on_close(false);
+  dir.as_mock().set_assert_no_unrefenced_files_on_close(false);
 
   writer.close()?;
   writer = init_index_with_directory(&mut random, dir.clone(), false, true, &mut field_to_type)?;
@@ -213,7 +216,7 @@ fn test_crash_after_close() -> Result<()> {
   let dir = writer.get_directory();
 
   writer.close()?;
-  dir.crash()?;
+  dir.as_mock().crash()?;
 
   /*
   let mut files = dir.list_all()?;
@@ -234,10 +237,10 @@ fn test_crash_after_close() -> Result<()> {
 fn test_crash_after_close_no_wait() -> Result<()> {
   let mut random = random();
   let mut field_to_type = HashMap::new();
-  let dir = Arc::new(new_mock_directory_with_lock_factory(
+  let dir = Arc::new(DirEnum::B(new_mock_directory_with_lock_factory(
     &mut random,
     NoLockFactory,
-  )?);
+  )?));
   let writer =
     init_index_with_directory(&mut random, dir.clone(), false, false, &mut field_to_type)?;
 
@@ -250,7 +253,7 @@ fn test_crash_after_close_no_wait() -> Result<()> {
     Err(payload) => resume_unwind(payload),
   }
 
-  dir.crash()?;
+  dir.as_mock().crash()?;
 
   /*
   let mut files = dir.list_all()?;

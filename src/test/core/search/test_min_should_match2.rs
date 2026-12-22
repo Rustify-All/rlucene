@@ -19,6 +19,7 @@ use crate::core::search::approximation_disi::ApproximationBitSetAccess;
 use crate::core::search::approximation_disi::ApproximationDISI;
 use crate::core::search::doc_id_set_iterator::BitSetIteratorAccess;
 use crate::core::search::two_phase_iterator::TwoPhaseIterator;
+use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
 use crate::test_framework::core::search::test_scorer::TestScorer;
 
 use crate::core::document::document::Document;
@@ -79,17 +80,11 @@ enum Mode {
   BulkScorer,
   DocValues,
 }
-static CONTEXT: LazyLock<
-  DefaultIndexSearchLR<crate::core::search::similarities_impl::tf_idf_similarity::TFIDFSimilarity>,
-> = LazyLock::new(|| {
+static CONTEXT: LazyLock<DefaultIndexSearchLR<SearchSimilarity>> = LazyLock::new(|| {
   let mut random = random();
   set_up(&mut random).expect("failed to initialize TestMinShouldMatch2")
 });
-fn set_up<R>(
-  random: &mut R,
-) -> Result<
-  DefaultIndexSearchLR<crate::core::search::similarities_impl::tf_idf_similarity::TFIDFSimilarity>,
->
+fn set_up<R>(random: &mut R) -> Result<DefaultIndexSearchLR<SearchSimilarity>>
 where
   R: Rng + ?Sized,
 {
@@ -122,7 +117,7 @@ where
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       get_only_leaf_reader(&reader)?,
-      std::sync::Arc::new(classic_similarity::new()),
+      search_similarity(classic_similarity::new()),
     )?;
 
   Ok(searcher)

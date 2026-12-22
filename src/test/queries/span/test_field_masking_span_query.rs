@@ -43,6 +43,7 @@ use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::check_hits::CheckHits;
 use crate::test_framework::core::search::query_utils::QueryUtils;
+use crate::test_framework::core::search::similarity::search_similarity;
 use crate::test_framework::core::util::lucene_test_case::{
   get_only_leaf_reader, new_directory_shared, new_index_writer_config_with_analyzer,
   new_log_merge_policy, new_searcher_with_reader, new_searcher_with_reader_and_similarity,
@@ -349,7 +350,7 @@ fn test_simple1() -> Result<()> {
 fn test_simple2() -> Result<()> {
   // With --ignored, explicitly satisfy Java's TFIDF similarity assumption.
   let test = TestFieldMaskingSpanQuery::before_class(|reader| {
-    new_searcher_with_reader_and_similarity(reader, Arc::new(classic_similarity::new()))
+    new_searcher_with_reader_and_similarity(reader, search_similarity(classic_similarity::new()))
   })?;
   let q1 = SpanTermQuery::new(Term::from_text("gender", "female"));
   let q2 = SpanTermQuery::new(Term::from_text("last", "smith"));
@@ -455,7 +456,7 @@ fn test_spans1() -> Result<()> {
 fn test_spans2() -> Result<()> {
   // With --ignored, explicitly satisfy Java's TFIDF similarity assumption.
   let test = TestFieldMaskingSpanQuery::before_class(|reader| {
-    new_searcher_with_reader_and_similarity(reader, Arc::new(classic_similarity::new()))
+    new_searcher_with_reader_and_similarity(reader, search_similarity(classic_similarity::new()))
   })?;
   let q_a1 = SpanTermQuery::new(Term::from_text("gender", "female"));
   let q_a2 = SpanTermQuery::new(Term::from_text("first", "james"));

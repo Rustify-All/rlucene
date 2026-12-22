@@ -60,7 +60,7 @@ use crate::test_framework::core::util::failure_context::{ExecutionMethod, Failur
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, is_night_mode, new_directory_shared, new_index_writer_config,
   new_index_writer_config_with_analyzer, new_log_merge_policy,
-  new_log_merge_policy_with_merge_factor, new_mock_directory, new_text_field, random,
+  new_log_merge_policy_with_merge_factor, new_mock_directory_shared, new_text_field, random,
   random_from_seed,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
@@ -1224,9 +1224,9 @@ fn test_nrt_open_exceptions() -> Result<()> {
   // LUCENE-5262: test that several failed attempts to obtain an NRT reader
   // don't leak file handles.
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   let should_fail = Arc::new(AtomicBool::new(false));
-  dir.fail_on(Box::new(FailOnGetReadOnlyClone {
+  dir.as_mock().fail_on(Box::new(FailOnGetReadOnlyClone {
     do_fail: false,
     should_fail: should_fail.clone(),
   }));

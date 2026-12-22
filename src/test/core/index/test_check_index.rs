@@ -47,7 +47,8 @@ use crate::test_framework::core::analysis::{canned_token_stream::CannedTokenStre
 use crate::test_framework::core::index::base_test_check_index::BaseTestCheckIndex;
 use crate::test_framework::core::index::test_check_index::DeleteNothingIndexDeletionPolicy;
 use crate::test_framework::core::util::lucene_test_case::{
-  new_directory_shared, new_index_writer_config, new_mock_directory, random, slow_file_exists,
+  new_directory_shared, new_index_writer_config, new_mock_directory_shared, random,
+  slow_file_exists,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use rand::prelude::StdRng;
@@ -389,7 +390,7 @@ where
 #[test]
 fn test_prior_broken_commit_point() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
 
   // disable this normally useful test infra feature since this test intentionally leaves broken
   // indices:

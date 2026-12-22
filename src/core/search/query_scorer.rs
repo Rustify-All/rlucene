@@ -327,19 +327,27 @@ macro_rules! boxed_query_bulk {
   ($variant:ident, $owner:ident) => {
     DefaultQueryBulkScorer::$variant(crate::core::search::weight::DefaultBulkScorer::new($owner))
   };
-  ($variant:ident, $owner:ident, test $(, as $bulk:ty)?) => {{
+}
+
+// A test-erased scorer already implements TestScorer. Share its forwarding
+// methods and give DefaultBulkScorer the original scorer when it takes ownership.
+macro_rules! convert_boxed_scorer {
+  ($owner:expr) => {
+    BuiltinQueryScorer { inner: $owner }
+  };
+  ($owner:expr, test) => {{
     #[cfg(not(test))]
     {
-      boxed_query_bulk!($variant, $owner $(, as $bulk)?)
+      convert_boxed_scorer!($owner)
     }
     #[cfg(test)]
     {
-      DefaultQueryBulkScorer::from_test_scorer($owner)
+      let scorer: Box<dyn crate::test_framework::core::search::test_scorer::TestScorer> = $owner;
+      scorer.into_query_scorer()
     }
   }};
 }
 
-// The `=> test` entries share the test-only bulk scorer while keeping their concrete query scorers.
 macro_rules! scorer_nodes {
   (boxed { $( $(#[$attrs:meta])* $variant:ident: $ty:ty $(as $bulk:ty)? $(=> $erase_in:ident)?, )+ }
    inline_constant_score { $( $inline:ident: $inline_ty:ty, )+ }) => {
@@ -377,7 +385,7 @@ macro_rules! scorer_nodes {
         self.inner.into_default_bulk()
       }
     }
-    $( $(#[$attrs])* scorer_dispatch!($ty, owner, boxed_query_bulk!($variant, owner $(, $erase_in)? $(, as $bulk)?)); )+
+    $( $(#[$attrs])* $(#[cfg(not($erase_in))])? scorer_dispatch!($ty, owner, boxed_query_bulk!($variant, owner $(, as $bulk)?)); )+
     $( scorer_dispatch!($inline_ty, owner, {
       #[cfg(not(test))]
       {
@@ -393,10 +401,10 @@ macro_rules! scorer_nodes {
 
     $( $(#[$attrs])* impl<ST: ScorerTypes> IntoQueryScorer<ST> for $ty {
       fn into_query_scorer(self) -> BuiltinQueryScorer<ST> {
-        BuiltinQueryScorer { inner: Box::new(self) }
+        convert_boxed_scorer!(Box::new(self) $(, $erase_in)?)
       }
       fn into_query_scorer_from_box(self: Box<Self>) -> BuiltinQueryScorer<ST> {
-        BuiltinQueryScorer { inner: self }
+        convert_boxed_scorer!(self $(, $erase_in)?)
       }
     } )+
 

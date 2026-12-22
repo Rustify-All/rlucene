@@ -30,6 +30,7 @@ use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::search::base_explanation_test_case::{
   BaseExplanationTestCase, BaseExplanationTestContext, FIELD, before_class_test_explanations,
 };
+use crate::test_framework::core::search::similarity::search_similarity;
 use crate::test_framework::core::util::lucene_test_case::random;
 use parking_lot::Mutex;
 use rand::Rng;
@@ -75,7 +76,7 @@ impl BaseExplanationTestCase for TestComplexExplanations {
     let searcher =
       crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
         searcher.get_index_reader().clone(),
-        std::sync::Arc::new(classic_similarity::new()),
+        search_similarity(classic_similarity::new()),
       )?;
     self.default_q_test(random, &searcher, q, exp_doc_nrs)
   }

@@ -25,7 +25,7 @@ use crate::core::index::terms::{Terms, TermsPosting};
 use crate::core::index::terms_enum::TermsEnum;
 use crate::core::search::abstract_multi_term_query_constant_score_wrapper::{
   MultiTermRewritingWeight, RewritingWeight, RewritingWeightBase, TermAndState,
-  WeightOrDocIdSetIterator,
+  WeightOrDocIdSetIterator, rewrite,
 };
 use crate::core::search::boolean_clause::Occur;
 use crate::core::search::constant_score_query::ConstantScoreQuery;
@@ -203,7 +203,7 @@ impl RewritingWeightBase for StandardRewritingWeight {
   where
     SIM: Similarity,
     T: Terms,
-    TE: TermsEnum<PostingsEnum = <T::TermsEnum as TermsEnum>::PostingsEnum>,
+    TE: rewrite::TermsEnum<PostingsEnum = TermsPosting<T>>,
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
     TermsPosting<T>: 'static,

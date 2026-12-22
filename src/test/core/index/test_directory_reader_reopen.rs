@@ -63,7 +63,7 @@ use crate::test_framework::core::util::failure_context::{ExecutionMethod, Failur
 use crate::test_framework::core::util::lucene_test_case::{
   get_only_leaf_reader, new_directory_shared, new_index_writer_config,
   new_index_writer_config_with_analyzer, new_log_merge_policy,
-  new_log_merge_policy_with_merge_factor, new_mock_directory, new_string_field, random,
+  new_log_merge_policy_with_merge_factor, new_mock_directory_shared, new_string_field, random,
   random_from_seed,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
@@ -1057,7 +1057,7 @@ fn test_open_if_changed_nrt_to_commit() -> Result<()> {
 #[test]
 fn test_over_dec_ref_during_reopen() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
 
   let analyzer = MockAnalyzer::new(&mut random);
   let mut iwc = IndexWriterConfig::with_analyzer(analyzer)?;
@@ -1080,7 +1080,7 @@ fn test_over_dec_ref_during_reopen() -> Result<()> {
   w.commit()?;
 
   // Fail when reopen tries to open the live docs file:
-  dir.fail_on(Box::new(FailOnReadLiveDocs {
+  dir.as_mock().fail_on(Box::new(FailOnReadLiveDocs {
     do_fail: false,
     failed: false,
   }));

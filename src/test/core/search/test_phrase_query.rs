@@ -54,6 +54,7 @@ use crate::test_framework::core::analysis::{canned_token_stream::CannedTokenStre
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::check_hits::CheckHits;
 use crate::test_framework::core::search::query_utils::QueryUtils;
+use crate::test_framework::core::search::similarity::search_similarity;
 use crate::test_framework::core::util::DefaultIndexSearchCR;
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, at_least_usize, is_night_mode, new_directory_shared, new_index_writer_config,
@@ -506,7 +507,7 @@ fn test_slop_scoring() -> Result<()> {
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       reader,
-      std::sync::Arc::new(classic_similarity::new()),
+      search_similarity(classic_similarity::new()),
     )?;
 
   let query = PhraseQuery::from_terms(i32::MAX as usize, "field", ["firstname", "lastname"])?;

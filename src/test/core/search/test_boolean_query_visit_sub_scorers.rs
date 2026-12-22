@@ -25,6 +25,7 @@ use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::scorer_index_searcher::ScorerIndexSearcher;
+use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
 use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_index_writer_config_with_analyzer, new_log_merge_policy,
   new_searcher_with_wrap_assert,
@@ -44,9 +45,7 @@ pub struct TestBooleanQueryVisitSubScorers;
 fn set_up<R: Rng + ?Sized>(
   random: &mut R,
 ) -> Result<(
-  DefaultIndexSearchCRShared<
-    crate::core::search::similarities_impl::tf_idf_similarity::TFIDFSimilarity,
-  >,
+  DefaultIndexSearchCRShared<SearchSimilarity>,
   ScorerIndexSearcher<DefaultCRReaderShared>,
 )>
 where
@@ -84,13 +83,12 @@ where
   let reader = Arc::new(writer.get_reader(random)?);
   writer.close(random)?;
 
-  let searcher: DefaultIndexSearchCRShared<
-    crate::core::search::similarities_impl::tf_idf_similarity::TFIDFSimilarity,
-  > = crate::test_framework::core::util::lucene_test_case::new_searcher_with_similarity(
-    random,
-    reader.clone(),
-    Arc::new(classic_similarity::new()),
-  )?;
+  let searcher: DefaultIndexSearchCRShared<SearchSimilarity> =
+    crate::test_framework::core::util::lucene_test_case::new_searcher_with_similarity(
+      random,
+      reader.clone(),
+      search_similarity(classic_similarity::new()),
+    )?;
 
   let scorer_searcher: ScorerIndexSearcher<DefaultCRReaderShared> =
     ScorerIndexSearcher::new(reader);

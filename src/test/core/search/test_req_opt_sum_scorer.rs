@@ -47,6 +47,7 @@ use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::check_hits::CheckHits;
 use crate::test_framework::core::search::random_approximation_query::RandomApproximationQuery;
 use crate::test_framework::core::search::similarity::new_simple_similarity;
+use crate::test_framework::core::search::similarity::search_similarity;
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, new_directory_shared, new_index_writer_config, new_log_merge_policy,
   new_log_merge_policy_with_cfs, new_searcher_with_reader, random,
@@ -222,7 +223,7 @@ fn test_max_block() -> Result<()> {
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       reader,
-      std::sync::Arc::new(new_simple_similarity()),
+      search_similarity(new_simple_similarity()),
     )?;
 
   let req_q = TermQuery::new(Term::from_text("foo", "a"));

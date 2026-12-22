@@ -23,6 +23,7 @@ use crate::core::document::fields::Fields;
 use crate::core::document::long_point::LongPoint;
 use crate::core::document::string_field::StringField;
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
+use crate::test_framework::core::search::similarity::search_similarity;
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, new_directory_shared, new_index_writer_config, new_index_writer_config_with_analyzer,
   new_log_merge_policy, new_search_executor, new_searcher_with_reader, new_string_field,
@@ -339,7 +340,7 @@ fn test_null_or_sub_scorer() -> Result<()> {
   let s =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       reader,
-      std::sync::Arc::new(classic_similarity::new()),
+      search_similarity(classic_similarity::new()),
     )?;
 
   let mut q = Builder::new();

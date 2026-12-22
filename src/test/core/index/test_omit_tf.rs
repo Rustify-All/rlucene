@@ -44,6 +44,7 @@ use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
+use crate::test_framework::core::search::similarity::search_similarity;
 pub use crate::test_framework::core::search::similarity::{
   SimpleSimilarity1, new_simple_similarity1,
 };
@@ -248,7 +249,7 @@ fn test_basic() -> Result<()> {
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       reader,
-      std::sync::Arc::new(new_simple_similarity1()),
+      search_similarity(new_simple_similarity1()),
     )?;
 
   let a = Term::from_text("noTf", term);

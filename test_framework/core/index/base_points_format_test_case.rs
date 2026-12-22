@@ -261,7 +261,7 @@ pub trait BasePointsFormatTestCase:
       dir.set_random_io_exception_rate_on_open(0.05);
 
       let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let dir = Arc::new(dir.clone());
+        let dir = Arc::new(DirEnum::B(dir.clone()));
         self.verify_with_expect_exceptions(
           random,
           dir,

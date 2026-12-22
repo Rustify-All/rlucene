@@ -39,7 +39,7 @@ use crate::test_framework::core::util::failure_context::{
   ExecutionMethod, ExecutionOwner, FailureContext,
 };
 use crate::test_framework::core::util::lucene_test_case::{
-  new_directory_shared, new_index_writer_config_with_analyzer, new_mock_directory, random,
+  new_directory_shared, new_index_writer_config_with_analyzer, new_mock_directory_shared, random,
 };
 
 #[allow(dead_code)] // for quick search
@@ -128,7 +128,7 @@ where
 fn test_existing_snapshots() -> Result<()> {
   let mut random = random();
   let num_snapshots = 3;
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   let writer = IndexWriter::new(
     dir.clone(),
     get_config(&mut random, get_deletion_policy(dir.clone())?)?,
@@ -148,8 +148,8 @@ fn test_existing_snapshots() -> Result<()> {
   assert_eq!(1, count);
 
   // Make sure we fsync:
-  dir.crash()?;
-  dir.clear_crash();
+  dir.as_mock().crash()?;
+  dir.as_mock().clear_crash();
 
   // Re-initialize and verify snapshots were persisted
   let psdp = PersistentSnapshotDeletionPolicy::with_open_mode(
@@ -220,9 +220,11 @@ fn test_missing_snapshots() -> Result<()> {
 #[test]
 fn test_exception_during_save() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   let fail_on_persist = Arc::new(AtomicBool::new(false));
-  dir.fail_on(Box::new(FailOnPersist::new(fail_on_persist.clone())));
+  dir
+    .as_mock()
+    .fail_on(Box::new(FailOnPersist::new(fail_on_persist.clone())));
   let writer = IndexWriter::new(
     dir.clone(),
     get_config(

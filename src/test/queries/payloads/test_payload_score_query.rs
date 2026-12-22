@@ -51,6 +51,7 @@ use crate::queries::span::span_term_query::SpanTermQuery;
 use crate::test_framework::core::analysis::mock_tokenizer::{MockTokenizer, SIMPLE};
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::query_utils::QueryUtils;
+use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
 use crate::test_framework::core::util::DefaultIndexSearchCRShared;
 use crate::test_framework::core::util::english::English;
 use crate::test_framework::core::util::lucene_test_case::{
@@ -83,7 +84,7 @@ impl TestPayloadScoreQuery {
   }
 
   fn check_query_with_span_score<F>(
-    searcher: &DefaultIndexSearchCRShared<TFIDFSimilarity>,
+    searcher: &DefaultIndexSearchCRShared<SearchSimilarity>,
     query: SpanQueryEnum,
     function: F,
     include_span_score: bool,
@@ -225,8 +226,11 @@ fn test_nested_near_query() -> Result<()> {
   // Check that include_span_score makes a difference with ClassicSimilarity.
   // A separate searcher over the same reader keeps the shared fixture immutable.
   let reader = Arc::clone(SEARCHER.get_top_reader_context().reader());
-  let searcher =
-    new_searcher_with_similarity(&mut random(), reader, Arc::new(classic_similarity::new()))?;
+  let searcher = new_searcher_with_similarity(
+    &mut random(),
+    reader,
+    search_similarity(classic_similarity::new()),
+  )?;
   TestPayloadScoreQuery::check_query_with_span_score(
     &searcher,
     query.clone().into(),
@@ -369,7 +373,7 @@ fn test_rewrite() -> Result<()> {
 }
 
 // The searcher keeps the shared reader and directory alive for the test process.
-static SEARCHER: LazyLock<DefaultIndexSearchCRShared<TFIDFSimilarity>> = LazyLock::new(|| {
+static SEARCHER: LazyLock<DefaultIndexSearchCRShared<SearchSimilarity>> = LazyLock::new(|| {
   TestPayloadScoreQuery::before_class().expect("failed to initialize TestPayloadScoreQuery")
 });
 
@@ -466,7 +470,7 @@ impl<TS: TokenStream<Attrs = Attributes>> Closeable for PayloadFilter<TS> {
 impl<TS: TokenStream<Attrs = Attributes>> TokenFilter for PayloadFilter<TS> {}
 
 impl TestPayloadScoreQuery {
-  fn before_class() -> Result<DefaultIndexSearchCRShared<TFIDFSimilarity>> {
+  fn before_class() -> Result<DefaultIndexSearchCRShared<SearchSimilarity>> {
     let mut random = random();
     let directory = new_directory_shared(&mut random)?;
     let analyzer: Box<dyn Analyzer> = Box::new(PayloadAnalyzer {
@@ -501,7 +505,7 @@ impl TestPayloadScoreQuery {
     writer.close(&mut random)?;
 
     let similarity = TFIDFSimilarity::new(TFIDFSubEnum::custom(JustScorePayloadSimilarity));
-    new_searcher_with_similarity(&mut random, reader, Arc::new(similarity))
+    new_searcher_with_similarity(&mut random, reader, search_similarity(similarity))
   }
 }
 

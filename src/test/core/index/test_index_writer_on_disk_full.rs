@@ -41,8 +41,8 @@ use crate::test_framework::core::store::mock_directory_wrapper::{Failure, MockDi
 use crate::test_framework::core::util::failure_context::{ExecutionMethod, FailureContext};
 use crate::test_framework::core::util::lucene_test_case::{
   is_night_mode, new_directory_shared, new_index_writer_config_with_analyzer,
-  new_log_merge_policy_with_cfs, new_mock_directory, new_searcher_with_reader, new_text_field,
-  random,
+  new_log_merge_policy_with_cfs, new_mock_directory_shared, new_searcher_with_reader,
+  new_text_field, random,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use rand::{Rng, RngExt};
@@ -194,7 +194,7 @@ fn test_add_index_on_disk_full() -> Result<()> {
 
   // Now, build a starting index that has START_COUNT docs.  We
   // will then try to addIndexes into a copy of this:
-  let start_dir = Arc::new(new_mock_directory(&mut random)?);
+  let start_dir = new_mock_directory_shared(&mut random)?;
   let analyzer = MockAnalyzer::new(&mut random);
   let writer = IndexWriter::new(
     start_dir.clone(),
@@ -229,7 +229,7 @@ fn test_add_index_on_disk_full() -> Result<()> {
   // succeed and index should show all documents were
   // added.
 
-  let disk_usage = start_dir.size_in_bytes()?;
+  let disk_usage = start_dir.as_mock().size_in_bytes()?;
 
   let mut start_disk_usage = 0_i64;
   for file in start_dir.list_all()? {
@@ -521,7 +521,7 @@ where
 #[test]
 fn test_corruption_after_disk_full_during_merge() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   let mut mp = LogMergePolicy::log_doc();
   mp.set_merge_factor(2)?;
   let analyzer = MockAnalyzer::new(&mut random);
@@ -548,7 +548,7 @@ fn test_corruption_after_disk_full_during_merge() -> Result<()> {
   // disk fills up!
   let ftdm = FailTwiceDuringMerge::new();
   ftdm.set_do_fail();
-  dir.fail_on(Box::new(ftdm.clone()));
+  dir.as_mock().fail_on(Box::new(ftdm.clone()));
   match w.commit() {
     Err(error) if error.is_io_error() => {},
     Err(error) => {
@@ -582,7 +582,7 @@ fn test_corruption_after_disk_full_during_merge() -> Result<()> {
 #[test]
 fn test_immediate_disk_full() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   let analyzer = MockAnalyzer::new(&mut random);
   let mut config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   config.set_max_buffered_docs(2);
@@ -590,7 +590,9 @@ fn test_immediate_disk_full() -> Result<()> {
   config.set_commit_on_close(false);
   let writer = IndexWriter::new(dir.clone(), config)?;
   writer.commit()?; // empty commit, to not create confusing situation with first commit
-  dir.set_max_size_in_bytes(std::cmp::max(1, dir.size_in_bytes()?));
+  dir
+    .as_mock()
+    .set_max_size_in_bytes(std::cmp::max(1, dir.as_mock().size_in_bytes()?));
   let mut doc = Document::new();
   let custom_type = FieldType::from_ref(&*crate::core::document::text_field::TYPE_STORED)?;
   doc.add(Field::new(

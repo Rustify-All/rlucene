@@ -17,6 +17,7 @@
 use crate::core::document::document::Document;
 use crate::core::document::field::Store;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
+use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
 use crate::test_framework::core::util::lucene_test_case::{
   is_light_mode, new_directory_shared, new_index_writer_config, new_searcher_with_reader,
   new_text_field, random,
@@ -38,26 +39,13 @@ use rand::Rng;
 #[allow(dead_code)]
 struct TestRawTFSimilarity;
 
-static LIGHT_SEARCHER: LazyLock<
-  Arc<
-    DefaultIndexSearchCR<
-      crate::core::search::similarities_impl::raw_tf_similarity::RawTFSimilarity,
-    >,
-  >,
-> = LazyLock::new(|| {
-  let mut random = random();
-  Arc::new(build_set_up(&mut random).expect("failed to initialize TestRawTFSimilarity"))
-});
+static LIGHT_SEARCHER: LazyLock<Arc<DefaultIndexSearchCR<SearchSimilarity>>> =
+  LazyLock::new(|| {
+    let mut random = random();
+    Arc::new(build_set_up(&mut random).expect("failed to initialize TestRawTFSimilarity"))
+  });
 
-fn set_up<R>(
-  random: &mut R,
-) -> Result<
-  Arc<
-    DefaultIndexSearchCR<
-      crate::core::search::similarities_impl::raw_tf_similarity::RawTFSimilarity,
-    >,
-  >,
->
+fn set_up<R>(random: &mut R) -> Result<Arc<DefaultIndexSearchCR<SearchSimilarity>>>
 where
   R: Rng + ?Sized,
 {
@@ -68,11 +56,7 @@ where
   Ok(Arc::new(build_set_up(random)?))
 }
 
-fn build_set_up<R>(
-  random: &mut R,
-) -> Result<
-  DefaultIndexSearchCR<crate::core::search::similarities_impl::raw_tf_similarity::RawTFSimilarity>,
->
+fn build_set_up<R>(random: &mut R) -> Result<DefaultIndexSearchCR<SearchSimilarity>>
 where
   R: Rng + ?Sized,
 {
@@ -117,7 +101,7 @@ where
   let index_searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       index_reader,
-      std::sync::Arc::new(RawTFSimilarity::default()),
+      search_similarity(RawTFSimilarity::default()),
     )?;
 
   Ok(index_searcher)
@@ -147,9 +131,7 @@ fn test_three() -> Result<()> {
 }
 
 fn impl_test(
-  index_searcher: &DefaultIndexSearchCR<
-    crate::core::search::similarities_impl::raw_tf_similarity::RawTFSimilarity,
-  >,
+  index_searcher: &DefaultIndexSearchCR<SearchSimilarity>,
   text: &str,
   expected_score: f32,
 ) -> Result<()> {

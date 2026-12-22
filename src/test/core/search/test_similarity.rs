@@ -17,6 +17,7 @@
 use crate::core::document::document::Document;
 use crate::core::document::field::Store;
 use crate::core::document::text_field::TextField;
+use crate::test_framework::core::search::similarity::search_similarity;
 use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_index_writer_config_with_analyzer, new_merge_policy_with_mock_mp,
   new_searcher_with_reader, random,
@@ -83,7 +84,7 @@ fn test_similarity() -> Result<()> {
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       reader,
-      std::sync::Arc::new(new_simple_similarity()),
+      search_similarity(new_simple_similarity()),
     )?;
 
   let a = Term::from_text("field", "a");

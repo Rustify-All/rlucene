@@ -41,7 +41,7 @@ use crate::test_framework::core::index::test_tragic_index_writer_deadlock::{
   StalledMergesConcurrentMergeScheduler, TragicIndexWriter,
 };
 use crate::test_framework::core::util::lucene_test_case::{
-  new_directory_shared, new_index_writer_config, new_mock_directory, random,
+  new_directory_shared, new_index_writer_config, new_mock_directory_shared, random,
 };
 #[allow(dead_code)] // for quick search
 struct TestTragicIndexWriterDeadlock;
@@ -49,7 +49,7 @@ struct TestTragicIndexWriterDeadlock;
 #[test]
 fn test_deadlock_exc_nrt_reader_commit() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   let mut iwc = new_index_writer_config(&mut random)?;
   if matches!(iwc.get_merge_scheduler(), MergeSchedulerEnum::Concurrent(_)) {
     iwc.set_merge_scheduler(ConcurrentMergeScheduler::with_hook(
@@ -110,11 +110,11 @@ fn test_deadlock_exc_nrt_reader_commit() -> Result<()> {
       // Inspect `result` here for the captured error or panic.
     })
   };
-  dir.set_random_io_exception_rate(0.1);
+  dir.as_mock().set_random_io_exception_rate(0.1);
   starting_gun.count_down();
   let _ = commit_thread.join();
   let _ = nrt_thread.join();
-  dir.set_random_io_exception_rate(0.0);
+  dir.as_mock().set_random_io_exception_rate(0.0);
   w.close()?;
   dir.close()?;
   Ok(())

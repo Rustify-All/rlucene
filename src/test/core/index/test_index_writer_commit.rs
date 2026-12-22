@@ -44,8 +44,8 @@ use crate::test_framework::core::index::test_index_writer::{
 };
 use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_index_writer_config_with_analyzer, new_log_merge_policy,
-  new_log_merge_policy_with_merge_factor, new_mock_directory, new_searcher_with_reader, random,
-  random_from_seed,
+  new_log_merge_policy_with_merge_factor, new_mock_directory_shared, new_searcher_with_reader,
+  random, random_from_seed,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use rand::prelude::StdRng;
@@ -223,7 +223,7 @@ fn test_commit_on_close_disk_usage() -> Result<()> {
   // some arcs (which uses more space):
 
   let mut random = random();
-  let dir = new_mock_directory(&mut random)?;
+  let dir = new_mock_directory_shared(&mut random)?;
   let analyzer: Arc<dyn Analyzer> = if random.random_bool(0.5) {
     // no payloads
     Arc::new(CommitOnCloseDiskUsageNoPayloadAnalyzer::new(&mut random))
@@ -242,16 +242,16 @@ fn test_commit_on_close_disk_usage() -> Result<()> {
   iwc.set_max_buffered_docs(10);
   iwc.set_reader_pooling(false);
   iwc.set_merge_policy(new_log_merge_policy_with_merge_factor(&mut random, 10)?);
-  let writer = IndexWriter::new(Arc::new(dir.clone()), iwc)?;
+  let writer = IndexWriter::new(dir.clone(), iwc)?;
   let mut field_types = HashMap::new();
   for j in 0..30 {
     add_doc_with_index(&mut random, &writer, j, &mut field_types)?;
   }
   writer.close()?;
-  dir.reset_max_used_size_in_bytes()?;
+  dir.as_mock().reset_max_used_size_in_bytes()?;
 
-  dir.set_track_disk_usage(true);
-  let start_disk_usage = dir.get_max_used_size_in_bytes();
+  dir.as_mock().set_track_disk_usage(true);
+  let start_disk_usage = dir.as_mock().get_max_used_size_in_bytes();
   let mut iwc = new_index_writer_config_with_analyzer(
     &mut random,
     Box::new(analyzer.clone()) as Box<dyn Analyzer>,
@@ -261,20 +261,20 @@ fn test_commit_on_close_disk_usage() -> Result<()> {
   iwc.set_merge_scheduler(SerialMergeScheduler::new());
   iwc.set_reader_pooling(false);
   iwc.set_merge_policy(new_log_merge_policy_with_merge_factor(&mut random, 10)?);
-  let writer = IndexWriter::new(Arc::new(dir.clone()), iwc)?;
+  let writer = IndexWriter::new(dir.clone(), iwc)?;
 
   for j in 0..1470 {
     add_doc_with_index(&mut random, &writer, j, &mut field_types)?;
   }
-  let mid_disk_usage = dir.get_max_used_size_in_bytes();
-  dir.reset_max_used_size_in_bytes()?;
+  let mid_disk_usage = dir.as_mock().get_max_used_size_in_bytes();
+  dir.as_mock().reset_max_used_size_in_bytes()?;
   writer.force_merge(1)?;
   writer.close()?;
 
-  let reader = directory_reader::open(Arc::new(dir.clone()))?;
+  let reader = directory_reader::open(dir.clone())?;
   reader.close()?;
 
-  let end_disk_usage = dir.get_max_used_size_in_bytes();
+  let end_disk_usage = dir.as_mock().get_max_used_size_in_bytes();
 
   // Ending index is 50X as large as starting index; due
   // to 3X disk usage normally we allow 150X max

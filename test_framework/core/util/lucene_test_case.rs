@@ -792,6 +792,13 @@ where
   Ok(wrap_directory(random, directory, bare, false))
 }
 
+pub(crate) fn new_mock_directory_shared<R>(random: &mut R) -> Result<Arc<DirEnum>>
+where
+  R: Rng + ?Sized,
+{
+  Ok(Arc::new(DirEnum::from(new_mock_directory(random)?)))
+}
+
 pub(crate) fn new_mock_directory<R>(random: &mut R) -> Result<MockDirWrapper>
 where
   R: Rng + ?Sized,
@@ -955,7 +962,7 @@ where
   } else {
     let mock = MockDirectoryWrapper::new(random, directory);
     mock.set_throttling(*TEST_THROTTLING);
-    DirEnum::B(MockDirWrapper::from_inner(mock))
+    DirEnum::B(mock)
   }
 }
 

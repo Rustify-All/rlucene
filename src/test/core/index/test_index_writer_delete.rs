@@ -64,7 +64,7 @@ use crate::test_framework::core::util::lucene_test_case::random_from_seed;
 use crate::test_framework::core::util::lucene_test_case::slow_file_exists;
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, at_least_usize, new_directory_shared, new_index_writer_config,
-  new_index_writer_config_with_analyzer, new_log_merge_policy, new_mock_directory,
+  new_index_writer_config_with_analyzer, new_log_merge_policy, new_mock_directory_shared,
   new_searcher_with_reader, new_string_field, new_text_field, random,
 };
 #[cfg(feature = "nightly")]
@@ -713,8 +713,7 @@ fn do_test_operations_on_disk_full(updates: bool) -> Result<()> {
   const END_COUNT: i64 = 144;
 
   // First build up a starting index:
-  let start_dir =
-    Arc::new(crate::test_framework::core::util::lucene_test_case::new_mock_directory(&mut random)?);
+  let start_dir = new_mock_directory_shared(&mut random)?;
 
   let analyzer =
     MockAnalyzer::with_automaton(&mut random, mock_tokenizer::WHITESPACE.clone(), false);
@@ -735,7 +734,7 @@ fn do_test_operations_on_disk_full(updates: bool) -> Result<()> {
   }
   writer.close()?;
 
-  let disk_usage = start_dir.size_in_bytes()?;
+  let disk_usage = start_dir.as_mock().size_in_bytes()?;
   let mut disk_free = disk_usage + 10;
   let mut err = None;
   let mut done = false;
@@ -923,7 +922,7 @@ fn test_error_after_apply_deletes() -> Result<()> {
   // This test tests that buffered deletes are cleared when
   // an error occurs during flush.
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   let mut failure: Box<dyn Failure<_>> = Box::new(FailAfterApplyDeletes {
     do_fail: false,
     saw_maybe: false,
@@ -931,7 +930,7 @@ fn test_error_after_apply_deletes() -> Result<()> {
     thread: thread::current().id(),
   });
   failure.reset();
-  dir.fail_on(failure);
+  dir.as_mock().fail_on(failure);
 
   // create a couple of files
   let keywords = ["1", "2"];
@@ -1138,14 +1137,14 @@ fn test_error_in_docs_writer_add() -> Result<()> {
   let text = ["Amsterdam", "Venice"];
 
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   let analyzer =
     MockAnalyzer::with_automaton(&mut random, mock_tokenizer::WHITESPACE.clone(), false);
   let config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   let modifier = IndexWriter::new(dir.clone(), config)?;
   modifier.commit()?;
   failure.reset();
-  dir.fail_on(failure);
+  dir.as_mock().fail_on(failure);
 
   let mut custom1 = FieldType::new();
   custom1.set_stored(true)?;

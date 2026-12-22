@@ -32,6 +32,7 @@ use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
 use crate::core::search::explanation::Explanation;
 use crate::core::search::index_searcher::{self, IndexSearcher};
 use crate::core::search::query::{Query, QueryBase};
+use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, get_only_leaf_reader, is_light_mode, is_night_mode, new_directory_shared, new_field,
   new_index_writer_config_with_analyzer, new_log_merge_policy, new_searcher_with_reader,
@@ -65,26 +66,13 @@ use std::sync::{Arc, LazyLock};
 #[allow(dead_code)] //for quick search
 struct TestDisjunctionMaxQuery;
 const SCORE_COMP_THRESH: f32 = 0.0000f32;
-static LIGHT_SEARCHER: LazyLock<
-  Arc<
-    DefaultIndexSearchLR<
-      crate::core::search::similarities_impl::tf_idf_similarity::TFIDFSimilarity,
-    >,
-  >,
-> = LazyLock::new(|| {
-  let mut random = random();
-  Arc::new(build_set_up(&mut random).expect("failed to initialize TestDisjunctionMaxQuery"))
-});
+static LIGHT_SEARCHER: LazyLock<Arc<DefaultIndexSearchLR<SearchSimilarity>>> =
+  LazyLock::new(|| {
+    let mut random = random();
+    Arc::new(build_set_up(&mut random).expect("failed to initialize TestDisjunctionMaxQuery"))
+  });
 
-fn set_up<R>(
-  random: &mut R,
-) -> Result<
-  Arc<
-    DefaultIndexSearchLR<
-      crate::core::search::similarities_impl::tf_idf_similarity::TFIDFSimilarity,
-    >,
-  >,
->
+fn set_up<R>(random: &mut R) -> Result<Arc<DefaultIndexSearchLR<SearchSimilarity>>>
 where
   R: Rng + ?Sized,
 {
@@ -95,11 +83,7 @@ where
   Ok(Arc::new(build_set_up(random)?))
 }
 
-fn build_set_up<R>(
-  random: &mut R,
-) -> Result<
-  DefaultIndexSearchLR<crate::core::search::similarities_impl::tf_idf_similarity::TFIDFSimilarity>,
->
+fn build_set_up<R>(random: &mut R) -> Result<DefaultIndexSearchLR<SearchSimilarity>>
 where
   R: Rng + ?Sized,
 {
@@ -251,7 +235,7 @@ where
   let s =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       r,
-      std::sync::Arc::new(sim),
+      search_similarity(sim),
     )?;
 
   Ok(s)

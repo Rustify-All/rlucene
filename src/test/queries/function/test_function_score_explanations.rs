@@ -29,6 +29,7 @@ use crate::queries::function::function_score_query::FunctionScoreQuery;
 use crate::test_framework::core::search::base_explanation_test_case::{
   BaseExplanationTestCase, BaseExplanationTestContext, FIELD, before_class_test_explanations,
 };
+use crate::test_framework::core::search::similarity::search_similarity;
 use crate::test_framework::core::util::lucene_test_case::{
   new_searcher_with_reader, new_searcher_with_reader_and_similarity, random,
 };
@@ -117,7 +118,7 @@ fn test_sub_explanations() -> Result<()> {
   // Use ClassicSimilarity in order to have a queryNorm != 1.
   let searcher = new_searcher_with_reader_and_similarity(
     searcher.get_index_reader().clone(),
-    Arc::new(classic_similarity::new()),
+    search_similarity(classic_similarity::new()),
   )?;
   let expl = searcher.explain(query, 0)?;
   assert_eq!(2, expl.get_details().len());

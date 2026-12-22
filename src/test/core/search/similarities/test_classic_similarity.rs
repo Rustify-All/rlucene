@@ -23,6 +23,7 @@ use crate::core::index::term::Term;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
 use crate::core::search::boolean_clause::Occur;
 use crate::core::search::boolean_query::Builder;
+use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
 use crate::test_framework::core::util::lucene_test_case::{
   is_light_mode, new_directory_shared, new_index_writer_config, new_searcher_with_reader, random,
 };
@@ -46,26 +47,13 @@ use std::sync::{Arc, LazyLock};
 #[allow(dead_code)] // for quick search
 struct TestClassicSimilarity;
 
-static LIGHT_SEARCHER: LazyLock<
-  Arc<
-    DefaultIndexSearchCR<
-      crate::core::search::similarities_impl::tf_idf_similarity::TFIDFSimilarity,
-    >,
-  >,
-> = LazyLock::new(|| {
-  let mut random = random();
-  Arc::new(build_test_set_up(&mut random).expect("failed to initialize TestClassicSimilarity"))
-});
+static LIGHT_SEARCHER: LazyLock<Arc<DefaultIndexSearchCR<SearchSimilarity>>> =
+  LazyLock::new(|| {
+    let mut random = random();
+    Arc::new(build_test_set_up(&mut random).expect("failed to initialize TestClassicSimilarity"))
+  });
 
-fn test_set_up<R>(
-  random: &mut R,
-) -> Result<
-  Arc<
-    DefaultIndexSearchCR<
-      crate::core::search::similarities_impl::tf_idf_similarity::TFIDFSimilarity,
-    >,
-  >,
->
+fn test_set_up<R>(random: &mut R) -> Result<Arc<DefaultIndexSearchCR<SearchSimilarity>>>
 where
   R: Rng + ?Sized,
 {
@@ -76,11 +64,7 @@ where
   Ok(Arc::new(build_test_set_up(random)?))
 }
 
-fn build_test_set_up<R>(
-  random: &mut R,
-) -> Result<
-  DefaultIndexSearchCR<crate::core::search::similarities_impl::tf_idf_similarity::TFIDFSimilarity>,
->
+fn build_test_set_up<R>(random: &mut R) -> Result<DefaultIndexSearchCR<SearchSimilarity>>
 where
   R: Rng + ?Sized,
 {
@@ -97,7 +81,7 @@ where
   let index_searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       index_reader,
-      std::sync::Arc::new(classic_similarity::new()),
+      search_similarity(classic_similarity::new()),
     )?;
 
   Ok(index_searcher)

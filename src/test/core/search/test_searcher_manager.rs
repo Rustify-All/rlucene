@@ -42,7 +42,7 @@ use crate::core::search::reference_manager::RefreshListener;
 use crate::core::search::searcher_factory::{SearcherFactory, SearcherFactoryHook};
 use crate::core::search::searcher_lifetime_manager::{PruneByAge, SearcherLifetimeManager};
 use crate::core::search::searcher_manager::SearcherManager;
-use crate::core::store::directory::{DirEnum, Directory, MockDirWrapper};
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::util::bits::Bits;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::dummy::dummy_comparator::DummyComparator;
@@ -77,7 +77,7 @@ use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;
 
-type TestDirectory = MockDirWrapper;
+type TestDirectory = DirEnum;
 type TestDirectoryReader = StandardDirectoryReader<TestDirectory>;
 type TestIndexSearcher = ThreadedIndexSearcher<TestDirectoryReader>;
 

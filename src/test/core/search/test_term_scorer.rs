@@ -51,6 +51,7 @@ use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Resul
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::check_hits::CheckHits;
+use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
 use crate::test_framework::core::util::DefaultIndexSearchLR;
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, get_only_leaf_reader, is_light_mode, is_night_mode, new_directory_shared,
@@ -71,26 +72,13 @@ const FIELD: &str = "field";
 
 const VALUES: &[&str] = &["all", "dogs dogs", "like", "playing", "fetch", "all"];
 
-static LIGHT_SEARCHER: LazyLock<
-  Arc<
-    DefaultIndexSearchLR<
-      crate::core::search::similarities_impl::tf_idf_similarity::TFIDFSimilarity,
-    >,
-  >,
-> = LazyLock::new(|| {
-  let mut random = random();
-  Arc::new(build_set_up(&mut random).expect("failed to initialize TestTermScorer"))
-});
+static LIGHT_SEARCHER: LazyLock<Arc<DefaultIndexSearchLR<SearchSimilarity>>> =
+  LazyLock::new(|| {
+    let mut random = random();
+    Arc::new(build_set_up(&mut random).expect("failed to initialize TestTermScorer"))
+  });
 
-fn set_up<R>(
-  random: &mut R,
-) -> Result<
-  Arc<
-    DefaultIndexSearchLR<
-      crate::core::search::similarities_impl::tf_idf_similarity::TFIDFSimilarity,
-    >,
-  >,
->
+fn set_up<R>(random: &mut R) -> Result<Arc<DefaultIndexSearchLR<SearchSimilarity>>>
 where
   R: Rng + ?Sized,
 {
@@ -101,11 +89,7 @@ where
   Ok(Arc::new(build_set_up(random)?))
 }
 
-fn build_set_up<R>(
-  random: &mut R,
-) -> Result<
-  DefaultIndexSearchLR<crate::core::search::similarities_impl::tf_idf_similarity::TFIDFSimilarity>,
->
+fn build_set_up<R>(random: &mut R) -> Result<DefaultIndexSearchLR<SearchSimilarity>>
 where
   R: Rng + ?Sized,
 {
@@ -141,7 +125,7 @@ where
   let index_searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       index_reader,
-      std::sync::Arc::new(classic_similarity::new()),
+      search_similarity(classic_similarity::new()),
     )?;
 
   Ok(index_searcher)

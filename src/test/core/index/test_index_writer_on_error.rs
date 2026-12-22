@@ -35,7 +35,7 @@ use crate::core::index::index_writer::IndexWriter;
 use crate::core::index::serial_merge_scheduler::SerialMergeScheduler;
 use crate::core::index::term::Term;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
-use crate::core::store::directory::{Directory, MaybeNrtDirEnum, MockDirWrapper};
+use crate::core::store::directory::{DirEnum, Directory, MaybeNrtDirEnum};
 use crate::core::util::attribute_source::Attributes;
 use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
@@ -48,8 +48,8 @@ use crate::test_framework::core::util::failure_context::{
   ExecutionMethod, ExecutionOwner, FailureContext,
 };
 use crate::test_framework::core::util::lucene_test_case::{
-  at_least, is_night_mode, new_field, new_index_writer_config_with_analyzer, new_mock_directory,
-  new_string_field, new_text_field, random, random_from_seed,
+  at_least, is_night_mode, new_field, new_index_writer_config_with_analyzer,
+  new_mock_directory_shared, new_string_field, new_text_field, random, random_from_seed,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use parking_lot::Mutex;
@@ -67,7 +67,7 @@ use std::sync::Arc;
 #[allow(dead_code)] // for quick search
 struct TestIndexWriterOnError;
 
-type TestDirectory = MockDirWrapper;
+type TestDirectory = DirEnum;
 
 struct OnErrorAnalyzer {
   analyzer_seed: u64,
@@ -146,9 +146,9 @@ where
       previous_dir.as_ref().close()?;
     }
     // disable slow things: we don't rely upon sleeps here.
-    let new_dir = Arc::new(new_mock_directory(random)?);
-    new_dir.set_throttling(Throttling::Never);
-    new_dir.set_use_slow_open_closers(false);
+    let new_dir = new_mock_directory_shared(random)?;
+    new_dir.as_mock().set_throttling(Throttling::Never);
+    new_dir.as_mock().set_use_slow_open_closers(false);
     dir = Some(new_dir.clone());
 
     let analyzer = Box::new(OnErrorAnalyzer::new(analyzer_seed)) as Box<dyn Analyzer>;
@@ -162,7 +162,7 @@ where
     let writer = IndexWriter::new(new_dir.clone(), conf)?;
     writer.commit()?; // ensure there is always a commit
 
-    new_dir.fail_on(Box::new(fail_on.clone()));
+    new_dir.as_mock().fail_on(Box::new(fail_on.clone()));
 
     for i in 0..num_docs {
       let mut doc = Document::new();

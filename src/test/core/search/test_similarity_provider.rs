@@ -34,6 +34,7 @@ use crate::core::util::error::lucene_error::Result;
 use crate::core::util::io_utils::IOUtils;
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
+use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
 use crate::test_framework::core::util::DefaultIndexSearchCR;
 use crate::test_framework::core::util::lucene_test_case::{
   is_light_mode, new_directory_shared, new_index_writer_config_with_analyzer,
@@ -46,7 +47,7 @@ use std::sync::{Arc, LazyLock};
 #[allow(dead_code)] // for quick search
 pub struct TestSimilarityProvider;
 
-type ProviderSearcher = DefaultIndexSearchCR<ExampleSimilarityProvider>;
+type ProviderSearcher = DefaultIndexSearchCR<SearchSimilarity>;
 
 static LIGHT_SEARCHER: LazyLock<Arc<ProviderSearcher>> = LazyLock::new(|| {
   Arc::new(
@@ -113,7 +114,7 @@ fn build_set_up() -> Result<(ProviderSearcher, Arc<DirEnum>)> {
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       reader,
-      std::sync::Arc::new(ExampleSimilarityProvider::new()),
+      search_similarity(ExampleSimilarityProvider::new()),
     )?;
 
   Ok((searcher, directory))

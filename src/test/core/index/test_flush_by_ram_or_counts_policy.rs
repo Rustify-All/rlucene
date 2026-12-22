@@ -33,13 +33,13 @@ use crate::test_framework::core::store::mock_directory_wrapper::Throttling;
 use crate::test_framework::core::util::line_file_docs::LineFileDocs;
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, is_night_mode, new_directory_shared, new_index_writer_config_with_analyzer,
-  new_mock_directory, random, random_from_seed, rarely,
+  new_mock_directory_shared, random, random_from_seed, rarely,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use parking_lot::Mutex;
 use rand::RngExt;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::{Arc, LazyLock};
 use std::thread;
 
 #[allow(dead_code)] // for quick search
@@ -301,9 +301,9 @@ fn test_stall_control() -> Result<()> {
   let max_token_length = TestUtil::next_int(&mut random, 1, MAX_TERM_LENGTH);
   for num_threads in num_threads {
     let num_docs = AtomicI32::new(num_documents_to_index);
-    let dir = Arc::new(new_mock_directory(&mut random)?);
+    let dir = new_mock_directory_shared(&mut random)?;
     // mock a very slow harddisk sometimes here so that flushing is very slow
-    dir.set_throttling(Throttling::Sometimes);
+    dir.as_mock().set_throttling(Throttling::Sometimes);
     let mut analyzer = MockAnalyzer::new(&mut random);
     analyzer.set_max_token_length(max_token_length);
     let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;

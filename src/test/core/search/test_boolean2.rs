@@ -34,6 +34,7 @@ use crate::core::search::top_field_collector_manager::TopFieldCollectorManager;
 use crate::core::search::top_score_doc_collector_manager::TopScoreDocCollectorManager;
 use crate::core::search::wildcard_query::WildcardQuery;
 use crate::core::store::IO_CONTEXT_DEFAULT;
+use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
 
 use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::util::close::{Closeable, CloseableRef};
@@ -68,12 +69,9 @@ const DOC_FIELDS: [&str; 4] = [
   "w1 w3 xx w2 yy mm",
 ];
 pub struct TestBoolean2Context {
-  pub searcher: crate::test_framework::core::util::DefaultIndexSearchCRShared<
-    crate::core::search::similarities_impl::tf_idf_similarity::TFIDFSimilarity,
-  >,
-  pub single_segment_searcher: crate::test_framework::core::util::DefaultIndexSearchCRShared<
-    crate::core::search::similarities_impl::tf_idf_similarity::TFIDFSimilarity,
-  >,
+  pub searcher: crate::test_framework::core::util::DefaultIndexSearchCRShared<SearchSimilarity>,
+  pub single_segment_searcher:
+    crate::test_framework::core::util::DefaultIndexSearchCRShared<SearchSimilarity>,
   pub big_searcher: DefaultIndexSearchCR,
   pub mul_factor: usize,
   pub pre_filler_docs: usize,
@@ -140,7 +138,7 @@ where
   let searcher = crate::test_framework::core::util::lucene_test_case::new_searcher_with_similarity(
     random,
     Arc::new(little_reader),
-    Arc::new(classic_similarity::new()),
+    search_similarity(classic_similarity::new()),
   )?;
   // this is intentionally using the baseline sim, because it compares against bigSearcher (which
   // uses a random one)

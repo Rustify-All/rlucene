@@ -58,6 +58,7 @@ use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::check_hits::CheckHits;
+use crate::test_framework::core::search::similarity::search_similarity;
 use crate::test_framework::core::util::DefaultIndexSearchCRShared;
 use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_index_writer_config_with_analyzer, new_log_merge_policy, new_searcher,
@@ -342,7 +343,7 @@ fn test_idf() -> Result<()> {
   // Use the same reader with ClassicSimilarity without changing the shared searcher.
   let searcher = new_searcher_with_reader_and_similarity(
     SEARCHER.get_index_reader().clone(),
-    Arc::new(classic_similarity::new()),
+    search_similarity(classic_similarity::new()),
   )?;
   let vs = IDFValueSource::new("bogus", "bogus", "text", BytesRef::from_string("test"));
   assert_hits(&searcher, FunctionQuery::new(vs.clone()), [1.0, 1.0])?;
@@ -547,7 +548,7 @@ fn test_norm() -> Result<()> {
   // No norm field, so this is independent of the indexed similarity.
   let searcher = new_searcher_with_reader_and_similarity(
     SEARCHER.get_index_reader().clone(),
-    Arc::new(classic_similarity::new()),
+    search_similarity(classic_similarity::new()),
   )?;
   let vs = NormValueSource::new("byte");
   assert_hits(&searcher, FunctionQuery::new(vs.clone()), [1.0, 1.0])?;
@@ -726,7 +727,7 @@ fn test_tf() -> Result<()> {
   // No norm field (so agnostic to indexed similarity).
   let searcher = new_searcher_with_reader_and_similarity(
     SEARCHER.get_index_reader().clone(),
-    Arc::new(classic_similarity::new()),
+    search_similarity(classic_similarity::new()),
   )?;
 
   let vs = TFValueSource::new("bogus", "bogus", "text", BytesRef::from_string("test"));

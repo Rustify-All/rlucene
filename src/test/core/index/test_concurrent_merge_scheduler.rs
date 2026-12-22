@@ -56,7 +56,7 @@ use crate::test_framework::core::store::mock_directory_wrapper::{
 use crate::test_framework::core::util::failure_context::{ExecutionMethod, FailureContext};
 use crate::test_framework::core::util::lucene_test_case::{
   is_night_mode, new_directory_shared, new_index_writer_config_with_analyzer, new_log_merge_policy,
-  new_log_merge_policy_with_merge_factor, new_mock_directory, random,
+  new_log_merge_policy_with_merge_factor, new_mock_directory_shared, random,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use rand::RngExt;
@@ -127,13 +127,13 @@ where
 #[test]
 fn test_flush_exceptions() -> Result<()> {
   let mut random = random();
-  let directory = Arc::new(new_mock_directory(&mut random)?);
+  let directory = new_mock_directory_shared(&mut random)?;
   let failure = FailOnlyOnFlush {
     do_fail: Arc::new(AtomicBool::new(false)),
     hit_exc: Arc::new(AtomicBool::new(false)),
     test_thread: thread::current().id(),
   };
-  directory.fail_on(Box::new(failure.clone()));
+  directory.as_mock().fail_on(Box::new(failure.clone()));
   let analyzer = MockAnalyzer::new(&mut random);
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   iwc.set_max_buffered_docs(2);
@@ -611,7 +611,7 @@ fn test_maybe_stall_called() -> Result<()> {
 #[test]
 fn test_hang_during_rollback() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
   let analyzer = MockAnalyzer::new(&mut random);
   let mut iwc = IndexWriterConfig::with_analyzer(analyzer)?;
   iwc.set_max_buffered_docs(2);
@@ -882,7 +882,7 @@ fn test_non_spinning_defaults() -> Result<()> {
 #[test]
 fn test_no_stall_merge_threads() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(new_mock_directory(&mut random)?);
+  let dir = new_mock_directory_shared(&mut random)?;
 
   let analyzer = MockAnalyzer::new(&mut random);
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;

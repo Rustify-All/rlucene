@@ -23,7 +23,7 @@ use crate::core::index::live_index_writer_config::LiveIndexWriterConfig;
 use crate::core::index::merge_scheduler::MergeSchedulerEnum;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
 use crate::core::store::IO_CONTEXT_DEFAULT;
-use crate::core::store::directory::{Directory, MockDirWrapper};
+use crate::core::store::directory::{DirEnum, Directory};
 
 use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
@@ -47,19 +47,19 @@ struct TestIndexWriterOutOfFileDescriptors;
 #[test]
 fn test() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(new_mock_fs_directory(
+  let dir = Arc::new(DirEnum::B(new_mock_fs_directory(
     &mut random,
     create_temp_dir_with_prefix("TestIndexWriterOutOfFileDescriptors")?,
-  )?);
+  )?));
   let rate = random.random::<f64>() * 0.01;
   // println!("rate={rate}");
-  dir.set_random_io_exception_rate_on_open(rate);
+  dir.as_mock().set_random_io_exception_rate_on_open(rate);
   let iters = at_least(&mut random, 20);
   let mut docs = LineFileDocs::new(&mut random)?;
   let mut reader = None;
   let mut reader2 = None;
   let mut any = false;
-  let mut dir_copy: Option<Arc<MockDirWrapper>> = None;
+  let mut dir_copy: Option<Arc<DirEnum>> = None;
   let mut last_num_docs = 0;
   for iter in 0..iters {
     let mut writer = None;
@@ -114,7 +114,7 @@ fn test() -> Result<()> {
         }
         w.add_document(docs.next_doc()?)?;
       }
-      dir.set_random_io_exception_rate_on_open(0.0);
+      dir.as_mock().set_random_io_exception_rate_on_open(0.0);
       if let Some(merge_scheduler) = merge_scheduler {
         merge_scheduler.sync()?;
       }
@@ -131,7 +131,7 @@ fn test() -> Result<()> {
 
       // Verify numDocs only increases, to catch IndexWriter
       // accidentally deleting the index:
-      dir.set_random_io_exception_rate_on_open(0.0);
+      dir.as_mock().set_random_io_exception_rate_on_open(0.0);
       assert!(
         directory_reader::index_exists(dir.as_ref())?,
         "index does not exist"
@@ -153,7 +153,7 @@ fn test() -> Result<()> {
         last_num_docs = num_docs;
       }
       // println!("numDocs={last_num_docs}");
-      dir.set_random_io_exception_rate_on_open(rate);
+      dir.as_mock().set_random_io_exception_rate_on_open(rate);
 
       any = true;
       if cfg!(feature = "test_log_verbose") {
@@ -194,12 +194,12 @@ fn test() -> Result<()> {
     if any && reader.is_none() && random.random_bool(0.5) {
       // Make a copy of a non-empty index so we can use
       // it to addIndexes later:
-      dir.set_random_io_exception_rate_on_open(0.0);
+      dir.as_mock().set_random_io_exception_rate_on_open(0.0);
       reader = Some(directory_reader::open(dir.clone())?);
-      let copy = Arc::new(new_mock_fs_directory(
+      let copy = Arc::new(DirEnum::B(new_mock_fs_directory(
         &mut random,
         create_temp_dir_with_prefix("TestIndexWriterOutOfFileDescriptors.copy")?,
-      )?);
+      )?));
       let mut files = HashSet::new();
       let io_context = IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?;
       for file in dir.list_all()? {
@@ -220,9 +220,9 @@ fn test() -> Result<()> {
         new_index_writer_config_with_analyzer(&mut random, analyzer)?,
       )?;
       copy_writer.close()?;
-      copy.set_random_io_exception_rate(rate);
+      copy.as_mock().set_random_io_exception_rate(rate);
       dir_copy = Some(copy);
-      dir.set_random_io_exception_rate_on_open(rate);
+      dir.as_mock().set_random_io_exception_rate_on_open(rate);
     }
   }
 
