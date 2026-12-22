@@ -14,6 +14,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+mod payload_helper;
 mod test_payload_check_query;
 mod test_payload_explanations;
 mod test_payload_score_query;
+mod test_payload_span_positions;
+mod test_payload_spans;
+mod test_payload_term_query;

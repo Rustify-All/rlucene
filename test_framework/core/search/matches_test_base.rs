@@ -225,13 +225,7 @@ pub trait MatchesTestBase {
   }
 
   /// Check each document's term submatches against the expected matches.
-  #[allow(unused)]
-  fn check_term_matches<M: crate::core::search::matches_iterator::MatchesIterator>(
-    &self,
-    q: Query,
-    field: &str,
-    expected: &[&[&[TermMatch]]],
-  ) -> Result<()> {
+  fn check_term_matches(&self, q: Query, field: &str, expected: &[&[&[TermMatch]]]) -> Result<()> {
     let searcher = &self.context().searcher;
     let rewritten = searcher.rewrite(q)?;
     let weight = searcher.create_weight(rewritten, ScoreMode::Complete, 1.0)?;
@@ -255,8 +249,7 @@ pub trait MatchesTestBase {
     Ok(())
   }
 
-  #[allow(unused)]
-  fn check_terms<M: crate::core::search::matches_iterator::MatchesIterator>(
+  fn check_terms<M: MatchesIterator>(
     &self,
     expected: &[&[TermMatch]],
     mut iterator: M,
@@ -388,7 +381,6 @@ impl MatchesTestContext {
 
 /// Encapsulates a term position, start offset and end offset.
 #[derive(Clone, Debug, Eq)]
-#[allow(dead_code)]
 pub struct TermMatch {
   pub position: i32,
   pub start_offset: i32,
@@ -396,7 +388,6 @@ pub struct TermMatch {
 }
 
 impl TermMatch {
-  #[allow(unused)]
   pub fn new(position: i32, start_offset: i32, end_offset: i32) -> Self {
     Self {
       position,
