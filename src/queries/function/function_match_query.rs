@@ -192,7 +192,9 @@ where
       };
       let scorer = ConstantScoreScorer::from_tpi(self.base.score(), self.score_mode, two_phase);
       DefaultScorerSupplier::new(scorer).into()
-    }, LeafDoubleValues::Scores(_) | LeafDoubleValues::MultiplicativeBoost(_) => {
+    }, LeafDoubleValues::Scores(_)
+      | LeafDoubleValues::Wrapped(_)
+      | LeafDoubleValues::MultiplicativeBoost(_) => {
       return Err(LuceneError::illegal_state("Unexpected score-dependent values"));
     });
     Ok(Some(supplier))

@@ -28,4 +28,4 @@ mod test_index_reader_functions;
 mod test_knn_vector_similarity_functions;
 mod test_long_norm_value_source;
 mod test_sorted_set_field_source;
-mod test_value_sources;
+pub(crate) mod test_value_sources;

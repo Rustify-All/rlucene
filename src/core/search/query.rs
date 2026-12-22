@@ -394,6 +394,8 @@ define_queries! {
     #[cfg(test)]
     AssertNeedsScores => AssertNeedsScores,
     #[cfg(test)]
+    AssertScoreComputedOnce => crate::test::queries::function::test_value_sources::AssertScoreComputedOnceQuery,
+    #[cfg(test)]
     BitSet => BitSetQuery,
     #[cfg(test)]
     BlockScoreQueryWrapper => BlockScoreQueryWrapper,
@@ -568,6 +570,10 @@ impl QueryBase for Query {
       Self::AssertingSpan(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       #[cfg(test)]
       Self::AssertNeedsScores(q) => q
+        .create_weight(searcher, score_mode, boost)
+        .map(QueryWeight::<IRC, SIM>::fixture),
+      #[cfg(test)]
+      Self::AssertScoreComputedOnce(q) => q
         .create_weight(searcher, score_mode, boost)
         .map(QueryWeight::<IRC, SIM>::fixture),
       #[cfg(test)]

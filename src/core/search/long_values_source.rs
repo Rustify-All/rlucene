@@ -441,6 +441,7 @@ impl SortFiledBase for LongValuesSortField {
             if matches!(
               source,
               RewrittenDoubleValuesSource::Query(_)
+                | RewrittenDoubleValuesSource::Wrapped(_)
                 | RewrittenDoubleValuesSource::MultiplicativeBoost(_)
                 | RewrittenDoubleValuesSource::QueryBoost(_)
             ) {

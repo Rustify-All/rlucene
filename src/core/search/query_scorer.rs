@@ -103,6 +103,7 @@ use crate::queries::function::function_score_query::{
 };
 use crate::queries::function::function_values::{FloatRange, FunctionValuesEnum};
 use crate::queries::function::index_reader_functions::TermFreqDoubleValues;
+use crate::queries::function::value_source::WrappedDoubleValues;
 use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use crate::queries::function::valuesource::byte_knn_vector_field_source::ByteKnnVectorFieldSource;
 use crate::queries::function::valuesource::byte_vector_similarity_function::ByteVectorSimilarityFunction;
@@ -716,6 +717,8 @@ scorer_nodes! {
     BoostConstant: BoostFunctionScore<ST, ConstantDoubleValues> => test,
     FunctionScoreScores: QueryFunctionScore<ST, ScoresDoubleValues> => test,
     BoostScores: BoostFunctionScore<ST, ScoresDoubleValues> => test,
+    FunctionScoreWrapped: QueryFunctionScore<ST, WrappedDoubleValues<QueryFunctionValues<ST>>> => test,
+    BoostWrapped: BoostFunctionScore<ST, WrappedDoubleValues<QueryFunctionValues<ST>>> => test,
     FunctionScoreQuery: QueryFunctionScore<ST, ScoreQuery<ST>> => test,
     BoostQuery: BoostFunctionScore<ST, ScoreQuery<ST>> => test,
     FunctionScoreTwoPhaseQuery: QueryFunctionScore<ST, ScoreTwoPhaseQuery<ST>> => test,

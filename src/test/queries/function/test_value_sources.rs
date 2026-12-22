@@ -20,17 +20,39 @@ use crate::core::document::sorted_doc_values_field::SortedDocValuesField;
 use crate::core::document::string_field::StringField;
 use crate::core::document::text_field::TextField;
 use crate::core::index::BytesRef;
+use crate::core::index::index_reader::Identity;
+use crate::core::index::term::Term;
+use crate::core::search::approximation_disi::{ApproximationBitSetAccess, ApproximationDISI};
+use crate::core::search::doc_id_set_iterator::{
+  BitSetIteratorAccess, DocIdSetIterator, DocIdSetIteratorExtensions,
+};
+use crate::core::search::double_values_source::DoubleValuesSourceEnum;
+use crate::core::search::explanation::Explanation;
 use crate::core::search::field_value_hit_queue::TopFieldScoreDoc;
 use crate::core::search::index_searcher::IndexSearcher;
-use crate::core::search::query::Query;
+use crate::core::search::query::{
+  Query, QueryBase, QueryRef, QueryWeight, QueryWeightSs, QueryWeightSsScorer,
+};
+use crate::core::search::query_visitor::QueryVisitor;
+use crate::core::search::scorable::{FixedScore, Scorable};
 use crate::core::search::score_doc::ScoreDoc;
+use crate::core::search::score_mode::ScoreMode;
+use crate::core::search::scorer::{Scorer, TwoPhaseState};
+use crate::core::search::segment_cacheable::SegmentCacheable;
 use crate::core::search::similarities_impl::classic_similarity;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::sort::Sort;
 use crate::core::search::sort_field::{SortField, SortFieldType};
+use crate::core::search::term_query::TermQuery;
 use crate::core::search::top_docs::TopDocsLike;
+use crate::core::search::two_phase_iterator::TwoPhaseIterator;
+use crate::core::search::weight::{DefaultScorerSupplier, Weight};
+use crate::core::util::accountable::Accountable;
+use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::Result;
+use crate::queries::function::function_score_query::FunctionScoreQuery;
 use crate::queries::function::function_values::FloatRange;
+use crate::queries::function::value_source::WrappedDoubleValuesSource;
 use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
@@ -40,6 +62,7 @@ use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_index_writer_config_with_analyzer, new_log_merge_policy, new_searcher,
   new_searcher_with_reader_and_similarity, random,
 };
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, LazyLock};
 
 use crate::core::document::numeric_doc_values_field::NumericDocValuesField;
@@ -778,17 +801,280 @@ fn test_multi_function_helper_equivilence() -> Result<()> {
   Ok(())
 }
 
+#[derive(Clone, Debug)]
+pub struct AssertScoreComputedOnceQuery {
+  inner: Box<Query>,
+  id: Identity,
+}
+
+impl AssertScoreComputedOnceQuery {
+  fn new(query: Query) -> Self {
+    Self {
+      inner: Box::new(query),
+      id: Identity::new(),
+    }
+  }
+}
+
+impl QueryBase for AssertScoreComputedOnceQuery {
+  type Weight<IRC: IndexReaderContext + 'static, SIM: Similarity> =
+    AssertScoreComputedOnceWeight<IRC, SIM>;
+
+  fn to_string(&self, field: &str) -> Result<String> {
+    self.inner.to_string(field)
+  }
+
+  fn create_weight<IRC: IndexReaderContext + 'static, SIM: Similarity>(
+    self,
+    searcher: &IndexSearcher<IRC, SIM>,
+    score_mode: &ScoreMode,
+    boost: f32,
+  ) -> Result<Self::Weight<IRC, SIM>>
+  where
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    Ok(AssertScoreComputedOnceWeight(
+      self.inner.create_weight(searcher, score_mode, boost)?,
+    ))
+  }
+
+  fn rewrite<IRC: IndexReaderContext + 'static, SIM: Similarity>(
+    &self,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Option<Query>>
+  where
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    Ok(
+      self
+        .inner
+        .rewrite(searcher)?
+        .filter(|q| q.identity() != self.inner.identity())
+        .map(|q| Self::new(q).into()),
+    )
+  }
+
+  fn visit<QV: QueryVisitor>(&self, visitor: &mut QV) -> Result<()> {
+    self.inner.visit(visitor)
+  }
+}
+
+impl PartialEq for AssertScoreComputedOnceQuery {
+  fn eq(&self, _other: &Self) -> bool {
+    panic!("UnsupportedOperationException")
+  }
+}
+impl Eq for AssertScoreComputedOnceQuery {}
+impl Hash for AssertScoreComputedOnceQuery {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.inner.hash(state)
+  }
+}
+impl HasIdentity for AssertScoreComputedOnceQuery {
+  fn identity(&self) -> &Identity {
+    &self.id
+  }
+}
+impl Accountable for AssertScoreComputedOnceQuery {
+  fn ram_bytes_used(&self) -> Result<i64> {
+    self.inner.ram_bytes_used()
+  }
+}
+
+pub struct AssertScoreComputedOnceWeight<IRC: IndexReaderContext + 'static, SIM: Similarity>(
+  QueryWeight<IRC, SIM>,
+);
+
+impl<IRC: IndexReaderContext + 'static, SIM: Similarity> SegmentCacheable<IRC>
+  for AssertScoreComputedOnceWeight<IRC, SIM>
+{
+  fn is_cacheable(&self, ctx: &LeafReaderContext<IRC::LeafReader>) -> Result<bool> {
+    self.0.is_cacheable(ctx)
+  }
+}
+
+impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM>
+  for AssertScoreComputedOnceWeight<IRC, SIM>
+{
+  type ScorerSupplier = QueryWeightSs<IRC, SIM>;
+
+  fn scorer_supplier(
+    &self,
+    context: &LeafReaderContext<IRC::LeafReader>,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Option<Self::ScorerSupplier>>
+  where
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    let Some(inner) = self.0.scorer(context, searcher)? else {
+      return Ok(None);
+    };
+    let scorer = AssertScoreComputedOnceScorer {
+      inner,
+      last_doc_id: -1,
+    };
+    Ok(Some(
+      DefaultScorerSupplier::new(QueryWeightSsScorer::<IRC, SIM>::for_test(scorer)).into(),
+    ))
+  }
+
+  fn explain(
+    &self,
+    context: &LeafReaderContext<IRC::LeafReader>,
+    doc: i32,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Explanation>
+  where
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    self.0.explain(context, doc, searcher)
+  }
+
+  fn get_query(&self) -> QueryRef<'_> {
+    self.0.get_query()
+  }
+}
+
+struct AssertScoreComputedOnceScorer<S> {
+  inner: S,
+  last_doc_id: i32,
+}
+
+impl<S> FixedScore for AssertScoreComputedOnceScorer<S> {}
+
+impl<S: Scorer> Scorable for AssertScoreComputedOnceScorer<S> {
+  type Child<'a>
+    = S::Child<'a>
+  where
+    Self: 'a;
+
+  fn score(&mut self) -> Result<f32> {
+    assert_ne!(
+      self.last_doc_id,
+      self.doc_id(),
+      "shouldn't re-compute score"
+    );
+    self.last_doc_id = self.doc_id();
+    self.inner.score()
+  }
+
+  fn cost(&self) -> Result<i64> {
+    DocIdSetIterator::cost(self)
+  }
+}
+
+impl<S: Scorer> Scorer for AssertScoreComputedOnceScorer<S> {
+  fn scoring_doc_id(&mut self) -> Result<i32> {
+    self.inner.scoring_doc_id()
+  }
+  fn get_max_score(&mut self, up_to: i32) -> Result<f32> {
+    self.inner.get_max_score(up_to)
+  }
+  fn has_two_phase_iterator(&self) -> TwoPhaseState {
+    self.inner.has_two_phase_iterator()
+  }
+}
+
+impl<S> DocIdSetIteratorExtensions for AssertScoreComputedOnceScorer<S> {}
+impl<S> BitSetIteratorAccess for AssertScoreComputedOnceScorer<S> {}
+impl<S: Scorer> DocIdSetIterator for AssertScoreComputedOnceScorer<S> {
+  fn doc_id(&self) -> i32 {
+    self.inner.doc_id()
+  }
+  fn next_doc(&mut self) -> Result<i32> {
+    self.inner.next_doc()
+  }
+  fn advance(&mut self, target: i32) -> Result<i32> {
+    self.inner.advance(target)
+  }
+  fn cost(&self) -> Result<i64> {
+    DocIdSetIterator::cost(&self.inner)
+  }
+}
+
+impl<S: TwoPhaseIterator> ApproximationDISI for AssertScoreComputedOnceScorer<S> {
+  fn approx_doc_id(&self) -> i32 {
+    self.inner.approx_doc_id()
+  }
+
+  fn approx_next_doc(&mut self) -> Result<i32> {
+    self.inner.approx_next_doc()
+  }
+
+  fn approx_advance(&mut self, target: i32) -> Result<i32> {
+    self.inner.approx_advance(target)
+  }
+
+  fn approx_slow_advance(&mut self, target: i32) -> Result<i32> {
+    self.inner.approx_slow_advance(target)
+  }
+
+  fn approx_cost(&self) -> Result<i64> {
+    self.inner.approx_cost()
+  }
+}
+
+impl<S: TwoPhaseIterator> ApproximationBitSetAccess for AssertScoreComputedOnceScorer<S> {
+  fn approx_is_bit_iter(&self) -> bool {
+    self.inner.approx_is_bit_iter()
+  }
+
+  fn approx_get(&self, index: usize) -> Result<bool> {
+    self.inner.approx_get(index)
+  }
+
+  fn approx_set_doc_id(&mut self, doc: i32) -> Result<()> {
+    self.inner.approx_set_doc_id(doc)
+  }
+
+  fn approx_bit_set_length(&self) -> Result<usize> {
+    self.inner.approx_bit_set_length()
+  }
+}
+
+impl<S: TwoPhaseIterator> TwoPhaseIterator for AssertScoreComputedOnceScorer<S> {
+  fn matches(&mut self) -> Result<bool> {
+    self.inner.matches()
+  }
+
+  fn match_cost(&self) -> f32 {
+    self.inner.match_cost()
+  }
+}
+
 #[test]
-#[ignore = "requires ValueSource.asDoubleValuesSource and WrappedDoubleValuesSource"]
-fn test_wrapping_as_double_values() {}
+fn test_wrapping_as_double_values() -> Result<()> {
+  let q = FunctionScoreQuery::boost_by_value(
+    AssertScoreComputedOnceQuery::new(TermQuery::new(Term::from_text("text", "test")).into())
+      .into(),
+    DoubleFieldSource::new("double")
+      .as_double_values_source()
+      .into(),
+  );
+
+  let top_field_docs = SEARCHER.search(q.clone(), 1)?;
+  assert!(!top_field_docs.score_docs().is_empty());
+
+  // The query must not cache the searcher. Destructure the entire source:
+  // the Rust wrapper owns only its input, even after a search.
+  let DoubleValuesSourceEnum::MultiplicativeBoost(source1) = q.get_source() else {
+    panic!("expected a multiplicative boost")
+  };
+  let DoubleValuesSourceEnum::Wrapped(source2) = source1.boost.as_ref() else {
+    panic!("expected a wrapped double values source")
+  };
+  let WrappedDoubleValuesSource { inner } = source2.as_ref();
+  assert_eq!(inner, &DoubleFieldSource::new("double").into());
+  Ok(())
+}
 
 /// Tests the "scorer" entry in the ValueSource context.
 #[test]
-#[ignore = "requires ValueSource.asDoubleValuesSource with access to the current scorer"]
+#[ignore = "requires ScorableView to expose the current score to FunctionValues"]
 fn test_scorer_context() {}
 
 #[test]
-#[ignore = "requires ValueSource.fromDoubleValuesSource and ValueSource.asDoubleValuesSource"]
+#[ignore = "requires ValueSource.fromDoubleValuesSource"]
 fn test_building_from_double_values() {}
 
 /// Asserts that the value source exists for every document.

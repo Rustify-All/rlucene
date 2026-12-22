@@ -61,10 +61,14 @@ use crate::impl_from_for_enum;
 use crate::queries::function::function_score_query::{
   MultiplicativeBoostValuesSource, QueryBoostValues, QueryBoostValuesSource,
 };
+use crate::queries::function::function_values::LeafFunctionValues;
 use crate::queries::function::index_reader_functions::{
   IndexReaderDoubleValuesSource, NoCacheConstantDoubleValuesSource,
   NoCacheConstantLongValuesSource, SumTotalTermFreqValuesSource, TermFreqDoubleValues,
   TermFreqDoubleValuesSource,
+};
+use crate::queries::function::value_source::{
+  ValueSourceEnum, WrappedDoubleValues, WrappedDoubleValuesSource,
 };
 use std::any::Any;
 use std::fmt::{self, Display};
@@ -418,6 +422,7 @@ pub enum DoubleValuesSourceEnum<Q = QueryDoubleValuesSource> {
   DoubleLongNoCacheConstant(DoubleLongValuesSource<NoCacheConstantLongValuesSource>),
   Constant(ConstantValuesSource),
   Scores,
+  Wrapped(Arc<WrappedDoubleValuesSource>),
   Query(Q),
   MultiplicativeBoost(MultiplicativeBoostValuesSource<Q>),
   // Only FunctionScoreQuery::boost_by_query constructs this source.
@@ -461,6 +466,7 @@ impl DoubleValuesSourceEnum {
       Self::DoubleLongField(source) => source.needs_scores(),
       Self::DoubleLongConstant(source) => source.needs_scores(),
       Self::Scores => true,
+      Self::Wrapped(source) => source.needs_scores(),
       Self::MultiplicativeBoost(source) => source.needs_scores(),
       Self::QueryBoost(source) => source.needs_scores(),
     }
@@ -517,6 +523,7 @@ impl DoubleValuesSourceEnum {
         .rewrite(searcher)
         .map(RewrittenDoubleValuesSource::Constant),
       Self::Scores => Ok(RewrittenDoubleValuesSource::Scores),
+      Self::Wrapped(source) => Ok(RewrittenDoubleValuesSource::Wrapped(Arc::clone(source))),
       Self::Query(source) => source
         .rewrite(searcher)
         .map(RewrittenDoubleValuesSource::Query),
@@ -548,6 +555,14 @@ impl_from_for_enum!(
   QueryDoubleValuesSource => Query,
 );
 
+impl<S: Into<ValueSourceEnum>> From<WrappedDoubleValuesSource<S>> for DoubleValuesSourceEnum {
+  fn from(source: WrappedDoubleValuesSource<S>) -> Self {
+    Self::Wrapped(Arc::new(WrappedDoubleValuesSource {
+      inner: source.inner.into(),
+    }))
+  }
+}
+
 impl<F: Fn(i64) -> f64 + Send + Sync + 'static> From<FieldValuesSource<LongToDoubleFunction<F>>>
   for DoubleValuesSourceEnum
 {
@@ -574,6 +589,7 @@ impl<Q: Display> Display for DoubleValuesSourceEnum<Q> {
       Self::DoubleLongNoCacheConstant(source) => Display::fmt(source, f),
       Self::Constant(source) => Display::fmt(source, f),
       Self::Scores => f.write_str("scores"),
+      Self::Wrapped(source) => Display::fmt(source, f),
       Self::Query(source) => Display::fmt(source, f),
       Self::MultiplicativeBoost(source) => Display::fmt(source, f),
       Self::QueryBoost(source) => Display::fmt(source, f),
@@ -602,6 +618,7 @@ impl<IRC: IndexReaderContext, Q: SegmentCacheable<IRC>> SegmentCacheable<IRC>
       Self::DoubleLongNoCacheConstant(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::Constant(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::Scores => Ok(false),
+      Self::Wrapped(source) => SegmentCacheable::<IRC>::is_cacheable(source.as_ref(), ctx),
       Self::Query(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::MultiplicativeBoost(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
       Self::QueryBoost(source) => SegmentCacheable::<IRC>::is_cacheable(source, ctx),
@@ -619,6 +636,7 @@ pub(crate) enum LeafDoubleValues<LR: LeafReader, S> {
   Feature(FeatureDoubleValues<TermsPosting<LR::Terms>>),
   Constant(ConstantDoubleValues),
   Scores(ScoresDoubleValues),
+  Wrapped(WrappedDoubleValues<LeafFunctionValues<LR>>),
   Query(QueryDoubleValues<S>),
   TwoPhaseQuery(TwoPhaseQueryDoubleValues<S>),
   Empty(EmptyDoubleValues),
@@ -631,7 +649,7 @@ pub(crate) enum LeafDoubleValues<LR: LeafReader, S> {
 pub(crate) type LeafValues<IRC, SIM> =
   LeafDoubleValues<IRCLeafReader<IRC>, QueryWeightSsScorer<IRC, SIM>>;
 
-// Select the concrete type once per leaf. The caller handles the two sources
+// Select the concrete type once per leaf. The caller handles the sources
 // that need the wrapped query's score.
 macro_rules! dispatch_leaf_values {
   ($values:expr, |$v:ident| $body:expr, $($pattern:pat => $other:expr),+ $(,)?) => {
@@ -702,7 +720,7 @@ impl<Q> DoubleValuesSourceEnum<Q> {
       Self::Scores => Values::Scores(ScoresDoubleValues),
       _ => {
         return Err(LuceneError::illegal_state(
-          "Query values require a rewritten source and its searcher",
+          "Query and function values require a rewritten source and its searcher",
         ));
       },
     })
@@ -752,6 +770,7 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> RewrittenDoubleValuesSo
         QueryDoubleValuesWithEmpty::Empty(values) => Values::Empty(values),
       },
       Self::MultiplicativeBoost(source) => source.get_values(ctx, searcher)?,
+      Self::Wrapped(source) => Values::Wrapped(source.get_values(ctx, searcher)?),
       Self::QueryBoost(source) => source.get_values(ctx, searcher)?,
       _ => return self.get_field_values(ctx, None),
     })
@@ -782,6 +801,7 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> RewrittenDoubleValuesSo
       Self::DoubleLongNoCacheConstant(source) => source.explain(ctx, doc_id, score_explanation),
       Self::Constant(source) => source.explain(ctx, doc_id, score_explanation),
       Self::Scores => Ok(score_explanation),
+      Self::Wrapped(source) => source.explain(ctx, doc_id, searcher, score_explanation),
       Self::Query(source) => source.explain(ctx, doc_id, searcher, score_explanation),
       Self::MultiplicativeBoost(source) => source.explain(ctx, doc_id, searcher, score_explanation),
       Self::QueryBoost(source) => source.explain(ctx, doc_id, searcher, score_explanation),

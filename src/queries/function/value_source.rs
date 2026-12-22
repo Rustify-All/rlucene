@@ -14,10 +14,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::core::index::index_reader_context::IndexReaderContext;
+use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::search::double_values::DoubleValues;
+use crate::core::search::double_values_source::{
+  DoubleValuesSourceEnum, LongDoubleValuesSource, SortableLongDoubleValuesSource,
+};
 use crate::core::search::dummy::dummy_disi::DummyDISI;
+use crate::core::search::explanation::Explanation;
 use crate::core::search::field_comparator::{FieldComparator, FieldComparatorEnum};
 use crate::core::search::field_comparator_source::{
   FieldComparatorSource, FieldComparatorSourceEnum,
@@ -26,6 +31,7 @@ use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::leaf_field_comparator::LeafFieldComparator;
 use crate::core::search::pruning::Pruning;
 use crate::core::search::scorable::Scorable;
+use crate::core::search::segment_cacheable::SegmentCacheable;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::sort_field::{
   IndexSorterEnumSorter, MissingValueEnum, SortField, SortFieldType, SortFiledBase,
@@ -110,6 +116,16 @@ pub trait ValueSource: Display + Eq + Hash {
     _searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<()> {
     Ok(())
+  }
+
+  /// Expose this ValueSource as a DoubleValuesSource.
+  fn as_double_values_source(&self) -> WrappedDoubleValuesSource<Self>
+  where
+    Self: Clone,
+  {
+    WrappedDoubleValuesSource {
+      inner: self.clone(),
+    }
   }
 
   /// Gets a sort field populated by this source's function values.
@@ -420,6 +436,97 @@ impl ValueSourceEnum {
 impl Display for ValueSourceEnum {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     dispatch_value_source!(self, |vs| Display::fmt(vs, f))
+  }
+}
+
+/// The searcher in Java's rewritten source is borrowed when opening a leaf.
+/// The query never retains a reference to the searcher.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct WrappedDoubleValuesSource<S = ValueSourceEnum> {
+  pub(crate) inner: S,
+}
+
+impl<S: ValueSource> WrappedDoubleValuesSource<S> {
+  pub fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
+    &self,
+    ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<WrappedDoubleValues<S::Values<IRCLeafReader<IRC>>>> {
+    let fv = self.inner.get_values(searcher, ctx)?;
+    Ok(WrappedDoubleValues { fv, doc_id: -1 })
+  }
+
+  pub fn needs_scores(&self) -> bool {
+    true // be on the safe side
+  }
+
+  pub fn explain<IRC: IndexReaderContext + 'static, SIM: Similarity>(
+    &self,
+    ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
+    doc_id: i32,
+    searcher: &IndexSearcher<IRC, SIM>,
+    _score_explanation: Explanation,
+  ) -> Result<Explanation> {
+    self.inner.get_values(searcher, ctx)?.explain(doc_id)
+  }
+
+  pub fn rewrite<IRC: IndexReaderContext, SIM: Similarity>(
+    &self,
+    _searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Self>
+  where
+    S: Clone,
+  {
+    Ok(self.clone())
+  }
+}
+
+impl<S: Into<ValueSourceEnum>> WrappedDoubleValuesSource<S> {
+  pub fn get_sort_field(&self, reverse: bool) -> Result<SortFieldEnum>
+  where
+    S: Clone,
+  {
+    DoubleValuesSourceEnum::from(self.clone()).get_sort_field(reverse)
+  }
+
+  pub fn to_long_values_source(self) -> LongDoubleValuesSource<DoubleValuesSourceEnum> {
+    DoubleValuesSourceEnum::from(self).to_long_values_source()
+  }
+
+  pub fn to_sortable_long_double_values_source(
+    self,
+  ) -> SortableLongDoubleValuesSource<DoubleValuesSourceEnum> {
+    DoubleValuesSourceEnum::from(self).to_sortable_long_double_values_source()
+  }
+}
+
+pub struct WrappedDoubleValues<V> {
+  fv: V,
+  doc_id: i32,
+}
+
+impl<V: FunctionValues> DoubleValues for WrappedDoubleValues<V> {
+  fn double_value(&mut self, _scores: Option<&mut dyn DoubleValues>) -> Result<f64> {
+    self.fv.double_val(self.doc_id)
+  }
+
+  fn advance_exact(&mut self, doc: i32) -> Result<bool> {
+    self.doc_id = doc;
+    // ValueSource returns values even when exists() is false, usually a default.
+    // Always return true to preserve this behavior with the iterator.
+    Ok(true)
+  }
+}
+
+impl<IRC: IndexReaderContext, S> SegmentCacheable<IRC> for WrappedDoubleValuesSource<S> {
+  fn is_cacheable(&self, _ctx: &LeafReaderContext<IRCLeafReader<IRC>>) -> Result<bool> {
+    Ok(false)
+  }
+}
+
+impl<S: Display> Display for WrappedDoubleValuesSource<S> {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    Display::fmt(&self.inner, f)
   }
 }
 

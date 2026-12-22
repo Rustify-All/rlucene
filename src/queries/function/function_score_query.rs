@@ -239,6 +239,7 @@ macro_rules! dispatch_score_values {
   ($values:expr, |$v:ident| $body:expr, |$inner:ident| $multiply:expr) => {
     dispatch_leaf_values!($values, |$v| $body,
       LeafDoubleValues::Scores($v) => $body,
+      LeafDoubleValues::Wrapped($v) => $body,
       LeafDoubleValues::MultiplicativeBoost($inner) => $multiply,
     )
   };
@@ -568,7 +569,7 @@ impl<S: Scorer, V: DoubleValues> Scorer for FunctionScoreScorer<S, V> {
 /// A value source that multiplies the wrapped scorer's score by a boost source.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct MultiplicativeBoostValuesSource<Q = QueryDoubleValuesSource> {
-  boost: Box<DoubleValuesSourceEnum<Q>>,
+  pub(crate) boost: Box<DoubleValuesSourceEnum<Q>>,
 }
 
 impl<Q> MultiplicativeBoostValuesSource<Q> {
