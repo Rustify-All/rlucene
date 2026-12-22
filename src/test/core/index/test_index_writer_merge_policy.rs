@@ -66,7 +66,7 @@ use crate::test_framework::core::util::lucene_test_case::{
   new_string_field, new_text_field, random,
 };
 
-use crate::core::store::directory::{Directory, DirectoryEnum};
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::store::index_input::{IndexInput, IndexInputEnum};
 use crate::core::store::io_context::IOContext;
 use crate::core::store::random_access_input::RandomAccessInputWrapper;
@@ -1022,7 +1022,7 @@ fn test_force_merge_dv_update_file_with_concurrent_flush() -> Result<()> {
   let temp_dir = create_temp_dir_with_prefix("testForceMergeDVUpdateFileWithConcurrentFlush")?;
   let path = temp_dir.path().to_path_buf();
   let fs_directory = new_fs_directory(&mut random, temp_dir)?;
-  let mock_directory = Arc::new(DirectoryEnum::custom(MockAssertFileExistDirectory::new(
+  let mock_directory = Arc::new(DirEnum::custom(MockAssertFileExistDirectory::new(
     fs_directory,
     path,
   )));
@@ -1111,7 +1111,7 @@ fn test_merge_dv_update_file_on_get_reader_with_concurrent_flush() -> Result<()>
     create_temp_dir_with_prefix("testMergeDVUpdateFileOnGetReaderWithConcurrentFlush")?;
   let path = temp_dir.path().to_path_buf();
   let fs_directory = new_fs_directory(&mut random, temp_dir)?;
-  let mock_directory = Arc::new(DirectoryEnum::custom(MockAssertFileExistDirectory::new(
+  let mock_directory = Arc::new(DirEnum::custom(MockAssertFileExistDirectory::new(
     fs_directory,
     path,
   )));
@@ -1210,7 +1210,7 @@ fn test_merge_dv_update_file_on_commit_with_concurrent_flush() -> Result<()> {
   let temp_dir = create_temp_dir_with_prefix("testMergeDVUpdateFileOnCommitWithConcurrentFlush")?;
   let path = temp_dir.path().to_path_buf();
   let fs_directory = new_fs_directory(&mut random, temp_dir)?;
-  let mock_directory = Arc::new(DirectoryEnum::custom(MockAssertFileExistDirectory::new(
+  let mock_directory = Arc::new(DirEnum::custom(MockAssertFileExistDirectory::new(
     fs_directory,
     path,
   )));
@@ -1303,7 +1303,7 @@ fn test_force_merge_with_pending_hard_and_soft_delete_file() -> Result<()> {
   let temp_dir = create_temp_dir_with_prefix("testForceMergeWithPendingHardAndSoftDeleteFile")?;
   let path = temp_dir.path().to_path_buf();
   let fs_directory = new_fs_directory(&mut random, temp_dir)?;
-  let mock_directory = Arc::new(DirectoryEnum::custom(MockAssertFileExistDirectory::new(
+  let mock_directory = Arc::new(DirEnum::custom(MockAssertFileExistDirectory::new(
     fs_directory,
     path,
   )));

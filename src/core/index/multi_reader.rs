@@ -18,8 +18,6 @@ use crate::core::index::base_composite_reader::{
   BCRStoredFieldsImpl, BCRTermVectorsImpl, BaseCompositeReader, BaseCompositeReaderBase,
 };
 use crate::core::index::composite_reader::CompositeReader;
-#[cfg(test)]
-use crate::core::index::dummy::dummy_leaf_reader::DummyLeafReader;
 use crate::core::index::index_reader::{
   CompositeReaderContextKind, IndexReader, IndexReaderBase, LeafReaderContextKind,
 };
@@ -27,6 +25,8 @@ use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::term::Term;
 use crate::core::util::dummy::dummy_comparator::DummyComparator;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+#[cfg(test)]
+use crate::test_framework::core::util::DefaultCRReaderShared;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
@@ -94,9 +94,11 @@ where
 }
 
 #[cfg(test)]
-impl MultiReader<DummyLeafReader> {
-  pub fn empty() -> Result<Self> {
-    Self::new(vec![])
+impl MultiReader<DefaultCRReaderShared> {
+  // Like Java's new MultiReader(), there are no subreaders. Use the same
+  // searcher type as tests with multiple directory readers.
+  pub fn empty() -> Result<Arc<Self>> {
+    Ok(Arc::new(Self::new(vec![])?))
   }
 }
 

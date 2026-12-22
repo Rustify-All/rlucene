@@ -23,6 +23,7 @@ use crate::core::index::term::Term;
 use crate::core::search::phrase_query::PhraseQuery;
 use crate::core::search::term_query::TermQuery;
 use crate::core::store::FSDirectories;
+use crate::core::store::directory::DirEnum;
 use crate::core::util::close::CloseableRef;
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
@@ -65,11 +66,11 @@ fn test_read_only_index() -> crate::core::util::error::lucene_error::Result<()> 
   }
   directory.close()?;
 
-  do_test_read_only_index(Arc::new(FSDirectories::open(index_path)?), &text)
+  do_test_read_only_index(DirEnum::for_test(FSDirectories::open(index_path)?), &text)
 }
 
 fn do_test_read_only_index(
-  directory: Arc<FSDirectories>,
+  directory: Arc<DirEnum>,
   text: &str,
 ) -> crate::core::util::error::lucene_error::Result<()> {
   let ireader = directory_reader::open(directory)?;

@@ -471,7 +471,7 @@ fn test_add_indexes_and_do_deletes_threads() -> Result<()> {
       .is_empty()
   );
 
-  TestUtil::check_index(&mut random, main_dir.as_ref())?;
+  TestUtil::check_index(&mut random, main_dir.clone())?;
 
   let reader = directory_reader::open(main_dir.clone())?;
   assert_eq!(
@@ -1309,7 +1309,7 @@ where
 #[test]
 fn test_too_many_segments() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(ByteBuffersDirectory::new());
+  let dir = DirEnum::for_test(ByteBuffersDirectory::new());
   // Don't use new_index_writer_config, because we need a "sane" merge policy:
   let mut iwc = IndexWriterConfig::with_analyzer(MockAnalyzer::new(&mut random))?;
   iwc.set_max_full_flush_merge_wait_millis(0);

@@ -42,6 +42,7 @@ use crate::core::index::point_values::{
   get_max_packed_value, get_min_packed_value, size,
 };
 use crate::core::index::term::Term;
+use crate::core::store::directory::DirEnum;
 use crate::core::store::{ByteBuffersDirectory, FSDirectories};
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
@@ -848,7 +849,7 @@ fn test_delete_all_point_docs() -> Result<()> {
 fn test_points_field_missing_from_one_segment() -> Result<()> {
   let mut random = random();
 
-  let dir = Arc::new(FSDirectories::open(create_temp_dir()?.keep())?);
+  let dir = DirEnum::for_test(FSDirectories::open(create_temp_dir()?.keep())?);
 
   let iwc = IndexWriterConfig::new()?;
   let w = IndexWriter::new(dir.clone(), iwc)?;
@@ -940,7 +941,7 @@ fn test_sparse_points() -> Result<()> {
 #[test]
 fn test_check_index_includes_points() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(ByteBuffersDirectory::new());
+  let dir = DirEnum::for_test(ByteBuffersDirectory::new());
   let w = IndexWriter::new(dir.clone(), IndexWriterConfig::new()?)?;
   let mut doc = Document::new();
   doc.add(IntPoint::new("int1", vec![17])?);
@@ -989,7 +990,7 @@ fn test_merged_stats_empty_reader() -> Result<()> {
 
 #[test]
 fn test_merged_stats_one_segment_without_points() -> Result<()> {
-  let dir = Arc::new(ByteBuffersDirectory::new());
+  let dir = DirEnum::for_test(ByteBuffersDirectory::new());
   let mut iwc = IndexWriterConfig::new()?;
   iwc.set_merge_policy(NoMergePolicy::default());
 
@@ -1032,7 +1033,7 @@ fn test_merged_stats_one_segment_without_points() -> Result<()> {
 fn test_merged_stats_all_points_deleted() -> Result<()> {
   let mut random = random();
 
-  let dir = Arc::new(ByteBuffersDirectory::new());
+  let dir = DirEnum::for_test(ByteBuffersDirectory::new());
 
   let iwc = IndexWriterConfig::new()?;
   let w = IndexWriter::new(dir.clone(), iwc)?;
@@ -1099,7 +1100,7 @@ where
   let num_dims = TestUtil::next_usize(random, 1, 8);
   let num_bytes_per_dim = TestUtil::next_usize(random, 1, 16);
 
-  let dir = Arc::new(ByteBuffersDirectory::new());
+  let dir = DirEnum::for_test(ByteBuffersDirectory::new());
 
   let iwc = IndexWriterConfig::new()?;
   let w = IndexWriter::new(dir.clone(), iwc)?;

@@ -27,6 +27,7 @@ use crate::core::document::field::Store;
 use crate::core::index::index_writer::IndexWriter;
 use crate::core::index::index_writer_config::{IndexWriterConfig, OpenMode};
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
+use crate::core::store::directory::DirEnum;
 use crate::core::store::lock::{Lock, LockEnum};
 use crate::core::store::lock_factory::LockFactory;
 use crate::core::store::{ByteBuffersDirectory, NoLockFactory};
@@ -52,7 +53,7 @@ fn test_custom_lock_factory() -> Result<()> {
 
   let analyzer = MockAnalyzer::new(&mut random);
   let iwc = IndexWriterConfig::with_analyzer(analyzer)?;
-  let writer = IndexWriter::new(Arc::new(dir), iwc)?;
+  let writer = IndexWriter::new(DirEnum::for_test(dir), iwc)?;
 
   // add 100 documents (so that commit lock is used)
   let mut field_to_type = HashMap::new();
@@ -79,7 +80,7 @@ fn test_directory_no_locking() -> Result<()> {
     &mut random,
     ByteBuffersDirectory::with_lock_factory(NoLockFactory),
   );
-  let dir = Arc::new(dir);
+  let dir = DirEnum::for_test(dir);
 
   let analyzer = MockAnalyzer::new(&mut random);
   let iwc = IndexWriterConfig::with_analyzer(analyzer)?;

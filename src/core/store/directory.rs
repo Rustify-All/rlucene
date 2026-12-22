@@ -817,6 +817,112 @@ impl<D: Directory> Directory for Arc<D> {
   }
 }
 
+// Keep the original directory and its I/O implementation, but share the writer,
+// reader and codec instantiations across test-specific directory types.
+#[cfg(test)]
+struct TestDirectory<D>(D);
+
+#[cfg(test)]
+impl<D: Directory> Display for TestDirectory<D> {
+  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+    self.0.fmt(f)
+  }
+}
+
+#[cfg(test)]
+impl<D: Directory> HasIdentity for TestDirectory<D> {
+  fn identity(&self) -> &Identity {
+    self.0.identity()
+  }
+}
+
+#[cfg(test)]
+impl<D: Directory> CloseableRef for TestDirectory<D> {
+  fn close(&self) -> Result<()> {
+    self.0.close()
+  }
+}
+
+#[cfg(test)]
+impl<D: Directory + 'static> Directory for TestDirectory<D> {
+  fn list_all(&self) -> Result<Vec<String>> {
+    self.0.list_all()
+  }
+
+  fn delete_file(&self, name: &str) -> Result<()> {
+    self.0.delete_file(name)
+  }
+
+  fn file_length(&self, name: &str) -> Result<usize> {
+    self.0.file_length(name)
+  }
+
+  type IndexOutput = IndexOutputEnum;
+
+  fn create_output(&self, name: &str, ctx: &IOContext) -> Result<Self::IndexOutput> {
+    self.0.create_output(name, ctx).map(IndexOutputEnum::custom)
+  }
+
+  fn create_temp_output(
+    &self,
+    prefix: &str,
+    suffix: &str,
+    ctx: &IOContext,
+  ) -> Result<Self::IndexOutput> {
+    self
+      .0
+      .create_temp_output(prefix, suffix, ctx)
+      .map(IndexOutputEnum::custom)
+  }
+
+  fn sync(&self, names: &[String]) -> Result<()> {
+    self.0.sync(names)
+  }
+
+  fn sync_metadata(&self) -> Result<()> {
+    self.0.sync_metadata()
+  }
+
+  fn rename(&self, src: &str, dst: &str) -> Result<()> {
+    self.0.rename(src, dst)
+  }
+
+  type IndexInput = IndexInputEnum;
+
+  fn open_input(&self, name: &str, ctx: &IOContext) -> Result<Self::IndexInput> {
+    self.0.open_input(name, ctx).map(IndexInputEnum::for_test)
+  }
+
+  type Lock = LockEnum;
+
+  fn obtain_lock(&self, name: &str) -> Result<Self::Lock> {
+    self.0.obtain_lock(name).map(LockEnum::custom)
+  }
+
+  fn copy_from<F>(&self, from: &F, src: &str, dst: &str, ctx: &IOContext) -> Result<()>
+  where
+    F: Directory + ?Sized,
+  {
+    self.0.copy_from(from, src, dst, ctx)
+  }
+
+  fn as_erased_directory(&self) -> Option<&dyn ErasedDirectory> {
+    Some(self)
+  }
+
+  fn get_pending_deletions(&self) -> Result<HashSet<String>> {
+    self.0.get_pending_deletions()
+  }
+
+  fn is_fs_directory(&self) -> bool {
+    self.0.is_fs_directory()
+  }
+
+  fn ensure_open(&self) -> Result<()> {
+    self.0.ensure_open()
+  }
+}
+
 #[cfg(test)]
 pub(crate) type SharedLockFactory = Arc<LockFactoryEnum>;
 #[cfg(test)]
@@ -1535,6 +1641,7 @@ where
 pub(crate) enum DirEnum {
   A(Box<RawDirWrapper>),
   B(MockDirWrapper),
+  Custom(DirectoryEnum),
 }
 
 #[cfg(test)]
@@ -1543,6 +1650,7 @@ impl Display for DirEnum {
     match self {
       Self::A(directory) => directory.fmt(f),
       Self::B(directory) => directory.fmt(f),
+      Self::Custom(directory) => directory.fmt(f),
     }
   }
 }
@@ -1553,6 +1661,7 @@ impl HasIdentity for DirEnum {
     match self {
       Self::A(directory) => directory.identity(),
       Self::B(directory) => directory.identity(),
+      Self::Custom(directory) => directory.identity(),
     }
   }
 }
@@ -1563,6 +1672,7 @@ impl Directory for DirEnum {
     match self {
       Self::A(directory) => directory.list_all(),
       Self::B(directory) => directory.list_all(),
+      Self::Custom(directory) => directory.list_all(),
     }
   }
 
@@ -1570,6 +1680,7 @@ impl Directory for DirEnum {
     match self {
       Self::A(directory) => directory.delete_file(name),
       Self::B(directory) => directory.delete_file(name),
+      Self::Custom(directory) => directory.delete_file(name),
     }
   }
 
@@ -1577,6 +1688,7 @@ impl Directory for DirEnum {
     match self {
       Self::A(directory) => directory.file_length(name),
       Self::B(directory) => directory.file_length(name),
+      Self::Custom(directory) => directory.file_length(name),
     }
   }
 
@@ -1588,6 +1700,7 @@ impl Directory for DirEnum {
         directory.create_output(name, context)?,
       )),
       Self::B(directory) => directory.create_output(name, context),
+      Self::Custom(directory) => directory.create_output(name, context),
     }
   }
 
@@ -1602,6 +1715,7 @@ impl Directory for DirEnum {
         directory.create_temp_output(prefix, suffix, context)?,
       )),
       Self::B(directory) => directory.create_temp_output(prefix, suffix, context),
+      Self::Custom(directory) => directory.create_temp_output(prefix, suffix, context),
     }
   }
 
@@ -1609,6 +1723,7 @@ impl Directory for DirEnum {
     match self {
       Self::A(directory) => directory.sync(names),
       Self::B(directory) => directory.sync(names),
+      Self::Custom(directory) => directory.sync(names),
     }
   }
 
@@ -1616,6 +1731,7 @@ impl Directory for DirEnum {
     match self {
       Self::A(directory) => directory.sync_metadata(),
       Self::B(directory) => directory.sync_metadata(),
+      Self::Custom(directory) => directory.sync_metadata(),
     }
   }
 
@@ -1623,6 +1739,7 @@ impl Directory for DirEnum {
     match self {
       Self::A(directory) => directory.rename(source, dest),
       Self::B(directory) => directory.rename(source, dest),
+      Self::Custom(directory) => directory.rename(source, dest),
     }
   }
 
@@ -1634,6 +1751,7 @@ impl Directory for DirEnum {
         .open_input(name, context)
         .map(IndexInputEnum::for_test),
       Self::B(directory) => directory.open_input(name, context),
+      Self::Custom(directory) => directory.open_input(name, context),
     }
   }
 
@@ -1641,6 +1759,9 @@ impl Directory for DirEnum {
     &self,
     name: &str,
   ) -> Result<BufferedChecksumIndexInput<Self::IndexInput>> {
+    if let Self::Custom(directory) = self {
+      return directory.open_checksum_input(name);
+    }
     let input = self.open_input(name, IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
     Ok(BufferedChecksumIndexInput::new(input))
   }
@@ -1651,6 +1772,7 @@ impl Directory for DirEnum {
     match self {
       Self::A(directory) => directory.obtain_lock(name),
       Self::B(directory) => directory.obtain_lock(name),
+      Self::Custom(directory) => directory.obtain_lock(name),
     }
   }
 
@@ -1661,13 +1783,19 @@ impl Directory for DirEnum {
     match self {
       Self::A(directory) => directory.copy_from(from, src, dest, context),
       Self::B(directory) => directory.copy_from(from, src, dest, context),
+      Self::Custom(directory) => directory.copy_from(from, src, dest, context),
     }
+  }
+
+  fn as_erased_directory(&self) -> Option<&dyn ErasedDirectory> {
+    Some(self)
   }
 
   fn get_pending_deletions(&self) -> Result<HashSet<String>> {
     match self {
       Self::A(directory) => directory.get_pending_deletions(),
       Self::B(directory) => directory.get_pending_deletions(),
+      Self::Custom(directory) => directory.get_pending_deletions(),
     }
   }
 
@@ -1676,6 +1804,7 @@ impl Directory for DirEnum {
     match self {
       Self::A(directory) => directory.is_fs_directory(),
       Self::B(directory) => directory.is_fs_directory(),
+      Self::Custom(directory) => directory.is_fs_directory(),
     }
   }
 
@@ -1683,6 +1812,7 @@ impl Directory for DirEnum {
     match self {
       Self::A(directory) => directory.ensure_open(),
       Self::B(directory) => directory.ensure_open(),
+      Self::Custom(directory) => directory.ensure_open(),
     }
   }
 }
@@ -1693,16 +1823,28 @@ impl CloseableRef for DirEnum {
     match self {
       Self::A(directory) => directory.close(),
       Self::B(directory) => directory.close(),
+      Self::Custom(directory) => directory.close(),
     }
   }
 }
 
 #[cfg(test)]
 impl DirEnum {
+  pub(crate) fn custom<D: ErasedDirectory + 'static>(directory: D) -> Self {
+    Self::Custom(DirectoryEnum::custom(directory))
+  }
+
+  pub(crate) fn for_test<D: Directory + 'static>(directory: D) -> Arc<Self> {
+    Arc::new(Self::custom(TestDirectory(directory)))
+  }
+
+  // Only new_directory and new_fs_directory return a BaseDirectoryWrapper.
+  // Configure custom wrappers before erasing their type.
   pub(crate) fn set_check_index_on_close(&self, value: bool) {
     match self {
       Self::A(directory) => directory.set_check_index_on_close(value),
       Self::B(directory) => directory.set_check_index_on_close(value),
+      Self::Custom(_) => unreachable!("set_check_index_on_close requires a BaseDirectoryWrapper"),
     }
   }
 }

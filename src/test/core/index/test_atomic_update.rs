@@ -28,7 +28,7 @@ use crate::core::index::merge_policy::MergePolicyEnum;
 use crate::core::index::term::Term;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
 use crate::core::store::ByteBuffersDirectory;
-use crate::core::store::directory::Directory;
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::store::index_input::IndexInput;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
@@ -175,7 +175,7 @@ impl TestAtomicUpdate {
     let mut random = random();
 
     // Run against a random directory.
-    let directory = Arc::new(MockDirectoryWrapper::new(
+    let directory = DirEnum::for_test(MockDirectoryWrapper::new(
       &mut random,
       ByteBuffersDirectory::new(),
     ));

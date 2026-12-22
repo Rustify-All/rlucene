@@ -18,7 +18,7 @@ use crate::core::index::index_reader::Identity;
 use crate::core::index::segment_infos::SegmentInfos;
 use crate::core::index::{CODEC_FILE_PATTERN, IndexFileNames, directory_reader};
 use crate::core::store::buffered_checksum_index_input::BufferedChecksumIndexInput;
-use crate::core::store::directory::Directory;
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::store::index_input::{IndexInput, IndexInputEnum};
 use crate::core::store::{
   Context, DataInput, DataOutput, IOContext, IndexOutput, IndexOutputEnum, IndexOutputEnum2,
@@ -312,6 +312,7 @@ where
   pub state: Arc<MockDirectoryWrapperState<D>>,
   erase_input: fn(MockIndexInputWrapper<D>) -> IndexInputEnum,
   erase_output: fn(MockDirectoryIndexOutput<D>) -> IndexOutputEnum,
+  erase_directory: fn(Self) -> Arc<DirEnum>,
 }
 
 impl<D> Clone for MockDirectoryWrapper<D>
@@ -323,6 +324,7 @@ where
       state: Arc::clone(&self.state),
       erase_input: self.erase_input,
       erase_output: self.erase_output,
+      erase_directory: self.erase_directory,
     }
   }
 }
@@ -383,6 +385,7 @@ where
       }),
       erase_input: IndexInputEnum::custom,
       erase_output: IndexOutputEnum::custom,
+      erase_directory: DirEnum::for_test,
     }
   }
 
@@ -1159,7 +1162,7 @@ where
           };
           TestUtil::check_index_with_options(
             &mut check_index_random,
-            Arc::new(self.clone()),
+            (self.erase_directory)(self.clone()),
             level_for_check_on_close,
             true,
             false,

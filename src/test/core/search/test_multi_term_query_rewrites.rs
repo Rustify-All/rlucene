@@ -25,7 +25,6 @@ use crate::core::index::filtered_terms_enum::{
 use crate::core::index::index_reader::{Identity, IndexReader};
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::multi_reader::MultiReader;
-use crate::core::index::standard_directory_reader::StandardDirectoryReader;
 use crate::core::index::term::Term;
 use crate::core::index::terms::Terms;
 use crate::core::search::boolean_query::BooleanQuery;
@@ -41,16 +40,15 @@ use crate::core::search::query::{Query, QueryBase, QueryWeight};
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::term_range_query::TermRangeQuery;
-use crate::core::store::directory::DirEnum;
 use crate::core::util::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 pub use crate::test_framework::core::search::multi_term::BoostCheckingQuery;
-use crate::test_framework::core::util::DefaultIndexSearchCR;
 use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_searcher_with_reader, new_string_field, random,
 };
+use crate::test_framework::core::util::{DefaultCRReaderShared, DefaultIndexSearchCR};
 use parking_lot::RwLock;
 use rand::Rng;
 use std::collections::HashMap;
@@ -63,7 +61,7 @@ use std::sync::{Arc, LazyLock};
 pub struct TestMultiTermQueryRewrites;
 
 type MultiTermRewriteSearcher =
-  DefaultIndexSearcher<CompositeReaderContext<MultiReader<StandardDirectoryReader<DirEnum>>>>;
+  DefaultIndexSearcher<CompositeReaderContext<Arc<MultiReader<DefaultCRReaderShared>>>>;
 
 struct TestMultiTermQueryRewritesContext {
   searcher: DefaultIndexSearchCR,
@@ -124,16 +122,16 @@ fn set_up<R: Rng + ?Sized>(random: &mut R) -> Result<TestMultiTermQueryRewritesC
   let reader = directory_reader::open(dir.clone())?;
   let searcher = new_searcher_with_reader(reader)?;
 
-  let multi_reader = MultiReader::new(vec![
-    directory_reader::open(sdir1.clone())?,
-    directory_reader::open(sdir2.clone())?,
-  ])?;
+  let multi_reader = Arc::new(MultiReader::new(vec![
+    Arc::new(directory_reader::open(sdir1.clone())?),
+    Arc::new(directory_reader::open(sdir2.clone())?),
+  ])?);
   let multi_searcher = new_searcher_with_reader(multi_reader)?;
 
-  let multi_reader_dupls = MultiReader::new(vec![
-    directory_reader::open(sdir1.clone())?,
-    directory_reader::open(dir.clone())?,
-  ])?;
+  let multi_reader_dupls = Arc::new(MultiReader::new(vec![
+    Arc::new(directory_reader::open(sdir1.clone())?),
+    Arc::new(directory_reader::open(dir.clone())?),
+  ])?);
   let multi_searcher_dupls = new_searcher_with_reader(multi_reader_dupls)?;
 
   Ok(TestMultiTermQueryRewritesContext {

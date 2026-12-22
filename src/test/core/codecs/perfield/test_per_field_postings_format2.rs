@@ -170,7 +170,7 @@ fn test_merge_unused_per_field_codec() -> Result<()> {
   add_docs2(&mut random, &writer, 10, &mut field_to_type)?;
   writer.commit()?;
   assert_eq!(30, writer.get_doc_stats()?.max_doc);
-  TestUtil::check_index(&mut random, dir.as_ref())?;
+  TestUtil::check_index(&mut random, dir.clone())?;
   writer.force_merge(1)?;
   assert_eq!(30, writer.get_doc_stats()?.max_doc);
   writer.close()?;

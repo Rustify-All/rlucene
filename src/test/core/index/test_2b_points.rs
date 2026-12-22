@@ -29,6 +29,7 @@ use crate::core::index::merge_policy::MergePolicyEnum;
 use crate::core::index::point_values::PointValues;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::store::FSDirectories;
+use crate::core::store::directory::DirEnum;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
@@ -48,7 +49,7 @@ struct Test2BPoints;
 #[ignore = "monster"]
 fn test_1d() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(FSDirectories::open(
+  let dir = DirEnum::for_test(FSDirectories::open(
     create_temp_dir_with_prefix("2BPoints1D")?.keep(),
   )?);
 
@@ -107,7 +108,7 @@ fn test_1d() -> Result<()> {
 #[ignore = "monster"]
 fn test_2d() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(FSDirectories::open(
+  let dir = DirEnum::for_test(FSDirectories::open(
     create_temp_dir_with_prefix("2BPoints2D")?.keep(),
   )?);
 

@@ -21,7 +21,6 @@ use crate::test_framework::core::util::lucene_test_case::{
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use rand::{Rng, RngExt};
 
@@ -30,7 +29,7 @@ use crate::core::document::field::Store;
 use crate::core::document::fields::Fields;
 use crate::core::index::index_reader::IndexReader;
 use crate::core::index::stored_fields::StoredFields;
-use crate::core::store::directory::Directory;
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::store::random_access_input::RandomAccessInput;
 use crate::core::store::{DataInput, DataOutput, IndexInput, write_group_vints_i64};
 use crate::core::util::clone::TryClone;
@@ -42,6 +41,7 @@ use crate::test_framework::array_equals_f32;
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::store::base_directory_test_case::BaseDirectoryTestCase;
+use crate::test_framework::core::store::mock_directory_wrapper::MockDirectoryWrapper;
 use crate::test_framework::core::util::test_util::TestUtil;
 
 pub trait BaseChunkedDirectoryTestCase: BaseDirectoryTestCase {
@@ -418,7 +418,7 @@ pub trait BaseChunkedDirectoryTestCase: BaseDirectoryTestCase {
     let temp_dir = create_temp_dir_with_prefix(format!("mmap{chunk_size}"))?;
     let chunked_dir =
       self.get_directory_with_max_chunk_size(temp_dir.path().to_path_buf(), chunk_size)?;
-    let dir = Arc::new(chunked_dir);
+    let dir = DirEnum::for_test(MockDirectoryWrapper::new(random, chunked_dir));
     let analyzer = MockAnalyzer::new(random);
     let mut iwc = new_index_writer_config_with_analyzer(random, analyzer)?;
     iwc.set_merge_policy(new_log_merge_policy(random)?);

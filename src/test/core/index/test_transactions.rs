@@ -27,8 +27,7 @@ use crate::core::index::live_index_writer_config::LiveIndexWriterConfig;
 use crate::core::index::term::Term;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
 use crate::core::store::ByteBuffersDirectory;
-use crate::core::store::directory::Directory;
-use crate::core::store::single_instance_lock_factory::SingleInstanceLockFactory;
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::io_utils::IOUtils;
@@ -148,7 +147,7 @@ impl TimedThread {
   }
 }
 
-type TestDirectory = MockDirectoryWrapper<ByteBuffersDirectory<SingleInstanceLockFactory>>;
+type TestDirectory = DirEnum;
 
 struct IndexerThread {
   timed_thread: TimedThread,
@@ -364,6 +363,8 @@ fn test_transactions() -> Result<()> {
   // leftover files:
   dir1.set_assert_no_unrefenced_files_on_close(false);
   dir2.set_assert_no_unrefenced_files_on_close(false);
+  let dir1 = DirEnum::for_test(dir1);
+  let dir2 = DirEnum::for_test(dir2);
 
   let mut field_to_type = HashMap::new();
   init_index(&mut random, dir1.clone(), &mut field_to_type)?;

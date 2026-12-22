@@ -25,7 +25,7 @@ use crate::core::index::index_writer::IndexWriter;
 use crate::core::index::index_writer_config::IndexWriterConfig;
 use crate::core::index::term_vectors::TermVectors;
 use crate::core::store::data_input_ext::DataInputExt;
-use crate::core::store::directory::{Directory, DirectoryEnum};
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::store::random_access_input::RandomAccessInputWrapper;
 use crate::core::store::{DataInput, IOContext, IndexInput, IndexInputEnum};
 use crate::core::util::HasIdentity;
@@ -55,7 +55,7 @@ fn test_skip_redundant_prefetches() -> Result<()> {
   let codec = DummyCompressingCodec::new(1 << 10, 2, false, 16)?;
   let orig_dir = new_directory(&mut random)?;
   let counter = Arc::new(AtomicUsize::new(0));
-  let dir = Arc::new(DirectoryEnum::custom(CountingPrefetchDirectory::new(
+  let dir = Arc::new(DirEnum::custom(CountingPrefetchDirectory::new(
     orig_dir,
     counter.clone(),
   )));

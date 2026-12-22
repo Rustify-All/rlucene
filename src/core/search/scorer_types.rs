@@ -120,7 +120,22 @@ pub type ScoringImpacts<LR> = crate::core::index::leaf_reader::LRImpactsEnum<LR>
 #[cfg(test)]
 pub type ScoringImpacts<LR> = <crate::core::index::leaf_reader::LRImpactsEnum<LR> as crate::test_framework::core::search::erased_impacts::ScoringImpactsType>::Erased;
 
-pub type LeafScorerTypes<LR, SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity> = OwnedScorerTypes<
+#[cfg(not(test))]
+pub type LeafScorerTypes<
+  LR,
+  SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,
+> = LeafScorerTypesWithTerms<LR, SIM, <LR as LeafReader>::Terms>;
+
+// FunctionQuery and FunctionRangeQuery keep the actual Terms inside their
+// test scorers. No Terms value crosses that boundary, so a counting or
+// seek-checking Terms wrapper need not specialize every other scorer.
+#[cfg(test)]
+pub type LeafScorerTypes<
+  LR,
+  SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,
+> = LeafScorerTypesWithTerms<LR, SIM, crate::core::index::terms::EmptyTerms>;
+
+type LeafScorerTypesWithTerms<LR, SIM, T> = OwnedScorerTypes<
   crate::core::index::leaf_reader::LRPosting<LR>,
   ScoringImpacts<LR>,
   <LR as LeafReader>::NormNumericDocValues,
@@ -136,7 +151,7 @@ pub type LeafScorerTypes<LR, SIM = crate::core::search::similarities_impl::bm25_
   <<LR as LeafReader>::FloatVectorValues as crate::core::index::float_vector_values::FloatVectorValues>::VectorScorer,
   <LR as LeafReader>::PointValues,
   SIM,
-  <LR as LeafReader>::Terms,
+  T,
   <LR as LeafReader>::ByteVectorValues,
   <LR as LeafReader>::FloatVectorValues,
 >;

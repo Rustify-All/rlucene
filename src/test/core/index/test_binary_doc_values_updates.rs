@@ -47,7 +47,7 @@ use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
 use crate::core::search::sort::Sort;
 use crate::core::search::sort_field::{SortField, SortFieldType};
-use crate::core::store::directory::Directory;
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::store::nrt_caching_directory::NRTCachingDirectory;
 use crate::core::util::TryIntoInt;
 use crate::core::util::bits::Bits;
@@ -2057,7 +2057,7 @@ fn test_io_context() -> Result<()> {
   config.set_merge_policy(NoMergePolicy::default());
   config.set_max_buffered_docs(i32::MAX); // manually flush
   config.set_ram_buffer_size_mb(DISABLE_AUTO_FLUSH as f64);
-  let writer = IndexWriter::new(caching_dir.clone(), config)?;
+  let writer = IndexWriter::new(DirEnum::for_test(caching_dir.clone()), config)?;
   writer.update_binary_doc_value(
     Term::from_text("id", "doc-0"),
     "val",

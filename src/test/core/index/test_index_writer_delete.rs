@@ -43,7 +43,7 @@ use crate::core::index::term::Term;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
 use crate::core::search::term_query::TermQuery;
 use crate::core::store::IndexInput;
-use crate::core::store::directory::Directory;
+use crate::core::store::directory::{DirEnum, Directory};
 #[cfg(feature = "nightly")]
 use crate::core::util::attribute_source::Attributes;
 use crate::core::util::close::{Closeable, CloseableRef};
@@ -744,6 +744,7 @@ fn do_test_operations_on_disk_full(updates: bool) -> Result<()> {
   while !done {
     let copy = TestUtil::ram_copy_of(&mut random, start_dir.as_ref())?;
     let dir = Arc::new(MockDirectoryWrapper::new(&mut random, copy));
+    let directory = DirEnum::for_test(dir.clone());
     dir.set_allow_random_file_not_found_exception(false);
     let analyzer =
       MockAnalyzer::with_automaton(&mut random, mock_tokenizer::WHITESPACE.clone(), false);
@@ -752,7 +753,7 @@ fn do_test_operations_on_disk_full(updates: bool) -> Result<()> {
     let merge_scheduler = ConcurrentMergeScheduler::new();
     merge_scheduler.set_suppress_exceptions();
     config.set_merge_scheduler(merge_scheduler);
-    let modifier = IndexWriter::new(dir.clone(), config)?;
+    let modifier = IndexWriter::new(directory.clone(), config)?;
 
     // For each disk size, first try to commit against dir that will hit random
     // I/O errors and disk full; afterward, give it infinite disk space, turn off
@@ -859,7 +860,7 @@ fn do_test_operations_on_disk_full(updates: bool) -> Result<()> {
 
       // If the close() succeeded, make sure index is OK:
       if success {
-        TestUtil::check_index(&mut random, dir.as_ref())?;
+        TestUtil::check_index(&mut random, directory.clone())?;
       }
       dir.set_random_io_exception_rate(random_io_exception_rate);
       dir.set_max_size_in_bytes(max_size_in_bytes);
@@ -867,7 +868,7 @@ fn do_test_operations_on_disk_full(updates: bool) -> Result<()> {
       // Finally, verify index is not corrupt, and, if we succeeded, we see all
       // docs changed, and if we failed, we see either all docs or no docs
       // changed (transactional semantics):
-      let new_reader = directory_reader::open(dir.clone()).map_err(|error| {
+      let new_reader = directory_reader::open(directory.clone()).map_err(|error| {
         LuceneError::illegal_state(format!(
           "{test_name}:error when creating IndexReader after disk full during close: {error}"
         ))

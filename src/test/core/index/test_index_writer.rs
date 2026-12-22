@@ -89,7 +89,7 @@ use crate::core::search::searcher_factory::SearcherFactory;
 use crate::core::search::searcher_manager::SearcherManager;
 use crate::core::search::term_query::TermQuery;
 use crate::core::store::IO_CONTEXT_DEFAULT;
-use crate::core::store::directory::{DirEnum, Directory, DirectoryEnum};
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::store::{ByteBuffersDirectory, IndexOutput, NoLockFactory};
 use crate::core::store::{DataOutput, IOContext, SimpleFSLockFactory};
 use crate::core::util::attribute_source::{AttributeSource, Attributes};
@@ -1755,7 +1755,7 @@ fn test_wicked_long_term() -> Result<()> {
 fn test_delete_all_nrt_leftover_files() -> Result<()> {
   let mut random = random();
 
-  let dir = Arc::new(ByteBuffersDirectory::new());
+  let dir = DirEnum::for_test(ByteBuffersDirectory::new());
 
   let mock = MockAnalyzer::new(&mut random);
   let iwc = IndexWriterConfig::with_analyzer(mock)?;
@@ -1789,7 +1789,7 @@ fn test_delete_all_nrt_leftover_files() -> Result<()> {
 fn test_nrt_reader_version() -> Result<()> {
   let mut random = random();
 
-  let dir = Arc::new(ByteBuffersDirectory::new());
+  let dir = DirEnum::for_test(ByteBuffersDirectory::new());
 
   let mock = MockAnalyzer::new(&mut random);
   let iwc = IndexWriterConfig::with_analyzer(mock)?;
@@ -4364,7 +4364,7 @@ fn test_delete_happens_before_while_flush() -> Result<()> {
     in_flush.clone(),
   ));
   let writer = IndexWriter::new(
-    Arc::new(DirectoryEnum::custom(dir.clone())),
+    Arc::new(DirEnum::custom(dir.clone())),
     new_index_writer_config(&mut random)?,
   )?;
 

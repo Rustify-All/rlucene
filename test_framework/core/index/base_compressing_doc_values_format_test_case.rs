@@ -21,7 +21,7 @@ use crate::core::document::numeric_doc_values_field::NumericDocValuesField;
 use crate::core::index::index_writer::IndexWriter;
 use crate::core::index::index_writer_config::IndexWriterConfig;
 use crate::core::store::ByteBuffersDirectory;
-use crate::core::store::directory::Directory;
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::packed::PackedInts;
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
@@ -30,7 +30,6 @@ use crate::test_framework::core::util::test_util::TestUtil;
 use rand::Rng;
 use rand::RngExt;
 use rand::prelude::IndexedRandom;
-use std::sync::Arc;
 
 pub trait BaseCompressingDocValuesFormatTestCase: BaseDocValuesFormatTestCase {
   fn dir_size<D>(&self, directory: &D) -> Result<usize>
@@ -48,7 +47,7 @@ pub trait BaseCompressingDocValuesFormatTestCase: BaseDocValuesFormatTestCase {
   where
     R: Rng + ?Sized,
   {
-    let dir = Arc::new(ByteBuffersDirectory::new());
+    let dir = DirEnum::for_test(ByteBuffersDirectory::new());
     let analyzer = MockAnalyzer::new(random);
     let iwc = IndexWriterConfig::with_analyzer(analyzer)?;
     let iwriter = IndexWriter::new(dir.clone(), iwc)?;
@@ -93,7 +92,7 @@ pub trait BaseCompressingDocValuesFormatTestCase: BaseDocValuesFormatTestCase {
   where
     R: Rng + ?Sized,
   {
-    let dir = Arc::new(ByteBuffersDirectory::new());
+    let dir = DirEnum::for_test(ByteBuffersDirectory::new());
     let analyzer = MockAnalyzer::new(random);
     let iwc = IndexWriterConfig::with_analyzer(analyzer)?;
     let iwriter = IndexWriter::new(dir.clone(), iwc)?;
@@ -132,7 +131,7 @@ pub trait BaseCompressingDocValuesFormatTestCase: BaseDocValuesFormatTestCase {
   where
     R: Rng + ?Sized,
   {
-    let dir = Arc::new(ByteBuffersDirectory::new());
+    let dir = DirEnum::for_test(ByteBuffersDirectory::new());
     let analyzer = MockAnalyzer::new(random);
     let iwc = IndexWriterConfig::with_analyzer(analyzer)?;
     let iwriter = IndexWriter::new(dir.clone(), iwc)?;

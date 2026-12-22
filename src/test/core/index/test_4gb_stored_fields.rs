@@ -25,7 +25,7 @@ use crate::core::index::index_writer_config::{IndexWriterConfig, OpenMode};
 use crate::core::index::live_index_writer_config::LiveIndexWriterConfig;
 use crate::core::index::merge_policy::MergePolicyEnum;
 use crate::core::index::stored_fields::StoredFields;
-use crate::core::store::directory::Directory;
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::store::mmap_directory::MMapDirectory;
 use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::Result;
@@ -52,6 +52,7 @@ fn test() -> Result<()> {
   let mmap = MMapDirectory::new(create_temp_dir_with_prefix("4GBStoredFields")?.keep())?;
   let dir = Arc::new(MockDirectoryWrapper::new(&mut random, mmap));
   dir.set_throttling(Throttling::Never);
+  let dir = DirEnum::for_test(dir);
 
   let analyzer = MockAnalyzer::new(&mut random);
   let mut iwc = IndexWriterConfig::with_analyzer(analyzer)?;

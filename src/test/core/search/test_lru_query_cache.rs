@@ -1829,7 +1829,9 @@ fn test_reader_not_suited_for_caching() -> Result<()> {
   iwc.set_merge_policy(crate::core::index::no_merge_policy::NoMergePolicy::default());
   let w = RandomIndexWriter::with_config(&mut random, dir.clone(), iwc);
   w.add_document(&mut random, Document::new())?;
-  let reader = Arc::new(DummyDirectoryReader::new(w.get_reader(&mut random)?)?);
+  let reader = Arc::new(DummyDirectoryReader::new(Arc::new(
+    w.get_reader(&mut random)?,
+  ))?);
   let mut searcher = new_searcher_with_reader(reader.clone())?;
   searcher.set_query_caching_policy(always_cache());
 

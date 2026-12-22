@@ -25,8 +25,7 @@ use crate::core::store::fs_lock_factory;
 use crate::core::store::mmap_directory::MMapDirectory;
 use crate::core::store::single_instance_lock_factory::SingleInstanceLockFactory;
 use crate::core::store::{
-  ByteArrayDataInput, ByteBuffersDirectory, DataInput, DataOutput, IOContext, IndexInputEnum,
-  IndexInputEnum2,
+  ByteArrayDataInput, ByteBuffersDirectory, DataInput, DataOutput, IOContext, IndexInputEnum2,
 };
 use crate::core::util::HasIdentity;
 use crate::core::util::clone::TryClone;
@@ -161,7 +160,10 @@ fn test_mdw_inside_of_mdw() -> Result<()> {
   let mut random = random();
   // add MDW inside another MDW
   let inner = new_mock_directory(&mut random)?;
-  let dir = Arc::new(MockDirectoryWrapper::new(&mut random, inner));
+  let dir = Arc::new(DirEnum::custom(MockDirectoryWrapper::new(
+    &mut random,
+    inner,
+  )));
   {
     let iw = RandomIndexWriter::new(&mut random, dir.clone())?;
     for _ in 0..20 {
@@ -221,8 +223,6 @@ where
 impl<D> Directory for PreventCloseDirectoryWrapper<D>
 where
   D: Directory,
-  D::IndexInput: 'static,
-  <D::IndexInput as crate::core::store::IndexInput>::RandomAccessSlice: 'static,
 {
   fn list_all(&self) -> Result<Vec<String>> {
     self.in_.list_all()
@@ -263,13 +263,10 @@ where
     self.in_.rename(source, dest)
   }
 
-  type IndexInput = IndexInputEnum;
+  type IndexInput = D::IndexInput;
 
   fn open_input(&self, name: &str, context: &IOContext) -> Result<Self::IndexInput> {
-    self
-      .in_
-      .open_input(name, context)
-      .map(IndexInputEnum::for_test)
+    self.in_.open_input(name, context)
   }
 
   type Lock = D::Lock;
@@ -313,7 +310,7 @@ where
   R: rand::Rng + ?Sized,
 {
   let raw_dir = Arc::new(dir);
-  let dir = Arc::new(PreventCloseDirectoryWrapper::new(raw_dir.clone()));
+  let dir = DirEnum::for_test(PreventCloseDirectoryWrapper::new(raw_dir.clone()));
 
   {
     let wrapped = MockDirectoryWrapper::new(random, dir.clone());

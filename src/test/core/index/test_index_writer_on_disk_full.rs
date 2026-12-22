@@ -32,7 +32,7 @@ use crate::core::index::term::Term;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
 use crate::core::search::term_query::TermQuery;
 use crate::core::store::ByteBuffersDirectory;
-use crate::core::store::directory::Directory;
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
@@ -69,9 +69,10 @@ fn test_add_document_on_disk_full() -> Result<()> {
         ByteBuffersDirectory::new(),
       ));
       dir.set_max_size_in_bytes(disk_free);
+      let directory = DirEnum::for_test(dir.clone());
       let analyzer = MockAnalyzer::new(&mut random);
       let writer = IndexWriter::new(
-        dir.clone(),
+        directory.clone(),
         new_index_writer_config_with_analyzer(&mut random, analyzer)?,
       )?;
       if let MergeSchedulerEnum::Concurrent(ms) = writer.get_config()?.get_merge_scheduler() {
@@ -122,7 +123,7 @@ fn test_add_document_on_disk_full() -> Result<()> {
 
         if index_exists {
           // Make sure reader can open the index:
-          directory_reader::open(dir.clone())?.close()?;
+          directory_reader::open(directory)?.close()?;
         }
 
         dir.as_ref().close()?;
@@ -253,11 +254,12 @@ fn test_add_index_on_disk_full() -> Result<()> {
       // Make a new dir that will enforce disk usage:
       let copy = TestUtil::ram_copy_of(&mut random, start_dir.as_ref())?;
       let dir = Arc::new(MockDirectoryWrapper::new(&mut random, copy));
+      let directory = DirEnum::for_test(dir.clone());
       let analyzer = MockAnalyzer::new(&mut random);
       let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
       iwc.set_open_mode(OpenMode::Append);
       iwc.set_merge_policy(new_log_merge_policy_with_cfs(&mut random, false)?);
-      let mut writer = IndexWriter::new(dir.clone(), iwc)?;
+      let mut writer = IndexWriter::new(directory.clone(), iwc)?;
       let mut success: bool;
 
       for x in 0..2 {
@@ -361,7 +363,7 @@ fn test_add_index_on_disk_full() -> Result<()> {
           let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
           iwc.set_open_mode(OpenMode::Append);
           iwc.set_merge_policy(new_log_merge_policy_with_cfs(&mut random, false)?);
-          writer = IndexWriter::new(dir.clone(), iwc)?;
+          writer = IndexWriter::new(directory.clone(), iwc)?;
         }
 
         // Finally, verify index is not corrupt, and, if
@@ -369,7 +371,7 @@ fn test_add_index_on_disk_full() -> Result<()> {
         // failed, we see either all docs or no docs added
         // (transactional semantics):
         dir.set_random_io_exception_rate_on_open(0.0);
-        let reader = directory_reader::open(dir.clone()).map_err(|error| {
+        let reader = directory_reader::open(directory.clone()).map_err(|error| {
           LuceneError::illegal_state(format!(
             "{test_name}: error when creating IndexReader: {error}"
           ))
@@ -558,7 +560,7 @@ fn test_corruption_after_disk_full_during_merge() -> Result<()> {
   }
   assert!(ftdm.did_fail1.load(Ordering::Relaxed) || ftdm.did_fail2.load(Ordering::Relaxed));
 
-  TestUtil::check_index(&mut random, dir.as_ref())?;
+  TestUtil::check_index(&mut random, dir.clone())?;
   ftdm.clear_do_fail();
   match w.add_document(doc) {
     Err(error) if matches!(error.kind(), LuceneErrorKind::AlreadyClosed(_)) => {},

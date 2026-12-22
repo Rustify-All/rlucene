@@ -68,7 +68,7 @@ use crate::core::search::match_all_docs_query::MatchAllDocsQuery;
 use crate::core::search::phrase_query::PhraseQuery;
 use crate::core::store::data_input::DataInput;
 use crate::core::store::data_output::DataOutput;
-use crate::core::store::directory::Directory;
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::store::index_input::IndexInput;
 use crate::core::store::io_context::IOContext;
 use crate::core::util::attribute_source::{AttributeSource, Attributes};
@@ -1917,12 +1917,13 @@ fn test_force_merge_exceptions() -> Result<()> {
   for _ in 0..iterations {
     let copy = TestUtil::ram_copy_of(&mut random, start_dir.as_ref())?;
     let dir = Arc::new(MockDirectoryWrapper::new(&mut random, copy));
+    let directory = DirEnum::for_test(dir.clone());
     let analyzer = MockAnalyzer::new(&mut random);
     let mut config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
     let merge_scheduler = ConcurrentMergeScheduler::new();
     merge_scheduler.set_suppress_exceptions();
     config.set_merge_scheduler(merge_scheduler);
-    let writer = IndexWriter::new(dir.clone(), config)?;
+    let writer = IndexWriter::new(directory.clone(), config)?;
     dir.set_random_io_exception_rate(0.5);
     match writer.force_merge(1) {
       Ok(()) => {},
@@ -2217,7 +2218,7 @@ fn test_term_vector_exceptions() -> Result<()> {
         }
         if random.random_range(0..20) == 0 {
           writer.commit()?;
-          TestUtil::check_index(&mut random, dir.as_ref())?;
+          TestUtil::check_index(&mut random, dir.clone())?;
         }
       }
       let mut document = Document::new();
@@ -2246,7 +2247,7 @@ fn test_term_vector_exceptions() -> Result<()> {
         }
         if random.random_range(0..20) == 0 {
           writer.commit()?;
-          TestUtil::check_index(&mut random, dir.as_ref())?;
+          TestUtil::check_index(&mut random, dir.clone())?;
         }
       }
       let mut document = Document::new();

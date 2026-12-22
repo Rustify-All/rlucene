@@ -27,6 +27,7 @@ use crate::core::search::phrase_query::PhraseQuery;
 use crate::core::search::term_query::TermQuery;
 use crate::core::search::top_docs::TopDocsLike;
 use crate::core::store::FSDirectories;
+use crate::core::store::directory::DirEnum;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::io_utils::IOUtils;
@@ -35,7 +36,6 @@ use crate::test_framework::core::util::lucene_test_case::{
   new_text_field, random,
 };
 use std::collections::HashMap;
-use std::sync::Arc;
 
 #[allow(dead_code)] // for quick search
 pub struct TestDemo;
@@ -48,7 +48,7 @@ fn test_demo() -> Result<()> {
                    longtermlongtermlongterm";
   let text = format!("This is the text to be indexed. {}", long_term);
 
-  let dir = Arc::new(FSDirectories::open(
+  let dir = DirEnum::for_test(FSDirectories::open(
     create_temp_dir_with_prefix("tempIndex")?.keep(),
   )?);
   let body_result = (|| -> Result<()> {

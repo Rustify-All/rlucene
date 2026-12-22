@@ -27,6 +27,7 @@ use crate::core::index::stored_fields::StoredFields;
 use crate::core::index::terms::Terms;
 use crate::core::index::terms_enum::TermsEnum;
 use crate::core::store::byte_buffers_directory::ByteBuffersDirectory;
+use crate::core::store::directory::DirEnum;
 use crate::core::store::single_instance_lock_factory::SingleInstanceLockFactory;
 use crate::core::util::IOUtils;
 use crate::core::util::error::lucene_error::Result;
@@ -71,7 +72,7 @@ impl TestDefaultCodecParallelizesIO {
         .set_use_compound_file(false)
         .set_merge_policy(new_log_merge_policy_with_cfs(random, false)?);
       config.set_codec(TestUtil::get_default_codec());
-      IndexWriter::new(bb_dir.clone(), config)
+      IndexWriter::new(DirEnum::for_test(bb_dir.clone()), config)
     })() {
       Ok(writer) => writer,
       Err(error) => {

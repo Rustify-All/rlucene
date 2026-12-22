@@ -15,12 +15,12 @@
  * limitations under the License.
  */
 
+use crate::core::store::directory::DirEnum;
 use crate::test_framework::core::util::lucene_test_case::{
   new_index_writer_config, new_string_field, random,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use rand::{Rng, RngExt};
 
@@ -65,7 +65,7 @@ impl TestByteBuffersDirectory {
   where
     R: Rng + ?Sized,
   {
-    let dir = Arc::new(self.get_directory(PathBuf::new(), random)?);
+    let dir = DirEnum::for_test(self.get_directory(PathBuf::new(), random)?);
     let mut config = new_index_writer_config(random)?;
     config.set_open_mode(OpenMode::Create);
     let writer = IndexWriter::new(dir, config)?;

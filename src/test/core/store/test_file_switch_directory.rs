@@ -34,7 +34,7 @@ use crate::core::index::index_writer::IndexWriter;
 use crate::core::index::index_writer_config::IndexWriterConfig;
 use crate::core::index::live_index_writer_config::LiveIndexWriterConfig;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
-use crate::core::store::directory::Directory;
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::store::file_switch_directory::{FileSwitchDirectory, get_extension};
 use crate::core::store::index_input::IndexInput;
 use crate::core::store::nio_fs_directory::{NIOFSDirectory, NIOFSIndexInput};
@@ -86,7 +86,7 @@ impl TestFileSwitchDirectory {
     config.set_merge_policy(new_log_merge_policy_with_cfs(random, false)?);
     config.set_codec(TestUtil::get_default_codec());
     config.set_use_compound_file(false);
-    let writer = IndexWriter::new(fsd.clone(), config)?;
+    let writer = IndexWriter::new(DirEnum::for_test(fsd.clone()), config)?;
     create_index_no_close(true, "ram", &writer)?;
     let reader = directory_reader::open_from_writer(&writer)?;
     assert_eq!(100, reader.max_doc()?);

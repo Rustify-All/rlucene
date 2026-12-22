@@ -53,6 +53,7 @@ use rand::{Rng, RngExt};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use std::sync::Arc;
 
 #[allow(dead_code)] // for quick search
 struct TestFuzzyQuery;
@@ -625,7 +626,7 @@ fn test_single_query_exact_match_scores_highest() -> Result<()> {
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       reader,
-      std::sync::Arc::new(classic_similarity::new()),
+      Arc::new(classic_similarity::new()),
     )?;
 
   writer.close(&mut random)?;
@@ -675,7 +676,7 @@ fn test_multiple_queries_idf_works() -> Result<()> {
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       reader,
-      std::sync::Arc::new(classic_similarity::new()),
+      Arc::new(classic_similarity::new()),
     )?;
 
   writer.close(&mut random)?;
@@ -746,7 +747,7 @@ fn test_tie_breaker() -> Result<()> {
   let ir1 = writer.get_reader(&mut random)?;
   let ir2 = writer2.get_reader(&mut random)?;
 
-  let mr = MultiReader::new(vec![ir1, ir2])?;
+  let mr = Arc::new(MultiReader::new(vec![Arc::new(ir1), Arc::new(ir2)])?);
   let searcher = new_searcher_with_reader(mr)?;
   let fq = FuzzyQuery::with_options(Term::from_text("field", "z123456"), 1, 0, 2, false)?;
   let docs = searcher.search(fq, 2)?;

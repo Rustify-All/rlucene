@@ -65,7 +65,7 @@ use crate::core::search::top_knn_collector::TopKnnCollector;
 use crate::core::search::total_hits::Relation::{EqualTo, GreaterThanOrEqualTo};
 use crate::core::search::vector_scorer::VectorScorer;
 use crate::core::store::FSDirectories;
-use crate::core::store::directory::Directory;
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::util::LATEST;
 use crate::core::util::StringHelper;
 use crate::core::util::ToInt;
@@ -1287,7 +1287,7 @@ pub trait BaseKnnVectorsFormatTestCase:
   where
     R: Rng + ?Sized,
   {
-    let dir = Arc::new(FSDirectories::open(create_temp_dir()?.keep())?);
+    let dir = DirEnum::for_test(FSDirectories::open(create_temp_dir()?.keep())?);
     let w = IndexWriter::new(dir.clone(), new_index_writer_config(_random)?)?;
 
     let mut doc = Document::new();

@@ -869,7 +869,7 @@ where
       },
       Err(payload) => resume_unwind(payload),
     }
-    TestUtil::check_index(random, directory.as_ref())?;
+    TestUtil::check_index(random, directory.clone())?;
     directory.close()?;
     Ok(())
   }

@@ -171,7 +171,7 @@ pub trait BaseStoredFieldsFormatTestCase:
       for _ in 0..2 {
         let reader =
           self.maybe_wrap_with_merging_reader(directory_reader::open_from_writer(&writer.w)?)?;
-        let searcher = new_searcher_with_reader(reader)?;
+        let searcher = new_searcher_with_reader(Arc::new(reader))?;
         let mut stored_fields = searcher.stored_fields()?;
 
         for _ in 0..at_least(random, 100) {
@@ -800,7 +800,7 @@ pub trait BaseStoredFieldsFormatTestCase:
 
     reader.close()?;
     writer.close(random)?;
-    TestUtil::check_index(random, dir2.as_ref())?;
+    TestUtil::check_index(random, dir2.clone())?;
     dir2.close()
   }
 
@@ -1093,7 +1093,7 @@ pub trait BaseStoredFieldsFormatTestCase:
         return Ok(());
       }
       let reader = self.maybe_wrap_with_merging_reader(iw.get_reader(random)?)?;
-      let searcher = new_searcher_with_reader(reader)?;
+      let searcher = new_searcher_with_reader(Arc::new(reader))?;
       let body_result = (|| {
         let mut actual_stored_fields = searcher.stored_fields()?;
         let iters = TestUtil::next_int(random, 1, 10);

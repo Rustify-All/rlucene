@@ -39,7 +39,7 @@ impl BaseLockFactoryTestCase for TestSingleInstanceLockFactory {
 }
 
 mod single_instance_lock_factory_tests {
-  use std::sync::Arc;
+  use crate::core::store::directory::DirEnum;
 
   use crate::core::index::index_writer::IndexWriter;
   use crate::core::index::index_writer_config::IndexWriterConfig;
@@ -63,7 +63,7 @@ mod single_instance_lock_factory_tests {
 
     assert_single_instance_lock_factory(&dir.get_lock_factory().lock_factory);
 
-    let dir = Arc::new(dir);
+    let dir = DirEnum::for_test(dir);
 
     let analyzer = MockAnalyzer::new(&mut random);
     let config = IndexWriterConfig::with_analyzer(analyzer)?;

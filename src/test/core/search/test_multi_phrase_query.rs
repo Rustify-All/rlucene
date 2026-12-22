@@ -38,6 +38,7 @@ use crate::core::search::query::{Query, QueryBase};
 use crate::core::search::score_doc::ScoreDocLike;
 use crate::core::search::term_query::TermQuery;
 use crate::core::store::ByteBuffersDirectory;
+use crate::core::store::directory::DirEnum;
 use crate::core::util::CoreHelper;
 use crate::core::util::attribute_source::AttributeSource;
 use crate::core::util::bytes_ref_iterator::BytesRefIterator;
@@ -52,7 +53,6 @@ use crate::test_framework::core::util::lucene_test_case::{
 };
 use rand_chacha::rand_core::Rng;
 use std::collections::HashMap;
-use std::sync::Arc;
 
 #[allow(dead_code)] // for quick search
 struct TestMultiPhraseQuery;
@@ -550,7 +550,7 @@ fn test_empty_to_string() -> Result<()> {
 #[test]
 fn test_zero_pos_incr() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(ByteBuffersDirectory::new());
+  let dir = DirEnum::for_test(ByteBuffersDirectory::new());
 
   let tokens = vec![
     make_token("a", 1)?,

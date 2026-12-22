@@ -35,13 +35,13 @@ mod monster {
   use crate::core::search::knn_float_vector_query::KnnFloatVectorQuery;
   use crate::core::search::top_docs::TopDocsLike;
   use crate::core::store::FSDirectories;
+  use crate::core::store::directory::DirEnum;
   use crate::core::util::close::CloseableRef;
   use crate::core::util::error::lucene_error::Result;
   use crate::test_framework::core::util::lucene_test_case::{
     create_temp_dir_with_prefix, new_searcher_with_reader,
   };
   use crate::test_framework::core::util::test_util::TestUtil;
-  use std::sync::Arc;
 
   #[test]
   #[ignore = "monster"]
@@ -60,7 +60,7 @@ mod monster {
     let field_name = "field";
     let similarity_function = VectorSimilarityFunction::DotProduct;
 
-    let dir = Arc::new(FSDirectories::open(
+    let dir = DirEnum::for_test(FSDirectories::open(
       create_temp_dir_with_prefix("ManyKnnVectorDocs")?.keep(),
     )?);
     let iw = IndexWriter::new(dir.clone(), iwc)?;

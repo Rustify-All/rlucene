@@ -49,7 +49,7 @@ use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, NO_MORE_DOCS};
 use crate::core::search::index_searcher::{self, IndexSearcher};
 use crate::core::search::term_query::TermQuery;
 use crate::core::store::ByteBuffersDirectory;
-use crate::core::store::directory::Directory;
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::util::bits::Bits;
 use crate::core::util::bytes_ref_iterator::BytesRefIterator;
 use crate::core::util::close::{Closeable, CloseableRef};
@@ -1111,7 +1111,7 @@ fn test_over_dec_ref_during_reopen() -> Result<()> {
 #[test]
 fn test_npe_after_invalid_reindex1() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(ByteBuffersDirectory::new());
+  let dir = DirEnum::for_test(ByteBuffersDirectory::new());
 
   let analyzer = MockAnalyzer::new(&mut random);
   let mut config = IndexWriterConfig::with_analyzer(analyzer)?;
@@ -1172,7 +1172,7 @@ fn test_npe_after_invalid_reindex1() -> Result<()> {
 #[test]
 fn test_npe_after_invalid_reindex2() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(ByteBuffersDirectory::new());
+  let dir = DirEnum::for_test(ByteBuffersDirectory::new());
 
   let analyzer = MockAnalyzer::new(&mut random);
   let mut config = IndexWriterConfig::with_analyzer(analyzer)?;
@@ -1482,7 +1482,7 @@ fn test_nrt_mupdates2() -> Result<()> {
 #[test]
 fn test_delete_index_files_while_reader_still_open() -> Result<()> {
   let mut random = random();
-  let dir = Arc::new(ByteBuffersDirectory::new());
+  let dir = DirEnum::for_test(ByteBuffersDirectory::new());
   let analyzer = MockAnalyzer::new(&mut random);
   let mut w = IndexWriter::new(dir.clone(), IndexWriterConfig::with_analyzer(analyzer)?)?;
   let mut doc = Document::new();

@@ -334,7 +334,7 @@ where
             writer.commit()?;
           }
           if directory_reader::index_exists(new_dir.as_ref())? {
-            TestUtil::check_index(random, new_dir.as_ref())?;
+            TestUtil::check_index(random, new_dir.clone())?;
           }
           Ok(())
         }));

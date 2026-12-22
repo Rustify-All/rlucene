@@ -185,7 +185,8 @@ impl TestNRTCachingDirectory {
     let mut analyzer = MockAnalyzer::new(random);
     analyzer.set_max_token_length(TestUtil::next_int(random, 1, MAX_TERM_LENGTH));
     let config = new_index_writer_config_with_analyzer(random, analyzer)?;
-    let writer = RandomIndexWriter::with_config(random, cached_dir.clone(), config);
+    let writer =
+      RandomIndexWriter::with_config(random, DirEnum::for_test(cached_dir.clone()), config);
     let mut docs = LineFileDocs::new(random)?;
     let num_docs = TestUtil::next_int(random, 100, 400);
 
@@ -194,7 +195,7 @@ impl TestNRTCachingDirectory {
     }
 
     let mut ids = Vec::new();
-    let mut r: Option<Arc<StandardDirectoryReader<NRTCachingDirectory<Arc<DirEnum>>>>> = None;
+    let mut r: Option<Arc<StandardDirectoryReader<DirEnum>>> = None;
     for doc_count in 0..num_docs {
       let doc = docs.next_doc()?;
       ids.push(

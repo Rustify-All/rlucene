@@ -364,7 +364,7 @@ fn test_basics() -> Result<()> {
             writer.commit()?;
           }
           if directory_reader::index_exists(dir.as_ref())? {
-            TestUtil::check_index(&mut random, dir.as_ref())?;
+            TestUtil::check_index(&mut random, dir.clone())?;
           }
           Ok(())
         })();

@@ -54,7 +54,6 @@ use crate::core::search::sort::Sort;
 use crate::core::search::sort_field::{SortField, SortFieldType};
 use crate::core::store::byte_buffers_directory::ByteBuffersDirectory;
 use crate::core::store::directory::{DirEnum, Directory, DirectoryEnum2};
-use crate::core::store::single_instance_lock_factory::SingleInstanceLockFactory;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
 use crate::core::util::io_utils::IOUtils;
@@ -82,8 +81,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-type AddIndexesDirectory =
-  MockDirectoryWrapper<Arc<ByteBuffersDirectory<SingleInstanceLockFactory>>>;
+type AddIndexesDirectory = DirEnum;
 
 #[allow(dead_code)] // for quick search
 pub struct TestAddIndexes;
@@ -1016,9 +1014,9 @@ impl AddIndexesWithReadersSetup {
     MS: Into<MergeSchedulerEnum>,
     MP: Into<MergePolicyEnum<AddIndexesDirectory>>,
   {
-    let dir: Arc<AddIndexesDirectory> = Arc::new(MockDirectoryWrapper::new(
+    let dir: Arc<AddIndexesDirectory> = DirEnum::for_test(MockDirectoryWrapper::new(
       &mut *random,
-      Arc::new(ByteBuffersDirectory::new()),
+      ByteBuffersDirectory::new(),
     ));
     let analyzer = MockAnalyzer::new(&mut *random);
     let mut iwc = new_index_writer_config_with_analyzer(&mut *random, analyzer)?;
@@ -1030,9 +1028,9 @@ impl AddIndexesWithReadersSetup {
     }
     writer.close()?;
 
-    let dest_dir: Arc<AddIndexesDirectory> = Arc::new(MockDirectoryWrapper::new(
+    let dest_dir: Arc<AddIndexesDirectory> = DirEnum::for_test(MockDirectoryWrapper::new(
       &mut *random,
-      Arc::new(ByteBuffersDirectory::new()),
+      ByteBuffersDirectory::new(),
     ));
     let analyzer = MockAnalyzer::new(&mut *random);
     let mut iwc = new_index_writer_config_with_analyzer(&mut *random, analyzer)?;
@@ -1161,9 +1159,9 @@ fn test_add_indexes_with_empty_readers() -> Result<()> {
   dest_writer.commit()?;
 
   // Create empty readers.
-  let dir: Arc<AddIndexesDirectory> = Arc::new(MockDirectoryWrapper::new(
+  let dir: Arc<AddIndexesDirectory> = DirEnum::for_test(MockDirectoryWrapper::new(
     &mut random,
-    Arc::new(ByteBuffersDirectory::new()),
+    ByteBuffersDirectory::new(),
   ));
   let analyzer = MockAnalyzer::new(&mut random);
   let iwc = IndexWriterConfig::with_analyzer(analyzer)?;
@@ -1228,9 +1226,9 @@ fn test_add_indexes_hitting_max_docs_limit() -> Result<()> {
     dest_writer.commit()?;
 
     // Create readers to add.
-    let dir: Arc<AddIndexesDirectory> = Arc::new(MockDirectoryWrapper::new(
+    let dir: Arc<AddIndexesDirectory> = DirEnum::for_test(MockDirectoryWrapper::new(
       &mut random,
-      Arc::new(ByteBuffersDirectory::new()),
+      ByteBuffersDirectory::new(),
     ));
     let analyzer = MockAnalyzer::new(&mut random);
     let iwc = IndexWriterConfig::with_analyzer(analyzer)?;
@@ -1290,9 +1288,9 @@ impl RunAddIndexesThreads {
   where
     R: Rng + ?Sized,
   {
-    let dir: Arc<AddIndexesDirectory> = Arc::new(MockDirectoryWrapper::new(
+    let dir: Arc<AddIndexesDirectory> = DirEnum::for_test(MockDirectoryWrapper::new(
       &mut *random,
-      Arc::new(ByteBuffersDirectory::new()),
+      ByteBuffersDirectory::new(),
     ));
     let analyzer = MockAnalyzer::new(&mut *random);
     let mut iwc = new_index_writer_config_with_analyzer(&mut *random, analyzer)?;
@@ -1304,9 +1302,9 @@ impl RunAddIndexesThreads {
     }
     writer.close()?;
 
-    let dir2: Arc<AddIndexesDirectory> = Arc::new(MockDirectoryWrapper::new(
+    let dir2: Arc<AddIndexesDirectory> = DirEnum::for_test(MockDirectoryWrapper::new(
       &mut *random,
-      Arc::new(ByteBuffersDirectory::new()),
+      ByteBuffersDirectory::new(),
     ));
     let analyzer = MockAnalyzer::new(&mut *random);
     let mut iwc = new_index_writer_config_with_analyzer(&mut *random, analyzer)?;
@@ -1361,7 +1359,10 @@ impl RunAddIndexesThreads {
           let mut dirs = Vec::with_capacity(num_copy);
           for _ in 0..num_copy {
             let dir_copy = TestUtil::ram_copy_of(&mut random, dir.as_ref())?;
-            dirs.push(Arc::new(MockDirectoryWrapper::new(&mut random, dir_copy)));
+            dirs.push(DirEnum::for_test(MockDirectoryWrapper::new(
+              &mut random,
+              dir_copy,
+            )));
           }
 
           let mut j = 0;
@@ -1826,9 +1827,9 @@ fn test_non_cfs_leftovers() -> Result<()> {
   let mut dirs = Vec::with_capacity(2);
   let mut field_types = HashMap::new();
   for _ in 0..2 {
-    let dir: Arc<AddIndexesDirectory> = Arc::new(MockDirectoryWrapper::new(
+    let dir: Arc<AddIndexesDirectory> = DirEnum::for_test(MockDirectoryWrapper::new(
       &mut random,
-      Arc::new(ByteBuffersDirectory::new()),
+      ByteBuffersDirectory::new(),
     ));
     let analyzer = MockAnalyzer::new(&mut random);
     let conf = IndexWriterConfig::with_analyzer(analyzer)?;
@@ -1853,9 +1854,9 @@ fn test_non_cfs_leftovers() -> Result<()> {
     directory_reader::open(dirs[1].clone())?,
   ];
 
-  let dir: Arc<AddIndexesDirectory> = Arc::new(MockDirectoryWrapper::new(
+  let dir: Arc<AddIndexesDirectory> = DirEnum::for_test(MockDirectoryWrapper::new(
     &mut random,
-    Arc::new(ByteBuffersDirectory::new()),
+    ByteBuffersDirectory::new(),
   ));
   let analyzer = MockAnalyzer::new(&mut random);
   let mut conf = IndexWriterConfig::with_analyzer(analyzer)?;
@@ -1895,13 +1896,11 @@ fn test_non_cfs_leftovers() -> Result<()> {
 fn test_add_index_missing_codec() -> Result<()> {
   let mut random = random();
   let mut field_types = HashMap::new();
-  let to_add: Arc<AddIndexesDirectory> = Arc::new(MockDirectoryWrapper::new(
-    &mut random,
-    Arc::new(ByteBuffersDirectory::new()),
-  ));
+  let to_add = MockDirectoryWrapper::new(&mut random, ByteBuffersDirectory::new());
   // Disable checkIndex, else we get an error because
   // of the unregistered codec:
   to_add.set_check_index_on_close(false);
+  let to_add = DirEnum::for_test(to_add);
   {
     let analyzer = MockAnalyzer::new(&mut random);
     let mut conf = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
@@ -1922,9 +1921,9 @@ fn test_add_index_missing_codec() -> Result<()> {
   }
 
   {
-    let dir: Arc<AddIndexesDirectory> = Arc::new(MockDirectoryWrapper::new(
+    let dir: Arc<AddIndexesDirectory> = DirEnum::for_test(MockDirectoryWrapper::new(
       &mut random,
-      Arc::new(ByteBuffersDirectory::new()),
+      ByteBuffersDirectory::new(),
     ));
     let analyzer = MockAnalyzer::new(&mut random);
     let mut conf = new_index_writer_config_with_analyzer(&mut random, analyzer)?;

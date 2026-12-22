@@ -31,7 +31,7 @@ use std::sync::Arc;
 struct TestSleepingLockWrapper;
 
 impl BaseLockFactoryTestCase for TestSleepingLockWrapper {
-  type Directory = SleepingLockWrapper<Arc<DirEnum>>;
+  type Directory = DirEnum;
 
   fn get_directory<R>(&self, random: &mut R, path: PathBuf) -> Result<Self::Directory>
   where
@@ -47,6 +47,7 @@ impl BaseLockFactoryTestCase for TestSleepingLockWrapper {
       _ => new_fs_directory_from_path(random, path)?,
     };
     SleepingLockWrapper::with_poll_interval(directory, lock_wait_timeout, poll_interval)
+      .map(DirEnum::custom)
   }
 }
 

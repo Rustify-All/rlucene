@@ -32,7 +32,7 @@ use crate::core::index::merge_policy::MergePolicy;
 use crate::core::index::stored_fields::StoredFields;
 use crate::core::index::vector_encoding::VectorEncoding;
 use crate::core::index::vector_similarity_function::VectorSimilarityFunction;
-use crate::core::store::directory::{DirEnum, Directory, DirectoryEnum};
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::store::{
   BufferedIndexInput, BufferedIndexInputBase, IOContext, IndexInput, IndexInputEnum,
 };
@@ -172,7 +172,7 @@ fn test_exceptions() -> Result<()> {
     create_temp_dir_with_prefix("testfieldswriterexceptions")?,
   )?;
   let faulty = Arc::new(FaultyFSDirectory::new(fs_dir));
-  let dir = Arc::new(DirectoryEnum::custom(faulty.clone()));
+  let dir = Arc::new(DirEnum::custom(faulty.clone()));
   let mock = MockAnalyzer::new(&mut random);
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, mock)?;
   iwc.set_open_mode(OpenMode::Create);

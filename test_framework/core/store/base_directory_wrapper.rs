@@ -28,6 +28,7 @@ use rand::rngs::StdRng;
 use rand::{Rng, RngExt, SeedableRng};
 use std::collections::HashSet;
 use std::fmt::{Display, Formatter};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Calls check index on close.
@@ -114,7 +115,7 @@ where
     {
       TestUtil::check_index_with_level(
         &mut *self.check_index_random.lock(),
-        self,
+        Arc::new(self),
         self.level_for_check_on_close,
       )?;
     }

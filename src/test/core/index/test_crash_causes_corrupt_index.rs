@@ -78,7 +78,7 @@ impl TestCrashCausesCorruptIndex {
     // sometimes commits:
     let analyzer = MockAnalyzer::new(random);
     let index_writer = IndexWriter::new(
-      crash_after_create_output.clone(),
+      DirEnum::for_test(crash_after_create_output.clone()),
       new_index_writer_config_with_analyzer(random, analyzer)?,
     )?;
 

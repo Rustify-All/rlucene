@@ -408,7 +408,10 @@ fn test_de_morgan() -> Result<()> {
   query.add(wildcard_query, Occur::MustNot)?;
   let query = query.build();
 
-  let multi_reader = Arc::new(MultiReader::new(vec![reader1, reader2])?);
+  let multi_reader = Arc::new(MultiReader::new(vec![
+    Arc::new(reader1),
+    Arc::new(reader2),
+  ])?);
   let searcher = new_searcher_with_reader(multi_reader.clone())?;
   assert_eq!(0, searcher.search(query.clone(), 10)?.total_hits.value());
 

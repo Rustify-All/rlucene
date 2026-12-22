@@ -424,7 +424,7 @@ impl TestUtil {
 
   /// This runs the CheckIndex tool on the index in. If any issues are hit, a runtime error is
   /// returned; otherwise, the index status is returned.
-  pub fn check_index<R, D>(random: &mut R, dir: D) -> Result<Status<D>>
+  pub fn check_index<R, D>(random: &mut R, dir: Arc<D>) -> Result<Status<D>>
   where
     R: Rng + ?Sized,
     D: Directory,
@@ -436,12 +436,12 @@ impl TestUtil {
     )
   }
 
-  pub fn check_index_with_level<R, D>(random: &mut R, dir: D, level: i32) -> Result<Status<D>>
+  pub fn check_index_with_level<R, D>(random: &mut R, dir: Arc<D>, level: i32) -> Result<Status<D>>
   where
     R: Rng + ?Sized,
     D: Directory,
   {
-    Self::check_index_with_options(random, Arc::new(dir), level, false, true, None)
+    Self::check_index_with_options(random, dir, level, false, true, None)
   }
 
   /// If `fail_fast` is true, return the first error when index corruption is hit, instead
