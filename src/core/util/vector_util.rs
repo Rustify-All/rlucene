@@ -47,6 +47,7 @@ impl VectorUtil {
     Ok(r)
   }
 
+  #[inline]
   pub fn cosine_f32(&self, a: &[f32], b: &[f32]) -> Result<f32> {
     if a.len() != b.len() {
       return Err(LuceneError::illegal_argument(format!(

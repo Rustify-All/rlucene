@@ -152,6 +152,7 @@ impl VectorSimilarity for CosineSimilarity {
   fn function(self) -> VectorSimilarityFunction {
     VectorSimilarityFunction::Cosine
   }
+  #[inline]
   fn compare_f32(&self, v1: &[f32], v2: &[f32]) -> Result<f32> {
     let cosine = VECTOR_UTIL.cosine_f32(v1, v2)?;
     Ok(CoreHelper::max_f32((1.0 + cosine) / 2.0, 0.0))

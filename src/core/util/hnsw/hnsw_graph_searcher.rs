@@ -57,6 +57,7 @@ mod traversal {
       RandomVectorScorer::prefetch(self, node);
     }
 
+    #[inline]
     fn score(&self, node: usize, _batch: &mut NeighborBatch<'_>) -> Result<f32> {
       RandomVectorScorer::score(self, node)
     }
