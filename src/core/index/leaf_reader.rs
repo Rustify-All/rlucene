@@ -423,7 +423,7 @@ pub trait LeafReader: IndexReader<ContextKind = LeafReaderContextKind> + Sized {
   /// allowed documents to match, or `None` if they are all allowed to match.
   ///
   /// The behavior is undefined if the given field does not have KNN vectors
-  /// enabled on its [`FieldInfo`](crate::core::index::field_info::FieldInfo).
+  /// enabled on its [`FieldInfo`].
   ///
   /// Experimental: this API follows the original Lucene experimental status.
   fn search_nearest_vectors_f32<B, K, TV>(
@@ -454,7 +454,7 @@ pub trait LeafReader: IndexReader<ContextKind = LeafReaderContextKind> + Sized {
   /// allowed documents to match, or `None` if they are all allowed to match.
   ///
   /// The behavior is undefined if the given field does not have KNN vectors
-  /// enabled on its [`FieldInfo`](crate::core::index::field_info::FieldInfo).
+  /// enabled on its [`FieldInfo`].
   ///
   /// Experimental: this API follows the original Lucene experimental status.
   fn search_nearest_vectors_u8<B, K, TV>(
