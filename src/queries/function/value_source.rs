@@ -17,9 +17,24 @@
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::search::dummy::dummy_disi::DummyDISI;
+use crate::core::search::field_comparator::{FieldComparator, FieldComparatorEnum};
+use crate::core::search::field_comparator_source::{
+  FieldComparatorSource, FieldComparatorSourceEnum,
+};
 use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::leaf_field_comparator::LeafFieldComparator;
+use crate::core::search::pruning::Pruning;
+use crate::core::search::scorable::Scorable;
 use crate::core::search::similarities_impl::similarities::Similarity;
-use crate::core::util::error::lucene_error::Result;
+use crate::core::search::sort_field::{
+  IndexSorterEnumSorter, MissingValueEnum, SortField, SortFieldType, SortFiledBase,
+};
+use crate::core::search::sort_field_enum::SortFieldEnum;
+use crate::core::store::DataOutput;
+use crate::core::util::core_helper::IdentityArc;
+use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::{CoreHelper, ToInt};
 use crate::impl_from_for_enum;
 use crate::queries::function::function_values::{
   FunctionValues, FunctionValuesEnum, LeafFunctionValues,
@@ -68,6 +83,7 @@ use crate::queries::function::valuesource::total_term_freq_value_source::TotalTe
 use crate::queries::function::valuesource::vector_value_source::VectorValueSource;
 use std::fmt::Display;
 use std::hash::Hash;
+use std::sync::Arc;
 
 /// Instantiates [`FunctionValues`] for a particular reader.
 /// Often used when creating a `FunctionQuery`.
@@ -94,6 +110,15 @@ pub trait ValueSource: Display + Eq + Hash {
     _searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<()> {
     Ok(())
+  }
+
+  /// Gets a sort field populated by this source's function values.
+  /// Set `reverse` to sort in descending order.
+  fn get_sort_field(&self, reverse: bool) -> Result<ValueSourceSortField>
+  where
+    Self: Clone + Into<ValueSourceEnum>,
+  {
+    ValueSourceSortField::new(self.clone().into(), reverse)
   }
 }
 
@@ -383,8 +408,246 @@ impl ValueSource for ValueSourceEnum {
   }
 }
 
+impl ValueSourceEnum {
+  /// Preserve the native sort fields of single-valued and multi-valued field sources.
+  pub fn get_sort_field(&self, reverse: bool) -> Result<SortFieldEnum> {
+    dispatch_value_source!(self, |source| source
+      .get_sort_field(reverse)
+      .map(Into::into))
+  }
+}
+
 impl Display for ValueSourceEnum {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     dispatch_value_source!(self, |vs| Display::fmt(vs, f))
   }
+}
+
+//
+// Sorting by function
+//
+
+/// Rewrites a function sort against the searcher before creating comparators.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct ValueSourceSortField {
+  pub(crate) base: SortField,
+  source: Arc<ValueSourceEnum>,
+}
+
+impl ValueSourceSortField {
+  fn new(source: ValueSourceEnum, reverse: bool) -> Result<Self> {
+    let base = SortField::with_reverse(
+      Some(source.description()),
+      SortFieldType::Rewritable,
+      reverse,
+    )?;
+    Ok(Self {
+      base,
+      source: Arc::new(source),
+    })
+  }
+}
+
+impl SortFiledBase for ValueSourceSortField {
+  fn rewrite<IRC: IndexReaderContext, SIM: Similarity>(
+    &self,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Option<SortFieldEnum>>
+  where
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    let mut source = self.source.as_ref().clone();
+    source.create_weight(searcher)?;
+    let comparator = ValueSourceComparatorSource {
+      source: Arc::new(source),
+    };
+    let field = SortField::with_comparator_reverse(
+      self.base.get_field(),
+      Some(FieldComparatorSourceEnum::ValueSource(IdentityArc::new(
+        Arc::new(comparator),
+      ))),
+      self.base.get_reverse(),
+    )?;
+    Ok(Some(field.into()))
+  }
+
+  fn set_missing_value<T: Into<MissingValueEnum>>(&mut self, value: T) -> Result<()> {
+    self.base.set_missing_value(value)
+  }
+
+  fn needs_scores(&self) -> bool {
+    self.base.needs_scores()
+  }
+
+  type IndexSort = IndexSorterEnumSorter;
+
+  fn get_index_sorter(&self) -> Result<Option<Self::IndexSort>> {
+    self.base.get_index_sorter()
+  }
+
+  fn serialize<DO: DataOutput>(&self, out: &mut DO) -> Result<()> {
+    self.base.serialize(out)
+  }
+
+  type FieldComparator = FieldComparatorEnum;
+
+  fn get_comparator(&self, num_hits: usize, pruning: Pruning) -> Result<FieldComparatorEnum> {
+    self.base.get_comparator(num_hits, pruning)
+  }
+}
+
+impl Display for ValueSourceSortField {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    Display::fmt(&self.base, f)
+  }
+}
+
+#[derive(Clone)]
+pub struct ValueSourceComparatorSource {
+  source: Arc<ValueSourceEnum>,
+}
+
+impl FieldComparatorSource for ValueSourceComparatorSource {
+  type Comparator = ValueSourceComparator;
+
+  fn new_comparator(
+    &self,
+    _field_name: &str,
+    num_hits: usize,
+    _pruning: Pruning,
+    _reversed: bool,
+  ) -> Result<ValueSourceComparator> {
+    Ok(ValueSourceComparator::new(
+      Arc::clone(&self.source),
+      num_hits,
+    ))
+  }
+}
+
+impl Display for ValueSourceComparatorSource {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    Display::fmt(&self.source, f)
+  }
+}
+
+/// Compares sort slots using the double values of a function.
+pub struct ValueSourceComparator {
+  values: Vec<f64>,
+  bottom: f64,
+  source: Arc<ValueSourceEnum>,
+  top_value: f64,
+}
+
+impl ValueSourceComparator {
+  fn new(source: Arc<ValueSourceEnum>, num_hits: usize) -> Self {
+    Self {
+      values: vec![0.0; num_hits],
+      bottom: 0.0,
+      source,
+      top_value: 0.0,
+    }
+  }
+
+  pub(crate) fn do_set_next_reader<IRC: IndexReaderContext, SIM: Similarity>(
+    &self,
+    context: &LeafReaderContext<IRC::LeafReader>,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<ValueSourceLeafComparator<LeafFunctionValues<IRC::LeafReader>>> {
+    let doc_vals = self.source.get_values(searcher, context)?;
+    Ok(ValueSourceLeafComparator { doc_vals })
+  }
+}
+
+impl FieldComparator for ValueSourceComparator {
+  type V = f64;
+  type LeafFieldComparator<LR: LeafReader> = ValueSourceLeafComparator<LeafFunctionValues<LR>>;
+
+  fn get_leaf_comparator<LR: LeafReader>(
+    &mut self,
+    _context: &LeafReaderContext<LR>,
+  ) -> Result<Self::LeafFieldComparator<LR>> {
+    Err(LuceneError::illegal_state(
+      "ValueSource requires the searcher to open leaf values",
+    ))
+  }
+
+  fn compare(&self, slot1: usize, slot2: usize) -> i32 {
+    CoreHelper::compare_f64(self.values[slot1], self.values[slot2]).to_int()
+  }
+
+  fn set_top_value(&mut self, value: f64) -> Result<()> {
+    self.top_value = value;
+    Ok(())
+  }
+
+  fn value(&self, slot: usize) -> Option<f64> {
+    Some(self.values[slot])
+  }
+
+  fn compare_values(&self, first: Option<&f64>, second: Option<&f64>) -> Result<i32> {
+    Ok(match (first, second) {
+      (None, None) => 0,
+      (None, Some(_)) => -1,
+      (Some(_), None) => 1,
+      (Some(first), Some(second)) => CoreHelper::compare_f64(*first, *second).to_int(),
+    })
+  }
+}
+
+// Java's ValueSourceComparator keeps docVals on the comparator itself. In Rust
+// its type depends on the leaf reader, while the sort slots span all leaves.
+pub struct ValueSourceLeafComparator<V> {
+  doc_vals: V,
+}
+
+impl<V: FunctionValues> LeafFieldComparator for ValueSourceLeafComparator<V> {
+  type FieldComparator = ValueSourceComparator;
+
+  fn compare_bottom<S: Scorable + ?Sized>(
+    &mut self,
+    doc: i32,
+    _scorer: &mut S,
+    comparator: &mut ValueSourceComparator,
+  ) -> Result<i32> {
+    Ok(CoreHelper::compare_f64(comparator.bottom, self.doc_vals.double_val(doc)?).to_int())
+  }
+
+  fn copy<S: Scorable + ?Sized>(
+    &mut self,
+    slot: usize,
+    doc: i32,
+    _scorer: &mut S,
+    comparator: &mut ValueSourceComparator,
+  ) -> Result<()> {
+    comparator.values[slot] = self.doc_vals.double_val(doc)?;
+    Ok(())
+  }
+
+  fn set_bottom(&mut self, slot: usize, comparator: &mut ValueSourceComparator) -> Result<()> {
+    comparator.bottom = comparator.values[slot];
+    Ok(())
+  }
+
+  fn compare_top<S: Scorable + ?Sized>(
+    &mut self,
+    doc: i32,
+    _scorer: &mut S,
+    comparator: &mut ValueSourceComparator,
+  ) -> Result<i32> {
+    let doc_value = self.doc_vals.double_val(doc)?;
+    Ok(CoreHelper::compare_f64(comparator.top_value, doc_value).to_int())
+  }
+
+  fn set_scorer<S: Scorable + ?Sized>(
+    &mut self,
+    _scorer: &mut S,
+    _comparator: &mut ValueSourceComparator,
+  ) -> Result<()> {
+    Ok(())
+  }
+
+  type DocIdSetIteratorRef<'a>
+    = DummyDISI
+  where
+    Self: 'a;
 }

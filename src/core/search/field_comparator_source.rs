@@ -23,6 +23,7 @@ use crate::core::search::long_values_source::LongValuesComparatorSource;
 use crate::core::search::pruning::Pruning;
 use crate::core::util::core_helper::IdentityArc;
 use crate::core::util::error::lucene_error::Result;
+use crate::queries::function::value_source::ValueSourceComparatorSource;
 
 /// Provides a [`FieldComparator`]
 /// for custom field sorting.
@@ -59,6 +60,7 @@ pub trait FieldComparatorSource: Display + Clone {
 pub enum FieldComparatorSourceEnum {
   DoubleValues(IdentityArc<DoubleValuesComparatorSource>),
   LongValues(IdentityArc<LongValuesComparatorSource>),
+  ValueSource(IdentityArc<ValueSourceComparatorSource>),
   #[cfg(test)]
   Elevation(
     IdentityArc<crate::test::core::search::test_elevation_comparator::ElevationComparatorSource>,
@@ -84,6 +86,10 @@ impl FieldComparatorSource for FieldComparatorSourceEnum {
         .object
         .new_comparator(field_name, num_hits, pruning, reversed)
         .map(Into::into),
+      Self::ValueSource(source) => source
+        .object
+        .new_comparator(field_name, num_hits, pruning, reversed)
+        .map(Into::into),
       #[cfg(test)]
       Self::Elevation(source) => source
         .object
@@ -98,6 +104,7 @@ impl Display for FieldComparatorSourceEnum {
     match self {
       Self::DoubleValues(source) => Display::fmt(&source.object, f),
       Self::LongValues(source) => Display::fmt(&source.object, f),
+      Self::ValueSource(source) => Display::fmt(&source.object, f),
       #[cfg(test)]
       Self::Elevation(source) => Display::fmt(&source.object, f),
     }

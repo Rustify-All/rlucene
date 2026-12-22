@@ -54,7 +54,9 @@ use crate::core::search::sorted_set_selector::{
   MaxValue, MiddleMaxValue, MiddleMinValue, MinValue,
 };
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::queries::function::function_values::LeafFunctionValues;
 use crate::queries::function::index_reader_functions::TermFreqDoubleValues;
+use crate::queries::function::value_source::ValueSourceLeafComparator;
 
 /// Expert: comparator that gets instantiated on each leaf from a top-level
 /// [`FieldComparator`]
@@ -306,6 +308,7 @@ where
   IntSelectedMin(IntLeafComparator<LR, NumericMin<LR::SortedNumericDocValues>>),
   IntSelectedMax(IntLeafComparator<LR, NumericMax<LR::SortedNumericDocValues>>),
   FeatureSort(FeatureLeafComparator<TermsPosting<LR::Terms>>),
+  ValueSource(ValueSourceLeafComparator<LeafFunctionValues<LR>>),
   #[cfg(test)]
   Elevation(
     crate::test::core::search::test_elevation_comparator::ElevationLeafComparator<
@@ -442,6 +445,7 @@ macro_rules! dispatch_comparator_pair {
       TermOrdSetMiddleMin => SortedDocValuesTermOrdVal.base,
       TermOrdSetMiddleMax => SortedDocValuesTermOrdVal.base,
       FeatureSort => Feature,
+      ValueSource => ValueSource,
       LatLonPointDistance => LatLonPointDistance,
       XYPointDistance => XYPointDistance,
     }

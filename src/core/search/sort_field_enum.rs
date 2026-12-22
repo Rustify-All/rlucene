@@ -42,6 +42,7 @@ use crate::core::search::sorted_set_sort_field::{SProviderImpl1, SortedSetSortFi
 use crate::core::store::DataOutput;
 use crate::core::util::error::lucene_error::Result;
 use crate::impl_from_for_enum;
+use crate::queries::function::value_source::ValueSourceSortField;
 use std::fmt;
 use std::fmt::Display;
 use std::hash::Hash;
@@ -56,6 +57,7 @@ pub enum SortFieldEnum {
   LatLonPoint(LatLonPointSortField),
   DoubleValues(DoubleValuesSortField),
   LongValues(LongValuesSortField),
+  ValueSource(ValueSourceSortField),
 }
 
 macro_rules! dispatch_sort_field {
@@ -69,6 +71,7 @@ macro_rules! dispatch_sort_field {
       SortFieldEnum::LatLonPoint($sort_field) => $body,
       SortFieldEnum::DoubleValues($sort_field) => $body,
       SortFieldEnum::LongValues($sort_field) => $body,
+      SortFieldEnum::ValueSource($sort_field) => $body,
     }
   }};
 }
@@ -94,6 +97,10 @@ macro_rules! dispatch_sort_field_base {
         $body
       },
       SortFieldEnum::LongValues(sort_field) => {
+        let $sort_field = &sort_field.base;
+        $body
+      },
+      SortFieldEnum::ValueSource(sort_field) => {
         let $sort_field = &sort_field.base;
         $body
       },
@@ -130,6 +137,10 @@ macro_rules! dispatch_sort_field_base_mut {
         $body
       },
       SortFieldEnum::LongValues(sort_field) => {
+        let $sort_field = &mut sort_field.base;
+        $body
+      },
+      SortFieldEnum::ValueSource(sort_field) => {
         let $sort_field = &mut sort_field.base;
         $body
       },
@@ -217,6 +228,9 @@ impl SortFiledBase for SortFieldEnum {
       SortFieldEnum::LongValues(sort_field) => {
         Ok(sort_field.get_index_sorter()?.map(IndexSortEnum::Sorter))
       },
+      SortFieldEnum::ValueSource(sort_field) => {
+        Ok(sort_field.get_index_sorter()?.map(IndexSortEnum::Sorter))
+      },
       SortFieldEnum::Feature(sort_field) => {
         let sorter = sort_field.get_index_sorter()?;
         Ok(sorter.map(IndexSortEnum::Sorter))
@@ -257,6 +271,7 @@ impl SortFiledBase for SortFieldEnum {
       },
       SortFieldEnum::DoubleValues(sort_field) => sort_field.get_comparator(num_hits, pruning),
       SortFieldEnum::LongValues(sort_field) => sort_field.get_comparator(num_hits, pruning),
+      SortFieldEnum::ValueSource(sort_field) => sort_field.get_comparator(num_hits, pruning),
       SortFieldEnum::Feature(sort_field) => {
         let comparator = sort_field.get_comparator(num_hits, pruning)?;
         Ok(comparator.into())
@@ -289,6 +304,7 @@ impl_from_for_enum!(
     SortField => Sorter,
     DoubleValuesSortField => DoubleValues,
     LongValuesSortField => LongValues,
+    ValueSourceSortField => ValueSource,
     SortedNumericSortField => SortedNumeric,
     SortedSetSortField => SortedSet,
     XYPointSortField=> XYPoint,
