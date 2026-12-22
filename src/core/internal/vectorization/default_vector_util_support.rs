@@ -259,23 +259,24 @@ impl DefaultVectorUtilSupport {
   }
 
   fn dot_product_body_128(a: &[u8], b: &[u8], limit: usize) -> i32 {
-    let mut sum = i32x16::splat(0);
-    let mut sum2 = i32x16::splat(0);
+    let mut total = 0i32;
     let vector_limit = limit & !15;
     let block_limit = vector_limit & !31;
     let (a_blocks, _) = a[..block_limit].as_chunks::<32>();
     let (b_blocks, _) = b.as_chunks::<32>();
     let mut i = 0;
     for (a, b) in a_blocks.iter().zip(b_blocks) {
-      let va = wide::u8x32::from_array(*a).cast_signed();
-      let vb = wide::u8x32::from_array(*b).cast_signed();
-      let product = va.widening_mul(vb).to_array();
-      let (products, _) = product.as_chunks::<16>();
-      sum += i32x16::from_array(products[0].map(i32::from));
-      sum2 += i32x16::from_array(products[1].map(i32::from));
+      // A block of signed byte products fits in i32. Only the sum across
+      // blocks can overflow, and must wrap just like the vector accumulators.
+      let block: i32 = a
+        .iter()
+        .zip(b)
+        .map(|(&x, &y)| i32::from(x as i8) * i32::from(y as i8))
+        .sum();
+      total = total.wrapping_add(block);
       i += 32;
     }
-    sum += sum2;
+    let mut sum = i32x16::splat(0);
     // Keep checked 16-byte accesses for the remainder and a short second input.
     while i < vector_limit {
       let a = &a[i..i + 16];
@@ -293,7 +294,7 @@ impl DefaultVectorUtilSupport {
       let vb = i16x8::from_array(std::array::from_fn(|j| i16::from(b[j] as i8)));
       sum += wide::bytemuck::cast::<[i32x8; 2], i32x16>([va.widening_mul(vb), i32x8::splat(0)]);
     }
-    sum.reduce_add()
+    total.wrapping_add(sum.reduce_add())
   }
 
   fn cosine_body_128(a: &[u8], b: &[u8], limit: usize) -> [f32; 3] {

@@ -215,6 +215,15 @@ fn test_basic_dot_product_bytes() {
     DELTA,
   );
 
+  // Exercise complete blocks, the byte tail, and signed accumulation
+  // across the i32 boundary. The reference product is computed in i64.
+  let min_bytes = vec![i8::MIN as u8; 131_073];
+  for len in [31, 32, 33, 63, 64, 65, 131_071, 131_072, 131_073] {
+    let input = &min_bytes[..len];
+    let expected = (len as i64 * 128 * 128) as i32;
+    assert_eq!(expected, VECTOR_UTIL.dot_product_u8(input, input).unwrap());
+  }
+
   let min = bytes(&[-128, -128]);
   let max = bytes(&[127, 127]);
   assert_approx_eq(
