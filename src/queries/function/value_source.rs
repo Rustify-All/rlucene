@@ -22,6 +22,7 @@ use crate::core::search::double_values_source::{
   DoubleValuesSourceEnum, LongDoubleValuesSource, SortableLongDoubleValuesSource,
 };
 use crate::core::search::dummy::dummy_disi::DummyDISI;
+use crate::core::search::dummy::dummy_scorable::DummyScorable;
 use crate::core::search::explanation::Explanation;
 use crate::core::search::field_comparator::{FieldComparator, FieldComparatorEnum};
 use crate::core::search::field_comparator_source::{
@@ -30,7 +31,7 @@ use crate::core::search::field_comparator_source::{
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::leaf_field_comparator::LeafFieldComparator;
 use crate::core::search::pruning::Pruning;
-use crate::core::search::scorable::Scorable;
+use crate::core::search::scorable::{FixedScore, Scorable};
 use crate::core::search::segment_cacheable::SegmentCacheable;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::sort_field::{
@@ -87,6 +88,8 @@ use crate::queries::function::valuesource::term_freq_value_source::TermFreqValue
 use crate::queries::function::valuesource::tf_value_source::TFValueSource;
 use crate::queries::function::valuesource::total_term_freq_value_source::TotalTermFreqValueSource;
 use crate::queries::function::valuesource::vector_value_source::VectorValueSource;
+#[cfg(test)]
+use crate::test::queries::function::test_value_sources::ScoreValueSource;
 use std::fmt::Display;
 use std::hash::Hash;
 use std::sync::Arc;
@@ -142,6 +145,8 @@ pub trait ValueSource: Display + Eq + Hash {
 /// so that each scorer owns its native FunctionValues.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum ValueSourceEnum {
+  #[cfg(test)]
+  Score(ScoreValueSource),
   Const(ConstValueSource),
   SumFloat(SumFloatFunction),
   ProductFloat(ProductFloatFunction),
@@ -185,6 +190,9 @@ pub enum ValueSourceEnum {
   MultiValuedDouble(MultiValuedDoubleFieldSource),
   MultiValuedLong(MultiValuedLongFieldSource),
 }
+
+#[cfg(test)]
+impl_from_for_enum!(ValueSourceEnum, ScoreValueSource => Score,);
 
 impl_from_for_enum!(ValueSourceEnum,
   ConstValueSource => Const,
@@ -247,6 +255,8 @@ macro_rules! dispatch_value_source {
   ($source:expr, |$vs:ident| $body:expr) => {{
     use $crate::queries::function::value_source::ValueSourceEnum;
     match $source {
+      #[cfg(test)]
+      ValueSourceEnum::Score($vs) => $body,
       ValueSourceEnum::Const($vs) => $body,
       ValueSourceEnum::SumFloat($vs) => $body,
       ValueSourceEnum::ProductFloat($vs) => $body,
@@ -305,6 +315,8 @@ impl ValueSource for ValueSourceEnum {
     context: &LeafReaderContext<IRC::LeafReader>,
   ) -> Result<Self::Values<IRC::LeafReader>> {
     Ok(match self {
+      #[cfg(test)]
+      Self::Score(source) => FunctionValuesEnum::Score(source.get_values(searcher, context)?),
       Self::Const(source) => FunctionValuesEnum::Const(source.get_values(searcher, context)?),
       Self::SumFloat(source) => FunctionValuesEnum::SumFloat(source.get_values(searcher, context)?),
       Self::ProductFloat(source) => {
@@ -439,6 +451,39 @@ impl Display for ValueSourceEnum {
   }
 }
 
+// Java keeps the scores in the context. Borrow them only for the current
+// evaluation, keeping the cached score on the leaf across calls.
+struct ScorableView<'a, 's> {
+  scores: Option<&'s mut dyn DoubleValues>,
+  doc_id: i32,
+  cached_score: &'a mut (i32, f32),
+}
+
+impl FixedScore for ScorableView<'_, '_> {}
+
+impl Scorable for ScorableView<'_, '_> {
+  type Child<'a>
+    = DummyScorable
+  where
+    Self: 'a;
+
+  fn score(&mut self) -> Result<f32> {
+    // Ensure we calculate the score at most once per document.
+    let (scores_doc_id, score) = self.cached_score;
+    if *scores_doc_id != self.doc_id {
+      *scores_doc_id = self.doc_id;
+      *score = if let Some(scores) = self.scores.as_mut()
+        && scores.advance_exact(self.doc_id)?
+      {
+        scores.double_value(None)? as f32
+      } else {
+        0.0
+      };
+    }
+    Ok(*score)
+  }
+}
+
 /// The searcher in Java's rewritten source is borrowed when opening a leaf.
 /// The query never retains a reference to the searcher.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -453,7 +498,11 @@ impl<S: ValueSource> WrappedDoubleValuesSource<S> {
     searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<WrappedDoubleValues<S::Values<IRCLeafReader<IRC>>>> {
     let fv = self.inner.get_values(searcher, ctx)?;
-    Ok(WrappedDoubleValues { fv, doc_id: -1 })
+    Ok(WrappedDoubleValues {
+      fv,
+      doc_id: -1,
+      cached_score: (-1, 0.0),
+    })
   }
 
   pub fn needs_scores(&self) -> bool {
@@ -465,9 +514,20 @@ impl<S: ValueSource> WrappedDoubleValuesSource<S> {
     ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
     doc_id: i32,
     searcher: &IndexSearcher<IRC, SIM>,
-    _score_explanation: Explanation,
+    score_explanation: Explanation,
   ) -> Result<Explanation> {
-    self.inner.get_values(searcher, ctx)?.explain(doc_id)
+    let score = score_explanation
+      .get_value()
+      .to_f32()
+      .ok_or_else(|| LuceneError::illegal_state("Expected a numeric score"))?;
+    let mut scorer = ScorableView {
+      scores: None,
+      doc_id,
+      cached_score: &mut (doc_id, score),
+    };
+    let mut fv = self.inner.get_values(searcher, ctx)?;
+    fv.set_scorer(&mut scorer)?;
+    fv.explain(doc_id)
   }
 
   pub fn rewrite<IRC: IndexReaderContext, SIM: Similarity>(
@@ -503,10 +563,16 @@ impl<S: Into<ValueSourceEnum>> WrappedDoubleValuesSource<S> {
 pub struct WrappedDoubleValues<V> {
   fv: V,
   doc_id: i32,
+  cached_score: (i32, f32),
 }
 
 impl<V: FunctionValues> DoubleValues for WrappedDoubleValues<V> {
-  fn double_value(&mut self, _scores: Option<&mut dyn DoubleValues>) -> Result<f64> {
+  fn double_value(&mut self, scores: Option<&mut dyn DoubleValues>) -> Result<f64> {
+    self.fv.set_scorer(&mut ScorableView {
+      scores,
+      doc_id: self.doc_id,
+      cached_score: &mut self.cached_score,
+    })?;
     self.fv.double_val(self.doc_id)
   }
 

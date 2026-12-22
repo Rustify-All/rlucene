@@ -31,6 +31,7 @@ use crate::core::index::numeric_doc_values::NumericDocValues;
 use crate::core::index::sorted_doc_values::SortedDocValues;
 use crate::core::index::terms::{EmptyTerms, Terms};
 use crate::core::search::explanation::Explanation;
+use crate::core::search::scorable::Scorable;
 use crate::core::search::scorer::Scorer;
 use crate::core::search::sorted_numeric_selector::{
   FilterNumericDocValuesImpl1, FilterNumericDocValuesImpl2, SelectedNumericDocValues,
@@ -93,6 +94,8 @@ use crate::queries::function::valuesource::total_term_freq_value_source::TotalTe
 use crate::queries::function::valuesource::vector_field_function::VectorFieldFunction;
 use crate::queries::function::valuesource::vector_similarity_function::VectorSimilarityValues;
 use crate::queries::function::valuesource::vector_value_source::VectorValues;
+#[cfg(test)]
+use crate::test::queries::function::test_value_sources::ScoreValues;
 
 /// Represents field values as different types. Normally created by a
 /// [`ValueSource`](super::value_source::ValueSource) for a particular field and reader.
@@ -104,6 +107,15 @@ pub trait FunctionValues {
   /// Native representation returned by [`Self::object_val`].
   type Object;
   type RangeScorer: Scorer;
+
+  /// Borrow the scorer from the ValueSource context for the current document.
+  /// Values that don't use the score must leave it unevaluated.
+  fn set_scorer<S: Scorable + ?Sized>(&mut self, _scorer: &mut S) -> Result<()>
+  where
+    Self: Sized,
+  {
+    Ok(())
+  }
 
   fn byte_val(&mut self, _doc: i32) -> Result<i8> {
     Err(LuceneError::unsupported_operation("byteVal"))
@@ -298,6 +310,8 @@ pub enum FunctionValuesEnum<
   BV: ByteVectorValues = DummyByteVectorValues,
   FV: FloatVectorValues = DummyFloatVectorValues,
 > {
+  #[cfg(test)]
+  Score(ScoreValues),
   Const(ConstValues),
   SumFloat(MultiFloatValues<SumFloatFunction, Self>),
   ProductFloat(MultiFloatValues<ProductFloatFunction, Self>),
@@ -371,21 +385,22 @@ pub type LeafFunctionValues<LR> = FunctionValuesEnum<
 /// ```
 #[macro_export]
 macro_rules! dispatch_function_values {
-  ($values:expr, $method:ident($($arg:expr),*)) => {
-    $crate::dispatch_function_values!($values, |v| v.$method($($arg),*))
+  ($(@fixture $fixture:ident,)? $values:expr, $method:ident($($arg:expr),*)) => {
+    $crate::dispatch_function_values!($(@fixture $fixture,)? $values, |v| v.$method($($arg),*))
   };
-  ($values:expr, |$v:ident| $body:expr) => {
-    $crate::dispatch_function_values!(@typed $values, |$v| {
+  ($(@fixture $fixture:ident,)? $values:expr, |$v:ident| $body:expr) => {
+    $crate::dispatch_function_values!($(@fixture $fixture,)? @typed $values, |$v| {
       Float => $body, Double => $body, Int => $body, Long => $body,
       ValueObject => $body, BytesRef => $body, Literal => $body,
     })
   };
-  (@typed $values:expr, |$v:ident| {
+  ($(@fixture $fixture:ident,)? @typed $values:expr, |$v:ident| {
     Float => $float:expr, Double => $double:expr, Int => $int:expr, Long => $long:expr,
     ValueObject => $object:expr, BytesRef => $bytes:expr, Literal => $literal:expr,
   }) => {{
     use $crate::queries::function::function_values::FunctionValuesEnum;
     match $values {
+      $(FunctionValuesEnum::$fixture($v) => $float,)?
       FunctionValuesEnum::Const($v) => $float,
       FunctionValuesEnum::SumFloat($v) => $float,
       FunctionValuesEnum::ProductFloat($v) => $float,
@@ -429,6 +444,15 @@ macro_rules! dispatch_function_values {
   }};
 }
 
+// Select test-only variants here. A cfg(test) inside the exported macro
+// would refer to the calling crate, which can be a downstream test.
+#[cfg(test)]
+macro_rules! dispatch_function_values {
+  ($($args:tt)*) => {
+    $crate::dispatch_function_values!(@fixture Score, $($args)*)
+  };
+}
+
 impl<
   N: NumericDocValues,
   M: NumericDocValues,
@@ -442,6 +466,15 @@ impl<
 {
   type Object = ValueObject;
   type RangeScorer = NumericRangeScorer<N, M, B, S, T, Norm, BV, FV>;
+
+  // Only the test's ScoreValueSource reads the scorer from the context.
+  #[cfg(test)]
+  fn set_scorer<SC: Scorable + ?Sized>(&mut self, scorer: &mut SC) -> Result<()> {
+    if let Self::Score(values) = self {
+      values.set_scorer(scorer)?;
+    }
+    Ok(())
+  }
 
   fn byte_val(&mut self, doc: i32) -> Result<i8> {
     dispatch_function_values!(self, byte_val(doc))
@@ -666,6 +699,9 @@ mod range_scorer {
   // all candidates in next_doc or advance without rechecking the value type.
   macro_rules! range_scorers {
     (inline { $($inline:tt)* } boxed { $($fields:tt)* }) => {
+      #[cfg(test)]
+      range_scorers!(Score: ScoreValues => FloatRange, $($inline)* $($fields)*);
+      #[cfg(not(test))]
       range_scorers!($($inline)* $($fields)*);
     };
     ($($variant:ident: $values:ty => $range:ident,)+) => {

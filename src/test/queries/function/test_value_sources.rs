@@ -50,6 +50,7 @@ use crate::core::search::weight::{DefaultScorerSupplier, Weight};
 use crate::core::util::accountable::Accountable;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::Result;
+use crate::core::util::number::format_java_float;
 use crate::queries::function::function_score_query::FunctionScoreQuery;
 use crate::queries::function::function_values::FloatRange;
 use crate::queries::function::value_source::WrappedDoubleValuesSource;
@@ -1068,10 +1069,142 @@ fn test_wrapping_as_double_values() -> Result<()> {
   Ok(())
 }
 
+// A ValueSource that yields the score.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ScoreValueSource(Identity);
+
+impl ValueSource for ScoreValueSource {
+  type Values<LR: LeafReader> = ScoreValues;
+
+  fn get_values<IRC: IndexReaderContext + 'static, SIM: Similarity>(
+    &self,
+    _searcher: &IndexSearcher<IRC, SIM>,
+    _reader_context: &LeafReaderContext<IRC::LeafReader>,
+  ) -> Result<ScoreValues> {
+    Ok(ScoreValues { score: None })
+  }
+
+  fn description(&self) -> String {
+    "score".into()
+  }
+}
+
+impl Hash for ScoreValueSource {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    0.hash(state);
+  }
+}
+
+impl Display for ScoreValueSource {
+  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    f.write_str(&self.description())
+  }
+}
+
+pub struct ScoreValues {
+  score: Option<f32>,
+}
+
+impl FloatDocValues for ScoreValues {
+  fn float_val(values: &mut Self, _doc: i32) -> Result<f32> {
+    Ok(
+      values
+        .score
+        .expect("expected a scorer in the ValueSource context"),
+    )
+  }
+}
+
+impl FunctionValues for ScoreValues {
+  type Object = f32;
+  type RangeScorer = ValueSourceScorer<Self, FloatRange>;
+
+  fn set_scorer<S: Scorable + ?Sized>(&mut self, scorer: &mut S) -> Result<()> {
+    self.score = Some(scorer.score()?);
+    Ok(())
+  }
+
+  fn byte_val(&mut self, doc: i32) -> Result<i8> {
+    Ok(self.float_val(doc)? as i32 as i8)
+  }
+
+  fn short_val(&mut self, doc: i32) -> Result<i16> {
+    Ok(self.float_val(doc)? as i32 as i16)
+  }
+
+  fn float_val(&mut self, doc: i32) -> Result<f32> {
+    FloatDocValues::float_val(self, doc)
+  }
+
+  fn int_val(&mut self, doc: i32) -> Result<i32> {
+    Ok(self.float_val(doc)? as i32)
+  }
+
+  fn long_val(&mut self, doc: i32) -> Result<i64> {
+    Ok(self.float_val(doc)? as i64)
+  }
+
+  fn bool_val(&mut self, doc: i32) -> Result<bool> {
+    Ok(self.float_val(doc)? != 0.0)
+  }
+
+  fn double_val(&mut self, doc: i32) -> Result<f64> {
+    Ok(f64::from(self.float_val(doc)?))
+  }
+
+  fn str_val(&mut self, doc: i32) -> Result<Option<String>> {
+    Ok(Some(format_java_float(self.float_val(doc)?)))
+  }
+
+  fn object_val(&mut self, doc: i32) -> Result<Option<f32>> {
+    Ok(Some(self.float_val(doc)?))
+  }
+
+  fn to_string(&mut self, doc: i32) -> Result<String> {
+    Ok(format!("score={}", format_java_float(self.float_val(doc)?)))
+  }
+
+  fn get_value_filler(&mut self) -> impl crate::queries::function::function_values::ValueFiller {
+    FloatDocValues::get_value_filler(self)
+  }
+
+  fn get_range_scorer<LR: LeafReader>(
+    self,
+    reader_context: &LeafReaderContext<LR>,
+    lower_val: Option<&str>,
+    upper_val: Option<&str>,
+    include_lower: bool,
+    include_upper: bool,
+  ) -> Result<Self::RangeScorer> {
+    FloatRange::get_range_scorer(
+      self,
+      reader_context,
+      lower_val,
+      upper_val,
+      include_lower,
+      include_upper,
+    )
+  }
+}
+
 /// Tests the "scorer" entry in the ValueSource context.
 #[test]
-#[ignore = "requires ScorableView to expose the current score to FunctionValues"]
-fn test_scorer_context() {}
+fn test_scorer_context() -> Result<()> {
+  let plain_q = TermQuery::new(Term::from_text("text", "test"));
+  let orig_score = SEARCHER.search(plain_q.clone(), 1)?.score_docs()[0].score;
+
+  // Boost the score by the value source (which is the score), thus score^2.
+  let score_squared_q = FunctionScoreQuery::boost_by_value(
+    plain_q.into(),
+    ScoreValueSource(Identity::new())
+      .as_double_values_source()
+      .into(),
+  );
+  let top_field_docs = SEARCHER.search(score_squared_q, 1)?;
+  assert!(!top_field_docs.score_docs().is_empty());
+  assert!((orig_score * orig_score - top_field_docs.score_docs()[0].score).abs() <= 0.00001);
+  Ok(())
+}
 
 #[test]
 #[ignore = "requires ValueSource.fromDoubleValuesSource"]
