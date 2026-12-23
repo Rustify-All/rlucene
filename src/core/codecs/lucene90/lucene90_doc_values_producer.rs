@@ -17,6 +17,7 @@
 use crate::core::codecs::CodecUtil;
 use crate::core::codecs::block_term_state::TermStateEnum;
 use crate::core::codecs::doc_values_producer::DocValuesProducer;
+use crate::core::codecs::doc_values_producer::{EncodedNumericField, EncodedNumericGroup};
 use crate::core::codecs::dummy::dummy_numeric_doc_values::DummyNumericDocValues;
 use crate::core::codecs::dummy::dummy_sorted_doc_values::DummySortedDocValues;
 use crate::core::codecs::indexed_disi::IndexedDISIImpl;
@@ -881,11 +882,158 @@ where
   }
 }
 
+struct Lucene90EncodedNumericField<'a, R> {
+  entry: &'a NumericEntry,
+  input: R,
+  block_size: Option<usize>,
+  jump_offset: Option<usize>,
+}
+
+impl<R: RandomAccessInput> EncodedNumericField for Lucene90EncodedNumericField<'_, R> {
+  fn value_count(&self) -> usize {
+    self.entry.num_values
+  }
+
+  fn encoded_block_size(&self) -> Option<usize> {
+    self.block_size
+  }
+
+  fn group_at(&self, first_value: usize, value_count: usize) -> Result<EncodedNumericGroup<'_>> {
+    let remaining = self
+      .value_count()
+      .checked_sub(first_value)
+      .ok_or_else(|| LuceneError::illegal_argument("numeric group starts beyond field"))?;
+    if value_count == 0 || value_count > remaining {
+      return Err(LuceneError::illegal_argument(
+        "invalid numeric group length",
+      ));
+    }
+
+    if let (Some(block_size), Some(jump_offset)) = (self.block_size, self.jump_offset) {
+      if first_value % block_size != 0 || value_count != remaining.min(block_size) {
+        return Err(LuceneError::illegal_argument(
+          "request must cover one encoded numeric block",
+        ));
+      }
+      let invalid = || LuceneError::illegal_state("invalid numeric block range");
+      let jump_position = (first_value / block_size)
+        .checked_mul(8)
+        .and_then(|offset| jump_offset.checked_add(offset))
+        .ok_or_else(invalid)?;
+      // Jump-table entries are absolute file offsets. Rebase them to the field's
+      // value slice before reading the block header.
+      let header = usize::try_from(self.input.read_long(jump_position)?)
+        .ok()
+        .and_then(|offset| offset.checked_sub(self.entry.values_offset))
+        .filter(|&offset| jump_offset.saturating_sub(offset) >= 9)
+        .ok_or_else(invalid)?;
+      let bits_per_value = self.input.read_byte(header)?;
+      let base = self.input.read_long(header + 1)?;
+      if bits_per_value == 0 {
+        return Ok(EncodedNumericGroup::Constant(base));
+      }
+      if jump_offset - header < 13 {
+        return Err(invalid());
+      }
+      let start = header + 13;
+      let len = usize::try_from(self.input.read_int(header + 9)?)
+        .ok()
+        .filter(|&len| len <= jump_offset - start)
+        .ok_or_else(invalid)?;
+      return Ok(EncodedNumericGroup::Packed {
+        bytes: self.input.read_bytes(start, len)?,
+        bits_per_value,
+        gcd: self.entry.gcd,
+        base,
+      });
+    }
+
+    let bits_per_value = self.entry.bits_per_value as u8;
+    if bits_per_value == 0 {
+      return Ok(EncodedNumericGroup::Constant(self.entry.min_value));
+    }
+    let width = usize::from(bits_per_value);
+    let invalid = || LuceneError::illegal_argument("invalid fixed-width numeric window");
+    let start_bit = first_value.checked_mul(width).ok_or_else(invalid)?;
+    if start_bit % 8 != 0 {
+      return Err(invalid());
+    }
+    let len = value_count
+      .checked_mul(width)
+      .ok_or_else(invalid)?
+      .div_ceil(8);
+    let bytes = self.input.read_bytes(start_bit / 8, len)?;
+    if let Some(table) = &self.entry.table {
+      Ok(EncodedNumericGroup::Table {
+        bytes,
+        bits_per_value,
+        values: table.as_slice(),
+      })
+    } else {
+      Ok(EncodedNumericGroup::Packed {
+        bytes,
+        bits_per_value,
+        gcd: self.entry.gcd,
+        base: self.entry.min_value,
+      })
+    }
+  }
+}
+
 impl<I> DocValuesProducer for Lucene90DocValuesProducer<I>
 where
   I: IndexInput,
 {
   type NumericDocValues = Lucene90NumericDocValuesEnum<I>;
+
+  fn open_encoded_numeric_field(
+    &self,
+    field: &FieldInfo,
+  ) -> Result<Option<Box<dyn EncodedNumericField + '_>>> {
+    if *field.get_doc_values_type() != DocValuesType::Numeric {
+      return Ok(None);
+    }
+    let Some(slot) = self.entries.numerics.get(&field.number) else {
+      return Ok(None);
+    };
+    let entry = &self.entries.numeric_entries[*slot as usize];
+    if entry.docs_with_field_offset != -1 {
+      return Ok(None);
+    }
+    let block_size = if entry.block_shift >= 0 {
+      Some(
+        1usize
+          .checked_shl(entry.block_shift as u32)
+          .ok_or_else(|| LuceneError::illegal_state("invalid numeric block shift"))?,
+      )
+    } else {
+      None
+    };
+    let jump_offset = if block_size.is_some() {
+      if entry.value_jump_table_offset == -1 {
+        return Err(LuceneError::unsupported_operation(
+          "numeric field has no value jump table",
+        ));
+      }
+      let offset = usize::try_from(entry.value_jump_table_offset)
+        .ok()
+        .and_then(|offset| offset.checked_sub(entry.values_offset))
+        .filter(|&offset| offset <= entry.values_length)
+        .ok_or_else(|| LuceneError::illegal_state("invalid numeric jump table offset"))?;
+      Some(offset)
+    } else {
+      None
+    };
+    let input = self
+      .data
+      .random_access_slice(entry.values_offset, entry.values_length)?;
+    Ok(Some(Box::new(Lucene90EncodedNumericField {
+      entry,
+      input,
+      block_size,
+      jump_offset,
+    })))
+  }
 
   fn get_numeric(&self, field: &Arc<FieldInfo>) -> Result<Lucene90NumericDocValuesEnum<I>> {
     let slot = self.entries.numerics.get(&field.number).ok_or_else(|| {

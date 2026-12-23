@@ -16,6 +16,7 @@
  */
 use crate::core::codecs::compound_directory::CompoundDirectory;
 use crate::core::codecs::doc_values_producer::DocValuesProducer;
+use crate::core::codecs::doc_values_producer::EncodedNumericField;
 use crate::core::codecs::field_infos_format::FieldInfosFormat;
 use crate::core::codecs::fields_producer::ResolvedTerms;
 use crate::core::codecs::live_docs_format::LiveDocsFormat;
@@ -365,6 +366,16 @@ where
   I: IndexInput,
 {
   type NumericDocValues = CodecNumericDocValues<I>;
+
+  fn open_encoded_numeric_field(
+    &self,
+    field: &FieldInfo,
+  ) -> Result<Option<Box<dyn EncodedNumericField + '_>>> {
+    match self {
+      Self::A(producer) => producer.open_encoded_numeric_field(field),
+      Self::B(producer) => producer.open_encoded_numeric_field(field),
+    }
+  }
 
   fn get_numeric(&self, field: &Arc<FieldInfo>) -> Result<Self::NumericDocValues> {
     match self {
