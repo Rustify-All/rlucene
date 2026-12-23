@@ -27,17 +27,6 @@ use crate::queries::function::value_source::{ValueSource, ValueSourceEnum};
 #[allow(dead_code)] // for quick search
 struct MultiFunction;
 
-/// Bulk scorers can unpack homogeneous arguments before visiting documents.
-#[cfg(not(test))]
-pub(super) fn first_if_same_type<V>(values: &[V]) -> Option<&V> {
-  let (first, rest) = values.split_first()?;
-  let tag = std::mem::discriminant(first);
-  rest
-    .iter()
-    .all(|v| std::mem::discriminant(v) == tag)
-    .then_some(first)
-}
-
 /// Returns true if all values exist for the given document.
 pub fn all_exists<V: FunctionValues>(doc: i32, values: &mut [V]) -> Result<bool> {
   for v in values {

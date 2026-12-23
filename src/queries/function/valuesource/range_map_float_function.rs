@@ -261,29 +261,3 @@ impl Display for RangeMapFloatFunction {
     f.write_str(&self.description())
   }
 }
-
-#[cfg(not(test))]
-impl<V> RangeMapFloatValues<V> {
-  pub(super) fn first_if_same_type(&self) -> Option<&V> {
-    let tag = std::mem::discriminant(&self.vals);
-    if std::mem::discriminant(&self.targets) != tag
-      || self
-        .defaults
-        .as_ref()
-        .is_some_and(|v| std::mem::discriminant(v) != tag)
-    {
-      return None;
-    }
-    Some(&self.vals)
-  }
-
-  pub(super) fn map_args<W>(self, mut map: impl FnMut(V) -> W) -> RangeMapFloatValues<W> {
-    RangeMapFloatValues {
-      vals: map(self.vals),
-      targets: map(self.targets),
-      defaults: self.defaults.map(map),
-      min: self.min,
-      max: self.max,
-    }
-  }
-}

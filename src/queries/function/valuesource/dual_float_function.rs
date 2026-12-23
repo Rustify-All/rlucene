@@ -142,16 +142,3 @@ impl<F: DualFloatFunction, V: FunctionValues> FunctionValues for DualFloatValues
     FloatDocValues::get_value_filler(self)
   }
 }
-
-// Bulk scoring can unwrap both arguments together when they have the same variant.
-#[cfg(not(test))]
-impl<F, V> DualFloatValues<F, V> {
-  pub(super) fn first_if_same_type(&self) -> Option<&V> {
-    (std::mem::discriminant(&self.a_vals) == std::mem::discriminant(&self.b_vals))
-      .then_some(&self.a_vals)
-  }
-
-  pub(super) fn map_args<W>(self, mut map: impl FnMut(V) -> W) -> DualFloatValues<F, W> {
-    DualFloatValues::new(map(self.a_vals), map(self.b_vals))
-  }
-}

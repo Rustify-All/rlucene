@@ -70,7 +70,7 @@ use crate::core::search::phrase_scorer::PhraseScorer;
 use crate::core::search::phrase_weight::SimScorerType;
 use crate::core::search::req_excl_scorer::ReqExclScorer;
 use crate::core::search::req_opt_sum_scorer::ReqOptSumScorer;
-use crate::core::search::scorable::{ChildScorable, Scorable};
+use crate::core::search::scorable::{ChildScorable, FixedScore, Scorable};
 use crate::core::search::scorer::{Scorer, ScorerEnum2, ScorerEnum3, ScorerEnum4, TwoPhaseState};
 use crate::core::search::scorer_types::{LeafScorerTypes, ScorerTypes};
 use crate::core::search::similarities_impl::similarities::SimilaritySimScorer;
@@ -138,15 +138,6 @@ use crate::queries::function::valuesource::long_field_source::{LongFieldSource, 
 use crate::queries::function::valuesource::max_float_function::MaxFloatFunction;
 use crate::queries::function::valuesource::min_float_function::MinFloatFunction;
 use crate::queries::function::valuesource::multi_float_function::MultiFloatValues;
-#[cfg(not(test))]
-use crate::queries::function::valuesource::multi_float_function::bulk::{
-  ByteVectorBulkScorer, ByteVectorRangeBulkScorer, DefBulkScorer, DefRangeBulkScorer,
-  DualFloatBulkScorer, DualFloatRangeBulkScorer, FloatVectorBulkScorer, FloatVectorRangeBulkScorer,
-  IfBulkScorer, IfRangeBulkScorer, LinearFloatBulkScorer, LinearFloatRangeBulkScorer,
-  MultiFloatBulkScorer, MultiFloatRangeBulkScorer, RangeMapFloatBulkScorer,
-  RangeMapFloatRangeBulkScorer, ReciprocalFloatBulkScorer, ReciprocalFloatRangeBulkScorer,
-  ScaleFloatBulkScorer, ScaleFloatRangeBulkScorer,
-};
 use crate::queries::function::valuesource::multi_valued_double_field_source::MultiValuedDoubleFieldSource;
 use crate::queries::function::valuesource::multi_valued_float_field_source::MultiValuedFloatFieldSource;
 use crate::queries::function::valuesource::multi_valued_int_field_source::MultiValuedIntFieldSource;
@@ -205,6 +196,7 @@ trait ScorerDispatch<ST: ScorerTypes>: DocIdSetIterator {
   fn score(&mut self) -> Result<f32>;
   fn smoothing_score(&mut self, doc: i32) -> Result<f32>;
   fn set_min_competitive_score(&mut self, min: f32) -> Result<()>;
+  fn set_score(&mut self, score: f32) -> Result<()>;
   fn scorable_cost(&self) -> Result<i64>;
   fn get_children(&mut self) -> Result<Vec<ChildScorable<QueryChildScorable<'_, ST>>>>;
   fn scoring_doc_id(&mut self) -> Result<i32>;
@@ -241,6 +233,9 @@ macro_rules! scorer_dispatch {
       }
       fn set_min_competitive_score(&mut self, min: f32) -> Result<()> {
         Scorable::set_min_competitive_score(self, min)
+      }
+      fn set_score(&mut self, score: f32) -> Result<()> {
+        FixedScore::set_score(self, score)
       }
       fn scorable_cost(&self) -> Result<i64> {
         Scorable::cost(self)
@@ -315,18 +310,21 @@ macro_rules! scorer_dispatch {
   };
 }
 
-macro_rules! query_bulk_type {
-  ($ty:ty) => { crate::core::search::weight::DefaultBulkScorer<Box<$ty>> };
-  ($ty:ty, $bulk:ty) => { Box<$bulk> };
-}
-
 macro_rules! boxed_query_bulk {
-  ($variant:ident, $owner:ident, as $bulk:ty) => {
-    DefaultQueryBulkScorer::$variant(Box::new(<$bulk>::from(*$owner)))
-  };
-  ($variant:ident, $owner:ident) => {
-    DefaultQueryBulkScorer::$variant(crate::core::search::weight::DefaultBulkScorer::new($owner))
-  };
+  ($variant:ident, $owner:ident) => {{
+    #[cfg(test)]
+    {
+      DefaultQueryBulkScorer::$variant(crate::core::search::weight::DefaultBulkScorer::new($owner))
+    }
+    #[cfg(not(test))]
+    {
+      // The scorer already owns its box. Keep its type out of every collector's
+      // default scoring loop while forwarding all operations to its original state.
+      DefaultQueryBulkScorer::Shared(crate::core::search::weight::DefaultBulkScorer::new(
+        BuiltinQueryScorer { inner: $owner },
+      ))
+    }
+  }};
 }
 
 // A test-erased scorer already implements TestScorer. Share its forwarding
@@ -349,11 +347,12 @@ macro_rules! convert_boxed_scorer {
 }
 
 macro_rules! scorer_nodes {
-  (boxed { $( $(#[$attrs:meta])* $variant:ident: $ty:ty $(as $bulk:ty)? $(=> $erase_in:ident)?, )+ }
+  (boxed { $( $(#[$attrs:meta])* $variant:ident: $ty:ty $(=> $erase_in:ident)?, )+ }
    inline_constant_score { $( $inline:ident: $inline_ty:ty, )+ }) => {
     pub(crate) enum DefaultQueryBulkScorer<ST: ScorerTypes> {
       #[cfg(test)] Fixture(crate::core::search::weight::DefaultBulkScorer<Box<dyn crate::test_framework::core::search::test_scorer::TestScorer>>),
-      $( $(#[$attrs])* $(#[cfg(not($erase_in))])? $variant(query_bulk_type!($ty $(, $bulk)?)), )+
+      #[cfg(not(test))] Shared(crate::core::search::weight::DefaultBulkScorer<BuiltinQueryScorer<ST>>),
+      $( #[cfg(test)] $(#[$attrs])* $(#[cfg(not($erase_in))])? $variant(crate::core::search::weight::DefaultBulkScorer<Box<$ty>>), )+
       $( #[cfg(not(test))] $inline(crate::core::search::weight::DefaultBulkScorer<$inline_ty>), )+
     }
     #[cfg(test)]
@@ -365,14 +364,16 @@ macro_rules! scorer_nodes {
     impl<ST: ScorerTypes> crate::core::search::bulk_scorer::BulkScorer for DefaultQueryBulkScorer<ST> {
       fn score<CLC: crate::core::search::leaf_collector::LeafCollector, AB: crate::core::util::bits::Bits + ?Sized>(&mut self, collector: &mut CLC, accept_docs: Option<&AB>, min: i32, max: i32) -> Result<i32> {
         match self {
-          $( $(#[$attrs])* $(#[cfg(not($erase_in))])? Self::$variant(scorer) => scorer.score(collector, accept_docs, min, max), )+
+          #[cfg(not(test))] Self::Shared(scorer) => scorer.score(collector, accept_docs, min, max),
+          $( #[cfg(test)] $(#[$attrs])* $(#[cfg(not($erase_in))])? Self::$variant(scorer) => scorer.score(collector, accept_docs, min, max), )+
           $( #[cfg(not(test))] Self::$inline(scorer) => scorer.score(collector, accept_docs, min, max), )+
           #[cfg(test)] Self::Fixture(scorer) => scorer.score(collector, accept_docs, min, max),
         }
       }
       fn cost(&mut self) -> Result<i64> {
         match self {
-          $( $(#[$attrs])* $(#[cfg(not($erase_in))])? Self::$variant(scorer) => scorer.cost(), )+
+          #[cfg(not(test))] Self::Shared(scorer) => scorer.cost(),
+          $( #[cfg(test)] $(#[$attrs])* $(#[cfg(not($erase_in))])? Self::$variant(scorer) => scorer.cost(), )+
           $( #[cfg(not(test))] Self::$inline(scorer) => scorer.cost(), )+
           #[cfg(test)] Self::Fixture(scorer) => scorer.cost(),
         }
@@ -385,7 +386,7 @@ macro_rules! scorer_nodes {
         self.inner.into_default_bulk()
       }
     }
-    $( $(#[$attrs])* $(#[cfg(not($erase_in))])? scorer_dispatch!($ty, owner, boxed_query_bulk!($variant, owner $(, as $bulk)?)); )+
+    $( $(#[$attrs])* $(#[cfg(not($erase_in))])? scorer_dispatch!($ty, owner, boxed_query_bulk!($variant, owner)); )+
     $( scorer_dispatch!($inline_ty, owner, {
       #[cfg(not(test))]
       {
@@ -456,44 +457,6 @@ type QueryLinearFloatValues<ST> = LinearFloatValues<QueryFunctionValues<ST>>;
 type QueryReciprocalFloatValues<ST> = ReciprocalFloatValues<QueryFunctionValues<ST>>;
 type QueryScaleFloatValues<ST> = ScaleFloatValues<QueryFunctionValues<ST>>;
 type QueryRangeMapFloatValues<ST> = RangeMapFloatValues<QueryFunctionValues<ST>>;
-
-// All function bulk scorers use the same DocValues and Terms types for this leaf.
-#[cfg(not(test))]
-macro_rules! function_bulk_types {
-  ($( $alias:ident<$st:ident $(, $f:ident)?> = $bulk:ident, )+) => {
-    $(
-      type $alias<$st $(, $f)?> = $bulk<
-        $($f,)? QueryNumeric<$st>, QuerySelectedNumeric<$st>, QueryBinary<$st>, QuerySorted<$st>,
-        <$st as ScorerTypes>::Terms, <$st as ScorerTypes>::Norm,
-        <$st as ScorerTypes>::ByteVectors, <$st as ScorerTypes>::FloatVectors,
-      >;
-    )+
-  };
-}
-
-#[cfg(not(test))]
-function_bulk_types! {
-  QueryByteVectorBulk<ST> = ByteVectorBulkScorer,
-  QueryByteVectorRangeBulk<ST> = ByteVectorRangeBulkScorer,
-  QueryFloatVectorBulk<ST> = FloatVectorBulkScorer,
-  QueryFloatVectorRangeBulk<ST> = FloatVectorRangeBulkScorer,
-  QueryIfBulk<ST> = IfBulkScorer,
-  QueryIfRangeBulk<ST> = IfRangeBulkScorer,
-  QueryDefBulk<ST> = DefBulkScorer,
-  QueryDefRangeBulk<ST> = DefRangeBulkScorer,
-  QueryMultiFloatBulk<ST, F> = MultiFloatBulkScorer,
-  QueryMultiFloatRangeBulk<ST, F> = MultiFloatRangeBulkScorer,
-  QueryDualFloatBulk<ST, F> = DualFloatBulkScorer,
-  QueryDualFloatRangeBulk<ST, F> = DualFloatRangeBulkScorer,
-  QueryLinearFloatBulk<ST> = LinearFloatBulkScorer,
-  QueryLinearFloatRangeBulk<ST> = LinearFloatRangeBulkScorer,
-  QueryReciprocalFloatBulk<ST> = ReciprocalFloatBulkScorer,
-  QueryReciprocalFloatRangeBulk<ST> = ReciprocalFloatRangeBulkScorer,
-  QueryScaleFloatBulk<ST> = ScaleFloatBulkScorer,
-  QueryScaleFloatRangeBulk<ST> = ScaleFloatRangeBulkScorer,
-  QueryRangeMapFloatBulk<ST> = RangeMapFloatBulkScorer,
-  QueryRangeMapFloatRangeBulk<ST> = RangeMapFloatRangeBulkScorer,
-}
 
 type FieldFunctionMatchTwoPhase<ST, D> =
   FunctionMatchTwoPhaseIterator<FieldDoubleValues<<ST as ScorerTypes>::Numeric, D>>;
@@ -606,18 +569,18 @@ scorer_nodes! {
     BinaryRange: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<binary_range_field_range_query::BinaryRangeFieldRangeTPI<BinaryDocValuesWithEmpty<ST::Binary>>>> => test,
     BinaryRangeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<binary_range_field_range_query::BinaryRangeFieldRangeTPI<BinaryDocValuesWithEmpty<ST::Binary>>>> => test,
     FunctionConst: AllScorer<ConstValues> => test,
-    FunctionSumFloat: AllScorer<QueryMultiFloatValues<ST,SumFloatFunction>> as QueryMultiFloatBulk<ST,SumFloatFunction> => test,
-    FunctionProductFloat: AllScorer<QueryMultiFloatValues<ST,ProductFloatFunction>> as QueryMultiFloatBulk<ST,ProductFloatFunction> => test,
-    FunctionMaxFloat: AllScorer<QueryMultiFloatValues<ST,MaxFloatFunction>> as QueryMultiFloatBulk<ST,MaxFloatFunction> => test,
-    FunctionMinFloat: AllScorer<QueryMultiFloatValues<ST,MinFloatFunction>> as QueryMultiFloatBulk<ST,MinFloatFunction> => test,
-    FunctionDivFloat: AllScorer<QueryDualFloatValues<ST,DivFloatFunction>> as QueryDualFloatBulk<ST,DivFloatFunction> => test,
-    FunctionPowFloat: AllScorer<QueryDualFloatValues<ST,PowFloatFunction>> as QueryDualFloatBulk<ST,PowFloatFunction> => test,
-    FunctionLinearFloat: AllScorer<QueryLinearFloatValues<ST>> as QueryLinearFloatBulk<ST> => test,
-    FunctionReciprocalFloat: AllScorer<QueryReciprocalFloatValues<ST>> as QueryReciprocalFloatBulk<ST> => test,
-    FunctionScaleFloat: AllScorer<QueryScaleFloatValues<ST>> as QueryScaleFloatBulk<ST> => test,
-    FunctionRangeMapFloat: AllScorer<QueryRangeMapFloatValues<ST>> as QueryRangeMapFloatBulk<ST> => test,
-    FunctionIf: AllScorer<QueryIfValues<ST>> as QueryIfBulk<ST> => test,
-    FunctionDef: AllScorer<QueryDefValues<ST>> as QueryDefBulk<ST> => test,
+    FunctionSumFloat: AllScorer<QueryMultiFloatValues<ST,SumFloatFunction>> => test,
+    FunctionProductFloat: AllScorer<QueryMultiFloatValues<ST,ProductFloatFunction>> => test,
+    FunctionMaxFloat: AllScorer<QueryMultiFloatValues<ST,MaxFloatFunction>> => test,
+    FunctionMinFloat: AllScorer<QueryMultiFloatValues<ST,MinFloatFunction>> => test,
+    FunctionDivFloat: AllScorer<QueryDualFloatValues<ST,DivFloatFunction>> => test,
+    FunctionPowFloat: AllScorer<QueryDualFloatValues<ST,PowFloatFunction>> => test,
+    FunctionLinearFloat: AllScorer<QueryLinearFloatValues<ST>> => test,
+    FunctionReciprocalFloat: AllScorer<QueryReciprocalFloatValues<ST>> => test,
+    FunctionScaleFloat: AllScorer<QueryScaleFloatValues<ST>> => test,
+    FunctionRangeMapFloat: AllScorer<QueryRangeMapFloatValues<ST>> => test,
+    FunctionIf: AllScorer<QueryIfValues<ST>> => test,
+    FunctionDef: AllScorer<QueryDefValues<ST>> => test,
     FunctionVector: AllScorer<VectorValues<QueryFunctionValues<ST>>> => test,
     FunctionJoinDocFreq: AllScorer<JoinDocFreqValues<QuerySorted<ST>,ST::Terms>> => test,
     FunctionBytesRef: AllScorer<QueryBytesRefValues<ST>> => test,
@@ -630,8 +593,8 @@ scorer_nodes! {
     FunctionFloatKnnVectorField: AllScorer<VectorFieldFunction<FloatKnnVectorFieldSource,ST::FloatVectors>> => test,
     FunctionConstKnnByteVector: AllScorer<ConstKnnByteVectorValueSource> => test,
     FunctionConstKnnFloat: AllScorer<ConstKnnFloatValueSource> => test,
-    FunctionByteVectorSimilarity: AllScorer<QueryVectorValues<ST,ByteVectorSimilarityFunction>> as QueryByteVectorBulk<ST> => test,
-    FunctionFloatVectorSimilarity: AllScorer<QueryVectorValues<ST,FloatVectorSimilarityFunction>> as QueryFloatVectorBulk<ST> => test,
+    FunctionByteVectorSimilarity: AllScorer<QueryVectorValues<ST,ByteVectorSimilarityFunction>> => test,
+    FunctionFloatVectorSimilarity: AllScorer<QueryVectorValues<ST,FloatVectorSimilarityFunction>> => test,
     FunctionConstInt: AllScorer<ConstIntDocValues> => test,
     FunctionTotalTermFreq: AllScorer<TotalTermFreqValues> => test,
     FunctionDoubleConst: AllScorer<DoubleConstValues> => test,
@@ -645,18 +608,18 @@ scorer_nodes! {
     FunctionMultiValuedDouble: AllScorer<DoubleFieldValues<MultiValuedDoubleFieldSource,FilterNumericDocValuesImpl2<SelectedNumericDocValues<OwnedSortedNumeric<ST>>>>> => test,
     FunctionMultiValuedLong: AllScorer<LongFieldValues<MultiValuedLongFieldSource,SelectedNumericDocValues<OwnedSortedNumeric<ST>>>> => test,
     FunctionRangeConst: ValueSourceScorer<ConstValues,FloatRange> => test,
-    FunctionRangeSumFloat: ValueSourceScorer<QueryMultiFloatValues<ST,SumFloatFunction>,FloatRange> as QueryMultiFloatRangeBulk<ST,SumFloatFunction> => test,
-    FunctionRangeProductFloat: ValueSourceScorer<QueryMultiFloatValues<ST,ProductFloatFunction>,FloatRange> as QueryMultiFloatRangeBulk<ST,ProductFloatFunction> => test,
-    FunctionRangeMaxFloat: ValueSourceScorer<QueryMultiFloatValues<ST,MaxFloatFunction>,FloatRange> as QueryMultiFloatRangeBulk<ST,MaxFloatFunction> => test,
-    FunctionRangeMinFloat: ValueSourceScorer<QueryMultiFloatValues<ST,MinFloatFunction>,FloatRange> as QueryMultiFloatRangeBulk<ST,MinFloatFunction> => test,
-    FunctionRangeDivFloat: ValueSourceScorer<QueryDualFloatValues<ST,DivFloatFunction>,FloatRange> as QueryDualFloatRangeBulk<ST,DivFloatFunction> => test,
-    FunctionRangePowFloat: ValueSourceScorer<QueryDualFloatValues<ST,PowFloatFunction>,FloatRange> as QueryDualFloatRangeBulk<ST,PowFloatFunction> => test,
-    FunctionRangeLinearFloat: ValueSourceScorer<QueryLinearFloatValues<ST>,FloatRange> as QueryLinearFloatRangeBulk<ST> => test,
-    FunctionRangeReciprocalFloat: ValueSourceScorer<QueryReciprocalFloatValues<ST>,FloatRange> as QueryReciprocalFloatRangeBulk<ST> => test,
-    FunctionRangeScaleFloat: ValueSourceScorer<QueryScaleFloatValues<ST>,FloatRange> as QueryScaleFloatRangeBulk<ST> => test,
-    FunctionRangeRangeMapFloat: ValueSourceScorer<QueryRangeMapFloatValues<ST>,FloatRange> as QueryRangeMapFloatRangeBulk<ST> => test,
-    FunctionRangeIf: ValueSourceScorer<QueryIfValues<ST>,FloatRange> as QueryIfRangeBulk<ST> => test,
-    FunctionRangeDef: ValueSourceScorer<QueryDefValues<ST>,FloatRange> as QueryDefRangeBulk<ST> => test,
+    FunctionRangeSumFloat: ValueSourceScorer<QueryMultiFloatValues<ST,SumFloatFunction>,FloatRange> => test,
+    FunctionRangeProductFloat: ValueSourceScorer<QueryMultiFloatValues<ST,ProductFloatFunction>,FloatRange> => test,
+    FunctionRangeMaxFloat: ValueSourceScorer<QueryMultiFloatValues<ST,MaxFloatFunction>,FloatRange> => test,
+    FunctionRangeMinFloat: ValueSourceScorer<QueryMultiFloatValues<ST,MinFloatFunction>,FloatRange> => test,
+    FunctionRangeDivFloat: ValueSourceScorer<QueryDualFloatValues<ST,DivFloatFunction>,FloatRange> => test,
+    FunctionRangePowFloat: ValueSourceScorer<QueryDualFloatValues<ST,PowFloatFunction>,FloatRange> => test,
+    FunctionRangeLinearFloat: ValueSourceScorer<QueryLinearFloatValues<ST>,FloatRange> => test,
+    FunctionRangeReciprocalFloat: ValueSourceScorer<QueryReciprocalFloatValues<ST>,FloatRange> => test,
+    FunctionRangeScaleFloat: ValueSourceScorer<QueryScaleFloatValues<ST>,FloatRange> => test,
+    FunctionRangeRangeMapFloat: ValueSourceScorer<QueryRangeMapFloatValues<ST>,FloatRange> => test,
+    FunctionRangeIf: ValueSourceScorer<QueryIfValues<ST>,FloatRange> => test,
+    FunctionRangeDef: ValueSourceScorer<QueryDefValues<ST>,FloatRange> => test,
     FunctionRangeVector: ValueSourceScorer<VectorValues<QueryFunctionValues<ST>>,FloatRange> => test,
     FunctionRangeJoinDocFreq: ValueSourceScorer<JoinDocFreqValues<QuerySorted<ST>,ST::Terms>,IntRange> => test,
     FunctionRangeBytesRef: ValueSourceScorer<QueryBytesRefValues<ST>,BytesRefRange> => test,
@@ -669,8 +632,8 @@ scorer_nodes! {
     FunctionRangeFloatKnnVectorField: ValueSourceScorer<VectorFieldFunction<FloatKnnVectorFieldSource,ST::FloatVectors>,FloatRange> => test,
     FunctionRangeConstKnnByteVector: ValueSourceScorer<ConstKnnByteVectorValueSource,FloatRange> => test,
     FunctionRangeConstKnnFloat: ValueSourceScorer<ConstKnnFloatValueSource,FloatRange> => test,
-    FunctionRangeByteVectorSimilarity: ValueSourceScorer<QueryVectorValues<ST,ByteVectorSimilarityFunction>,FloatRange> as QueryByteVectorRangeBulk<ST> => test,
-    FunctionRangeFloatVectorSimilarity: ValueSourceScorer<QueryVectorValues<ST,FloatVectorSimilarityFunction>,FloatRange> as QueryFloatVectorRangeBulk<ST> => test,
+    FunctionRangeByteVectorSimilarity: ValueSourceScorer<QueryVectorValues<ST,ByteVectorSimilarityFunction>,FloatRange> => test,
+    FunctionRangeFloatVectorSimilarity: ValueSourceScorer<QueryVectorValues<ST,FloatVectorSimilarityFunction>,FloatRange> => test,
     FunctionRangeConstInt: ValueSourceScorer<ConstIntDocValues,IntRange> => test,
     FunctionRangeTotalTermFreq: ValueSourceScorer<TotalTermFreqValues,LongRange> => test,
     FunctionRangeDoubleConst: ValueSourceScorer<DoubleConstValues,DoubleRange> => test,
@@ -926,7 +889,11 @@ impl<ST: ScorerTypes> Scorable for BuiltinQueryScorer<ST> {
     self
   }
 }
-impl<ST: ScorerTypes> crate::core::search::scorable::FixedScore for BuiltinQueryScorer<ST> {}
+impl<ST: ScorerTypes> FixedScore for BuiltinQueryScorer<ST> {
+  fn set_score(&mut self, score: f32) -> Result<()> {
+    self.inner.set_score(score)
+  }
+}
 impl<ST: ScorerTypes> ApproximationDISI for BuiltinQueryScorer<ST> {
   fn approx_doc_id(&self) -> i32 {
     self.inner.approximation_doc_id()

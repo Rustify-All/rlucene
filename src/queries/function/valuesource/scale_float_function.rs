@@ -276,17 +276,3 @@ impl Display for ScaleFloatFunction {
     f.write_str(&self.description())
   }
 }
-
-#[cfg(not(test))]
-impl<V> ScaleFloatValues<V> {
-  pub(super) fn map_args<W>(self, map: impl FnOnce(V) -> W) -> ScaleFloatValues<W> {
-    ScaleFloatValues {
-      vals: map(self.vals),
-      min: self.min,
-      max: self.max,
-      min_source: self.min_source,
-      max_source: self.max_source,
-      scale: self.scale,
-    }
-  }
-}

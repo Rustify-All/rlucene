@@ -219,21 +219,3 @@ impl<V: FunctionValues> FunctionValues for IfValues<V> {
     )
   }
 }
-
-#[cfg(not(test))]
-impl<V> IfValues<V> {
-  pub(super) fn first_if_same_type(&self) -> Option<&V> {
-    let tag = std::mem::discriminant(&self.if_vals);
-    (std::mem::discriminant(&self.true_vals) == tag
-      && std::mem::discriminant(&self.false_vals) == tag)
-      .then_some(&self.if_vals)
-  }
-
-  pub(super) fn map_args<W>(self, mut map: impl FnMut(V) -> W) -> IfValues<W> {
-    IfValues {
-      if_vals: map(self.if_vals),
-      true_vals: map(self.true_vals),
-      false_vals: map(self.false_vals),
-    }
-  }
-}

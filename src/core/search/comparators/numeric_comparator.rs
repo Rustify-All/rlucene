@@ -25,7 +25,6 @@ use crate::core::index::point_values::{
 };
 use crate::core::search::doc_id_set_iterator::{AllDISI, DocIdSetIterator, DocIdSetIteratorEnum3};
 use crate::core::search::pruning::Pruning;
-use crate::core::search::scorable::Scorable;
 use crate::core::search::sort_field::SortFieldType;
 use crate::core::search::sorted_numeric_selector::{
   SortedNumericSelector, SortedNumericSelectorType, SortedNumericSelectorWrap,
@@ -201,6 +200,26 @@ macro_rules! prepare_numeric_doc_values {
 }
 pub(crate) use prepare_numeric_doc_values;
 
+// Keep the scorer type at the leaf boundary. A cached cost must skip even the cost() call.
+macro_rules! set_numeric_scorer {
+  ($leaf:ident, $scorer:ident, $comparator:ident) => {{
+    if $leaf.base.iterator_cost == -1 {
+      $leaf.base.set_scorer(
+        $scorer.cost(),
+        $comparator.bottom,
+        $comparator.top_value,
+        &mut $comparator.base,
+        $crate::core::search::comparators::numeric_comparator::NumericComparator::doc_values_supplier(
+          $leaf.context_reader.as_ref(),
+        ),
+      )
+    } else {
+      Ok(())
+    }
+  }};
+}
+pub(super) use set_numeric_scorer;
+
 #[allow(clippy::type_complexity)]
 pub struct NumericLeafComparator<PV, N, T, C = N>
 where
@@ -218,7 +237,7 @@ where
   min_value_as_long: i64,
   max_value_as_long: i64,
   competitive_iterator: Option<CompetitiveIterator<CompetitiveIteratorType<Box<C>>>>,
-  iterator_cost: i64,
+  pub(super) iterator_cost: i64,
   max_doc_visited: i32,
   update_counter: i32,
   current_skip_interval: i32,
@@ -526,30 +545,22 @@ where
     Ok(())
   }
 
-  pub(crate) fn set_scorer<S>(
+  pub(super) fn set_scorer(
     &mut self,
-    scorer: &mut S,
+    cost: Result<i64>,
     bottom: T::V,
     top: T::V,
     comparator: &mut NumericComparator<T::V>,
     open_doc_values: impl FnOnce(&NumericComparator<T::V>) -> Result<C>,
-  ) -> Result<()>
-  where
-    S: Scorable + ?Sized,
-  {
-    if self.iterator_cost == -1 {
-      match scorer.cost() {
-        Ok(c) => self.iterator_cost = c,
-        Err(e) => match e.kind() {
-          LuceneErrorKind::UnsupportedOperation(_) => {
-            self.iterator_cost = self.max_doc as i64;
-          },
-          _ => return Err(e),
-        },
-      };
-      self.update_competitive_iterator(bottom, top, comparator, open_doc_values)?;
-    }
-    Ok(())
+  ) -> Result<()> {
+    match cost {
+      Ok(c) => self.iterator_cost = c,
+      Err(e) => match e.kind() {
+        LuceneErrorKind::UnsupportedOperation(_) => self.iterator_cost = self.max_doc as i64,
+        _ => return Err(e),
+      },
+    };
+    self.update_competitive_iterator(bottom, top, comparator, open_doc_values)
   }
 
   pub(crate) fn competitive_iterator(

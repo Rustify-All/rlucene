@@ -41,6 +41,7 @@ use crate::core::search::double_values_source::{
   LongDoubleValues, LongToDoubleDecoder, LongToDoubleFunction, ScoresDoubleValues,
   SortableLongDoubleValues,
 };
+use crate::core::search::dummy::dummy_scorable::DummyScorable;
 use crate::core::search::field_comparator::{
   FieldComparator, FieldComparatorEnum, RelevanceLeafComparator, TermValLeafComparator,
 };
@@ -364,17 +365,13 @@ where
 // Wrapped parents expose the same concrete comparator through their `base` field.
 macro_rules! dispatch_comparator_pair {
   ($leaf:expr, $field:expr, |$leaf_cmp:ident, $field_cmp:ident| $body:expr) => {
-    dispatch_comparator_pair!(
-      $leaf,
-      $field,
-      |$leaf_cmp, $field_cmp| $body,
-      Err(LuceneError::illegal_state("Mismatched comparator types"))
-    )
+    dispatch_comparator_pair!($leaf, $field, |$leaf_cmp, $field_cmp| $body, values = $body)
   };
-  ($leaf:expr, $field:expr, |$leaf_cmp:ident, $field_cmp:ident| $body:expr, $mismatch:expr) => {
+  ($leaf:expr, $field:expr, |$leaf_cmp:ident, $field_cmp:ident| $body:expr, values = $values:expr) => {
+    // Score-dependent and opaque sources keep the caller's scorer. Only the
+    // concrete value-only pairs below can share compare and copy across scorers.
     dispatch_comparator_pair! {
-      @pairs ($leaf, $field, $leaf_cmp, $field_cmp, $body, $mismatch);
-      Relevance => Relevance,
+      @pairs ($leaf, $field, $leaf_cmp, $field_cmp, $body, $values);
       Doc => Doc,
       Double => Double,
       DoubleField => Double,
@@ -384,9 +381,7 @@ macro_rules! dispatch_comparator_pair {
       TermFreq => Double,
       Feature => Double,
       Constant => Double,
-      Scores => Double,
       EmptyDouble => Double,
-      QueryValues => Double,
       Double => SortedNumericDouble.base,
       DoubleSelectedSingle => SortedNumericDouble.base,
       DoubleSelectedMin => SortedNumericDouble.base,
@@ -416,7 +411,6 @@ macro_rules! dispatch_comparator_pair {
       CastTermFreq => Long,
       CastFeature => Long,
       CastConstant => Long,
-      CastScores => Long,
       CastEmpty => Long,
       SortableCastDoubleField => Long,
       SortableCastFloatField => Long,
@@ -425,9 +419,7 @@ macro_rules! dispatch_comparator_pair {
       SortableCastTermFreq => Long,
       SortableCastFeature => Long,
       SortableCastConstant => Long,
-      SortableCastScores => Long,
       SortableCastEmpty => Long,
-      LongQueryValues => Long,
       Long => SortedNumericLong.base,
       LongSelectedSingleton => SortedNumericLong.base,
       LongSelectedNumeric => SortedNumericLong.base,
@@ -445,30 +437,34 @@ macro_rules! dispatch_comparator_pair {
       TermOrdSetMiddleMin => SortedDocValuesTermOrdVal.base,
       TermOrdSetMiddleMax => SortedDocValuesTermOrdVal.base,
       FeatureSort => Feature,
-      ValueSource => ValueSource,
       LatLonPointDistance => LatLonPointDistance,
       XYPointDistance => XYPointDistance,
     }
   };
-  (@pairs ($leaf:expr, $field:expr, $leaf_cmp:ident, $field_cmp:ident, $body:expr, $mismatch:expr);
+  (@pairs ($leaf:expr, $field:expr, $leaf_cmp:ident, $field_cmp:ident, $body:expr, $values:expr);
    $($leaf_variant:ident => $field_variant:ident $(.$base:ident)?),+ $(,)?) => {
     match ($leaf, $field) {
       #[cfg(test)]
-      (LeafFieldComparatorEnum::Elevation($leaf_cmp),FieldComparatorEnum::Elevation($field_cmp))=>$body,
+      (LeafFieldComparatorEnum::Elevation($leaf_cmp),FieldComparatorEnum::Elevation($field_cmp)) => $body,
+      (LeafFieldComparatorEnum::Relevance($leaf_cmp), FieldComparatorEnum::Relevance($field_cmp)) => $body,
+      (LeafFieldComparatorEnum::Scores($leaf_cmp), FieldComparatorEnum::Double($field_cmp)) => $body,
+      (LeafFieldComparatorEnum::QueryValues($leaf_cmp), FieldComparatorEnum::Double($field_cmp)) => $body,
+      (LeafFieldComparatorEnum::CastScores($leaf_cmp), FieldComparatorEnum::Long($field_cmp)) => $body,
+      (LeafFieldComparatorEnum::SortableCastScores($leaf_cmp), FieldComparatorEnum::Long($field_cmp)) => $body,
+      (LeafFieldComparatorEnum::LongQueryValues($leaf_cmp), FieldComparatorEnum::Long($field_cmp)) => $body,
+      (LeafFieldComparatorEnum::ValueSource($leaf_cmp), FieldComparatorEnum::ValueSource($field_cmp)) => $body,
       $(
         (LeafFieldComparatorEnum::$leaf_variant($leaf_cmp), FieldComparatorEnum::$field_variant(field)) => {
           let $field_cmp = dispatch_comparator_pair!(@parent field $(.$base)?);
-          $body
+          $values
         },
       )+
-      _ => $mismatch,
+      _ => Err(LuceneError::illegal_state("Mismatched comparator types")),
     }
   };
   (@parent $field:ident .$base:ident) => { &mut $field.$base };
   (@parent $field:ident) => { $field };
 }
-
-pub(crate) use dispatch_comparator_pair;
 
 impl<LR> LeafFieldComparator for LeafFieldComparatorEnum<LR>
 where
@@ -492,9 +488,12 @@ where
   where
     S: Scorable + ?Sized,
   {
-    dispatch_comparator_pair!(self, comparator, |leaf, field| {
-      leaf.compare_bottom(doc, scorer, field)
-    })
+    dispatch_comparator_pair!(
+      self,
+      comparator,
+      |leaf, field| leaf.compare_bottom(doc, scorer, field),
+      values = leaf.compare_bottom(doc, &mut DummyScorable, field)
+    )
   }
 
   fn compare_top<S>(
@@ -506,9 +505,12 @@ where
   where
     S: Scorable + ?Sized,
   {
-    dispatch_comparator_pair!(self, comparator, |leaf, field| {
-      leaf.compare_top(doc, scorer, field)
-    })
+    dispatch_comparator_pair!(
+      self,
+      comparator,
+      |leaf, field| leaf.compare_top(doc, scorer, field),
+      values = leaf.compare_top(doc, &mut DummyScorable, field)
+    )
   }
 
   fn copy<S>(
@@ -521,9 +523,12 @@ where
   where
     S: Scorable + ?Sized,
   {
-    dispatch_comparator_pair!(self, comparator, |leaf, field| {
-      leaf.copy(slot, doc, scorer, field)
-    })
+    dispatch_comparator_pair!(
+      self,
+      comparator,
+      |leaf, field| leaf.copy(slot, doc, scorer, field),
+      values = leaf.copy(slot, doc, &mut DummyScorable, field)
+    )
   }
 
   fn set_scorer<S>(&mut self, scorer: &mut S, comparator: &mut Self::FieldComparator) -> Result<()>

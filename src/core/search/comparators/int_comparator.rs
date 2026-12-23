@@ -20,7 +20,7 @@ use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::numeric_doc_values::NumericDocValues;
 use crate::core::search::comparators::numeric_comparator::{
   NumericComparator, NumericCompetitiveIterator, NumericLeafComparator,
-  NumericLeafComparatorDocValues, ToLong, prepare_numeric_doc_values,
+  NumericLeafComparatorDocValues, ToLong, prepare_numeric_doc_values, set_numeric_scorer,
 };
 use crate::core::search::field_comparator::FieldComparator;
 use crate::core::search::leaf_field_comparator::LeafFieldComparator;
@@ -225,13 +225,7 @@ where
   where
     S: Scorable + ?Sized,
   {
-    self.base.set_scorer(
-      scorer,
-      comparator.bottom,
-      comparator.top_value,
-      &mut comparator.base,
-      NumericComparator::doc_values_supplier(self.context_reader.as_ref()),
-    )
+    set_numeric_scorer!(self, scorer, comparator)
   }
 
   type DocIdSetIteratorRef<'a>

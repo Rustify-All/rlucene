@@ -219,15 +219,3 @@ impl Display for ReciprocalFloatFunction {
     f.write_str(&self.description())
   }
 }
-
-#[cfg(not(test))]
-impl<V> ReciprocalFloatValues<V> {
-  pub(super) fn map_args<W>(self, map: impl FnOnce(V) -> W) -> ReciprocalFloatValues<W> {
-    ReciprocalFloatValues {
-      vals: map(self.vals),
-      m: self.m,
-      a: self.a,
-      b: self.b,
-    }
-  }
-}

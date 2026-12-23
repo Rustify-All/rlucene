@@ -86,25 +86,6 @@ impl<V: FunctionValues, M: ValueSourceMatcher<V>> ValueSourceScorer<V, M> {
     &mut self.two_phase_iterator().values
   }
 
-  #[cfg(not(test))]
-  pub(super) fn map_values<W: FunctionValues>(
-    self,
-    map: impl FnOnce(V) -> W,
-  ) -> ValueSourceScorer<W, M>
-  where
-    M: ValueSourceMatcher<W>,
-  {
-    let tpi = self.disi.two_phase_iterator;
-    ValueSourceScorer {
-      disi: as_doc_id_set_iterator(TwoPhaseIteratorImpl {
-        values: map(tpi.values),
-        approximation: tpi.approximation,
-        matches: tpi.matches,
-        match_cost: tpi.match_cost,
-      }),
-    }
-  }
-
   /// Decides whether document `doc` matches. [`TwoPhaseIterator::matches`]
   /// applies the same predicate to the current candidate.
   pub fn matches(&mut self, doc: i32) -> Result<bool> {

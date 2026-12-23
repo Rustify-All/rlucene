@@ -673,8 +673,6 @@ macro_rules! function_value_types {
     }
   };
 }
-#[cfg(not(test))]
-pub(crate) use function_value_types;
 
 pub use range_scorer::NumericRangeScorer;
 

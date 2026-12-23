@@ -18,11 +18,14 @@ use crate::core::index::index_reader::IndexReader;
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::index::numeric_doc_values::NumericDocValues;
 use crate::core::index::reader_util::ReaderUtil;
 use crate::core::search::collector::Collector;
+use crate::core::search::comparators::long_comparator::{LongComparator, LongLeafComparator};
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::doc_id_stream::DocIdStream;
 use crate::core::search::dummy::dummy_leaf_collector::DummyLeafCollector;
+use crate::core::search::dummy::dummy_scorable::DummyScorable;
 use crate::core::search::field_comparator::{
   FieldComparator, FieldComparatorEnum, FieldComparatorValue,
 };
@@ -34,7 +37,6 @@ use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::leaf_collector::{LeafCollector, LeafCollectorEnum2, collect_doc_stream};
 use crate::core::search::leaf_field_comparator::{
   LeafFieldComparator, LeafFieldComparatorDocIdSetIteratorRef, LeafFieldComparatorEnum,
-  dispatch_comparator_pair,
 };
 use crate::core::search::max_score_accumulator::MaxScoreAccumulator;
 use crate::core::search::multi_leaf_field_comparator::MultiLeafFieldComparator;
@@ -925,17 +927,41 @@ impl<LR: LeafReader> TopFieldLeafCollector<'_, LR> {
       remaining_fields,
       remaining_directions,
     };
-    let result = dispatch_comparator_pair!(
-      leaf,
-      field,
-      |leaf, field| Some(
-        collect_typed_exact_stream::<QUEUE_FULL, PAGING, _, _, _, _>(
-          leaf, field, state, stream, scorer, after_doc,
+    // Specialize numeric Long streams without compiling the heap and paging
+    // loop for every other leaf comparator.
+    macro_rules! collect_long {
+      ($leaf:expr, $field:expr) => {
+        Some(
+          collect_typed_exact_stream::<QUEUE_FULL, PAGING, _, _, _, _>(
+            $leaf, $field, state, stream, scorer, after_doc,
+          ),
         )
-      ),
-      // Let the original collector handle a mismatch at the first affected hit.
-      None
-    );
+      };
+    }
+    use FieldComparatorEnum::{Long, SortedNumericLong};
+    use LeafFieldComparatorEnum as Leaf;
+    let result = match (leaf, field) {
+      (Leaf::Long(leaf), Long(field)) => collect_long!(leaf, field),
+      (Leaf::Long(leaf), SortedNumericLong(field)) => collect_long!(leaf, &mut field.base),
+      (Leaf::LongSelectedNumeric(leaf), Long(field)) => collect_long!(leaf, field),
+      (Leaf::LongSelectedEmpty(leaf), Long(field)) => collect_long!(leaf, field),
+      (Leaf::LongSelectedSingleton(leaf), SortedNumericLong(field)) => {
+        collect_long!(leaf, &mut field.base)
+      },
+      (Leaf::LongSelectedNumeric(leaf), SortedNumericLong(field)) => {
+        collect_long!(leaf, &mut field.base)
+      },
+      (Leaf::LongSelectedEmpty(leaf), SortedNumericLong(field)) => {
+        collect_long!(leaf, &mut field.base)
+      },
+      (Leaf::LongSelectedMin(leaf), SortedNumericLong(field)) => {
+        collect_long!(leaf, &mut field.base)
+      },
+      (Leaf::LongSelectedMax(leaf), SortedNumericLong(field)) => {
+        collect_long!(leaf, &mut field.base)
+      },
+      _ => None,
+    };
     base.base.total_hits = total_hits;
     result
   }
@@ -978,9 +1004,9 @@ struct ExactSortStream<'a, LR: LeafReader> {
   remaining_directions: &'a [i32],
 }
 
-fn collect_typed_exact_stream<const QUEUE_FULL: bool, const PAGING: bool, LR, L, DS, SC>(
-  leaf: &mut L,
-  field: &mut L::FieldComparator,
+fn collect_typed_exact_stream<const QUEUE_FULL: bool, const PAGING: bool, LR, D, DS, SC>(
+  leaf: &mut LongLeafComparator<LR, D>,
+  field: &mut LongComparator,
   state: ExactSortStream<'_, LR>,
   stream: &mut DS,
   scorer: &mut SC,
@@ -988,7 +1014,7 @@ fn collect_typed_exact_stream<const QUEUE_FULL: bool, const PAGING: bool, LR, L,
 ) -> Result<()>
 where
   LR: LeafReader,
-  L: LeafFieldComparator,
+  D: NumericDocValues,
   DS: DocIdStream + ?Sized,
   SC: Scorable + ?Sized,
 {
@@ -1009,12 +1035,14 @@ where
   let multi = !remaining_fields.is_empty();
   // A tie on the first key can only win if another key breaks it.
   let min_competitive_cmp = if multi { 0 } else { 1 };
+  // Only the primary numeric key ignores scores. Ties and stream updates
+  // must still use the real scorer.
   collect_doc_stream(stream, scorer, |doc, scorer| {
     *total_hits += 1;
     debug_assert!(*total_hits <= i32::MAX as usize);
 
     let bottom = if QUEUE_FULL || *queue_full {
-      let cmp = direction * leaf.compare_bottom(doc, scorer, field)?;
+      let cmp = direction * leaf.compare_bottom(doc, &mut DummyScorable, field)?;
       if cmp < min_competitive_cmp {
         return Ok(());
       }
@@ -1031,7 +1059,7 @@ where
       }
       // A full page still has to exclude hits on earlier pages.
       if PAGING {
-        let mut top = direction * leaf.compare_top(doc, scorer, field)?;
+        let mut top = direction * leaf.compare_top(doc, &mut DummyScorable, field)?;
         for ((other, reverse), arg) in remaining_leaves.iter_mut().zip(&mut *remaining_fields) {
           if top != 0 {
             break;
@@ -1055,7 +1083,7 @@ where
       Some(bottom) => bottom.slot,
       None => *total_hits - 1,
     };
-    leaf.copy(slot, doc, scorer, field)?;
+    leaf.copy(slot, doc, &mut DummyScorable, field)?;
     if multi {
       MultiLeafFieldComparator::copy_remaining(
         remaining_leaves,

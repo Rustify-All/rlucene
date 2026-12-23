@@ -170,16 +170,3 @@ impl<V: FunctionValues> FunctionValues for DefValues<V> {
     )
   }
 }
-
-#[cfg(not(test))]
-impl<V> DefValues<V> {
-  pub(super) fn first_if_same_type(&self) -> Option<&V> {
-    multi_function::first_if_same_type(&self.values)
-  }
-
-  pub(super) fn map_args<W>(self, map: impl FnMut(V) -> W) -> DefValues<W> {
-    DefValues {
-      values: self.values.into_iter().map(map).collect(),
-    }
-  }
-}

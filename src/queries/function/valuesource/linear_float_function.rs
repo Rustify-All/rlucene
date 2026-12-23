@@ -201,14 +201,3 @@ impl Display for LinearFloatFunction {
     f.write_str(&self.description())
   }
 }
-
-#[cfg(not(test))]
-impl<V> LinearFloatValues<V> {
-  pub(super) fn map_args<W>(self, map: impl FnOnce(V) -> W) -> LinearFloatValues<W> {
-    LinearFloatValues {
-      vals: map(self.vals),
-      slope: self.slope,
-      intercept: self.intercept,
-    }
-  }
-}
