@@ -34,7 +34,9 @@ Apache Lucene under the same search workloads.
 
 See the [latest benchmark results](https://benchmark.rlucene.com).
 
-Reproduce the tests with the [benchmark drivers and macOS instructions](benchmark/README.md).
+The [rlucene-benchmark repository](https://github.com/Rustify-All/rlucene-benchmark)
+contains the drivers, dataset preparation instructions and release-specific
+guides for reproducing these results.
 
 ## Project Status
 

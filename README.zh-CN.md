@@ -30,7 +30,8 @@ RLucene 目前基于 Apache Lucene 10.1。待当前移植版本功能完善并�
 
 查看[最新基准测试结果](https://benchmark.rlucene.com)。
 
-使用仓库中的[测试代码与 macOS 复现说明](benchmark/README.zh-CN.md)运行基准测试。
+测试驱动、数据准备方法和各发布版的复现指南见独立仓库
+[rlucene-benchmark 中文说明](https://github.com/Rustify-All/rlucene-benchmark/blob/main/README.zh-CN.md)。
 
 ## 项目状态
 
