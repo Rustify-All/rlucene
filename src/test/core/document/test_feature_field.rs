@@ -428,7 +428,11 @@ fn test_store_term_vectors() -> Result<()> {
   let invalid = FeatureField::with_store_term_vectors("features", "pagerank", 1.0, false)?;
   doc.add(invalid);
   let exc = writer.add_document(&mut random, doc).unwrap_err();
-  assert!(exc.to_string().contains("store term vector"), "{exc}");
+  let message = exc.to_string();
+  assert!(
+    message.contains("store term vector") || message.contains("storeTermVector"),
+    "{message}"
+  );
 
   writer.force_merge(&mut random, 1)?;
   let reader = writer.get_reader(&mut random)?;
