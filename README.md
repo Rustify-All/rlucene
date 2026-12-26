@@ -32,7 +32,7 @@ before the latest one.
 We use several benchmarks from the search community to compare RLucene with
 Apache Lucene under the same search workloads.
 
-See the [latest benchmark results](https://benchmark.amazingkoala.com.cn/).
+See the [latest benchmark results](https://benchmark.rlucene.com).
 
 Reproduce the tests with the [benchmark drivers and macOS instructions](benchmark/README.md).
 
@@ -48,7 +48,7 @@ For a general introduction to Lucene concepts and usage, see the
 ## Continuous Integration
 
 RLucene uses Jenkins for continuous integration. You can follow build status
-and test results at [jenkins.amazingkoala.com.cn](https://jenkins.amazingkoala.com.cn/).
+and test results at [jenkins.rlucene.com](https://jenkins.rlucene.com).
 
 ## Development
 
