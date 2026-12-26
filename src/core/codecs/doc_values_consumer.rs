@@ -259,7 +259,7 @@ pub trait DocValuesConsumer: Closeable {
     let num_readers = to_merge.len();
     // step 1: iterate thru each sub and mark terms still in use
     let mut live_terms = Vec::with_capacity(num_readers);
-    let mut weights = smallvec::SmallVec::<[i64; 4]>::with_capacity(num_readers);
+    let mut weights = smallvec::SmallVec::<i64, 4>::with_capacity(num_readers);
 
     let mut remaining = to_merge.as_mut_slice();
     let mut sub = 0;
@@ -344,7 +344,7 @@ pub trait DocValuesConsumer: Closeable {
     // step 1: iterate thru each sub and mark terms still in use
     let num_readers = to_merge.len();
     let mut live_terms = Vec::with_capacity(num_readers);
-    let mut weights = smallvec::SmallVec::<[i64; 4]>::with_capacity(num_readers);
+    let mut weights = smallvec::SmallVec::<i64, 4>::with_capacity(num_readers);
 
     for (sub, dv) in to_merge.iter_mut().enumerate() {
       let live_docs_opt = merge_state.live_docs()[sub].as_ref();

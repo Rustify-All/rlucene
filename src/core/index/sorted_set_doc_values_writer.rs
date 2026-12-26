@@ -309,7 +309,7 @@ pub(crate) struct SortedSetDocValuesWriter {
   field_info: Arc<FieldInfo>,
 
   current_doc: i32,
-  current_values: smallvec::SmallVec<[i32; 4]>,
+  current_values: smallvec::SmallVec<i32, 4>,
   max_count: usize,
 
   // Sorted term IDs remain in BytesRefHash; is_sorted tracks whether sort has been called.
@@ -335,7 +335,7 @@ impl SortedSetDocValuesWriter {
     let hash = BytesRefHash::from_bytes_start_array(DEFAULT_CAPACITY, bytes_start_array)?;
     let pending = PackedLongValues::packed_long_values_builder_default(PackedInts::COMPACT)?;
     let docs_with_field = DocsWithFieldSet::new();
-    let current_values = smallvec::SmallVec::<[i32; 4]>::new();
+    let current_values = smallvec::SmallVec::<i32, 4>::new();
     let bytes_used = pending.ram_bytes_used()?
       + docs_with_field.ram_bytes_used()?
       + size_of_array_capacity::<i32>(if current_values.spilled() {
@@ -677,9 +677,8 @@ impl DocValuesWriter for SortedSetDocValuesWriter {
       hash.sort(pool.as_ref())?;
       self.is_sorted = true;
       let mut ord_map = vec![0; value_count];
-      for ord in 0..value_count {
-        let index = hash.ids[ord] as usize;
-        ord_map[index] = ord as i32;
+      for (ord, &id) in hash.ids[..value_count].iter().enumerate() {
+        ord_map[id as usize] = ord as i32;
       }
       self.frozen_hash = self.hash.take().map(Arc::new);
       self.final_ord_map = Some(Arc::new(ord_map));
@@ -808,7 +807,7 @@ pub(crate) struct BufferedSortedSetDocValues<D, V: Borrow<PackedLongValues> = Pa
   ords_iter: PackedLongValuesIterator<V>,
   ord_counts_iter: PackedLongValuesIterator<V>,
   docs_with_field: D,
-  current_doc: smallvec::SmallVec<[i32; 4]>,
+  current_doc: smallvec::SmallVec<i32, 4>,
   max_count: usize,
   ord_count: usize,
   ord_upto: usize,

@@ -900,9 +900,8 @@ impl IntersectVisitor for IntersectVisitorImpl<'_> {
   }
 
   fn visit_with_ints_ref(&mut self, ints_ref: &IntsRef<Vec<i32>>) -> Result<()> {
-    for i in ints_ref.offset..(ints_ref.offset + ints_ref.length) {
-      self.result.clear_with_index(ints_ref.ints[i] as usize)?;
-    }
+    (ints_ref.offset..ints_ref.offset + ints_ref.length)
+      .try_for_each(|i| self.result.clear_with_index(ints_ref.ints[i] as usize))?;
     self.cost -= ints_ref.length as i64;
     Ok(())
   }
@@ -986,10 +985,8 @@ impl IntersectVisitor for IntersectVisitorImpl1<'_> {
   }
 
   fn visit_with_ints_ref(&mut self, ints_ref: &IntsRef<Vec<i32>>) -> Result<()> {
-    for i in ints_ref.offset..(ints_ref.offset + ints_ref.length) {
-      self.result.add_doc(ints_ref.ints[i])?;
-    }
-    Ok(())
+    (ints_ref.offset..ints_ref.offset + ints_ref.length)
+      .try_for_each(|i| self.result.add_doc(ints_ref.ints[i]))
   }
 
   fn visit_with_packed_value(&mut self, doc_id: i32, packed_value: &[u8]) -> Result<()> {

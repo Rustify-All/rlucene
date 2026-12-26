@@ -27,7 +27,7 @@ use std::hash::{Hash, Hasher};
 #[derive(Clone)]
 pub struct DoubleRangeSlowRangeQuery {
   field: String,
-  limits: SmallVec<[f64; 4]>,
+  limits: SmallVec<f64, 4>,
   min_len: usize,
 }
 
@@ -42,8 +42,8 @@ impl DoubleRangeSlowRangeQuery {
     let range = encode_ranges(min, max)?;
     let len = min.len();
     let mut limits = SmallVec::with_capacity(min.len() + max.len());
-    limits.extend_from_slice(min);
-    limits.extend_from_slice(max);
+    limits.extend_from_slice_copy(min);
+    limits.extend_from_slice_copy(max);
     let sub = Self {
       field,
       limits,

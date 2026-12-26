@@ -25,14 +25,14 @@ use crate::core::util::ram_usage_estimator::size_of_array_capacity;
 // written. Do not make this public! Public users should instead use
 // ByteBuffersDataOutput
 pub(crate) struct GrowableByteArrayDataOutput {
-  bytes: smallvec::SmallVec<[u8; 256]>,
+  bytes: smallvec::SmallVec<u8, 256>,
   next_write: usize,
 }
 impl GrowableByteArrayDataOutput {
   const INITIAL_SIZE: usize = 1 << 8;
   pub fn new() -> Self {
     Self {
-      bytes: smallvec::smallvec![0u8; Self::INITIAL_SIZE],
+      bytes: smallvec::SmallVec::from([0u8; Self::INITIAL_SIZE]),
       next_write: 0,
     }
   }

@@ -89,7 +89,7 @@ impl HnswUtil {
     mut not_fully_connected: Option<&mut FixedBitSet>,
     connected_nodes: &mut FixedBitSet,
     max_conn: usize,
-    stack: &mut SmallVec<[usize; 4]>,
+    stack: &mut SmallVec<usize, 4>,
   ) -> Result<usize>
   where
     N: Iterator<Item = usize>,
@@ -123,7 +123,7 @@ impl HnswUtil {
     let mut components = Vec::new();
     debug_assert!(hnsw.size() <= i32::MAX as usize);
     let mut connected_nodes = FixedBitSet::new(hnsw.size());
-    let mut stack = SmallVec::<[usize; 4]>::new();
+    let mut stack = SmallVec::<usize, 4>::new();
 
     debug_assert_eq!(hnsw.size(), hnsw.get_nodes_on_level(0)?.size());
 
@@ -240,7 +240,7 @@ impl HnswUtil {
     mut not_fully_connected: Option<&mut FixedBitSet>,
     max_conn: usize,
     entry_point: usize,
-    stack: &mut SmallVec<[usize; 4]>,
+    stack: &mut SmallVec<usize, 4>,
   ) -> Result<Component>
   where
     G: HnswGraph,

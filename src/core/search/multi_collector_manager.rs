@@ -65,7 +65,7 @@ where
   fn reduce(&self, reducable_collectors: Vec<Self::C>) -> Result<Self::T> {
     let size = reducable_collectors.len();
     // A single manager needs only one inline Vec descriptor; collectors keep their own buffers.
-    let mut reducable_collectors_by_manager: SmallVec<[Vec<M::C>; 1]> =
+    let mut reducable_collectors_by_manager: SmallVec<Vec<M::C>, 1> =
       SmallVec::with_capacity(self.collector_managers.len());
     reducable_collectors_by_manager
       .extend((0..self.collector_managers.len()).map(|_| Vec::with_capacity(size)));

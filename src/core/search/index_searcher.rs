@@ -108,7 +108,10 @@ const MAX_DOCS_PER_SLICE: i32 = 250000;
 const MAX_SEGMENTS_PER_SLICE: usize = 5;
 pub static MAX_CACHED_QUERIES: i32 = 1000;
 pub static MAX_RAM_BYTES_USED: LazyLock<i64> = LazyLock::new(|| {
-  let mut sys = System::new();
+  let Ok(mut sys) = System::new() else {
+    // Keep the zero cache budget used when system memory is unavailable.
+    return 0;
+  };
   sys.refresh_memory();
   let total_mem_bytes = sys.total_memory() * 1024;
   let five_percent = total_mem_bytes / 20;
@@ -968,7 +971,7 @@ pub fn do_slices<LR>(
 where
   LR: LeafReader,
 {
-  let mut sorted_leaves: SmallVec<[_; 8]> = SmallVec::with_capacity(leaves.len());
+  let mut sorted_leaves: SmallVec<_, 8> = SmallVec::with_capacity(leaves.len());
 
   for ctx in leaves {
     let max_doc = ctx.reader().max_doc()?;
@@ -977,8 +980,7 @@ where
   sorted_leaves.sort_by_key(|leaf| std::cmp::Reverse(leaf.1));
 
   if allow_segment_partitions {
-    let mut grouped_leaf_partitions: SmallVec<[Vec<LeafReaderContextPartition>; 4]> =
-      SmallVec::new();
+    let mut grouped_leaf_partitions: SmallVec<Vec<LeafReaderContextPartition>, 4> = SmallVec::new();
     let mut current_slice_num_docs = 0;
     let mut group: Option<Vec<LeafReaderContextPartition>> = None;
 
@@ -1040,7 +1042,7 @@ where
 
   // Leaves for a slice are consecutive in the sorted list. Keep grouping
   // separate from partition construction so reader calls retain their order.
-  let mut grouped_leaves: SmallVec<[std::ops::Range<usize>; 4]> = SmallVec::new();
+  let mut grouped_leaves: SmallVec<std::ops::Range<usize>, 4> = SmallVec::new();
   let mut doc_sum: i64 = 0;
   let mut group_start = 0;
 

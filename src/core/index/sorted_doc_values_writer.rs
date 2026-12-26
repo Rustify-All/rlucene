@@ -599,9 +599,8 @@ impl DocValuesWriter for SortedDocValuesWriter {
       let ords = pending.build()?;
 
       let mut ord_map = vec![0i32; value_count];
-      for ord in 0..value_count {
-        let index = hash.ids[ord] as usize;
-        ord_map[index] = ord as i32;
+      for (ord, &id) in hash.ids[..value_count].iter().enumerate() {
+        ord_map[id as usize] = ord as i32;
       }
       self.frozen_hash = self.hash.take().map(Arc::new);
       self.ords = SortedOrdinals::Finished(ords);

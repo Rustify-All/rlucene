@@ -831,7 +831,7 @@ where
 
 #[doc(hidden)]
 pub struct SynonymImpacts<'a, I, IE> {
-  impacts: SmallVec<[I; 2]>,
+  impacts: SmallVec<I, 2>,
   impacts_enums: &'a [IE],
   boosts: &'a [f32],
   lead: usize,
@@ -842,7 +842,7 @@ impl<I: Impacts, IE> SynonymImpacts<'_, I, IE> {
     (0..impacts.num_levels()).find(|&level| impacts.get_doc_id_upto(level) >= doc_id_up_to)
   }
 
-  fn merge_impacts(to_merge: SmallVec<[Vec<Impact>; 8]>) -> Result<Vec<Impact>> {
+  fn merge_impacts(to_merge: SmallVec<Vec<Impact>, 8>) -> Result<Vec<Impact>> {
     let mut pq = PriorityQueue::new(to_merge.len(), SynonymSubIteratorCmp)?;
     pq.add_all_exact(to_merge.into_iter().map(SynonymSubIterator::new))?;
 
@@ -903,7 +903,7 @@ impl<I: Impacts, IE: ImpactsEnum> Impacts for SynonymImpacts<'_, I, IE> {
 
   fn get_impacts(&self, level: usize) -> Result<Vec<Impact>> {
     let doc_id_up_to = self.get_doc_id_upto(level);
-    let mut to_merge: SmallVec<[_; 8]> = SmallVec::with_capacity(self.impacts.len());
+    let mut to_merge: SmallVec<_, 8> = SmallVec::with_capacity(self.impacts.len());
 
     for i in 0..self.impacts.len() {
       if self.impacts_enums[i].doc_id() <= doc_id_up_to {

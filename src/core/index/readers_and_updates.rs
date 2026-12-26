@@ -70,7 +70,7 @@ use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
 
-type DocValuesUpdateList = smallvec::SmallVec<[Arc<DocValuesFieldUpdatesEnum>; 1]>;
+type DocValuesUpdateList = smallvec::SmallVec<Arc<DocValuesFieldUpdatesEnum>, 1>;
 
 /// Used by IndexWriter to hold open SegmentReaders (for
 /// searching or merging), plus pending deletes and updates,
@@ -430,7 +430,7 @@ where
     D1: Directory,
     IS: InfoStream,
   {
-    let mut updates_to_apply = smallvec::SmallVec::<[&Arc<DocValuesFieldUpdatesEnum>; 4]>::new();
+    let mut updates_to_apply = smallvec::SmallVec::<&Arc<DocValuesFieldUpdatesEnum>, 4>::new();
     for (field, updates) in inner.pending_dv_updates.iter() {
       let ty = updates[0].type_;
       debug_assert!(

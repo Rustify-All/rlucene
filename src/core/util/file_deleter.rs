@@ -258,7 +258,7 @@ where
     I: IntoIterator<Item = &'a S>,
     S: AsRef<str> + ?Sized + 'a,
   {
-    let files: smallvec::SmallVec<[&str; 4]> = file_names.into_iter().map(AsRef::as_ref).collect();
+    let files: smallvec::SmallVec<&str, 4> = file_names.into_iter().map(AsRef::as_ref).collect();
 
     if let Some(messenger) = &self.messenger {
       messenger.accept_formatted(

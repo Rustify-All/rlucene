@@ -732,7 +732,7 @@ impl<Q: MultiTermQuery> RewritingWeight<Q> {
   where
 SIM: Similarity,
  QueryWeightMatchesIterator<'a, IRCLeafReader<IRC>, SIM>: From<Box<crate::core::search::disjunction_matches_iterator::TermsEnumDisjunctionMatchesIterator<crate::core::index::terms_enum::TermsEnumWithUnsupportedPostingsAndAttributesWithEmpty<<<IRCLeafReader<IRC> as LeafReader>::Terms as crate::core::index::terms::Terms>::TermsEnum>, Q::TermsEnum<Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>>>>>
-  {
+{
     let field = self.q.get_field();
     let terms_enum = self.q.get_terms_enum(terms)?;
     from_terms_enum(context, doc, Arc::new(self.q.to_query()), field, terms_enum)

@@ -160,9 +160,8 @@ impl Decompressor for LZ4WithPresetDictDecompressor {
 
       // Skip unneeded blocks
       let mut num_bytes_to_skip = 0;
-      for i in 0..num_blocks {
+      for &compressed_block_length in &self.compressed_lengths[..num_blocks] {
         if offset_in_block + block_length < offset {
-          let compressed_block_length = self.compressed_lengths[i];
           num_bytes_to_skip += compressed_block_length;
           offset_in_block += block_length;
           offset_in_bytes_ref -= block_length;

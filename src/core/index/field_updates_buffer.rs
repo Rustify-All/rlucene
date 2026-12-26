@@ -63,7 +63,7 @@ pub(crate) struct FieldUpdatesBuffer {
   term_values: BytesRefArray,
   term_sort_state: Option<SortState>,
   values: FieldUpdateValues,
-  docs_upto: smallvec::SmallVec<[i32; 1]>,
+  docs_upto: smallvec::SmallVec<i32, 1>,
   has_values: Option<FixedBitSet>,
   first_term_field: String,
   mixed_term_fields: Option<Box<MixedTermFields>>,
@@ -137,7 +137,7 @@ impl FieldUpdatesBuffer {
       } else {
         FieldUpdateValues::Binary(None)
       },
-      docs_upto: smallvec::smallvec![doc_upto],
+      docs_upto: smallvec::SmallVec::from([doc_upto]),
       has_values,
       first_term_field: term.field.clone(),
       mixed_term_fields: None,

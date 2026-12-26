@@ -80,7 +80,7 @@ where
     &self,
     field: &str,
   ) -> Result<Option<QueryWeightMatchesIterator<'_, IRCLeafReader<IRC>, SIM>>> {
-    let mut sub_iterators = smallvec::SmallVec::<[_; 1]>::new();
+    let mut sub_iterators = smallvec::SmallVec::<_, 1>::new();
     for matches in &self.sub {
       if let Some(iterator) = matches.get_matches(field)? {
         sub_iterators.push(iterator);

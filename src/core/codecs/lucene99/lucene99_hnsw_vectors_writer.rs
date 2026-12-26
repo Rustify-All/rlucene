@@ -208,7 +208,7 @@ where
     field_data_idx: usize,
     sort_map: &DM,
     offsets: &mut Vec<i32>,
-    ordinal_maps: &mut smallvec::SmallVec<[usize; 16]>,
+    ordinal_maps: &mut smallvec::SmallVec<usize, 16>,
   ) -> Result<()>
   where
     DM: DocMap,
@@ -1065,7 +1065,7 @@ where
   }
 }
 
-type ReconstructedGraph<'a> = (&'a mut OnHeapHnswGraph, smallvec::SmallVec<[Vec<usize>; 1]>);
+type ReconstructedGraph<'a> = (&'a mut OnHeapHnswGraph, smallvec::SmallVec<Vec<usize>, 1>);
 
 struct HnswGraphImpl<'a> {
   graph: &'a mut OnHeapHnswGraph,

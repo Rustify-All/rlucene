@@ -324,9 +324,7 @@ where
 
     if frame.all_equal {
       let fill_byte = input.read_byte()?;
-      for i in 0..num_suffix_length_bytes {
-        frame.suffix_lengths_reader.bytes[i] = fill_byte;
-      }
+      frame.suffix_lengths_reader.bytes[..num_suffix_length_bytes].fill(fill_byte);
     } else {
       input.read_bytes(
         &mut frame.suffix_lengths_reader.bytes,

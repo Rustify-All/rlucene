@@ -763,7 +763,7 @@ impl Identity {
 
     let reserve = |amount| {
       expect_invariant!(
-        NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+        NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
           next.checked_add(amount)
         }),
         "process-local reader identities must fit in the u64 allocation space"

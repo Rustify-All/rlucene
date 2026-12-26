@@ -485,10 +485,8 @@ pub trait IntersectVisitor {
     self.default_visit_with_ints_ref(ints_ref)
   }
   fn default_visit_with_ints_ref(&mut self, ints_ref: &IntsRef<Vec<i32>>) -> Result<()> {
-    for i in ints_ref.offset..(ints_ref.offset + ints_ref.length) {
-      self.visit(ints_ref.ints[i])?;
-    }
-    Ok(())
+    (ints_ref.offset..ints_ref.offset + ints_ref.length)
+      .try_for_each(|i| self.visit(ints_ref.ints[i]))
   }
 
   /// Called for all documents in a leaf cell that crosses the query.

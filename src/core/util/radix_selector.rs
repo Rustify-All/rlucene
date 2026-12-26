@@ -28,7 +28,7 @@ const MAX_COMMON_PREFIX_LENGTH: usize = 24;
 
 pub struct RadixSelector<T> {
   max_length: usize,
-  common_prefix: SmallVec<[i32; MAX_COMMON_PREFIX_LENGTH]>,
+  common_prefix: SmallVec<i32, MAX_COMMON_PREFIX_LENGTH>,
   histogram: [usize; HISTOGRAM_SIZE],
   pub(crate) sub_selector: T,
 }
@@ -48,7 +48,10 @@ where
   pub fn new(max_length: usize, sub_selector: T) -> Self {
     RadixSelector {
       max_length,
-      common_prefix: SmallVec::from_elem(0, std::cmp::min(MAX_COMMON_PREFIX_LENGTH, max_length)),
+      common_prefix: SmallVec::from_iter(std::iter::repeat_n(
+        0,
+        std::cmp::min(MAX_COMMON_PREFIX_LENGTH, max_length),
+      )),
       histogram: [0; HISTOGRAM_SIZE],
       sub_selector,
     }

@@ -47,9 +47,9 @@ pub struct BKDRadixSelector<const N: usize = 0> {
   // reusable buffer
   offline_buffer: Vec<u8>,
   // holder for partition points
-  partition_bucket: smallvec::SmallVec<[usize; 8]>,
+  partition_bucket: smallvec::SmallVec<usize, 8>,
   // scratch array to hold temporary data
-  scratch: smallvec::SmallVec<[u8; 16]>,
+  scratch: smallvec::SmallVec<u8, 16>,
   // prefix for temp files
   temp_file_name_prefix: Arc<str>,
   // BKD tree configuration
@@ -59,7 +59,7 @@ pub struct SelectorSlice<O, const N: usize = 0>
 where
   O: IndexOutput,
 {
-  pub(crate) partition: smallvec::SmallVec<[u8; 16]>,
+  pub(crate) partition: smallvec::SmallVec<u8, 16>,
 
   pub(crate) left_writer: Option<PointWriterEnum<O, N>>,
   pub(crate) left_from: usize,
@@ -74,7 +74,7 @@ where
   O: IndexOutput,
 {
   fn new(
-    partition: smallvec::SmallVec<[u8; 16]>,
+    partition: smallvec::SmallVec<u8, 16>,
     left_writer: Option<PointWriterEnum<O, N>>,
     left_from: usize,
     left_to: usize,
@@ -124,9 +124,9 @@ impl<const N: usize> BKDRadixSelector<N> {
     let bytes_sorted = config.bytes_per_dim
       + (config.num_dims - config.num_index_dims) * config.bytes_per_dim
       + BitUtil::INT_BYTES;
-    let partition_bucket = smallvec::smallvec![0; bytes_sorted];
+    let partition_bucket = smallvec::SmallVec::from_iter(std::iter::repeat_n(0, bytes_sorted));
     let histogram = [0; 256];
-    let scratch = smallvec::smallvec![0u8; bytes_sorted];
+    let scratch = smallvec::SmallVec::from_iter(std::iter::repeat_n(0u8, bytes_sorted));
     BKDRadixSelector {
       config,
       max_points_sort_in_heap,
@@ -470,7 +470,7 @@ impl<const N: usize> BKDRadixSelector<N> {
     points: &mut OfflinePointWriter<D::IndexOutput>,
     writers: (&mut L, &mut R),
     args: ((usize, usize), usize, usize, usize, usize, usize, usize, &D),
-  ) -> Result<smallvec::SmallVec<[u8; 16]>>
+  ) -> Result<smallvec::SmallVec<u8, 16>>
   where
     D: Directory,
     L: PointWriter,
@@ -513,8 +513,8 @@ impl<const N: usize> BKDRadixSelector<N> {
       left_count += size;
     }
     // Count right points
-    for i in (self.partition_bucket[common_prefix] + 1)..Self::HISTOGRAM_SIZE {
-      right_count += self.histogram[i];
+    for &size in &self.histogram[self.partition_bucket[common_prefix] + 1..] {
+      right_count += size;
     }
     let delta = self.histogram[self.partition_bucket[common_prefix]];
     debug_assert_eq!(
@@ -670,7 +670,7 @@ impl<const N: usize> BKDRadixSelector<N> {
     Ok(())
   }
 
-  fn partition_point_from_common_prefix(&self) -> Result<smallvec::SmallVec<[u8; 16]>> {
+  fn partition_point_from_common_prefix(&self) -> Result<smallvec::SmallVec<u8, 16>> {
     Ok(
       self.partition_bucket[..self.config.bytes_per_dim]
         .iter()
@@ -690,7 +690,7 @@ impl<const N: usize> BKDRadixSelector<N> {
     to: usize,
     partition_point: usize,
     common_prefix: usize,
-  ) -> Result<smallvec::SmallVec<[u8; 16]>>
+  ) -> Result<smallvec::SmallVec<u8, 16>>
   where
     L: PointWriter,
     R: PointWriter,
@@ -719,7 +719,7 @@ impl<const N: usize> BKDRadixSelector<N> {
     to: usize,
     partition_point: usize,
     common_prefix_length: usize,
-  ) -> Result<smallvec::SmallVec<[u8; 16]>> {
+  ) -> Result<smallvec::SmallVec<u8, 16>> {
     let bytes_per_dim = self.config.bytes_per_dim;
     let dim_offset = dim * bytes_per_dim + common_prefix_length;
     let max_length = self
@@ -758,7 +758,7 @@ impl<const N: usize> BKDRadixSelector<N> {
       let start = bytes.offset + (dim * bytes_per_dim);
       let end = start + bytes_per_dim;
 
-      partition.extend_from_slice(&bytes.bytes[start..end]);
+      partition.extend_from_slice_copy(&bytes.bytes[start..end]);
       Ok(partition)
     }
   }

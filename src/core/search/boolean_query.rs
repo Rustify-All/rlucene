@@ -46,12 +46,12 @@ pub struct BooleanQuery {
   id: Identity,
   minimum_number_should_match: i32,
   pub(crate) clauses: Vec<BooleanClause>,
-  clause_sets: [SmallVec<[usize; 4]>; 4],
+  clause_sets: [SmallVec<usize, 4>; 4],
 }
 
 impl BooleanQuery {
   fn new(minimum_number_should_match: i32, clauses: Vec<BooleanClause>) -> BooleanQuery {
-    let mut clause_sets: [SmallVec<[usize; 4]>; 4] = std::array::from_fn(|_| SmallVec::new());
+    let mut clause_sets: [SmallVec<usize, 4>; 4] = std::array::from_fn(|_| SmallVec::new());
     for occur in [Occur::Should, Occur::Must] {
       let count = clauses
         .iter()
@@ -561,19 +561,18 @@ impl QueryBase for BooleanQuery {
       if !filter_idx.is_empty() {
         let must_indices = self.get_clauses_idx(Occur::Must);
 
-        let mut new_filter_ixd = SmallVec::<[usize; 8]>::from_slice(filter_idx);
+        let mut new_filter_ixd = SmallVec::<usize, 8>::from(filter_idx);
         let mut modified = false;
 
         // remove MatchAllDocsQuery if needed
         if new_filter_ixd.len() > 1 || !must_indices.is_empty() {
           let before = new_filter_ixd.len();
-          new_filter_ixd
-            .retain(|&mut idx| !matches!(self.clauses[idx].query, Query::MatchAllDocs(_)));
+          new_filter_ixd.retain(|&idx| !matches!(self.clauses[idx].query, Query::MatchAllDocs(_)));
           modified |= new_filter_ixd.len() != before;
         }
 
         let before = new_filter_ixd.len();
-        new_filter_ixd.retain(|&mut f_idx| {
+        new_filter_ixd.retain(|&f_idx| {
           let fq = &self.clauses[f_idx].query;
           !must_indices
             .iter()
@@ -608,7 +607,7 @@ impl QueryBase for BooleanQuery {
 
       if !should_indices.is_empty() && !filter_indices.is_empty() {
         // compute intersection by Query equality (not identity)
-        let intersection: SmallVec<[usize; 8]> = filter_indices
+        let intersection: SmallVec<usize, 8> = filter_indices
           .iter()
           .cloned()
           .filter(|&f_idx| {
@@ -786,8 +785,7 @@ impl QueryBase for BooleanQuery {
 
       // Flatten nested disjunctions, this is important for block-max WAND to perform well
       if self.minimum_number_should_match <= 1 {
-        let mut clauses: SmallVec<[(&Query, Occur); 4]> =
-          SmallVec::with_capacity(self.clauses.len());
+        let mut clauses: SmallVec<(&Query, Occur), 4> = SmallVec::with_capacity(self.clauses.len());
         let mut add_clause = |query, occur| {
           if clauses.len() >= get_max_clause_count() {
             return Err(LuceneError::too_many_clauses(""));
@@ -830,8 +828,7 @@ impl QueryBase for BooleanQuery {
       // Inline required / prohibited clauses. This helps run filtered conjunctive queries more
       // efficiently by providing all clauses to the block-max AND scorer.
       {
-        let mut clauses: SmallVec<[(&Query, Occur); 4]> =
-          SmallVec::with_capacity(self.clauses.len());
+        let mut clauses: SmallVec<(&Query, Occur), 4> = SmallVec::with_capacity(self.clauses.len());
         let mut add_clause = |query, occur| {
           if clauses.len() >= get_max_clause_count() {
             return Err(LuceneError::too_many_clauses(""));

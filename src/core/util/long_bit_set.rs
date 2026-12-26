@@ -125,8 +125,8 @@ impl LongBitSet {
    * return true if the bits past numBits are clear.
    */
   fn verify_ghost_bits_clear(&self) -> bool {
-    for i in self.num_words..self.bits.len() {
-      if self.bits[i] != 0 {
+    for &word in &self.bits[self.num_words..] {
+      if word != 0 {
         return false;
       }
     }
@@ -451,8 +451,10 @@ impl LongBitSet {
 
     self.bits[start_word] ^= start_mask;
 
-    for i in (start_word + 1)..end_word {
+    let mut i = start_word + 1;
+    while i < end_word {
       self.bits[i] = !self.bits[i];
+      i += 1;
     }
 
     self.bits[end_word] ^= end_mask;
@@ -505,8 +507,10 @@ impl LongBitSet {
     }
 
     self.bits[start_word] |= start_mask;
-    for i in (start_word + 1)..end_word {
+    let mut i = start_word + 1;
+    while i < end_word {
       self.bits[i] = -1;
+      i += 1;
     }
     self.bits[end_word] |= end_mask;
   }
@@ -549,8 +553,10 @@ impl LongBitSet {
     }
 
     self.bits[start_word] &= start_mask;
-    for i in (start_word + 1)..end_word {
+    let mut i = start_word + 1;
+    while i < end_word {
       self.bits[i] = 0;
+      i += 1;
     }
     self.bits[end_word] &= end_mask;
   }

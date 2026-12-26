@@ -56,8 +56,8 @@ pub struct HnswGraphBuilder<
   entry_candidates: GraphBuilderKnnCollector,
   beam_candidates: GraphBuilderKnnCollector,
   beam_entry_points: Vec<usize>,
-  level_candidates: smallvec::SmallVec<[NeighborArray<false>; 1]>,
-  selected_candidates: smallvec::SmallVec<[bool; 128]>,
+  level_candidates: smallvec::SmallVec<NeighborArray<false>, 1>,
+  selected_candidates: smallvec::SmallVec<bool, 128>,
   hnsw: Arc<OnHeapHnswGraph>,
   hnsw_lock: Option<HnswLock>,
   info_stream: InfoStreamMT,
@@ -490,7 +490,7 @@ impl HnswGraphBuilderDefaults {
     level: usize,
     node: usize,
     candidates: &NeighborArray<false>,
-    selected_candidates: &mut smallvec::SmallVec<[bool; 128]>,
+    selected_candidates: &mut smallvec::SmallVec<bool, 128>,
   ) -> Result<()>
   where
     T: RandomVectorScorerSupplier,

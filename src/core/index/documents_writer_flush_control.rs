@@ -740,7 +740,7 @@ where
       unwrap_caught_result!(result)
     }?;
 
-    let mut full_flush_buffer = smallvec::SmallVec::<[_; 4]>::new();
+    let mut full_flush_buffer = smallvec::SmallVec::<_, 4>::new();
     let dwpts = {
       self
         .per_thread_pool

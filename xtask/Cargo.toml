@@ -5,4 +5,4 @@ version = "0.1.0"
 publish = false
 
 [dependencies]
-chrono = "0.4.45"
+chrono = "0.4.46"

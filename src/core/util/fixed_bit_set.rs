@@ -57,13 +57,7 @@ impl Hash for FixedBitSet {
 
 impl PartialEq for FixedBitSet {
   fn eq(&self, other: &Self) -> bool {
-    if self.num_bits == other.num_bits
-      && self.num_words == other.num_words
-      && self.bits == other.bits
-    {
-      return true;
-    }
-    false
+    self.num_bits == other.num_bits && self.num_words == other.num_words && self.bits == other.bits
   }
 }
 
@@ -115,11 +109,11 @@ impl FixedBitSet {
     for i in 0..num_common_words {
       tot += (a.bits[i] | b.bits[i]).count_ones();
     }
-    for i in num_common_words..a.num_words {
-      tot += a.bits[i].count_ones();
+    for word in &a.bits[num_common_words..a.num_words] {
+      tot += word.count_ones();
     }
-    for i in num_common_words..b.num_words {
-      tot += b.bits[i].count_ones();
+    for word in &b.bits[num_common_words..b.num_words] {
+      tot += word.count_ones();
     }
     tot as i64
   }
@@ -132,8 +126,8 @@ impl FixedBitSet {
     for i in 0..num_common_words {
       tot += (a.bits[i] & !b.bits[i]).count_ones();
     }
-    for i in num_common_words..a.num_words {
-      tot += a.bits[i].count_ones();
+    for word in &a.bits[num_common_words..a.num_words] {
+      tot += word.count_ones();
     }
     tot as i64
   }
@@ -211,8 +205,8 @@ impl FixedBitSet {
   /// # Returns
   /// `true` if the bits past `num_bits` are clear.
   fn verify_ghost_bits_clear(fixed_bit_set: &FixedBitSet) -> bool {
-    for i in fixed_bit_set.num_words..fixed_bit_set.bits.len() {
-      if fixed_bit_set.bits[i] != 0 {
+    for &word in &fixed_bit_set.bits[fixed_bit_set.num_words..] {
+      if word != 0 {
         return false;
       }
     }
@@ -441,8 +435,10 @@ impl FixedBitSet {
 
     self.bits[start_word] ^= start_mask;
 
-    for i in start_word + 1..end_word {
+    let mut i = start_word + 1;
+    while i < end_word {
       self.bits[i] = !self.bits[i];
+      i += 1;
     }
 
     self.bits[end_word] ^= end_mask;
@@ -492,8 +488,10 @@ impl FixedBitSet {
     }
 
     self.bits[start_word] |= start_mask;
-    for i in (start_word + 1)..end_word {
+    let mut i = start_word + 1;
+    while i < end_word {
       self.bits[i] = -1_i64;
+      i += 1;
     }
     self.bits[end_word] |= end_mask;
   }
@@ -669,8 +667,10 @@ impl BitSet for FixedBitSet {
     }
 
     self.bits[start_word] &= start_mask;
-    for i in (start_word + 1)..end_word {
+    let mut i = start_word + 1;
+    while i < end_word {
       self.bits[i] = 0;
+      i += 1;
     }
     self.bits[end_word] &= end_mask;
     Ok(())
@@ -684,8 +684,8 @@ impl BitSet for FixedBitSet {
   fn cardinality(&self) -> usize {
     // Depends on the ghost bits being clear!
     let mut tot = 0;
-    for i in 0..self.num_words {
-      tot += self.bits[i].count_ones() as usize;
+    for word in &self.bits[..self.num_words] {
+      tot += word.count_ones() as usize;
     }
 
     tot

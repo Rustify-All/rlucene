@@ -87,7 +87,7 @@ impl CompetitiveImpactAccumulator {
   }
 
   /// Get the set of competitive (freq,norm) pairs, ordered by freq→norm.
-  pub fn get_competitive_freq_norm_pairs(&self) -> SmallVec<[Impact; 8]> {
+  pub fn get_competitive_freq_norm_pairs(&self) -> SmallVec<Impact, 8> {
     let mut impacts = SmallVec::new();
     let mut max_freq_for_lower_norms = 0;
     for (block_index, block) in self.max_freqs.as_chunks::<16>().0.iter().enumerate() {
@@ -113,7 +113,7 @@ impl CompetitiveImpactAccumulator {
     }
     let mut byte_impacts = impacts.into_iter().rev().peekable();
     let mut custom_impacts = self.other_freq_norm_pairs.iter().rev().peekable();
-    let mut impacts = smallvec::SmallVec::<[Impact; 8]>::new();
+    let mut impacts = smallvec::SmallVec::<Impact, 8>::new();
     let mut lowest_norm = None;
     loop {
       let next = if let Some(custom) = custom_impacts.peek()

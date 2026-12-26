@@ -355,18 +355,13 @@ fn is_disjoint(
   lon_min: f64,
   lon_max: f64,
 ) -> bool {
-  if (center_lon < lon_min || center_lon > lon_max)
+  (center_lon < lon_min || center_lon > lon_max)
     && (axis_lat + Rectangle::AXISLAT_ERROR < lat_min
       || axis_lat - Rectangle::AXISLAT_ERROR > lat_max)
     && SloppyMath::haversin_meters(center_lat, center_lon, lat_min, lon_min) > radius
     && SloppyMath::haversin_meters(center_lat, center_lon, lat_min, lon_max) > radius
     && SloppyMath::haversin_meters(center_lat, center_lon, lat_max, lon_min) > radius
     && SloppyMath::haversin_meters(center_lat, center_lon, lat_max, lon_max) > radius
-  {
-    return true;
-  }
-
-  false
 }
 #[test]
 fn test_within_90_lon_degrees() {

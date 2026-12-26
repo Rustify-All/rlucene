@@ -76,20 +76,20 @@ where
 
   #[allow(dead_code)]
   max_mb_sort_in_heap: f64,
-  scratch_diff: smallvec::SmallVec<[u8; 16]>,
-  scratch: smallvec::SmallVec<[u8; 32]>,
+  scratch_diff: smallvec::SmallVec<u8, 16>,
+  scratch: smallvec::SmallVec<u8, 32>,
   scratch_bytes_ref1: BytesRef<Vec<u8>>,
   scratch_bytes_ref2: BytesRef<Vec<u8>>,
-  common_prefix_lengths: smallvec::SmallVec<[usize; 4]>,
-  used_bytes: smallvec::SmallVec<[Option<FixedBitSet>; 4]>,
+  common_prefix_lengths: smallvec::SmallVec<usize, 4>,
+  used_bytes: smallvec::SmallVec<Option<FixedBitSet>, 4>,
   docs_seen: FixedBitSet,
   point_writer: Option<PointWriterEnum<<TrackingDirectoryWrapper<D> as Directory>::IndexOutput, N>>,
   finished: bool,
   max_points_sort_in_heap: usize,
   /// Minimum per-dim values, packed.
-  min_packed_value: smallvec::SmallVec<[u8; 32]>,
+  min_packed_value: smallvec::SmallVec<u8, 32>,
   /// Maximum per-dim values, packed.
-  max_packed_value: smallvec::SmallVec<[u8; 32]>,
+  max_packed_value: smallvec::SmallVec<u8, 32>,
   point_count: i64,
   /// An upper bound on how many points the caller will add (includes
   /// deletions).
@@ -155,12 +155,16 @@ where
     let common_prefix_comparator = BKDPrefix(BKDBytes::new(bytes_per_dim));
     let docs_seen = FixedBitSet::new(max_doc as usize);
 
-    let scratch_diff = smallvec::smallvec![0u8; config.bytes_per_dim];
-    let scratch = smallvec::smallvec![0u8; packed_bytes_length];
-    let common_prefix_lengths = smallvec::smallvec![0; config.num_dims];
+    let scratch_diff =
+      smallvec::SmallVec::from_iter(std::iter::repeat_n(0u8, config.bytes_per_dim));
+    let scratch = smallvec::SmallVec::from_iter(std::iter::repeat_n(0u8, packed_bytes_length));
+    let common_prefix_lengths =
+      smallvec::SmallVec::from_iter(std::iter::repeat_n(0, config.num_dims));
 
-    let min_packed_value = smallvec::smallvec![0u8; packed_index_bytes_length];
-    let max_packed_value = smallvec::smallvec![0u8; packed_index_bytes_length];
+    let min_packed_value =
+      smallvec::SmallVec::from_iter(std::iter::repeat_n(0u8, packed_index_bytes_length));
+    let max_packed_value =
+      smallvec::SmallVec::from_iter(std::iter::repeat_n(0u8, packed_index_bytes_length));
 
     // Maximum number of points we hold in memory at any time
     let max_points_sort_in_heap =
@@ -481,11 +485,14 @@ where
     self.check_max_leaf_node_count(num_leaves)?;
 
     let mut split_packed_values = vec![0u8; num_splits * self.config.bytes_per_dim];
-    let mut split_dimension_values = smallvec::smallvec![0u8; num_splits];
+    let mut split_dimension_values =
+      smallvec::SmallVec::from_iter(std::iter::repeat_n(0u8, num_splits));
     let mut leaf_block_fps = vec![0usize; num_leaves];
 
-    let mut min_packed_value = smallvec::smallvec![0u8; self.min_packed_value.len()];
-    let mut max_packed_value = smallvec::smallvec![0u8; self.max_packed_value.len()];
+    let mut min_packed_value =
+      smallvec::SmallVec::from_iter(std::iter::repeat_n(0u8, self.min_packed_value.len()));
+    let mut max_packed_value =
+      smallvec::SmallVec::from_iter(std::iter::repeat_n(0u8, self.max_packed_value.len()));
     // MutablePointTree accesses are limited to signed i32 positions.
     let _: i32 = point_count.try_convert()?;
     // Compute the min/max for this slice
@@ -542,8 +549,8 @@ where
       0,
       point_count,
       data_out,
-      smallvec::SmallVec::from_slice(&self.min_packed_value),
-      smallvec::SmallVec::from_slice(&self.max_packed_value),
+      smallvec::SmallVec::from(self.min_packed_value.as_slice()),
+      smallvec::SmallVec::from(self.max_packed_value.as_slice()),
       parent_splits,
       &mut split_packed_values,
       &mut split_dimension_values,
@@ -748,7 +755,8 @@ where
     // We do `1+` because the lead byte at each recursion says which dim we
     // split on.
     let mut split_packed_values = vec![0u8; num_splits * self.config.bytes_per_dim];
-    let mut split_dimension_values = smallvec::smallvec![0u8; num_splits];
+    let mut split_dimension_values =
+      smallvec::SmallVec::from_iter(std::iter::repeat_n(0u8, num_splits));
 
     // +1 because leaf count is power of 2 (e.g. 8), and innerNodeCount is
     // power of 2 minus 1 (e.g. 7)
@@ -850,7 +858,7 @@ where
   fn make_writer(
     &self,
     split_packed_values: BytesRef<Vec<u8>>,
-    split_dimension_values: smallvec::SmallVec<[u8; 16]>,
+    split_dimension_values: smallvec::SmallVec<u8, 16>,
     leaf_block_fps: Vec<usize>,
     data_start_fp: usize,
   ) -> Result<Option<IORunnable>> {
@@ -876,7 +884,7 @@ where
 
     // This is the "file" to which the bytes are appended.
     let mut blocks =
-      smallvec::SmallVec::<[Option<Vec<u8>>; 1]>::with_capacity(leaf_nodes.num_leaves());
+      smallvec::SmallVec::<Option<Vec<u8>>, 1>::with_capacity(leaf_nodes.num_leaves());
     stack_or_heap_buffer!(
       last_split_values,
       u8,
@@ -924,7 +932,7 @@ where
   fn append_block(
     &self,
     write_buffer: &mut ByteBuffersDataOutput,
-    blocks: &mut smallvec::SmallVec<[Option<Vec<u8>>; 1]>,
+    blocks: &mut smallvec::SmallVec<Option<Vec<u8>>, 1>,
   ) -> usize {
     // The first block becomes the final index buffer.
     let block = if blocks.is_empty() {
@@ -948,7 +956,7 @@ where
     write_buffer: &mut ByteBuffersDataOutput,
     leaf_nodes: &T,
     min_block_fp: usize,
-    blocks: &mut smallvec::SmallVec<[Option<Vec<u8>>; 1]>,
+    blocks: &mut smallvec::SmallVec<Option<Vec<u8>>, 1>,
     last_split_values: &mut [u8],
     negative_deltas: &mut [bool],
     is_left: bool,
@@ -1713,8 +1721,8 @@ where
     from: usize,
     to: usize,
     out: &mut IO,
-    mut min_packed_value: smallvec::SmallVec<[u8; 32]>,
-    mut max_packed_value: smallvec::SmallVec<[u8; 32]>,
+    mut min_packed_value: smallvec::SmallVec<u8, 32>,
+    mut max_packed_value: smallvec::SmallVec<u8, 32>,
     parent_splits: &mut [i32],
     split_packed_values: &mut [u8],
     split_dimension_values: &mut [u8],
@@ -1757,7 +1765,8 @@ where
         // Find the dimension that has the least number of unique bytes
         // at commonPrefixLengths[dim]
         if self.used_bytes.is_empty() {
-          self.used_bytes = smallvec::smallvec![None; self.config.num_dims];
+          self.used_bytes =
+            smallvec::SmallVec::from_iter(std::iter::repeat_n(None, self.config.num_dims));
         }
         let used_bytes = self.used_bytes.as_mut_slice();
         for (dim, used) in used_bytes.iter_mut().take(self.config.num_dims).enumerate() {
@@ -1957,12 +1966,10 @@ where
       let copy_source = &value.bytes[start..start + self.config.bytes_per_dim];
       split_packed_values[address..][..copy_source.len()].copy_from_slice(copy_source);
 
-      let mut min_split_packed_value = smallvec::SmallVec::from_slice(
-        &self.min_packed_value[..self.config.packed_index_bytes_length()],
-      );
-      let mut max_split_packed_value = smallvec::SmallVec::from_slice(
-        &self.max_packed_value[..self.config.packed_index_bytes_length()],
-      );
+      let mut min_split_packed_value =
+        smallvec::SmallVec::from(&self.min_packed_value[..self.config.packed_index_bytes_length()]);
+      let mut max_split_packed_value =
+        smallvec::SmallVec::from(&self.max_packed_value[..self.config.packed_index_bytes_length()]);
 
       let start = value.offset + (split_dim * self.config.bytes_per_dim);
       let end = start + self.config.bytes_per_dim;
@@ -2130,7 +2137,8 @@ where
         self.compute_common_prefix_length(heap_source, from, to)?;
         let mut sorted_dim_cardinality = i32::MAX as usize;
         if self.used_bytes.is_empty() {
-          self.used_bytes = smallvec::smallvec![None; self.config.num_dims];
+          self.used_bytes =
+            smallvec::SmallVec::from_iter(std::iter::repeat_n(None, self.config.num_dims));
         }
         let used_bytes = self.used_bytes.as_mut_slice();
         for (dim, used) in used_bytes.iter_mut().take(self.config.num_dims).enumerate() {
@@ -2263,9 +2271,9 @@ where
 
       let bounds_len = self.config.packed_index_bytes_length();
       let mut min_split_packed_value =
-        smallvec::SmallVec::<[u8; 32]>::from_slice(&min_packed_value[..bounds_len]);
+        smallvec::SmallVec::<u8, 32>::from(&min_packed_value[..bounds_len]);
       let mut max_split_packed_value =
-        smallvec::SmallVec::<[u8; 32]>::from_slice(&max_packed_value[..bounds_len]);
+        smallvec::SmallVec::<u8, 32>::from(&max_packed_value[..bounds_len]);
 
       let start = split_dim * self.config.bytes_per_dim;
       let copy_source = &select_slice.partition[0..self.config.bytes_per_dim];
@@ -3037,7 +3045,7 @@ impl BKDTreeLeafNodes for BKDTreeLeafNodesOneDimension {
 struct BKDTreeLeafNodesImpl {
   scratch_bytes_ref1: BytesRef<Vec<u8>>,
   leaf_block_fps: Vec<usize>,
-  split_dimension_values: smallvec::SmallVec<[u8; 16]>,
+  split_dimension_values: smallvec::SmallVec<u8, 16>,
   bytes_per_dim: usize,
 }
 impl BKDTreeLeafNodes for BKDTreeLeafNodesImpl {

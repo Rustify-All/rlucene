@@ -27,7 +27,7 @@ use smallvec::SmallVec;
 
 // Most newly populated sparse blocks contain only a few non-zero words.
 // Count inline storage in the outer Vec, and only spilled capacity separately.
-fn block_heap_bytes(block: &SmallVec<[u64; 4]>) -> i64 {
+fn block_heap_bytes(block: &SmallVec<u64, 4>) -> i64 {
   if block.spilled() {
     block
       .capacity()
@@ -63,7 +63,7 @@ fn block_count(length: usize) -> usize {
 #[derive(Default)]
 pub struct SparseFixedBitSet {
   indices: Box<[u64]>,
-  bits: Box<[SmallVec<[u64; 4]>]>,
+  bits: Box<[SmallVec<u64, 4>]>,
   length: usize,
   non_zero_long_count: usize,
   ram_bytes_used: i64,
@@ -77,7 +77,7 @@ impl SparseFixedBitSet {
     }
     let block_count = block_count(length);
     let indices = vec![0; block_count].into_boxed_slice();
-    let bits = vec![SmallVec::<[u64; 4]>::new(); block_count].into_boxed_slice();
+    let bits = vec![SmallVec::<u64, 4>::new(); block_count].into_boxed_slice();
     let ram_bytes_used = size_of_slice(&indices).saturating_add(size_of_slice(&bits));
     Ok(SparseFixedBitSet {
       indices,
@@ -100,7 +100,7 @@ impl SparseFixedBitSet {
   fn insert_block(&mut self, i4096: usize, i64bit: u64, i: usize) {
     self.indices[i4096] = i64bit;
     debug_assert!(self.bits[i4096].is_empty());
-    let block = SmallVec::from_elem(1_u64 << (i % 64), 1);
+    let block = SmallVec::from([1_u64 << (i % 64)]);
     self.ram_bytes_used = self.ram_bytes_used.saturating_add(block_heap_bytes(&block));
     self.bits[i4096] = block;
     self.non_zero_long_count += 1;
@@ -121,7 +121,7 @@ impl SparseFixedBitSet {
     } else {
       let old_bytes = block_heap_bytes(bit_array);
       let new_size = oversize(bit_array.len() + 1);
-      let mut new_bit_array = SmallVec::from_elem(0, new_size);
+      let mut new_bit_array = SmallVec::from_iter(std::iter::repeat_n(0, new_size));
       let copy_source = &bit_array[..o];
       new_bit_array[..copy_source.len()].copy_from_slice(copy_source);
       new_bit_array[o] = 1_u64 << (i % 64);
@@ -291,7 +291,7 @@ impl SparseFixedBitSet {
       // the data this especially happens all the time if you
       // call OR on an empty set
       self.indices[i4096] = index;
-      let new_bits = SmallVec::from_slice(&bits[0..non_zero_long_count]);
+      let new_bits = SmallVec::from(&bits[0..non_zero_long_count]);
       self.ram_bytes_used = self
         .ram_bytes_used
         .saturating_add(block_heap_bytes(&new_bits));
@@ -422,7 +422,7 @@ impl SparseFixedBitSet {
     &self.indices
   }
   #[cfg(test)]
-  pub fn get_bits(&self) -> &[SmallVec<[u64; 4]>] {
+  pub fn get_bits(&self) -> &[SmallVec<u64, 4>] {
     &self.bits
   }
   #[cfg(test)]

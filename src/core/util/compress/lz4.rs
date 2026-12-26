@@ -864,8 +864,8 @@ impl HashTable for HighCompressionHashTable {
   }
 
   fn assert_reset(&self) -> bool {
-    for i in 0..self.chain_table.len() {
-      debug_assert!(self.chain_table[i] == 0xFFFF);
+    for &entry in &self.chain_table {
+      debug_assert!(entry == 0xFFFF);
     }
     true
   }

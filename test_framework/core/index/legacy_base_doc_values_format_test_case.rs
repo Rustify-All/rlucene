@@ -167,15 +167,15 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let hits = isearcher.search(query, 1)?;
     assert_eq!(1, hits.total_hits.value());
 
-    for i in 0..hits.score_docs.len() {
-      let hit_doc = stored_fields.document(hits.score_docs[i].doc)?;
+    for score_doc in &hits.score_docs {
+      let hit_doc = stored_fields.document(score_doc.doc)?;
       assert_eq!(text.as_str(), hit_doc.get("fieldname")?.unwrap().as_ref());
 
       assert_eq!(1, isearcher.get_leaf_contexts()?.len());
       let leaf = &isearcher.get_leaf_contexts()?[0];
       let mut dv = leaf.reader().get_numeric_doc_values("dv")?.unwrap();
 
-      let doc_id = hits.score_docs[i].doc;
+      let doc_id = score_doc.doc;
       assert_eq!(doc_id, dv.advance(doc_id)?);
       assert_eq!(5, dv.long_value()?);
     }
@@ -221,8 +221,8 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let hits = isearcher.search(query, 1)?;
     assert_eq!(1, hits.total_hits.value());
 
-    for i in 0..hits.score_docs.len() {
-      let doc_id = hits.score_docs[i].doc;
+    for score_doc in &hits.score_docs {
+      let doc_id = score_doc.doc;
       let hit_doc = stored_fields.document(doc_id)?;
       assert_eq!(text.as_str(), hit_doc.get("fieldname")?.unwrap().as_ref());
 
@@ -277,8 +277,8 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let hits = isearcher.search(query, 1)?;
     assert_eq!(1, hits.total_hits.value());
 
-    for i in 0..hits.score_docs.len() {
-      let doc_id = hits.score_docs[i].doc;
+    for score_doc in &hits.score_docs {
+      let doc_id = score_doc.doc;
       let hit_doc = stored_fields.document(doc_id)?;
       assert_eq!(text.as_str(), hit_doc.get("fieldname")?.unwrap().as_ref());
 
@@ -343,8 +343,8 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let hits = isearcher.search(query, 1)?;
     assert_eq!(1, hits.total_hits.value());
 
-    for i in 0..hits.score_docs.len() {
-      let hit_doc_id = hits.score_docs[i].doc;
+    for score_doc in &hits.score_docs {
+      let hit_doc_id = score_doc.doc;
       let hit_doc = stored_fields.document(hit_doc_id)?;
       assert_eq!(text.as_str(), hit_doc.get("fieldname")?.unwrap().as_ref());
 
@@ -478,8 +478,8 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let hits = isearcher.search(query, 1)?;
     assert_eq!(1, hits.total_hits.value());
 
-    for i in 0..hits.score_docs.len() {
-      let doc_id = hits.score_docs[i].doc;
+    for score_doc in &hits.score_docs {
+      let doc_id = score_doc.doc;
       let hit_doc = stored_fields.document(doc_id)?;
       assert_eq!(text.as_str(), hit_doc.get("fieldname")?.unwrap().as_ref());
 
@@ -547,8 +547,8 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let mut stored_fields = isearcher.stored_fields()?;
     assert_eq!(1, hits.total_hits.value());
 
-    for i in 0..hits.score_docs.len() {
-      let doc_id = hits.score_docs[i].doc;
+    for score_doc in &hits.score_docs {
+      let doc_id = score_doc.doc;
       let hit_doc = stored_fields.document(doc_id)?;
       assert_eq!(text.as_str(), hit_doc.get("fieldname")?.unwrap().as_ref());
 
@@ -624,8 +624,8 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let hits = isearcher.search(query, 1)?;
     assert_eq!(1, hits.total_hits.value());
 
-    for i in 0..hits.score_docs.len() {
-      let doc_id = hits.score_docs[i].doc;
+    for score_doc in &hits.score_docs {
+      let doc_id = score_doc.doc;
       let hit_doc = stored_fields.document(doc_id)?;
       assert_eq!(text.as_str(), hit_doc.get("fieldname")?.unwrap().as_ref());
 
@@ -859,8 +859,8 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let hits = isearcher.search(query, 1)?;
     assert_eq!(1, hits.total_hits.value());
 
-    for i in 0..hits.score_docs.len() {
-      let hit_doc_id = hits.score_docs[i].doc;
+    for score_doc in &hits.score_docs {
+      let hit_doc_id = score_doc.doc;
       let hit_doc = stored_fields.document(hit_doc_id)?;
       assert_eq!(text.as_str(), hit_doc.get("fieldname")?.unwrap().as_ref());
 
@@ -1030,8 +1030,8 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let hits = isearcher.search(query, 1)?;
     assert_eq!(1, hits.total_hits.value());
     let mut stored_fields = isearcher.stored_fields()?;
-    for i in 0..hits.score_docs.len() {
-      let doc_id = hits.score_docs[i].doc;
+    for score_doc in &hits.score_docs {
+      let doc_id = score_doc.doc;
       let hit_doc = stored_fields.document(doc_id)?;
       assert_eq!(text.as_str(), hit_doc.get("fieldname")?.unwrap().as_ref());
       assert_eq!(1, isearcher.get_leaf_contexts()?.len());

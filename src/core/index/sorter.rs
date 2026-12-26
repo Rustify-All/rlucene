@@ -93,7 +93,7 @@ impl Sorter {
     }
 
     // sort doc IDs
-    let mut docs = smallvec::SmallVec::<[i32; 8]>::with_capacity(doc_count);
+    let mut docs = smallvec::SmallVec::<i32, 8>::with_capacity(doc_count);
     docs.extend(0..max_doc);
     let mut sorter = DocValueSorter::new(&mut docs, comparator);
     // It can be common to sort a reader, add docs, sort it again, ... and in
@@ -167,7 +167,7 @@ impl Sorter {
       )));
     }
 
-    let mut comparators = smallvec::SmallVec::<[_; 1]>::with_capacity(fields.len());
+    let mut comparators = smallvec::SmallVec::<_, 1>::with_capacity(fields.len());
     for field in fields {
       let sorter = field.get_index_sorter()?.ok_or_else(|| {
         LuceneError::illegal_argument(format!("Cannot use sortfield {} to sort indexes", field))

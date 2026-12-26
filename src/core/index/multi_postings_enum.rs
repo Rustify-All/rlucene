@@ -26,7 +26,7 @@ use std::fmt::{Display, Formatter};
 pub struct MultiPostingsEnum<PE> {
   parent: Identity,
   pub(crate) sub_postings_enums: Box<[Option<PE>]>,
-  pub(crate) subs: smallvec::SmallVec<[EnumWithSlice; 4]>,
+  pub(crate) subs: smallvec::SmallVec<EnumWithSlice, 4>,
   num_subs: usize,
   upto: Option<usize>,
   current: Option<usize>,
@@ -35,7 +35,8 @@ pub struct MultiPostingsEnum<PE> {
 }
 impl<PE> MultiPostingsEnum<PE> {
   pub fn new(parent: Identity, sub_reader_count: usize) -> Self {
-    let subs = smallvec::smallvec![EnumWithSlice::new(); sub_reader_count];
+    let subs =
+      smallvec::SmallVec::from_iter(std::iter::repeat_n(EnumWithSlice::new(), sub_reader_count));
     let mut sub_postings_enums = Vec::with_capacity(sub_reader_count);
     for _ in 0..sub_reader_count {
       sub_postings_enums.push(None);

@@ -25,7 +25,7 @@ use std::hash::{Hash, Hasher};
 #[derive(Clone)]
 pub struct IntRangeSlowRangeQuery {
   field: String,
-  limits: SmallVec<[i32; 4]>,
+  limits: SmallVec<i32, 4>,
   min_len: usize,
 }
 
@@ -40,8 +40,8 @@ impl IntRangeSlowRangeQuery {
     let range = encode_ranges(min, max)?;
     let len = min.len();
     let mut limits = SmallVec::with_capacity(min.len() + max.len());
-    limits.extend_from_slice(min);
-    limits.extend_from_slice(max);
+    limits.extend_from_slice_copy(min);
+    limits.extend_from_slice_copy(max);
     let sub = Self {
       field,
       limits,

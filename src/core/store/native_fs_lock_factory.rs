@@ -236,16 +236,19 @@ impl NativeFSLock {
   fn format_metadata(&self) -> String {
     let size = self.metadata.len();
     let permissions = self.metadata.permissions();
-    let modified_time = self.metadata.modified().ok().map_or_else(
-      || Cow::Borrowed("unknown"),
-      |time| match time.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(duration) => {
-          let datetime = DateTime::<Utc>::from(SystemTime::UNIX_EPOCH + duration);
-          Cow::Owned(datetime.format("%Y-%m-%d %H:%M:%S").to_string())
-        },
-        Err(_) => Cow::Borrowed("invalid time"),
-      },
-    );
+    let modified_time = self
+      .metadata
+      .modified()
+      .ok()
+      .map_or(Cow::Borrowed("unknown"), |time| {
+        match time.duration_since(SystemTime::UNIX_EPOCH) {
+          Ok(duration) => {
+            let datetime = DateTime::<Utc>::from(SystemTime::UNIX_EPOCH + duration);
+            Cow::Owned(datetime.format("%Y-%m-%d %H:%M:%S").to_string())
+          },
+          Err(_) => Cow::Borrowed("invalid time"),
+        }
+      });
     format!("size: {size} bytes, permissions: {permissions:?}, modified: {modified_time}")
   }
 }

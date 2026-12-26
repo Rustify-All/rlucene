@@ -73,8 +73,6 @@ use std::sync::Arc;
 struct TestWANDScorer;
 #[test]
 fn test_scaling_factor() -> Result<()> {
-  use std::f32;
-
   do_test_scaling_factor(1.0)?;
   do_test_scaling_factor(2.0)?;
   do_test_scaling_factor(1.0f32.next_down())?;

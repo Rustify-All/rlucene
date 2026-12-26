@@ -356,10 +356,10 @@ impl IntersectVisitor for OnePointMatchVisitor2Dims {
   }
 
   fn compare(&self, min_packed_value: &[u8], max_packed_value: &[u8]) -> Result<Relation> {
-    for dim in 0..2 {
+    for (dim, point_value) in self.unique_point_value.iter().enumerate() {
       let offset = dim * 3;
-      if self.unique_point_value[dim].as_slice() > &max_packed_value[offset..offset + 3]
-        || self.unique_point_value[dim].as_slice() < &min_packed_value[offset..offset + 3]
+      if point_value.as_slice() > &max_packed_value[offset..offset + 3]
+        || point_value.as_slice() < &min_packed_value[offset..offset + 3]
       {
         return Ok(Relation::CellOutsideQuery);
       }

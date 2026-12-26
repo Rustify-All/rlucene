@@ -730,7 +730,7 @@ where
   // term/sub-block starting with 't'.  We use this to figure out when
   // to write a new block:
   last_term: BytesRefBuilder<Vec<u8>>,
-  prefix_starts: smallvec::SmallVec<[i32; 8]>,
+  prefix_starts: smallvec::SmallVec<i32, 8>,
   // Pending stack of terms and blocks.  As terms arrive (in sorted order)
   // we append to this stack, and once the top of the stack has enough
   // terms starting with a common prefix, we write a new block with
@@ -780,7 +780,7 @@ where
       sum_total_term_freq: 0,
       sum_doc_freq: 0,
       last_term: BytesRefBuilder::new(),
-      prefix_starts: smallvec::smallvec![0; 8],
+      prefix_starts: smallvec::SmallVec::from([0; 8]),
       pending: Vec::new(),
       new_blocks: Vec::new(),
       suffix_lengths_writer: ByteBuffersDataOutput::new_resettable_instance(),

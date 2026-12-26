@@ -169,7 +169,7 @@ where
 {
   pub(crate) fn new(iterators: Vec<D>) -> Result<Self> {
     debug_assert!(iterators.len() >= 2);
-    let mut cost: SmallVec<[usize; 8]> = SmallVec::with_capacity(iterators.len());
+    let mut cost: SmallVec<usize, 8> = SmallVec::with_capacity(iterators.len());
     for idx in 0..iterators.len() {
       cost.push(idx);
     }
@@ -318,14 +318,15 @@ where
     mut iterator_locations: Vec<IteratorLocation>,
   ) -> Result<Self> {
     debug_assert!(!bit_set_iterators.is_empty());
-    let mut cost: SmallVec<[usize; 8]> = SmallVec::with_capacity(bit_set_iterators.len());
+    let mut cost: SmallVec<usize, 8> = SmallVec::with_capacity(bit_set_iterators.len());
     for idx in 0..bit_set_iterators.len() {
       cost.push(idx);
     }
     let cmp = BitSetIteratorCmp::new(bit_set_iterators.as_ref());
     ArrayUtil::tim_sort_with_comparator(&mut cost, cmp)?;
 
-    let mut sorted_indices: SmallVec<[usize; 8]> = SmallVec::from_elem(0, cost.len());
+    let mut sorted_indices: SmallVec<usize, 8> =
+      SmallVec::from_iter(std::iter::repeat_n(0, cost.len()));
     for (sorted_idx, idx) in cost.into_iter().enumerate() {
       sorted_indices[idx] = sorted_idx;
     }

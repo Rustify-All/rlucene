@@ -73,7 +73,7 @@ where
   skip_index_interval_size: i32,
   closed: bool,
   skip_index_accumulators:
-    [smallvec::SmallVec<[SkipAccumulator; 1]>; Lucene90DocValuesFormat::SKIP_INDEX_MAX_LEVEL],
+    [smallvec::SmallVec<SkipAccumulator, 1>; Lucene90DocValuesFormat::SKIP_INDEX_MAX_LEVEL],
   numeric_table_values: Vec<i64>,
   numeric_packed_scratch: Vec<i64>,
   numeric_unique_values: HashMap<i64, u8>,
@@ -254,7 +254,7 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
 
   fn write_levels(
     data: &mut O,
-    accumulators_levels: &mut [smallvec::SmallVec<[SkipAccumulator; 1]>;
+    accumulators_levels: &mut [smallvec::SmallVec<SkipAccumulator, 1>;
            Lucene90DocValuesFormat::SKIP_INDEX_MAX_LEVEL],
   ) -> Result<()> {
     for i in 1..accumulators_levels.len() {
@@ -288,7 +288,7 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
 
   fn build_level(
     accumulators: &[SkipAccumulator],
-    collector: &mut smallvec::SmallVec<[SkipAccumulator; 1]>,
+    collector: &mut smallvec::SmallVec<SkipAccumulator, 1>,
   ) {
     let level_size = 1usize << Lucene90DocValuesFormat::SKIP_INDEX_LEVEL_SHIFT;
     let count = accumulators.len() / level_size;
@@ -465,7 +465,7 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
         None
       };
       if let Some(mut map) = table_values {
-        let mut sorted: smallvec::SmallVec<[i64; 32]> = if map.len() > 32 {
+        let mut sorted: smallvec::SmallVec<i64, 32> = if map.len() > 32 {
           let mut sorted = std::mem::take(&mut self.numeric_table_values);
           sorted.clear();
           sorted.extend(map.keys().copied());
@@ -609,7 +609,7 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
       .map(|count| count.div_ceil(NUMERIC_BLOCK_SIZE))
       .filter(|&count| ArrayUtil::oversize(count, BitUtil::LONG_BYTES).is_ok())
       .unwrap_or(ArrayUtil::oversize(1, BitUtil::LONG_BYTES)?);
-    let mut offsets = smallvec::SmallVec::<[i64; 16]>::with_capacity(block_count);
+    let mut offsets = smallvec::SmallVec::<i64, 16>::with_capacity(block_count);
     let mut buffer = [0i64; NUMERIC_BLOCK_SIZE];
     let mut encode_buffer = ByteBuffersDataOutput::new_resettable_instance();
     let mut upto = 0;

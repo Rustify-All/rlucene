@@ -54,7 +54,7 @@ where
   has_vectors: bool,
   num_vector_fields: usize,
   pub(crate) last_doc_id: i32,
-  per_fields_idxs: smallvec::SmallVec<[PerFieldMeta; 1]>,
+  per_fields_idxs: smallvec::SmallVec<PerFieldMeta, 1>,
   hook: TermVectorsConsumerHook<D>,
   pub(crate) base: TermsHash,
 }
@@ -207,7 +207,7 @@ where
   pub(crate) fn new(codec: Codecs, directory: D, hook: TermVectorsConsumerHook<D>) -> Self {
     let base = TermsHash::new(Arc::new(AtomicCounter::new()));
 
-    let per_fields = smallvec::smallvec![PerFieldMeta::default(); 1];
+    let per_fields = smallvec::SmallVec::from([PerFieldMeta::default()]);
 
     TermVectorsConsumer {
       directory,

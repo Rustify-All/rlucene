@@ -558,7 +558,7 @@ where
         1,
       )?;
       let mut field_nums =
-        smallvec::SmallVec::<[i32; 4]>::with_capacity(total_distinct_fields as usize);
+        smallvec::SmallVec::<i32, 4>::with_capacity(total_distinct_fields as usize);
       for _ in 0..total_distinct_fields {
         field_nums.push(it.next()? as i32);
       }
@@ -576,7 +576,7 @@ where
         bits_per_off,
       )?;
       let v = self.vectors_stream.read_vint()?;
-      let mut expanded_flags = smallvec::SmallVec::<[u8; 32]>::new();
+      let mut expanded_flags = smallvec::SmallVec::<u8, 32>::new();
       let flags = match v {
         0 => {
           let length = self.vectors_stream.read_vint()?.try_convert()?;
@@ -623,7 +623,7 @@ where
         bits_required,
       )?;
       let mut sum = 0;
-      let mut num_terms = smallvec::SmallVec::<[usize; 32]>::with_capacity(total_fields);
+      let mut num_terms = smallvec::SmallVec::<usize, 32>::with_capacity(total_fields);
       for i in 0..total_fields {
         let count = packed_num_terms.get(i)?;
         sum += count;
@@ -991,10 +991,10 @@ where
         all_flags.truncate(num_fields);
         smallvec::SmallVec::from_vec(all_flags.into_vec())
       } else {
-        smallvec::SmallVec::from_slice(&all_flags[skip..skip + num_fields])
+        smallvec::SmallVec::from(&all_flags[skip..skip + num_fields])
       };
 
-    let field_term_freqs: smallvec::SmallVec<[Vec<i32>; 1]> =
+    let field_term_freqs: smallvec::SmallVec<Vec<i32>, 1> =
       if num_fields == 1 && num_terms[skip] >= term_freqs.len().div_ceil(2) {
         let start: usize = num_terms[..skip].iter().sum();
         let count = num_terms[skip];
@@ -1003,7 +1003,7 @@ where
           term_freqs.copy_within(start..start + count, 0);
         }
         term_freqs.truncate(count);
-        smallvec::smallvec![term_freqs]
+        smallvec::SmallVec::from([term_freqs])
       } else {
         let mut field_term_freqs = smallvec::SmallVec::with_capacity(num_fields);
         let mut term_idx = 0;
@@ -1202,11 +1202,11 @@ impl TVTermData {
 }
 
 pub struct TVFields {
-  field_nums: smallvec::SmallVec<[usize; 1]>,
-  field_flags: smallvec::SmallVec<[u8; 8]>,
-  field_lengths: smallvec::SmallVec<[usize; 1]>,
+  field_nums: smallvec::SmallVec<usize, 1>,
+  field_flags: smallvec::SmallVec<u8, 8>,
+  field_lengths: smallvec::SmallVec<usize, 1>,
 
-  term_data: smallvec::SmallVec<[Rc<TVTermData>; 1]>,
+  term_data: smallvec::SmallVec<Rc<TVTermData>, 1>,
 
   payload_offset: usize,
   payload_length: usize,
@@ -1217,11 +1217,11 @@ pub struct TVFields {
 impl TVFields {
   #[allow(clippy::too_many_arguments)]
   pub(crate) fn new(
-    field_nums: smallvec::SmallVec<[i32; 4]>,
-    field_flags: smallvec::SmallVec<[u8; 8]>,
-    mut field_num_offs: smallvec::SmallVec<[usize; 1]>,
-    field_lengths: smallvec::SmallVec<[usize; 1]>,
-    term_data: smallvec::SmallVec<[Rc<TVTermData>; 1]>,
+    field_nums: smallvec::SmallVec<i32, 4>,
+    field_flags: smallvec::SmallVec<u8, 8>,
+    mut field_num_offs: smallvec::SmallVec<usize, 1>,
+    field_lengths: smallvec::SmallVec<usize, 1>,
+    term_data: smallvec::SmallVec<Rc<TVTermData>, 1>,
     payload_offset: usize,
     payload_length: usize,
     suffix_bytes: BytesRef<Rc<Vec<u8>>>,

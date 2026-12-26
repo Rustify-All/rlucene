@@ -169,7 +169,7 @@ where
     }
     let should_cost = match self.subs.get_mut(&Occur::Should) {
       Some(v) => {
-        let mut costs: SmallVec<[i64; 8]> = SmallVec::with_capacity(v.len());
+        let mut costs: SmallVec<i64, 8> = SmallVec::with_capacity(v.len());
         for ss in v.iter_mut() {
           costs.push(ss.cost(context, searcher)?);
         }

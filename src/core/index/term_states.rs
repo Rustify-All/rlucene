@@ -49,7 +49,7 @@ static EMPTY_TERM_STATE: LazyLock<Arc<TermStateEnum>> =
 pub struct TermStates {
   identity: Identity,
   pub(crate) top_reader_context_identity: Identity,
-  states: smallvec::SmallVec<[OnceLock<Arc<TermStateEnum>>; 1]>,
+  states: smallvec::SmallVec<OnceLock<Arc<TermStateEnum>>, 1>,
   term: Option<Arc<Term>>,
   doc_freq: i32,
   total_term_freq: i64,

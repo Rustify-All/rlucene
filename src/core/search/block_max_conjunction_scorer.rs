@@ -54,7 +54,7 @@ impl<S: Scorer> BlockMaxConjunctionScorer<DocIdSetIteratorImpl<S>> {
       scorers.push(v);
     }
 
-    let mut match_cost: SmallVec<[_; 8]> = SmallVec::with_capacity(scorers.len());
+    let mut match_cost: SmallVec<_, 8> = SmallVec::with_capacity(scorers.len());
     for (i, s) in scorers.iter_mut().enumerate() {
       if s.has_two_phase_iterator() == TwoPhaseState::Yes {
         match_cost.push((i, s.match_cost()));

@@ -129,11 +129,11 @@ fn test_timeout_large_number_of_merges() -> Result<()> {
   stop.store(true, Ordering::SeqCst);
   t.join().unwrap()?;
   let ms = ms.lock();
-  for j in 0..ms.merges.len() {
+  for (j, merge) in ms.merges.iter().enumerate() {
     if j < i.load(Ordering::SeqCst) {
-      assert!(ms.merges[j].has_completed_successfully().unwrap());
+      assert!(merge.has_completed_successfully().unwrap());
     } else {
-      assert!(ms.merges[j].has_completed_successfully().is_none());
+      assert!(merge.has_completed_successfully().is_none());
     }
   }
   Ok(())

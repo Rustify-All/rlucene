@@ -41,7 +41,7 @@ use crate::core::util::{
 #[derive(Debug)]
 pub struct BytesRefArray {
   storage: ByteStorage,
-  offsets: smallvec::SmallVec<[usize; 1]>,
+  offsets: smallvec::SmallVec<usize, 1>,
   last_element: usize,
   current_offset: usize,
   byte_used: SharedCounter,
@@ -207,7 +207,7 @@ impl BytesRefArray {
     C: BytesRefComparator<Cow<'a, Vec<u8>>>,
   {
     let size = self.size();
-    let mut indices = (size > 1).then(|| (0..size).collect::<smallvec::SmallVec<_>>());
+    let mut indices = (size > 1).then(|| (0..size).collect::<smallvec::SmallVec<_, _>>());
     let mut identity = [0];
     let ordered_entries = indices
       .as_deref_mut()
@@ -356,10 +356,10 @@ impl<'a> SortableBytesRefArray<'a> for BytesRefArray {
 
 #[derive(Clone, Debug)]
 pub struct SortState {
-  pub(crate) indices: Option<smallvec::SmallVec<[usize; 4]>>,
+  pub(crate) indices: Option<smallvec::SmallVec<usize, 4>>,
 }
 impl SortState {
-  fn new(indices: Option<smallvec::SmallVec<[usize; 4]>>) -> SortState {
+  fn new(indices: Option<smallvec::SmallVec<usize, 4>>) -> SortState {
     SortState { indices }
   }
 }

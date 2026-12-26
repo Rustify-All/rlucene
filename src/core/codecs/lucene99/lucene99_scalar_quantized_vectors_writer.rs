@@ -286,7 +286,7 @@ where
     vectors: &[Box<[f32]>],
     scalar_quantizer: &ScalarQuantizer,
     version: i32,
-    ord_map: &mut smallvec::SmallVec<[usize; 8]>,
+    ord_map: &mut smallvec::SmallVec<usize, 8>,
     scratch: &mut QuantizedFlushScratch,
   ) -> Result<()>
   where
@@ -909,8 +909,8 @@ where
 
 #[derive(Default)]
 struct QuantizedFlushScratch {
-  vector: smallvec::SmallVec<[u8; 32]>,
-  normalized: smallvec::SmallVec<[f32; 32]>,
+  vector: smallvec::SmallVec<u8, 32>,
+  normalized: smallvec::SmallVec<f32, 32>,
   compressed: Vec<u8>,
 }
 
@@ -1055,7 +1055,7 @@ where
     *field_info.get_vector_encoding(),
     VectorEncoding::FLOAT32(BitUtil::FLOAT_BYTES)
   );
-  let mut quantization_states = smallvec::SmallVec::<[(Option<ScalarQuantizer>, usize); 4]>::new();
+  let mut quantization_states = smallvec::SmallVec::<(Option<ScalarQuantizer>, usize), 4>::new();
   for i in 0..merge_state.live_docs.len() {
     if has_vector_values(&merge_state.field_infos[i], &field_info.name)?
       && let Some(knn_vectors_reader) = merge_state.knn_vectors_readers[i].as_ref()

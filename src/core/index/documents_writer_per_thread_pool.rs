@@ -209,7 +209,7 @@ where
     );
     self.free_list.add_and_unlock(wrap_dwpt, ram_bytes_used)
   }
-  pub(crate) fn iterator(&self) -> smallvec::SmallVec<[Arc<DwptWrapper<D>>; 4]> {
+  pub(crate) fn iterator(&self) -> smallvec::SmallVec<Arc<DwptWrapper<D>>, 4> {
     let inner = self.inner.lock();
     let mut snapshot = smallvec::SmallVec::with_capacity(inner.dwpts.len());
     snapshot.extend(inner.dwpts.values().cloned());
@@ -221,7 +221,7 @@ where
   pub(crate) fn filter_and_lock<F1>(
     &self,
     predicate: F1,
-  ) -> Result<smallvec::SmallVec<[Arc<DwptWrapper<D>>; 4]>>
+  ) -> Result<smallvec::SmallVec<Arc<DwptWrapper<D>>, 4>>
   where
     F1: Fn(&Arc<DwptWrapper<D>>) -> bool,
   {

@@ -408,7 +408,7 @@ where
   where
     IRC: IndexReaderContext + 'static,
   {
-    let mut all_term_stats: SmallVec<[_; 8]> =
+    let mut all_term_stats: SmallVec<_, 8> =
       SmallVec::with_capacity(if self.base.score_mode.needs_scores() {
         self.query.data.term_arrays.len()
       } else {

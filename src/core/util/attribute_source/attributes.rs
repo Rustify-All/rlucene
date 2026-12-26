@@ -89,7 +89,7 @@ const INDEXING_DEFAULTS: &[AttributeKey] = &[
 ];
 
 /// A snapshot of the implementations registered in an attribute source.
-pub struct State(SmallVec<[Implementation; 1]>);
+pub struct State(SmallVec<Implementation, 1>);
 
 impl TryClone for State {
   fn try_clone(&self) -> Result<Self> {
@@ -106,8 +106,8 @@ impl TryClone for State {
 /// registered implementation. Implementations are visited in insertion order
 /// and can provide multiple interfaces.
 pub struct Attributes {
-  implementations: SmallVec<[Implementation; 1]>,
-  interfaces: SmallVec<[(AttributeKey, usize); 8]>,
+  implementations: SmallVec<Implementation, 1>,
+  interfaces: SmallVec<(AttributeKey, usize), 8>,
   #[cfg(any(test, debug_assertions))]
   names: HashSet<String>,
 }
@@ -143,7 +143,7 @@ impl Attributes {
     I: IntoIterator<Item = AttributeBinding<A>>,
   {
     let bindings: Vec<_> = bindings.into_iter().collect();
-    let interfaces: SmallVec<[_; 8]> = bindings.iter().map(AttributeBinding::key).collect();
+    let interfaces: SmallVec<_, 8> = bindings.iter().map(AttributeBinding::key).collect();
     let implementation = if TypeId::of::<A>() == TypeId::of::<PackedTokenAttribute>() {
       // Keep the built-in accessors available if a consumer later needs to
       // bind another interface to this same Packed implementation.

@@ -307,7 +307,7 @@ where
   T: IntoQuery,
   S: ScoreDocLike,
 {
-  let mut top_docs_idxs: SmallVec<[usize; 16]> = SmallVec::with_capacity(top_docs.len());
+  let mut top_docs_idxs: SmallVec<usize, 16> = SmallVec::with_capacity(top_docs.len());
   top_docs_idxs.extend(0..top_docs.len());
   top_docs_idxs.sort_unstable_by_key(|idx| top_docs[*idx].doc());
 

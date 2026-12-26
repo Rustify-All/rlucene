@@ -452,10 +452,7 @@ impl Clone for RustUtilBitSet {
 
 impl PartialEq for RustUtilBitSet {
   fn eq(&self, other: &Self) -> bool {
-    if self.bitset == other.bitset && self.num_bits == other.num_bits {
-      return true;
-    }
-    false
+    self.bitset == other.bitset && self.num_bits == other.num_bits
   }
 }
 

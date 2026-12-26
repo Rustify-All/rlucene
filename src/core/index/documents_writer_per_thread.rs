@@ -601,8 +601,8 @@ where
       let max_doc = self.state.num_docs_in_ram.load(SeqCst) as usize;
       let mut live_docs = FixedBitSet::with_set_prefix(max_doc, max_doc);
 
-      for i in 0..self.num_deleted_doc_ids {
-        live_docs.clear_with_index(self.delete_doc_ids[i] as usize)?;
+      for &doc_id in &self.delete_doc_ids[..self.num_deleted_doc_ids] {
+        live_docs.clear_with_index(doc_id as usize)?;
       }
 
       flush_state.live_docs = Some(Arc::new(live_docs));

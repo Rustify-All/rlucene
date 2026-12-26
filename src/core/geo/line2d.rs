@@ -58,12 +58,12 @@ impl Line2D {
   }
 
   fn from_xy_line(line: &XYLine) -> Result<Self> {
-    let x: SmallVec<[f64; 16]> = if line.get_xs().len() <= 16 {
+    let x: SmallVec<f64, 16> = if line.get_xs().len() <= 16 {
       line.get_xs().iter().map(|&v| f64::from(v)).collect()
     } else {
       SmallVec::from_vec(XYEncodingUtils::float_array_to_double_array(line.get_xs()))
     };
-    let y: SmallVec<[f64; 16]> = if line.get_ys().len() <= 16 {
+    let y: SmallVec<f64, 16> = if line.get_ys().len() <= 16 {
       line.get_ys().iter().map(|&v| f64::from(v)).collect()
     } else {
       SmallVec::from_vec(XYEncodingUtils::float_array_to_double_array(line.get_ys()))

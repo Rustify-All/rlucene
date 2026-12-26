@@ -77,14 +77,14 @@ impl Polygon2D {
   }
 
   fn from_xy_polygon(polygon: &XYPolygon, holes: Option<HolesType>) -> Result<Self> {
-    let x: SmallVec<[f64; 16]> = if polygon.get_poly_x().len() <= 16 {
+    let x: SmallVec<f64, 16> = if polygon.get_poly_x().len() <= 16 {
       polygon.get_poly_x().iter().map(|&v| f64::from(v)).collect()
     } else {
       SmallVec::from_vec(XYEncodingUtils::float_array_to_double_array(
         polygon.get_poly_x(),
       ))
     };
-    let y: SmallVec<[f64; 16]> = if polygon.get_poly_y().len() <= 16 {
+    let y: SmallVec<f64, 16> = if polygon.get_poly_y().len() <= 16 {
       polygon.get_poly_y().iter().map(|&v| f64::from(v)).collect()
     } else {
       SmallVec::from_vec(XYEncodingUtils::float_array_to_double_array(

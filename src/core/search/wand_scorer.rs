@@ -144,7 +144,7 @@ where
     let disi = &mut self.disi.two_phase_iterator.approximation;
     disi.advance_all_tail()?;
     let mut current = disi.lead;
-    let mut scorers: SmallVec<[_; 8]> = SmallVec::with_capacity(disi.all_scorers.len());
+    let mut scorers: SmallVec<_, 8> = SmallVec::with_capacity(disi.all_scorers.len());
     scorers.extend(disi.all_scorers.iter_mut().map(Some));
     let mut children = Vec::with_capacity(disi.freq);
     while let Some(idx) = current {
@@ -373,7 +373,7 @@ where
     };
 
     let mut all_scorers = Vec::with_capacity(num_scorers);
-    let mut cost: SmallVec<[i64; 8]> = SmallVec::with_capacity(num_scorers);
+    let mut cost: SmallVec<i64, 8> = SmallVec::with_capacity(num_scorers);
     for scorer in scorers {
       cost.push(DocIdSetIterator::cost(&scorer)?);
       all_scorers.push(DisiWrapper::new(scorer)?);

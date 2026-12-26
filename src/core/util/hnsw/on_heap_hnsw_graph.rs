@@ -247,7 +247,7 @@ impl OnHeapHnswGraph {
       }
       let _ = self
         .nodes_ram_bytes
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |bytes| {
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |bytes| {
           Some(bytes.saturating_add(node_bytes))
         });
       self.size.fetch_add(1, Ordering::SeqCst);

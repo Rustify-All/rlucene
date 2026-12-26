@@ -148,7 +148,7 @@ impl<const DESC_ORDER: bool> NeighborArray<DESC_ORDER> {
   ///
   /// Indexes of newly sorted (unchecked) nodes, in ascending order, or `None`
   /// if the array is already fully sorted.
-  pub(crate) fn sort<S>(&mut self, scorer: &mut S) -> Result<smallvec::SmallVec<[usize; 1]>>
+  pub(crate) fn sort<S>(&mut self, scorer: &mut S) -> Result<smallvec::SmallVec<usize, 1>>
   where
     S: RandomVectorScorer,
   {
@@ -166,7 +166,7 @@ impl<const DESC_ORDER: bool> NeighborArray<DESC_ORDER> {
     loop {
       let inserted_index = self.insert_sorted_internal(scorer)?;
       if unchecked_size == 1 {
-        return Ok(smallvec::SmallVec::from_buf([inserted_index]));
+        return Ok(smallvec::SmallVec::from([inserted_index]));
       }
       if use_unchecked_mask {
         let lower_bits = (1u64 << inserted_index) - 1;

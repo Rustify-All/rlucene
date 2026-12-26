@@ -139,7 +139,7 @@ impl Automata {
     builder: &mut Builder,
     x: &str,
     n: usize,
-    initials: &mut SmallVec<[i32; 16]>,
+    initials: &mut SmallVec<i32, 16>,
     zeros: bool,
   ) -> Result<i32> {
     let s = builder.create_state();
@@ -184,7 +184,7 @@ impl Automata {
     x: &str,
     y: &str,
     n: usize,
-    initials: &mut SmallVec<[i32; 16]>,
+    initials: &mut SmallVec<i32, 16>,
     zeros: bool,
   ) -> Result<i32> {
     let s = builder.create_state();
@@ -484,7 +484,7 @@ impl Automata {
       builder.create_state();
     }
 
-    let mut initials = SmallVec::<[i32; 16]>::new();
+    let mut initials = SmallVec::<i32, 16>::new();
     Self::between(&mut builder, &x, &y, 0, &mut initials, digits <= 0)?;
 
     let mut a1 = builder.finish()?;

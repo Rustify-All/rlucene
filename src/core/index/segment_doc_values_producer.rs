@@ -39,8 +39,8 @@ where
 {
   // Own each producer Arc once in this Vec and store its stable index in the field map.
   dv_producers_by_field: HashMap<i32, usize>,
-  dv_producers: smallvec::SmallVec<[Arc<CodecDocValuesProducer<I>>; 2]>,
-  pub(crate) dv_gens: smallvec::SmallVec<[i64; 2]>,
+  dv_producers: smallvec::SmallVec<Arc<CodecDocValuesProducer<I>>, 2>,
+  pub(crate) dv_gens: smallvec::SmallVec<i64, 2>,
 }
 impl<I> SegmentDocValuesProducer<I>
 where
@@ -136,7 +136,7 @@ where
   }
 
   fn add_unique_producer(
-    producers: &mut smallvec::SmallVec<[Arc<CodecDocValuesProducer<I>>; 2]>,
+    producers: &mut smallvec::SmallVec<Arc<CodecDocValuesProducer<I>>, 2>,
     producer_indices: &mut Option<HashMap<*const CodecDocValuesProducer<I>, usize>>,
     producer: Arc<CodecDocValuesProducer<I>>,
   ) -> usize {

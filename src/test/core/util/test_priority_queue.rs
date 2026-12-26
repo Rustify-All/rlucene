@@ -67,10 +67,7 @@ struct ObjectCompare {
 
 impl PartialEq for ObjectCompare {
   fn eq(&self, other: &Self) -> bool {
-    if self.index == other.index && self.value == other.value {
-      return true;
-    }
-    false
+    self.index == other.index && self.value == other.value
   }
 }
 

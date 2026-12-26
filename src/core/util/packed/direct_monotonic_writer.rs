@@ -33,7 +33,7 @@ pub struct DirectMonotonicWriter<'a, I1, I2> {
   data: &'a mut I2,
   num_values: i64,
   base_data_pointer: usize,
-  buffer: smallvec::SmallVec<[i64; 4]>,
+  buffer: smallvec::SmallVec<i64, 4>,
   buffer_limit: usize,
   packed_scratch: Vec<i64>,
   count: i64,

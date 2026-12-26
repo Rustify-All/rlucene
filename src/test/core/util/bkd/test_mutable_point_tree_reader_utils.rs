@@ -208,8 +208,8 @@ where
   let pivot_value = &pivot_point.packed_value;
   let offset = split_dim * config.bytes_per_dim;
 
-  for i in 0..num_points {
-    let value = &reader.points[i].packed_value;
+  for (i, point) in reader.points.iter().enumerate() {
+    let value = &point.packed_value;
     let dim_start = value.offset + offset;
     let dim_end = value.offset + (offset + config.bytes_per_dim);
     let pivot_dim_start = pivot_value.offset + offset;
@@ -231,7 +231,7 @@ where
         &pivot_value.bytes[pivot_data_start..pivot_data_end],
       );
       if cmp == 0 {
-        cmp = reader.points[i].doc - pivot_point.doc;
+        cmp = point.doc - pivot_point.doc;
       }
     }
     match i.cmp(&pivot) {

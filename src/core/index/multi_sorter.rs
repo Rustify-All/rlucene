@@ -54,8 +54,8 @@ impl MultiSorter {
         },
       );
     }
-    let mut comparables = smallvec::SmallVec::<[_; 2]>::with_capacity(fields.len());
-    let mut reverse_muls = smallvec::SmallVec::<[i8; 2]>::with_capacity(fields.len());
+    let mut comparables = smallvec::SmallVec::<_, 2>::with_capacity(fields.len());
+    let mut reverse_muls = smallvec::SmallVec::<i8, 2>::with_capacity(fields.len());
 
     for field in fields.iter() {
       let sorter = field.get_index_sorter()?.ok_or_else(|| {
@@ -284,7 +284,7 @@ pub(crate) struct LeafAndDocId<B> {
   reader_index: usize,
   live_docs: Option<B>,
   max_doc: i32,
-  values_as_comparable_longs: smallvec::SmallVec<[i64; 1]>,
+  values_as_comparable_longs: smallvec::SmallVec<i64, 1>,
   doc_id: i32,
 }
 impl<B> LeafAndDocId<B> {
@@ -293,7 +293,10 @@ impl<B> LeafAndDocId<B> {
       reader_index,
       live_docs,
       max_doc,
-      values_as_comparable_longs: smallvec::smallvec![0i64; num_comparables],
+      values_as_comparable_longs: smallvec::SmallVec::from_iter(std::iter::repeat_n(
+        0i64,
+        num_comparables,
+      )),
       doc_id: 0,
     }
   }

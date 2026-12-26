@@ -145,21 +145,21 @@ impl IndexFileNames {
       return use_name(segment_name);
     }
     debug_assert!(!ext.starts_with('.'), "Extension should not start with '.'");
-    let mut name = smallvec::SmallVec::<[u8; 64]>::with_capacity(
+    let mut name = smallvec::SmallVec::<u8, 64>::with_capacity(
       segment_name.len()
         + suffix.len()
         + ext.len()
         + usize::from(!suffix.is_empty())
         + usize::from(!ext.is_empty()),
     );
-    name.extend_from_slice(segment_name.as_bytes());
+    name.extend_from_slice_copy(segment_name.as_bytes());
     if !suffix.is_empty() {
       name.push(b'_');
-      name.extend_from_slice(suffix.as_bytes());
+      name.extend_from_slice_copy(suffix.as_bytes());
     }
     if !ext.is_empty() {
       name.push(b'.');
-      name.extend_from_slice(ext.as_bytes());
+      name.extend_from_slice_copy(ext.as_bytes());
     }
     let name = expect_invariant!(
       std::str::from_utf8(&name),

@@ -374,7 +374,7 @@ impl Accountable for Builder {
 
 pub struct PackedLongValuesIterator<V = PackedLongValues> {
   packed_long_values: V,
-  current_values: smallvec::SmallVec<[i64; 4]>,
+  current_values: smallvec::SmallVec<i64, 4>,
   v_off: usize,
   p_off: usize,
   current_count: usize,
@@ -383,8 +383,10 @@ pub struct PackedLongValuesIterator<V = PackedLongValues> {
 impl<V: Borrow<PackedLongValues>> PackedLongValuesIterator<V> {
   pub fn new(packed_long_values: V) -> Result<Self> {
     let values = packed_long_values.borrow();
-    let current_values =
-      smallvec::smallvec![0; values.size.min((values.page_mask + 1) as i64) as usize];
+    let current_values = smallvec::SmallVec::from_iter(std::iter::repeat_n(
+      0,
+      values.size.min((values.page_mask + 1) as i64) as usize,
+    ));
     let mut iterator = PackedLongValuesIterator {
       packed_long_values,
       current_values,

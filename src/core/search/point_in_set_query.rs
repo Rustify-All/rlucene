@@ -621,7 +621,7 @@ where
 pub struct MergePointVisitor<'a> {
   result: DocIdSetBuilder,
   iterator: RefCell<TermIteratorRef<'a>>,
-  next_query_point: RefCell<Option<smallvec::SmallVec<[u8; 16]>>>,
+  next_query_point: RefCell<Option<smallvec::SmallVec<u8, 16>>>,
   comparator: ByteArrayComparatorEnum,
 }
 
@@ -634,7 +634,7 @@ impl<'a> MergePointVisitor<'a> {
     let mut iterator = sorted_packed_points.iterator()?;
     let next_query_point = iterator
       .next()?
-      .map(|point| smallvec::SmallVec::from_slice(point.as_bytes()));
+      .map(|point| smallvec::SmallVec::from(point.as_bytes()));
     Ok(Self {
       result,
       iterator: RefCell::new(iterator),
@@ -651,7 +651,7 @@ impl<'a> MergePointVisitor<'a> {
       Some(point) => {
         let bytes = next_query_point.get_or_insert_with(smallvec::SmallVec::new);
         bytes.clear();
-        bytes.extend_from_slice(point.as_bytes());
+        bytes.extend_from_slice_copy(point.as_bytes());
       },
       None => *next_query_point = None,
     }

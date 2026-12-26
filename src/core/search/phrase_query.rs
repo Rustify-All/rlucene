@@ -580,7 +580,7 @@ where
 
     self.states = Vec::with_capacity(self.query.terms.len());
 
-    let mut term_stats: SmallVec<[_; 8]> =
+    let mut term_stats: SmallVec<_, 8> =
       SmallVec::with_capacity(if self.base.score_mode.needs_scores() {
         self.query.terms.len()
       } else {

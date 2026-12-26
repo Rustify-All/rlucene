@@ -453,15 +453,15 @@ fn assert_subset_of_same_scores(
   let num_scoring_clauses =
     query.get_clauses_idx(Occur::Should).len() + query.get_clauses_idx(Occur::Must).len();
 
-  for hit in 0..top2.total_hits().value() {
-    let id = top2.score_docs[hit].doc;
-    let score = top2.score_docs[hit].score;
+  for hit in &top2.score_docs[..top2.total_hits().value()] {
+    let id = hit.doc;
+    let score = hit.score;
     let mut found = false;
 
-    for other in 0..top1.total_hits().value() {
-      if top1.score_docs[other].doc == id {
+    for other in &top1.score_docs[..top1.total_hits().value()] {
+      if other.doc == id {
         found = true;
-        let other_score = top1.score_docs[other].score;
+        let other_score = other.score;
 
         // BooleanQuery sums scores into doubles where possible, but rewriting duplicate clauses
         // into a boosted clause and ReqOptSumScorer both introduce intermediate float rounding.

@@ -1130,7 +1130,8 @@ where
   let mut total_cardinality = 0;
   let mut block_cardinality = 0;
   let jumps_len = ArrayUtil::oversize(1, BitUtil::INT_BYTES * 2)?;
-  let mut jumps: smallvec::SmallVec<[i32; 4]> = smallvec::smallvec![0; jumps_len];
+  let mut jumps: smallvec::SmallVec<i32, 4> =
+    smallvec::SmallVec::from_iter(std::iter::repeat_n(0, jumps_len));
   let mut prev_doc = -1;
   let mut jump_block_index = 0;
 
@@ -1451,7 +1452,7 @@ fn create_rank(buffer: &FixedBitSet, dense_rank_power: u8) -> ([u8; DENSE_BLOCK_
 
 // Adds entries to the offset & index jump-table for blocks
 fn add_jumps(
-  jumps: &mut smallvec::SmallVec<[i32; 4]>,
+  jumps: &mut smallvec::SmallVec<i32, 4>,
   offset: usize,
   index: i32,
   start_block: usize,

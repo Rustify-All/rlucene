@@ -37,7 +37,7 @@ use std::sync::Arc;
 /// Comparator based on partial_cmp for numHits.
 /// This comparator provides a skipping functionality – an iterator that can skip over non-competitive documents.
 pub struct LongComparator {
-  values: smallvec::SmallVec<[i64; 2]>,
+  values: smallvec::SmallVec<i64, 2>,
   top_value: i64,
   bottom: i64,
   pub(crate) base: NumericComparator<i64>,
@@ -66,7 +66,7 @@ impl LongComparator {
       missing_value,
     );
     Self {
-      values: smallvec::smallvec![0; num_hits],
+      values: smallvec::SmallVec::from_iter(std::iter::repeat_n(0, num_hits)),
       top_value: 0,
       bottom: 0,
       base,

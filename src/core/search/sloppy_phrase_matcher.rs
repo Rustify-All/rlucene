@@ -79,7 +79,7 @@ pub struct SloppyPhraseMatcher<IE, SS> {
   /// in each group are PPs that repeats each other (i.e. same term), sorted by (query) offset
   rpt_groups: Vec<Vec<usize>>,
   /// temporary stack for switching colliding repeating pps
-  rpt_stack: smallvec::SmallVec<[usize; 4]>,
+  rpt_stack: smallvec::SmallVec<usize, 4>,
   rpt_bits: FixedBitSet,
 
   positioned: bool,
@@ -669,7 +669,7 @@ where
     bb: Vec<FixedBitSet>,
   ) -> Result<HashMap<&'a Term, usize>> {
     let mut tg: HashMap<&Term, usize> = HashMap::new();
-    let mut terms = smallvec::SmallVec::<[&Term; 4]>::with_capacity(tord.len());
+    let mut terms = smallvec::SmallVec::<&Term, 4>::with_capacity(tord.len());
     terms.extend(tord.keys());
 
     for (i, bits) in bb.iter().enumerate() {

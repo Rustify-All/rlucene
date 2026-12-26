@@ -42,7 +42,7 @@ use std::sync::Arc;
 ///
 /// Provides an iterator that can skip over non-competitive documents.
 pub struct DoubleComparator {
-  values: smallvec::SmallVec<[f64; 2]>,
+  values: smallvec::SmallVec<f64, 2>,
   top_value: f64,
   bottom: f64,
   pub(crate) base: NumericComparator<f64>,
@@ -71,7 +71,7 @@ impl DoubleComparator {
       NumericUtils::double_to_sortable_long(missing_value),
     );
     Self {
-      values: smallvec::smallvec![0.0; num_hits],
+      values: smallvec::SmallVec::from_iter(std::iter::repeat_n(0.0, num_hits)),
       top_value: 0.0,
       bottom: 0.0,
       base,

@@ -195,7 +195,7 @@ where
   fn wrap_commits<'a>(
     &'a self,
     commits: &'a [Arc<CommitPoint<D>>],
-  ) -> SmallVec<[SnapshotCommitPoint<'a, D>; 2]> {
+  ) -> SmallVec<SnapshotCommitPoint<'a, D>, 2> {
     let mut wrapped_commits = SmallVec::with_capacity(commits.len());
     for ic in commits {
       wrapped_commits.push(SnapshotCommitPoint::new(&self.shared.inner, ic));

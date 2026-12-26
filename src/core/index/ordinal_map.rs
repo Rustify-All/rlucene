@@ -96,7 +96,7 @@ impl OrdinalMap {
   {
     let len = values.len();
     let mut subs = Vec::with_capacity(len);
-    let mut weights = smallvec::SmallVec::<[i64; 4]>::with_capacity(len);
+    let mut weights = smallvec::SmallVec::<i64, 4>::with_capacity(len);
 
     for dv in values.iter_mut() {
       let count = dv.get_value_count()? as i64;
@@ -120,7 +120,7 @@ impl OrdinalMap {
   {
     let len = values.len();
     let mut subs = Vec::with_capacity(len);
-    let mut weights = smallvec::SmallVec::<[i64; 4]>::with_capacity(len);
+    let mut weights = smallvec::SmallVec::<i64, 4>::with_capacity(len);
 
     for dv in values.iter_mut() {
       let count = dv.get_value_count()?;
@@ -267,7 +267,8 @@ impl OrdinalMap {
       )?);
     }
 
-    let mut counters: smallvec::SmallVec<[i64; 8]> = smallvec::smallvec![0; sub_len * 2];
+    let mut counters: smallvec::SmallVec<i64, 8> =
+      smallvec::SmallVec::from_iter(std::iter::repeat_n(0, sub_len * 2));
     let (ord_delta_bits, segment_ords) = counters.split_at_mut(sub_len);
 
     //  queue of term enums

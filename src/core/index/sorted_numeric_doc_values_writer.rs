@@ -177,7 +177,7 @@ pub(crate) struct SortedNumericDocValuesWriter {
   bytes_used: i64, // this only tracks differences in 'pending' and 'pendingCounts'
   field_info: Arc<FieldInfo>,
   current_doc: i32,
-  current_values: smallvec::SmallVec<[i64; 4]>,
+  current_values: smallvec::SmallVec<i64, 4>,
   current_upto: usize,
 }
 
@@ -193,7 +193,7 @@ enum SortedNumericValues {
 
 impl SortedNumericDocValuesWriter {
   pub(crate) fn new(field_info: Arc<FieldInfo>, iw_bytes_used: SharedCounter) -> Result<Self> {
-    let current_values: smallvec::SmallVec<[i64; 4]> = smallvec::smallvec![0; 4];
+    let current_values: smallvec::SmallVec<i64, 4> = smallvec::SmallVec::from([0; 4]);
     let docs_with_field = DocsWithFieldSet::new();
     let pending = PackedLongValues::delta_packed_long_values_builder_default(PackedInts::COMPACT)?;
 

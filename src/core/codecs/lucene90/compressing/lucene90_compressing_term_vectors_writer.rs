@@ -80,13 +80,13 @@ where
   // total number of docs seen
   num_docs: i32,
   // pending docs
-  pending_docs: smallvec::SmallVec<[DocData; 1]>,
+  pending_docs: smallvec::SmallVec<DocData, 1>,
   // current document
   cur_doc: usize,
   // current field
   cur_field: usize,
   last_term: BytesRef<Vec<u8>>,
-  field_nums: smallvec::SmallVec<[i32; 4]>,
+  field_nums: smallvec::SmallVec<i32, 4>,
 
   positions_buf: Vec<i32>,
   // Start offsets and lengths share positions, initialization and lifetime.
@@ -377,7 +377,7 @@ where
   /// Populates a sorted array containing unique field numbers
   pub(crate) fn flush_field_nums(
     &mut self,
-    field_nums: &mut smallvec::SmallVec<[i32; 4]>,
+    field_nums: &mut smallvec::SmallVec<i32, 4>,
   ) -> Result<()> {
     // 1. Collect unique field numbers
     field_nums.clear();
@@ -658,7 +658,7 @@ where
   }
   fn flush_offsets(&mut self, field_nums: &[i32]) -> Result<()> {
     let mut has_offsets = false;
-    let mut sums = smallvec::SmallVec::<[[u64; 2]; 16]>::new();
+    let mut sums = smallvec::SmallVec::<[u64; 2], 16>::new();
 
     for doc in &self.pending_docs {
       for field in &doc.fields {
@@ -1428,7 +1428,7 @@ where
 /// a pending doc
 pub(crate) struct DocData {
   pub num_fields: i32,
-  pub fields: smallvec::SmallVec<[FieldData; 1]>,
+  pub fields: smallvec::SmallVec<FieldData, 1>,
   pub pos_start: usize,
   pub off_start: usize,
   pub pay_start: usize,
@@ -1478,7 +1478,7 @@ pub(crate) struct FieldData {
   pub flags: i32,
   pub num_terms: usize,
   // Frequencies, prefix lengths and suffix lengths occupy consecutive ranges.
-  term_metadata: smallvec::SmallVec<[i32; 6]>,
+  term_metadata: smallvec::SmallVec<i32, 6>,
   pub pos_start: usize,
   pub off_start: usize,
   pub pay_start: usize,
@@ -1508,7 +1508,7 @@ impl FieldData {
       field_num,
       flags,
       num_terms,
-      term_metadata: smallvec::smallvec![0; num_terms * 3],
+      term_metadata: smallvec::SmallVec::from_iter(std::iter::repeat_n(0, num_terms * 3)),
       pos_start,
       off_start,
       pay_start,

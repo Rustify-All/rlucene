@@ -270,7 +270,7 @@ where
     max_doc: i32,
     sort_map: &DM,
     vectors: Option<VectorSlices<'_>>,
-    ord_map: &mut smallvec::SmallVec<[usize; 8]>,
+    ord_map: &mut smallvec::SmallVec<usize, 8>,
   ) -> Result<()>
   where
     DM: DocMap,

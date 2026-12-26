@@ -46,7 +46,7 @@ where
         "Expected 2 or more clauses, got {num_clauses}"
       )));
     }
-    let mut costs: SmallVec<[(i64, usize); 8]> = SmallVec::with_capacity(num_clauses);
+    let mut costs: SmallVec<(i64, usize), 8> = SmallVec::with_capacity(num_clauses);
     let mut i = 0usize;
     let mut tmp_all_scores = Vec::with_capacity(num_clauses);
     for scorer in required_scoring.into_iter() {
@@ -288,7 +288,7 @@ where
   }
 
   fn get_children(&mut self) -> Result<Vec<ChildScorable<Self::Child<'_>>>> {
-    let mut scorers: SmallVec<[_; 8]> = SmallVec::with_capacity(self.base.all_scores.len());
+    let mut scorers: SmallVec<_, 8> = SmallVec::with_capacity(self.base.all_scores.len());
     scorers.extend(self.base.all_scores.iter_mut().map(Some));
     self
       .base

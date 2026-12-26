@@ -38,7 +38,7 @@ use crate::core::util::ram_usage_estimator::{size_of_array_capacity, size_of_vec
 /// This is an internal API.
 #[derive(Debug)]
 pub struct ByteBlockPool {
-  buffers: smallvec::SmallVec<[Vec<u8>; 1]>,
+  buffers: smallvec::SmallVec<Vec<u8>, 1>,
   // Current head buffer's index
   pub(crate) buffer_upto: Option<usize>,
   allocator: AllocatorByteEnum,

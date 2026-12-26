@@ -380,7 +380,7 @@ impl DeletedTerms {
   where
     F: FnMut(&str, &BytesRef<&[u8]>, i32) -> Result<()>,
   {
-    let mut delete_fields: smallvec::SmallVec<[(&String, &mut BytesRefIntMap); 1]> =
+    let mut delete_fields: smallvec::SmallVec<(&String, &mut BytesRefIntMap), 1> =
       smallvec::SmallVec::with_capacity(self.delete_terms.len());
     delete_fields.extend(self.delete_terms.iter_mut());
     delete_fields.sort_unstable_by(|a, b| a.0.cmp(b.0));
@@ -446,7 +446,7 @@ impl fmt::Display for DeletedTerms {
 struct BytesRefIntMap {
   counter: SharedCounter,
   pub(crate) bytes_ref_hash: BytesRefHash<DirectBytesStartArray>,
-  values: smallvec::SmallVec<[i32; DEFAULT_CAPACITY]>,
+  values: smallvec::SmallVec<i32, DEFAULT_CAPACITY>,
 }
 
 impl BytesRefIntMap {

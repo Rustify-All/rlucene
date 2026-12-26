@@ -338,9 +338,8 @@ impl TieredMergePolicy {
     // pick up another
     // merge next time around.
     let mut have_one_large_merge = false;
-    let mut candidate: smallvec::SmallVec<[SegmentSizeAndDocs<'_, D>; 4]> =
-      smallvec::SmallVec::new();
-    let mut best: smallvec::SmallVec<[SegmentSizeAndDocs<'_, D>; 4]> = smallvec::SmallVec::new();
+    let mut candidate: smallvec::SmallVec<SegmentSizeAndDocs<'_, D>, 4> = smallvec::SmallVec::new();
+    let mut best: smallvec::SmallVec<SegmentSizeAndDocs<'_, D>, 4> = smallvec::SmallVec::new();
 
     loop {
       // Gather eligible segments for merging, ie segments
@@ -1001,7 +1000,7 @@ where
 
     let mut index = starting_segment_count.checked_sub(1);
     let mut resulting_segments = starting_segment_count;
-    let mut candidate: smallvec::SmallVec<[SegmentCommitInfoMeta<'_, D>; 4]> =
+    let mut candidate: smallvec::SmallVec<SegmentCommitInfoMeta<'_, D>, 4> =
       smallvec::SmallVec::with_capacity(starting_segment_count);
 
     loop {

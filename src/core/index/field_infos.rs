@@ -508,8 +508,8 @@ impl FieldInfos {
       values = infos;
       by_number = None;
     } else {
-      let mut indexed_slots: smallvec::SmallVec<[u32; 8]> =
-        smallvec::smallvec![u32::MAX; by_number_len];
+      let mut indexed_slots: smallvec::SmallVec<u32, 8> =
+        smallvec::SmallVec::from_iter(std::iter::repeat_n(u32::MAX, by_number_len));
       for (index, field_info) in infos.iter().enumerate() {
         let slot = &mut indexed_slots[field_info.number as usize];
         if let Some(existing) = infos.get(*slot as usize) {

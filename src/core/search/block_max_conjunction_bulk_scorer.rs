@@ -45,7 +45,7 @@ where
   S: Scorer,
 {
   pub(crate) fn new(max_doc: i32, mut scorers_list: Vec<S>) -> Result<Self> {
-    let mut costs: SmallVec<[(usize, i64); 8]> = SmallVec::with_capacity(scorers_list.len());
+    let mut costs: SmallVec<(usize, i64), 8> = SmallVec::with_capacity(scorers_list.len());
     for (index, scorer) in scorers_list.iter().enumerate() {
       costs.push((index, DocIdSetIterator::cost(scorer)?));
     }
@@ -53,7 +53,8 @@ where
     costs.sort_by_key(|entry| entry.1);
     // Map each original position to its sorted destination, then resolve each cycle.
     // Keep Scorers in their original allocation; only costs and indices use inline storage.
-    let mut destinations: SmallVec<[usize; 8]> = SmallVec::from_elem(0, scorers_list.len());
+    let mut destinations: SmallVec<usize, 8> =
+      SmallVec::from_iter(std::iter::repeat_n(0, scorers_list.len()));
     for (destination, &(source, _)) in costs.iter().enumerate() {
       destinations[source] = destination;
     }

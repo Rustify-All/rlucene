@@ -411,12 +411,12 @@ where
 }
 
 pub struct ImpactsImpl<I> {
-  impacts: smallvec::SmallVec<[I; 2]>,
+  impacts: smallvec::SmallVec<I, 2>,
   lead_index: usize,
 }
 
 impl<I> ImpactsImpl<I> {
-  fn new(impacts: smallvec::SmallVec<[I; 2]>, lead_index: usize) -> Self {
+  fn new(impacts: smallvec::SmallVec<I, 2>, lead_index: usize) -> Self {
     Self {
       impacts,
       lead_index,
@@ -448,7 +448,7 @@ where
   fn get_impacts(&'_ self, level: usize) -> Result<Vec<Impact>> {
     let doc_id_up_to = self.get_doc_id_upto(level);
     let impact_len = self.impacts.len();
-    let mut sub_iterators = smallvec::SmallVec::<[SubIterator; 2]>::new();
+    let mut sub_iterators = smallvec::SmallVec::<SubIterator, 2>::new();
     let mut first_sub = None;
 
     for i in 0..impact_len {

@@ -172,8 +172,8 @@ impl LongHeap {
   }
   /// Pushes all elements from another heap into this heap.
   pub fn push_all(&mut self, other: &LongHeap) -> Result<()> {
-    for i in 1..=other.size {
-      self.push(other.heap[i])?;
+    for &value in &other.heap[1..=other.size] {
+      self.push(value)?;
     }
     Ok(())
   }

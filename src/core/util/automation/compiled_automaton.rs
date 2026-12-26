@@ -384,7 +384,7 @@ impl CompiledAutomaton {
     }
 
     let mut idx = 0;
-    let mut stack = SmallVec::<[i32; 8]>::new();
+    let mut stack = SmallVec::<i32, 8>::new();
 
     loop {
       let mut label = input.bytes[input.offset + idx] as i32;

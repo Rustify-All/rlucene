@@ -1280,7 +1280,7 @@ impl Node for CompiledNode {
 /// `T` is the payload type; the node and its arcs store optional outputs.
 pub(crate) struct UnCompiledNode<T> {
   pub(crate) num_arcs: usize,
-  pub(crate) arcs: SmallVec<[Arc<T>; 1]>,
+  pub(crate) arcs: SmallVec<Arc<T>, 1>,
   pub(crate) output: Option<T>,
   pub(crate) is_final: bool,
 

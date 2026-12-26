@@ -912,7 +912,7 @@ where
   FN: FlushNotifications,
 {
   documents_writer: &'a DocumentsWriter<D, FN>,
-  writers: smallvec::SmallVec<[Arc<DwptWrapper<D>>; 4]>,
+  writers: smallvec::SmallVec<Arc<DwptWrapper<D>>, 4>,
   released: AtomicBool,
 }
 

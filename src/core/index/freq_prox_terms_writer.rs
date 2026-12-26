@@ -632,7 +632,7 @@ where
 pub struct SortingDocsEnum<P> {
   sorter: LSBRadixSorter,
   postings_enum: Option<P>,
-  docs: smallvec::SmallVec<[i32; 8]>,
+  docs: smallvec::SmallVec<i32, 8>,
   doc_it: Option<usize>,
   upto: usize,
 }

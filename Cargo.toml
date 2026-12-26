@@ -2,7 +2,7 @@
 name = "rlucene"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.98.1"
+rust-version = "1.101.0"
 license = "Apache-2.0"
 description = "A Rust port of Apache Lucene, a full-text search engine library"
 repository = "https://github.com/Rustify-All/rlucene"
@@ -24,40 +24,40 @@ impl_trait_in_params = "forbid"
 
 [dependencies]
 bit-set = "0.11.1"
-byteorder = "1.5.0"
-chrono = { default-features = false, features = ["clock", "std"], version = "0.4.45" }
+byteorder = "1.5.1"
+chrono = { default-features = false, features = ["clock", "std"], version = "0.4.46" }
 chrono-tz = "0.10.4"
-crossbeam = "0.8.4"
-crc32fast = "1.5.0"
-flate2 = { default-features = false, features = ["zlib-rs"], version = "1.1.9" }
+crossbeam = "0.8.5"
+crc32fast = "1.5.6"
+flate2 = { default-features = false, features = ["zlib-rs"], version = "1.1.11" }
 fs2 = "0.4.3"
 iana-time-zone = "0.1.65"
 linked-hash-map = "0.5.6"
-libc = "0.2.189"
-log = "0.4.33"
-memmap2 = "0.9.11"
+libc = "0.2.192"
+log = "0.4.35"
+memmap2 = "0.9.12"
 num-bigint = "0.5.1"
 num-traits = "0.2.19"
 os_info = "3.15.0"
-parking_lot = { version = "0.12.5", features = ["arc_lock"] }
-rand = "0.10.2"
-rand_chacha = "0.10.0"
-smallvec = "1.15.2"
+parking_lot = { version = "0.13.0", features = ["arc_lock"] }
+rand = "0.10.5"
+rand_chacha = "0.10.1"
+smallvec = "2.0.0"
 rayon = "1.12.0"
-regex = { default-features = false, features = ["std", "unicode"], version = "1.13.1" }
+regex = { default-features = false, features = ["std", "unicode"], version = "1.13.2" }
 strum = "0.28.0"
 strum_macros = "0.28.0"
-sysinfo = "0.39.6"
-thiserror = "2.0.20"
+sysinfo = "0.40.5"
+thiserror = "2.0.24"
 thread_local = "1.1.10"
 wide = "1.8.0"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { features = ["Win32_Foundation", "Win32_Globalization"], version = "0.61.2" }
+windows-sys = { features = ["Win32_Foundation", "Win32_Globalization"], version = "0.101.0" }
 
 [dev-dependencies]
 num-integer = "0.1.47"
-rand_xoshiro = "0.8.1"
+rand_xoshiro = "0.8.2"
 tempfile = "3.27.0"
 
 [features]

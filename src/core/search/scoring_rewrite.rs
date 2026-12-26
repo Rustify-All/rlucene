@@ -306,7 +306,7 @@ impl TermFreqBoostByteStart {
 impl BytesStartArray for TermFreqBoostByteStart {
   fn init(&mut self) -> Result<()> {
     self.base.init()?;
-    let len = self.base.bytes_start.as_slice().len();
+    let len = self.base.bytes_start.len();
     ArrayUtil::grow_capacity(&mut self.boost, len)?;
     if self.term_state.capacity() < len {
       let capacity = ArrayUtil::oversize(len, size_of::<TermStates>())?;

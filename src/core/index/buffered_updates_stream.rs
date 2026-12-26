@@ -219,7 +219,7 @@ impl BufferedUpdatesStream {
 
   fn wait_apply<D>(
     &self,
-    mut wait_for: smallvec::SmallVec<[Arc<FrozenBufferedUpdates>; 4]>,
+    mut wait_for: smallvec::SmallVec<Arc<FrozenBufferedUpdates>, 4>,
     writer: &IndexWriter<D>,
   ) -> Result<()>
   where
@@ -430,7 +430,7 @@ impl FinishedSegments {
 /// - `all_deleted`: if `Some`, contains segments_id that are 100% deleted
 pub(crate) struct ApplyDeletesResult {
   pub(crate) any_deletes: bool,
-  pub(crate) all_deleted: Option<smallvec::SmallVec<[Arc<str>; 1]>>,
+  pub(crate) all_deleted: Option<smallvec::SmallVec<Arc<str>, 1>>,
 }
 impl ApplyDeletesResult {
   pub(crate) fn any_deletes(&self) -> bool {

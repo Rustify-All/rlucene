@@ -42,7 +42,7 @@ use crate::core::util::ram_usage_estimator::{size_of_array_capacity, size_of_vec
 /// # Lucene Internal
 #[derive(Debug, Clone)]
 pub struct PrefixCodedTerms<B = Vec<u8>> {
-  content: smallvec::SmallVec<[Cursor<B>; 1]>,
+  content: smallvec::SmallVec<Cursor<B>, 1>,
   content_len: usize,
   size: i64,
   del_gen: i64,
@@ -58,11 +58,7 @@ impl<B> PrefixCodedTerms<B> {
     Self::with_blocks(smallvec::SmallVec::from_vec(content), content_len, size)
   }
 
-  fn with_blocks(
-    content: smallvec::SmallVec<[Cursor<B>; 1]>,
-    content_len: usize,
-    size: i64,
-  ) -> Self {
+  fn with_blocks(content: smallvec::SmallVec<Cursor<B>, 1>, content_len: usize, size: i64) -> Self {
     debug_assert!(!content.is_empty());
     PrefixCodedTerms {
       content,

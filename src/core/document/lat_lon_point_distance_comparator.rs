@@ -62,7 +62,7 @@ pub struct LatLonPointDistanceComparator {
   // the number of times setBottom has been called (adversary protection)
   set_bottom_counter: i32,
 
-  current_values: smallvec::SmallVec<[i64; 4]>,
+  current_values: smallvec::SmallVec<i64, 4>,
   values_doc_id: i32,
 }
 
@@ -81,7 +81,7 @@ impl LatLonPointDistanceComparator {
       max_lat: i32::MAX,
       min_lon2: i32::MAX,
       set_bottom_counter: 0,
-      current_values: smallvec::smallvec![0; 4],
+      current_values: smallvec::SmallVec::from([0; 4]),
       values_doc_id: -1,
     }
   }

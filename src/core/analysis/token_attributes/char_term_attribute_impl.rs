@@ -31,7 +31,7 @@ use std::sync::Arc;
 
 /// Default implementation of [`CharTermAttribute`].
 pub struct CharTermAttributeImpl<T> {
-  term_buffer: smallvec::SmallVec<[char; 13]>,
+  term_buffer: smallvec::SmallVec<char, 13>,
   term_length: usize,
   /// Implementations may use this to convert to other character sets or encodings when implementing [`get_bytes_ref`](Self::get_bytes_ref).
   pub(crate) builder: BytesRefBuilder<Vec<u8>>,
@@ -63,7 +63,7 @@ where
 
     let size = ArrayUtil::oversize(Self::MIN_BUFFER_SIZE, std::mem::size_of::<char>())?;
     Ok(Self {
-      term_buffer: smallvec::smallvec!['\0'; size],
+      term_buffer: smallvec::SmallVec::from_iter(std::iter::repeat_n('\0', size)),
       term_length: 0,
       builder: BytesRefBuilder::new(),
       sub,
@@ -306,7 +306,7 @@ where
 {
   fn clone(&self) -> Self {
     Self {
-      term_buffer: smallvec::SmallVec::from_slice(&self.term_buffer),
+      term_buffer: smallvec::SmallVec::from(self.term_buffer.as_slice()),
       term_length: self.term_length,
       builder: BytesRefBuilder {
         bytes_ref: self.builder.bytes_ref.clone(),

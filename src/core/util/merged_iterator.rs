@@ -44,7 +44,7 @@ where
 {
   current: Option<E::Item>,
   queue: PriorityQueue<usize, TermMergeQueueCmp<E>>,
-  top: smallvec::SmallVec<[usize; 4]>,
+  top: smallvec::SmallVec<usize, 4>,
   remove_duplicates: bool,
   num_top: usize,
 }
@@ -101,7 +101,7 @@ where
     Ok(Self {
       current: None,
       queue,
-      top: smallvec::smallvec![0; top_len],
+      top: smallvec::SmallVec::from_iter(std::iter::repeat_n(0, top_len)),
       remove_duplicates,
       num_top: 0,
     })

@@ -270,7 +270,7 @@ impl Operations {
       reason = "preserve initialization order while letting the borrowed value outlive SmallVec"
     )]
     let repeated;
-    let mut automata: SmallVec<[_; 8]> = SmallVec::with_capacity(count as usize + 1);
+    let mut automata: SmallVec<_, 8> = SmallVec::with_capacity(count as usize + 1);
     for _ in 0..count {
       automata.push(a);
     }
@@ -296,7 +296,7 @@ impl Operations {
       base
     } else {
       let min = min as usize;
-      let mut reps: SmallVec<[_; 8]> = SmallVec::with_capacity(min);
+      let mut reps: SmallVec<_, 8> = SmallVec::with_capacity(min);
       for _ in 0..min {
         reps.push(a);
       }
@@ -1276,7 +1276,7 @@ impl Operations {
     }
     let mut on_stack = BitSet::with_capacity(num_states);
     let mut visited = BitSet::with_capacity(num_states);
-    let mut stack = smallvec::SmallVec::<[i32; 8]>::new();
+    let mut stack = smallvec::SmallVec::<i32, 8>::new();
     stack.push(0); // Assume initial state is 0
     let mut upto = 0;
     let mut t = Transition::default();
@@ -1459,11 +1459,10 @@ impl PointTransitionSet {
 }
 impl Display for PointTransitionSet {
   fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-    for i in 0..self.count {
+    for (i, pt) in self.points[..self.count].iter().enumerate() {
       if i > 0 {
         write!(f, " ")?;
       }
-      let pt = &self.points[i];
       write!(
         f,
         "{}:{},{}",

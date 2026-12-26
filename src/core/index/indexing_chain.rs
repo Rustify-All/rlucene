@@ -162,13 +162,13 @@ where
   doc_values_byte_pool: ByteBlockPool,
   stored_fields_consumer: StoredFieldsConsumer<D>,
   vector_values_consumer: VectorValuesConsumer<D>,
-  field_hash: smallvec::SmallVec<[Option<NonZeroU32>; 2]>,
+  field_hash: smallvec::SmallVec<Option<NonZeroU32>, 2>,
   hash_mask: usize,
   total_field_count: usize,
   // Holds fields seen in each document
-  fields: smallvec::SmallVec<[u32; 1]>,
+  fields: smallvec::SmallVec<u32, 1>,
   per_fields: Vec<PerField>,
-  doc_fields: smallvec::SmallVec<[u32; 2]>,
+  doc_fields: smallvec::SmallVec<u32, 2>,
   field_buffer: Vec<Fields>,
   info_stream: InfoStreamMT,
   index_created_version_major: i32,
@@ -257,7 +257,7 @@ where
       doc_values_byte_pool,
       stored_fields_consumer,
       vector_values_consumer,
-      field_hash: smallvec::smallvec![None; 2],
+      field_hash: smallvec::SmallVec::from([None; 2]),
       hash_mask: 1,
       total_field_count: 0,
       fields: smallvec::SmallVec::new(),
@@ -311,7 +311,7 @@ where
         self.index_created_version_major
       )));
     }
-    let mut comparators = smallvec::SmallVec::<[_; 1]>::with_capacity(index_sort.fields.len());
+    let mut comparators = smallvec::SmallVec::<_, 1>::with_capacity(index_sort.fields.len());
     for sort_field in &index_sort.fields {
       let sorter = sort_field.get_index_sorter()?.ok_or_else(|| {
         LuceneError::unsupported_operation(format!(

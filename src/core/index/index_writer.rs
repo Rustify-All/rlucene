@@ -1289,7 +1289,7 @@ where
     D: 'static,
     Updates: IntoIterator<Item = Fields>,
   {
-    let soft_deletes: smallvec::SmallVec<[Fields; 1]> = soft_deletes.into_iter().collect();
+    let soft_deletes: smallvec::SmallVec<Fields, 1> = soft_deletes.into_iter().collect();
     if soft_deletes.is_empty() {
       return Err(LuceneError::illegal_argument(
         "at least one soft delete must be present",
@@ -1343,7 +1343,7 @@ where
     IndexReaderContextType<IR>: IndexReaderContext<LeafReader = DefaultLeafReader<D>>,
     Updates: IntoIterator<Item = Fields>,
   {
-    let fields: smallvec::SmallVec<[Fields; 1]> = fields.into_iter().collect();
+    let fields: smallvec::SmallVec<Fields, 1> = fields.into_iter().collect();
     let mut inner = self.inner.lock();
     let dv_updates = self.build_doc_values_update(None::<Arc<Term>>, fields)?;
     let modifier = DocModifierImpl2 { dv_updates };
@@ -1487,7 +1487,7 @@ where
     D: 'static,
     Updates: IntoIterator<Item = Fields>,
   {
-    let soft_deletes: smallvec::SmallVec<[Fields; 1]> = soft_deletes.into_iter().collect();
+    let soft_deletes: smallvec::SmallVec<Fields, 1> = soft_deletes.into_iter().collect();
     if soft_deletes.is_empty() {
       return Err(LuceneError::illegal_argument(
         "at least one soft delete must be present",
@@ -3553,7 +3553,7 @@ where
 
     Ok(())
   }
-  fn acquire_write_locks<SD>(&self, dirs: &[Arc<SD>]) -> Result<smallvec::SmallVec<[SD::Lock; 1]>>
+  fn acquire_write_locks<SD>(&self, dirs: &[Arc<SD>]) -> Result<smallvec::SmallVec<SD::Lock, 1>>
   where
     SD: Directory,
   {
@@ -3598,7 +3598,7 @@ where
       self.flush_with_apply_merge_deletes(false, true)?;
 
       let mut total_max_doc = 0_i64;
-      let mut commits = smallvec::SmallVec::<[SegmentInfos<SD>; 1]>::with_capacity(dirs.len());
+      let mut commits = smallvec::SmallVec::<SegmentInfos<SD>, 1>::with_capacity(dirs.len());
       let index_created_version_major = self.get_index_major_version_created();
 
       for dir in dirs {
@@ -4673,7 +4673,7 @@ where
       }
     }
     // now do some best effort to check if a segment is fully deleted
-    let mut to_drop = smallvec::SmallVec::<[Arc<str>; 1]>::new();
+    let mut to_drop = smallvec::SmallVec::<Arc<str>, 1>::new();
 
     for info in inner.segment_infos.iter() {
       if let Some(rld) = self.reader_pool.get(info, false, None)?
@@ -9583,72 +9583,6 @@ where
   }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
-  use super::*;
-  use std::sync::LazyLock;
-
-  pub(crate) struct IndexWriterAccessImpl;
-
-  pub(crate) static INDEX_WRITER_ACCESS: LazyLock<IndexWriterAccessImpl> =
-    LazyLock::new(|| IndexWriterAccessImpl);
-
-  impl IndexWriterAccess for IndexWriterAccessImpl {
-    fn seg_string<D>(&self, iw: &IndexWriter<D>) -> Result<String>
-    where
-      D: Directory,
-    {
-      iw.seg_string(None)
-    }
-
-    fn get_segment_count<D>(&self, iw: &IndexWriter<D>) -> usize
-    where
-      D: Directory,
-    {
-      iw.get_segment_count()
-    }
-
-    fn is_closed<D>(&self, iw: &IndexWriter<D>) -> bool
-    where
-      D: Directory,
-    {
-      iw.closed.load(Ordering::SeqCst)
-    }
-
-    fn get_reader<D>(
-      &self,
-      iw: &Arc<IndexWriter<D>>,
-      apply_deletions: bool,
-      write_all_deletes: bool,
-    ) -> Result<StandardDirectoryReader<D>>
-    where
-      D: Directory + 'static,
-    {
-      iw.get_reader(apply_deletions, write_all_deletes)
-    }
-
-    fn get_doc_writer_thread_pool_size<D>(&self, iw: &IndexWriter<D>) -> usize
-    where
-      D: Directory,
-    {
-      iw.doc_writer.flush_control.per_thread_pool.size()
-    }
-
-    fn is_deleter_closed<D>(&self, iw: &IndexWriter<D>) -> Result<bool>
-    where
-      D: Directory,
-    {
-      iw.is_deleter_closed()
-    }
-
-    fn newest_segment<D>(&self, iw: &IndexWriter<D>) -> Option<SegmentCommitInfo<D>>
-    where
-      D: Directory,
-    {
-      iw.newest_segment()
-    }
-  }
-}
 enum RegisterMergeResult<D>
 where
   D: Directory,
@@ -9752,5 +9686,72 @@ where
       merge_states.push(merge.stat.clone());
     }
     merge_states
+  }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+  use super::*;
+  use std::sync::LazyLock;
+
+  pub(crate) struct IndexWriterAccessImpl;
+
+  pub(crate) static INDEX_WRITER_ACCESS: LazyLock<IndexWriterAccessImpl> =
+    LazyLock::new(|| IndexWriterAccessImpl);
+
+  impl IndexWriterAccess for IndexWriterAccessImpl {
+    fn seg_string<D>(&self, iw: &IndexWriter<D>) -> Result<String>
+    where
+      D: Directory,
+    {
+      iw.seg_string(None)
+    }
+
+    fn get_segment_count<D>(&self, iw: &IndexWriter<D>) -> usize
+    where
+      D: Directory,
+    {
+      iw.get_segment_count()
+    }
+
+    fn is_closed<D>(&self, iw: &IndexWriter<D>) -> bool
+    where
+      D: Directory,
+    {
+      iw.closed.load(Ordering::SeqCst)
+    }
+
+    fn get_reader<D>(
+      &self,
+      iw: &Arc<IndexWriter<D>>,
+      apply_deletions: bool,
+      write_all_deletes: bool,
+    ) -> Result<StandardDirectoryReader<D>>
+    where
+      D: Directory + 'static,
+    {
+      iw.get_reader(apply_deletions, write_all_deletes)
+    }
+
+    fn get_doc_writer_thread_pool_size<D>(&self, iw: &IndexWriter<D>) -> usize
+    where
+      D: Directory,
+    {
+      iw.doc_writer.flush_control.per_thread_pool.size()
+    }
+
+    fn is_deleter_closed<D>(&self, iw: &IndexWriter<D>) -> Result<bool>
+    where
+      D: Directory,
+    {
+      iw.is_deleter_closed()
+    }
+
+    fn newest_segment<D>(&self, iw: &IndexWriter<D>) -> Option<SegmentCommitInfo<D>>
+    where
+      D: Directory,
+    {
+      iw.newest_segment()
+    }
   }
 }

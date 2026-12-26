@@ -78,7 +78,7 @@ where
   /// Indicates if the index needs to be sorted
   pub(crate) needs_index_sort: bool,
   /// Max docs per reader
-  pub(crate) max_docs: smallvec::SmallVec<[i32; 4]>,
+  pub(crate) max_docs: smallvec::SmallVec<i32, 4>,
   /// [InfoStream] for debugging messages.
   pub(crate) info_stream: Arc<InfoStreamEnum>,
   /// Executor for intra-merge activity.

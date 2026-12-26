@@ -424,7 +424,7 @@ impl<D> SegmentInfo<D> {
     I: IntoIterator<Item = S>,
     S: AsRef<str> + Into<String>,
   {
-    let files: smallvec::SmallVec<[S; 4]> = files.into_iter().collect();
+    let files: smallvec::SmallVec<S, 4> = files.into_iter().collect();
     self.check_file_names(&files)?;
     match self.set_files {
       Some(ref mut set_files) if !files.is_empty() => {
