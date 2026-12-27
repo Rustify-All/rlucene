@@ -28,6 +28,7 @@ mod macros;
 pub mod analysis;
 pub mod codec;
 pub mod core;
+pub mod highlighter;
 pub mod memory;
 pub mod migration_notes;
 pub mod queries;
