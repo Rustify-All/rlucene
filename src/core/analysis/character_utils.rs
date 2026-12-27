@@ -66,6 +66,14 @@ impl CharacterUtils {
       *ch = ch.to_uppercase().next().unwrap_or(*ch);
     }
   }
+  /// Copies Rust `char` values into an integer code point buffer.
+  ///
+  /// # Java Lucene reference
+  ///
+  /// Retained for source comparison and tests. Java's `CharacterUtils.toCodePoints`
+  /// decodes UTF-16 code units. Rust `char` values are already Unicode scalar values,
+  /// so tokenizers use `char` slices directly.
+  #[doc(alias = "toCodePoints")]
   pub fn get_code_points(
     src: &[char],
     src_off: usize,
@@ -91,6 +99,14 @@ impl CharacterUtils {
     }
     Ok(count)
   }
+  /// Converts integer Unicode scalar values to Rust `char` values.
+  ///
+  /// # Java Lucene reference
+  ///
+  /// Retained for source comparison and tests. Java's `CharacterUtils.toChars`
+  /// encodes code points as UTF-16 code units. Rust tokenizers already store
+  /// Unicode scalar values and can copy their `char` slices directly.
+  #[doc(alias = "toChars")]
   pub fn get_chars(
     src: &[i32],
     src_off: usize,
@@ -129,6 +145,55 @@ impl CharacterUtils {
     buffer.length = read;
     Ok(read == num_chars)
   }
+
+  /// Fills a buffer using the UTF-16 unit count of Java's `CharacterUtils.fill`.
+  /// The unit budget preserves which characters are buffered at each fill.
+  /// Reader input and buffer contents are Rust `char` values.
+  pub(crate) fn fill_with_utf16_num<R: Reader>(
+    buffer: &mut CharacterBuffer,
+    reader: &mut R,
+    num_chars: usize,
+  ) -> Result<bool> {
+    if num_chars < 2 || num_chars > buffer.buffer.len() {
+      return Err(LuceneError::illegal_argument(
+        "numChars must be >= 2 and <= the buffer size",
+      ));
+    }
+    buffer.offset = 0;
+    let mut length = 0;
+    let mut units_left = num_chars;
+
+    // Java carries the trailing high surrogate across fills. Reader supplies
+    // whole code points, so carry the corresponding supplementary character.
+    if let Some(ch) = buffer.trailing_code_point.take() {
+      buffer.buffer[0] = ch;
+      length = 1;
+      units_left -= 2;
+    }
+    while units_left > 0 {
+      // Limit each read to the number of code points that can fit even if
+      // every one takes two units. With one unit left, read one to detect EOF.
+      let to_read = (units_left / 2).max(1);
+      let count = reader.read_range(&mut buffer.buffer, length, to_read)?;
+      if count == -1 {
+        buffer.length = length;
+        return Ok(false);
+      }
+      let count = count as usize;
+      let units = buffer.buffer[length..length + count]
+        .iter()
+        .map(|ch| ch.len_utf16())
+        .sum::<usize>();
+      if units > units_left {
+        buffer.trailing_code_point = Some(buffer.buffer[length]);
+        break;
+      }
+      length += count;
+      units_left -= units;
+    }
+    buffer.length = length;
+    Ok(true)
+  }
   pub fn fill<R>(buffer: &mut CharacterBuffer, reader: &mut R) -> Result<bool>
   where
     R: Reader,
@@ -160,6 +225,7 @@ pub struct CharacterBuffer {
   pub(crate) buffer: Vec<char>,
   pub(crate) offset: usize,
   pub(crate) length: usize,
+  trailing_code_point: Option<char>,
 }
 impl CharacterBuffer {
   pub fn new<B>(buffer: B, offset: usize, length: usize) -> Self
@@ -170,6 +236,7 @@ impl CharacterBuffer {
       buffer: buffer.into(),
       offset,
       length,
+      trailing_code_point: None,
     }
   }
   /// Returns the internal buffer
@@ -190,6 +257,7 @@ impl CharacterBuffer {
   pub fn reset(&mut self) {
     self.offset = 0;
     self.length = 0;
+    self.trailing_code_point = None;
   }
 }
 

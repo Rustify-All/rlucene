@@ -16,6 +16,7 @@
  */
 #![allow(unused_imports)]
 
+pub(crate) mod analysis;
 pub(crate) mod codec;
 pub(crate) mod core;
 pub(crate) mod memory;

@@ -70,6 +70,12 @@ impl Reader for MockCharFilter {
       return Ok(ch);
     }
 
+    // Java reads the two UTF-16 surrogates separately and doubles neither.
+    // Reader returns one Unicode scalar for both, so advance by both units.
+    if ch > 0xffff {
+      self.current_offset += 2;
+      return Ok(ch);
+    }
     self.current_offset += 1;
     if (ch % 10) != self.remainder {
       return Ok(ch);

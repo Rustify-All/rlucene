@@ -25,6 +25,8 @@ use crate::test_framework::core::analysis::char_filter::{CharFilter1, CharFilter
 #[cfg(test)]
 use crate::test_framework::core::analysis::mock_char_filter::MockCharFilter;
 #[cfg(test)]
+use crate::test_framework::core::analysis::mock_reader_wrapper::MockReaderWrapper;
+#[cfg(test)]
 use crate::test_framework::core::analysis::standard::test_standard_analyzer::SpoonFeedMaxCharsReaderWrapper;
 
 use crate::core::analysis::reusable_string_reader::ReusableStringReader;
@@ -64,6 +66,8 @@ pub enum ReaderEnum {
   #[cfg(test)]
   MockCharFilter(MockCharFilter),
   #[cfg(test)]
+  MockReaderWrapper(MockReaderWrapper),
+  #[cfg(test)]
   SpoonFeedMaxCharsReaderWrapper(SpoonFeedMaxCharsReaderWrapper),
 }
 // for std::mem::take
@@ -100,6 +104,8 @@ impl Reader for ReaderEnum {
       #[cfg(test)]
       ReaderEnum::MockCharFilter(r) => r.read(),
       #[cfg(test)]
+      ReaderEnum::MockReaderWrapper(r) => r.read(),
+      #[cfg(test)]
       ReaderEnum::SpoonFeedMaxCharsReaderWrapper(r) => r.read(),
     }
   }
@@ -116,6 +122,8 @@ impl Reader for ReaderEnum {
       ReaderEnum::CharFilter2(r) => r.read_buf(cbuf),
       #[cfg(test)]
       ReaderEnum::MockCharFilter(r) => r.read_buf(cbuf),
+      #[cfg(test)]
+      ReaderEnum::MockReaderWrapper(r) => r.read_buf(cbuf),
       #[cfg(test)]
       ReaderEnum::SpoonFeedMaxCharsReaderWrapper(r) => r.read_buf(cbuf),
     }
@@ -134,6 +142,8 @@ impl Reader for ReaderEnum {
       #[cfg(test)]
       ReaderEnum::MockCharFilter(r) => r.read_range(buf, off, len),
       #[cfg(test)]
+      ReaderEnum::MockReaderWrapper(r) => r.read_range(buf, off, len),
+      #[cfg(test)]
       ReaderEnum::SpoonFeedMaxCharsReaderWrapper(r) => r.read_range(buf, off, len),
     }
   }
@@ -150,6 +160,8 @@ impl Reader for ReaderEnum {
       ReaderEnum::CharFilter2(r) => CharFilter::close(r),
       #[cfg(test)]
       ReaderEnum::MockCharFilter(r) => CharFilter::close(r),
+      #[cfg(test)]
+      ReaderEnum::MockReaderWrapper(r) => r.close(),
       #[cfg(test)]
       ReaderEnum::SpoonFeedMaxCharsReaderWrapper(r) => r.close(),
     }

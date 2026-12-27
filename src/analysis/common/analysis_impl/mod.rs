@@ -15,3 +15,4 @@
  * limitations under the License.
  */
 pub mod core;
+pub mod ngram;

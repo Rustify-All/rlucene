@@ -25,6 +25,7 @@ pub mod mock_char_filter;
 pub mod mock_fixed_length_payload_filter;
 pub mod mock_lower_case_filter;
 pub mod mock_payload_analyzer;
+pub(crate) mod mock_reader_wrapper;
 pub mod mock_synonym_analyzer;
 pub mod mock_synonym_filter;
 pub mod mock_token_filter;

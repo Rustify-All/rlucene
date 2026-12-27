@@ -14,8 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::core::analysis::analyzer::{Analyzer, ReuseStrategy};
-use crate::core::analysis::reader::ReaderEnum;
+use crate::core::analysis::analyzer::{Analyzer, AnalyzerEnum, ReuseStrategy};
+use crate::core::analysis::reader::{ReaderEnum, StringReader};
 use crate::core::analysis::token_attributes::packed_token_attribute_impl::PackedTokenAttribute;
 use crate::core::analysis::token_attributes::{
   char_term_attribute, flags_attribute, keyword_attribute, offset_attribute, payload_attribute,
@@ -24,18 +24,35 @@ use crate::core::analysis::token_attributes::{
 };
 use crate::core::analysis::token_stream::AnalyzerTokenStreams;
 use crate::core::analysis::token_stream::TokenStream;
+use crate::core::document::document::Document;
 use crate::core::document::field::Field;
+use crate::core::document::field_type::FieldType;
+use crate::core::document::fields::Fields;
+use crate::core::document::text_field::TYPE_NOT_STORED;
 use crate::core::index::BytesRef;
+use crate::core::index::index_options::IndexOptions;
+use crate::core::index::indexable_field_type::IndexableFieldType;
 use crate::core::search::boost_attribute;
+use crate::core::store::directory::DirEnum;
 use crate::core::util::attribute::Attribute;
 use crate::core::util::attribute_impl::AttributeImpl;
-use crate::core::util::attribute_source::{AttributeSource, Attributes};
-use crate::core::util::close::Closeable;
+use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attributes};
+use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::io_utils::IOUtils;
-use rand::Rng;
+use crate::test_framework::core::analysis::mock_char_filter::MockCharFilter;
+use crate::test_framework::core::analysis::mock_reader_wrapper::MockReaderWrapper;
+use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
+use crate::test_framework::core::util::lucene_test_case::{
+  create_temp_dir_with_prefix, new_fs_directory, random_from_seed, rarely,
+};
+use crate::test_framework::core::util::test_util::TestUtil;
+use rand::{Rng, RngExt};
 use std::collections::HashMap;
 use std::fmt::Display;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::{Arc, Barrier};
+use std::thread;
 
 #[allow(dead_code)] // for quick search
 struct BaseTokenStreamTestCase;
@@ -1305,6 +1322,189 @@ where
   assert_analyzes_to6(random, a, input, &[expect])?;
   Ok(())
 }
+
+/// Exercises an analyzer repeatedly with randomized input.
+pub(crate) fn check_random_data<R: Rng + ?Sized, A: Analyzer + 'static>(
+  random: &mut R,
+  a: &Arc<A>,
+  iterations: i32,
+  max_word_length: usize,
+) -> Result<()> {
+  check_random_data_with_options(random, a, iterations, max_word_length, false, true)
+}
+
+fn check_random_data_with_options<R: Rng + ?Sized, A: Analyzer + 'static>(
+  random: &mut R,
+  a: &Arc<A>,
+  iterations: i32,
+  max_word_length: usize,
+  simple: bool,
+  graph_offsets_are_correct: bool,
+) -> Result<()> {
+  check_reset_exception(a.as_ref(), "best effort")?;
+  let seed = random.random();
+  let use_char_filter = random.random();
+  // The test framework has no SimpleText postings format.
+  let codec_ok = iterations as usize * max_word_length < 100_000;
+  let dir = if rarely(random) && codec_ok {
+    Some(new_fs_directory(
+      random,
+      create_temp_dir_with_prefix("bttc")?,
+    )?)
+  } else {
+    None
+  };
+
+  let mut writer_random = random_from_seed(seed);
+  let iw = dir
+    .as_ref()
+    .map(|dir| {
+      RandomIndexWriter::with_analyzer(
+        &mut writer_random,
+        Arc::clone(dir),
+        AnalyzerEnum::Custom(Box::new(Arc::clone(a))),
+      )
+    })
+    .transpose()?;
+
+  let result = catch_unwind(AssertUnwindSafe(move || {
+    check_random_data_with_writer(
+      seed,
+      a.as_ref(),
+      iterations,
+      max_word_length,
+      use_char_filter,
+      simple,
+      graph_offsets_are_correct,
+      iw.as_ref(),
+    )?;
+
+    // Each worker replays exactly the same inputs and reader behavior.
+    let num_threads = TestUtil::next_int(random, 2, 4) as usize;
+    let starting_gun = Barrier::new(num_threads + 1);
+    thread::scope(|scope| -> Result<()> {
+      let workers: Vec<_> = (0..num_threads)
+        .map(|_| {
+          scope.spawn(|| {
+            starting_gun.wait();
+            check_random_data_with_writer(
+              seed,
+              a.as_ref(),
+              iterations,
+              max_word_length,
+              use_char_filter,
+              simple,
+              graph_offsets_are_correct,
+              iw.as_ref(),
+            )
+          })
+        })
+        .collect();
+      starting_gun.wait();
+      let results: Vec<_> = workers.into_iter().map(|worker| worker.join()).collect();
+      for result in results {
+        match result {
+          Ok(result) => result?,
+          Err(payload) => resume_unwind(payload),
+        }
+      }
+      Ok(())
+    })?;
+
+    if let Some(iw) = iw {
+      iw.close(&mut writer_random)?;
+    }
+    Ok(())
+  }));
+  let close_result = catch_unwind(AssertUnwindSafe(|| {
+    dir.as_ref().map_or(Ok(()), CloseableRef::close)
+  }));
+  IOUtils::use_or_suppress_caught_result(result, close_result)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_random_data_with_writer<A: Analyzer>(
+  seed: u64,
+  a: &A,
+  iterations: i32,
+  max_word_length: usize,
+  use_char_filter: bool,
+  simple: bool,
+  graph_offsets_are_correct: bool,
+  iw: Option<&RandomIndexWriter<DirEnum>>,
+) -> Result<()> {
+  let mut random = random_from_seed(seed);
+  // The Rust writer takes an RNG per operation. Keep it separate from the analysis replay.
+  let mut writer_random = random_from_seed(seed);
+  let bogus = StringReader::new("");
+  let new_field = |ft: &FieldType| Field::from_reader("dummy", bogus.clone(), ft.clone());
+  let mut document = if iw.is_some() {
+    let mut doc = Document::new();
+    let mut ft = FieldType::from_ref(&*TYPE_NOT_STORED)?;
+    if random.random() {
+      ft.set_store_term_vectors(true)?;
+      ft.set_store_term_vector_offsets(random.random())?;
+      ft.set_store_term_vector_positions(random.random())?;
+      if ft.store_term_vector_positions() {
+        ft.set_store_term_vector_payloads(random.random())?;
+      }
+    }
+    if random.random() {
+      ft.set_omit_norms(true)?;
+    }
+    ft.set_index_options(match random.random_range(0..4) {
+      0 => IndexOptions::Docs,
+      1 => IndexOptions::DocsAndFreqs,
+      2 => IndexOptions::DocsAndFreqsAndPositions,
+      _ => IndexOptions::DocsAndFreqsAndPositionsAndOffsets,
+    })?;
+    doc.add(new_field(&ft)?);
+    Some((doc, ft))
+  } else {
+    None
+  };
+
+  for _ in 0..iterations {
+    let text = TestUtil::random_analysis_string(&mut random, max_word_length, simple);
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
+      let current_field = document.as_mut().map(|(doc, _)| {
+        let Some(Fields::Field(field)) = doc.into_iter().next_back() else {
+          unreachable!("the randomized document contains only reader-backed fields");
+        };
+        field
+      });
+      check_analysis_consistency(
+        &mut random,
+        a,
+        use_char_filter,
+        &text,
+        graph_offsets_are_correct,
+        current_field,
+      )?;
+      if let (Some(iw), Some((doc, ft))) = (iw, &mut document) {
+        if random.random_range(0..7) == 0 {
+          // Pile up a multivalued field.
+          doc.add(new_field(ft)?);
+        } else {
+          iw.add_document(&mut writer_random, &mut *doc)?;
+          // Back to one field. Indexing moved the Reader value out of every field.
+          doc.remove_fields("dummy");
+          doc.add(new_field(ft)?);
+        }
+      }
+      Ok(())
+    }));
+    if !matches!(result, Ok(Ok(()))) {
+      eprintln!("TEST FAIL: use_char_filter={use_char_filter} text={text:?}");
+    }
+    match result {
+      Ok(result) => result?,
+      Err(payload) => resume_unwind(payload),
+    }
+  }
+  Ok(())
+}
+
 pub fn check_analysis_consistency1<R, A>(
   random: &mut R,
   a: &A,
@@ -1351,5 +1551,153 @@ where
   A: Analyzer,
 {
   // TODO IMPORTANT 未实现
+  Ok(())
+}
+
+fn check_analysis_consistency<R: Rng + ?Sized, A: Analyzer>(
+  random: &mut R,
+  a: &A,
+  use_char_filter: bool,
+  text: &str,
+  graph_offsets_are_correct: bool,
+  field: Option<&mut Field>,
+) -> Result<()> {
+  let remainder = random.random_range(0..10);
+  let maybe_filter = |reader| -> Result<ReaderEnum> {
+    if use_char_filter {
+      Ok(ReaderEnum::MockCharFilter(MockCharFilter::new(
+        reader, remainder,
+      )?))
+    } else {
+      Ok(reader)
+    }
+  };
+  let (has_offset, has_position_increment, has_position_length, has_type);
+  let (mut tokens, mut types, mut positions, mut position_lengths, mut starts, mut ends);
+  {
+    let mut stream = a.token_stream("dummy", maybe_filter(StringReader::new(text).into())?)?;
+    let attrs = stream.get_attribute_source();
+    let has_term = attrs.has_attribute(AttributeKey::CharTerm);
+    has_offset = attrs.has_attribute(AttributeKey::Offset);
+    has_position_increment = attrs.has_attribute(AttributeKey::PositionIncrement);
+    has_position_length = attrs.has_attribute(AttributeKey::PositionLength);
+    has_type = attrs.has_attribute(AttributeKey::Type);
+    tokens = Vec::new();
+    types = Vec::new();
+    positions = Vec::new();
+    position_lengths = Vec::new();
+    starts = Vec::new();
+    ends = Vec::new();
+    stream.reset()?;
+
+    // First pass: save away "correct" tokens.
+    while stream.increment_token()? {
+      let attrs = stream.get_attribute_source();
+      assert!(has_term, "has no CharTermAttribute");
+      tokens.push(attrs.to_string());
+      if has_type {
+        types.push(attrs.type_()?.to_owned());
+      }
+      if has_position_increment {
+        positions.push(attrs.get_position_increment()?);
+      }
+      if has_position_length {
+        position_lengths.push(attrs.get_position_length()?);
+      }
+      if has_offset {
+        starts.push(attrs.start_offset()?);
+        ends.push(attrs.end_offset()?);
+      }
+    }
+    stream.end()?;
+    stream.close()?;
+  }
+
+  // Keyword tokenizers can produce a token even for an empty input.
+  if !tokens.is_empty() && !text.is_empty() {
+    let evilness = random.random_range(0..50);
+    if evilness == 17 {
+      // Throw an errant exception from the reader.
+      let mut reader = MockReaderWrapper::new(random.random(), StringReader::new(text));
+      reader.throw_exc_after_char(random.random_range(0..=text.chars().count()));
+      // Some tokenizers read when set_reader is called, so token_stream can fail too.
+      match a.token_stream(
+        "dummy",
+        maybe_filter(ReaderEnum::MockReaderWrapper(reader))?,
+      ) {
+        Ok(mut stream) => {
+          let failure = (|| -> Result<()> {
+            stream.reset()?;
+            while stream.increment_token()? {}
+            Ok(())
+          })()
+          .expect_err("did not hit the injected reader failure");
+          assert!(
+            MockReaderWrapper::is_my_evil_exception(&failure),
+            "{failure}"
+          );
+          // Ignore MockTokenizer's wrong-state error after an interrupted read.
+          if let Err(error) = stream.end()
+            && (!error.is_illegal_state_error()
+              || !error.to_string().contains("end() called in wrong state="))
+          {
+            return Err(error);
+          }
+          stream.close()?;
+        },
+        Err(error) => assert!(MockReaderWrapper::is_my_evil_exception(&error), "{error}"),
+      }
+    } else if evilness == 7 {
+      // Only consume a subset of the tokens.
+      let num_tokens_to_read = random.random_range(0..tokens.len());
+      let mut stream = a.token_stream("dummy", maybe_filter(StringReader::new(text).into())?)?;
+      stream.reset()?;
+      for _ in 0..num_tokens_to_read {
+        assert!(stream.increment_token()?);
+      }
+      // Ignore MockTokenizer's wrong-state error after a partial read.
+      if let Err(error) = stream.end()
+        && (!error.is_illegal_state_error()
+          || !error.to_string().contains("end() called in wrong state="))
+      {
+        return Err(error);
+      }
+      stream.close()?;
+    }
+  }
+
+  // Final pass: verify clean tokenization matches the first pass.
+  let seed = random.random();
+  let replay_reader = || {
+    let mut random = random_from_seed(seed);
+    let reader = StringReader::new(text);
+    if random.random_range(0..30) == 7 {
+      ReaderEnum::MockReaderWrapper(MockReaderWrapper::new(random.random(), reader))
+    } else {
+      reader.into()
+    }
+  };
+  {
+    let mut stream = a.token_stream("dummy", maybe_filter(replay_reader())?)?;
+    // Both position and type expectations require offsets and position increments.
+    let check_positions = has_offset && has_position_increment;
+    let types: Vec<_> = types.iter().map(String::as_str).collect();
+    assert_token_stream_contents6(
+      &mut *stream,
+      &tokens.iter().map(String::as_str).collect::<Vec<_>>(),
+      has_offset.then_some(starts.as_slice()),
+      has_offset.then_some(ends.as_slice()),
+      (check_positions && has_type).then_some(types.as_slice()),
+      check_positions.then_some(positions.as_slice()),
+      (check_positions && has_position_length).then_some(position_lengths.as_slice()),
+      has_offset.then_some(text.encode_utf16().count() as i32),
+      graph_offsets_are_correct,
+    )?;
+  }
+  a.normalize("dummy", text)?;
+
+  if let Some(field) = field {
+    field.set_reader_value(maybe_filter(replay_reader())?)?;
+  }
   Ok(())
 }

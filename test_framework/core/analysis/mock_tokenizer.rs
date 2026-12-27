@@ -200,12 +200,17 @@ where
   }
 
   fn read_code_point(&mut self) -> Result<i32> {
-    let ch = self.read_char()?;
-    if ch < 0 {
-      return Ok(ch);
+    let code_point = self.read_char()?;
+    if code_point < 0 {
+      return Ok(code_point);
     }
-    self.off += 1;
-    Ok(ch)
+    // Reader returns a complete Rust char, while Lucene offsets count UTF-16 units.
+    let ch = expect_invariant!(
+      char::from_u32(code_point as u32),
+      "Reader returns a Unicode scalar value"
+    );
+    self.off = self.off.wrapping_add(ch.len_utf16() as i32);
+    Ok(code_point)
   }
 
   fn is_token_char(&mut self, c: i32) -> bool {
