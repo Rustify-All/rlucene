@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 pub(crate) mod function;
+pub mod intervals;
 pub(crate) mod mlt;
 pub(crate) mod payloads;
 pub(crate) mod span;

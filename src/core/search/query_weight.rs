@@ -122,6 +122,7 @@ define_nodes! {
     NumericRange: document::sorted_numeric_doc_values_range_query::SortedNumericDocValuesRangeQueryWeight,
     Feature: document::feature_query::FeatureWeight,
     Term: search::term_query::TermWeight<SIM>,
+    Interval: crate::queries::intervals::IntervalWeight,
     Boolean: search::boolean_weight::BooleanWeight<IRC, SIM>,
     Constant: search::constant_score_query::ConstantScoreQueryWeight<IRC, SIM>,
     Phrase: search::phrase_weight::PhraseWeight<search::phrase_query::PhraseQueryWeightBase<SIM>, SIM>,

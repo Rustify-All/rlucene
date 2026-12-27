@@ -82,6 +82,7 @@ use crate::queries::function::function_match_query::FunctionMatchQuery;
 use crate::queries::function::function_query::FunctionQuery;
 use crate::queries::function::function_range_query::FunctionRangeQuery;
 use crate::queries::function::function_score_query::FunctionScoreQuery;
+use crate::queries::intervals::IntervalQuery;
 use crate::queries::mlt::more_like_this_query::MoreLikeThisQuery;
 use crate::queries::payloads::payload_score_query::PayloadScoreQuery;
 use crate::queries::payloads::span_payload_check_query::SpanPayloadCheckQuery;
@@ -187,6 +188,7 @@ impl_into_box_query!(
   FunctionScoreQuery,
   IndexOrDocValuesQuery,
   IndexSortSortedNumericDocValuesRangeQuery,
+  IntervalQuery,
   KnnByteVectorQuery,
   KnnFloatVectorQuery,
   LatLonDocValuesBoxQuery,
@@ -342,6 +344,7 @@ define_queries! {
     Feature => FeatureQuery,
     FieldExists => FieldExistsQuery,
     FieldMaskingSpan => FieldMaskingSpanQuery,
+    Interval => IntervalQuery,
     FloatVectorSimilarity => FloatVectorSimilarityQuery,
     FunctionMatch => FunctionMatchQuery,
     Function => FunctionQuery,
@@ -503,6 +506,7 @@ impl QueryBase for Query {
       Self::Feature(q) => q.create_weight(searcher, score_mode, boost),
       Self::FieldExists(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::FieldMaskingSpan(q) => q.create_weight(searcher, score_mode, boost),
+      Self::Interval(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::FloatVectorSimilarity(q) => {
         q.create_weight(searcher, score_mode, boost).map(Into::into)
       },

@@ -528,6 +528,7 @@ scorer_nodes! {
     #[cfg(test)] MaxScoreWrapper: crate::test_framework::core::search::query::MaxScoreWrapperScorer<BuiltinQueryScorer<ST>>,
     Synonym: crate::core::search::synonym_query::SynonymScorer<ST, ST::Similarity>,
     SynonymTerm: crate::core::search::synonym_query::SynonymTermScorer<ST, ST::Similarity>,
+    Interval: crate::queries::intervals::IntervalScorer<ST::Posting> => test,
     BoostedSynonymTerm: crate::core::search::synonym_query::FreqBoostTermScorer<ST, ST::Similarity>,
 
     PhraseExact: PhraseScorer<ExactPhraseMatcher<ImpactsEnumEnum2<ST::Impacts, SlowImpactsEnum<ST::Posting>>, Arc<SimScorerType<ST::Similarity>>>, ST::Norm, false> => test,

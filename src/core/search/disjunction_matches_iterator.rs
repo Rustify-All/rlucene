@@ -29,6 +29,7 @@ use crate::core::search::query::{Query, QueryWeightMatchesIterator};
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::term_matches_iterator::TermMatchesIterator;
 use crate::core::util::bytes_ref_iterator::BytesRefIterator;
+use crate::core::util::error::IllegalArgumentError;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use std::sync::Arc;
@@ -61,6 +62,10 @@ where
       queue,
       started: false,
     })
+  }
+
+  pub(crate) fn current(&self) -> Option<&M> {
+    self.queue.top()
   }
 }
 impl<M> MatchesIterator for DisjunctionMatchesIterator<M>
@@ -150,17 +155,29 @@ where
 {
   fn less_than(&self, a: &M, b: &M) -> Result<bool> {
     if a.start_position()? == -1 && b.start_position()? == -1 {
-      let a_start = a.start_offset()?;
-      let b_start = b.start_offset()?;
-      let a_end = a.end_offset()?;
-      let b_end = b.end_offset()?;
-      return Ok(a_start < b_start || (a_start == b_start && a_end <= b_end));
+      let compare_offsets = || -> Result<bool> {
+        Ok(
+          a.start_offset()? < b.start_offset()?
+            || (a.start_offset()? == b.start_offset()? && a.end_offset()? < b.end_offset()?)
+            || (a.start_offset()? == b.start_offset()? && a.end_offset()? == b.end_offset()?),
+        )
+      };
+      return compare_offsets().map_err(|error| {
+        if error.is_io_error() {
+          LuceneError::illegal_argument(IllegalArgumentError {
+            message: "Failed to retrieve term offset".into(),
+            source: Some(error),
+          })
+        } else {
+          error
+        }
+      });
     }
-    let a_start = a.start_position()?;
-    let b_start = b.start_position()?;
-    let a_end = a.end_position()?;
-    let b_end = b.end_position()?;
-    Ok(a_start < b_start || (a_start == b_start && a_end <= b_end))
+    Ok(
+      a.start_position()? < b.start_position()?
+        || (a.start_position()? == b.start_position()? && a.end_position()? < b.end_position()?)
+        || (a.start_position()? == b.start_position()? && a.end_position()? == b.end_position()?),
+    )
   }
 }
 // MatchesIterator over a set of terms that only loads the first matching term at construction,
