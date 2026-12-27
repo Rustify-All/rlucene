@@ -21,12 +21,15 @@ pub mod fragmenter;
 pub mod highlighter;
 pub mod null_fragmenter;
 pub mod offset_limit_token_filter;
+pub mod query_term_extractor;
+pub mod query_term_scorer;
 pub mod scorer;
 pub mod simple_fragmenter;
 pub mod simple_html_encoder;
 pub mod simple_html_formatter;
 pub mod text_fragment;
 pub mod token_group;
+pub mod weighted_term;
 
 /// Java's `InvalidTokenOffsetsException`, raised when tokens are incompatible
 /// with the supplied text.
