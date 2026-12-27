@@ -14,4 +14,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+pub mod default_encoder;
+pub mod encoder;
+pub mod formatter;
+pub mod fragmenter;
+pub mod highlighter;
+pub mod null_fragmenter;
 pub mod offset_limit_token_filter;
+pub mod scorer;
+pub mod simple_fragmenter;
+pub mod simple_html_encoder;
+pub mod simple_html_formatter;
+pub mod text_fragment;
+pub mod token_group;
+
+/// Java's `InvalidTokenOffsetsException`, raised when tokens are incompatible
+/// with the supplied text.
+pub use crate::core::util::error::InvalidTokenOffsetsError;

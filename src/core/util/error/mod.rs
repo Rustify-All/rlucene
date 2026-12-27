@@ -93,6 +93,7 @@ message_error!(FuzzyTermsError);
 message_error!(IllegalArgumentError);
 message_error!(IllegalStateError);
 message_error!(IndexNotFound);
+message_error!(InvalidTokenOffsetsError);
 message_error!(LockAlreadyHeldError);
 message_error!(LockHeldByOtherError);
 message_error!(LockObtainFailedError);

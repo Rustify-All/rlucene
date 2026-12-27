@@ -29,12 +29,12 @@ use crate::core::util::error::{
   AlreadyClosedError, ArrayIndexOutOfBoundsError, BufferAllocationError, CollectionTerminatedError,
   ConcurrentModificationError, CorruptIndexError, Eof, FuzzyTermsError, IllegalArgumentError,
   IllegalStateError, IndexFormatTooNewError, IndexFormatTooOldError, IndexNotFound,
-  LockAlreadyHeldError, LockHeldByOtherError, LockObtainFailedError, LockReleaseFailedError,
-  MaxBytesLengthExceededError, MergeAbortedError, MergeError, NeedImplementedError,
-  NoMoreTermsError, NoSuchElementError, NotImplementedError, NotSuchFileError, NumberFormatError,
-  NumberOverflow, TimeExceededError, TooComplexToDeterminizeError, TooManyClausesError,
-  TooManyNestedClausesError, TragedyError, UncheckedIOError, UnreachableError,
-  UnsupportedOperationError,
+  InvalidTokenOffsetsError, LockAlreadyHeldError, LockHeldByOtherError, LockObtainFailedError,
+  LockReleaseFailedError, MaxBytesLengthExceededError, MergeAbortedError, MergeError,
+  NeedImplementedError, NoMoreTermsError, NoSuchElementError, NotImplementedError,
+  NotSuchFileError, NumberFormatError, NumberOverflow, TimeExceededError,
+  TooComplexToDeterminizeError, TooManyClausesError, TooManyNestedClausesError, TragedyError,
+  UncheckedIOError, UnreachableError, UnsupportedOperationError,
 };
 
 /// A panic payload that preserves failures suppressed during cleanup.
@@ -317,6 +317,8 @@ pub enum LuceneErrorKind {
   IndexFormatTooOld(#[from] IndexFormatTooOldError),
   #[error("{0}")]
   IndexNotFound(#[from] IndexNotFound),
+  #[error("{0}")]
+  InvalidTokenOffsets(#[from] InvalidTokenOffsetsError),
   #[error("IO error: {source}")]
   Io {
     source: Error,
@@ -434,6 +436,9 @@ impl Clone for LuceneErrorKind {
       LuceneErrorKind::IndexFormatTooNew(err) => LuceneErrorKind::IndexFormatTooNew(err.clone()),
       LuceneErrorKind::IndexFormatTooOld(err) => LuceneErrorKind::IndexFormatTooOld(err.clone()),
       LuceneErrorKind::IndexNotFound(err) => LuceneErrorKind::IndexNotFound(err.clone()),
+      LuceneErrorKind::InvalidTokenOffsets(err) => {
+        LuceneErrorKind::InvalidTokenOffsets(err.clone())
+      },
       LuceneErrorKind::Io { source, suppressed } => LuceneErrorKind::Io {
         source: Error::new(source.kind(), source.to_string()),
         suppressed: suppressed.clone(),
@@ -561,6 +566,7 @@ impl_from_error_payload!(
   IndexFormatTooNewError,
   IndexFormatTooOldError,
   IndexNotFound,
+  InvalidTokenOffsetsError,
   LockAlreadyHeldError,
   LockHeldByOtherError,
   LockObtainFailedError,
@@ -863,6 +869,11 @@ impl LuceneError {
     .into()
   }
   error_ctor!(index_not_found, IndexNotFound, IndexNotFound);
+  error_ctor!(
+    invalid_token_offsets,
+    InvalidTokenOffsets,
+    InvalidTokenOffsetsError
+  );
   error_ctor!(lock_already_held, LockAlreadyHeld, LockAlreadyHeldError);
   error_ctor!(lock_held_by_other, LockHeldByOther, LockHeldByOtherError);
   error_ctor!(lock_obtain_failed, LockObtainFailed, LockObtainFailedError);
@@ -921,6 +932,7 @@ impl LuceneError {
     (IndexFormatTooNew),
     (IndexFormatTooOld),
     (IndexNotFound),
+    (InvalidTokenOffsets),
     (LockAlreadyHeld),
     (LockHeldByOther),
     (LockObtainFailed),
