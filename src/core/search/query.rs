@@ -98,6 +98,8 @@ use crate::queries::span::span_within_query::SpanWithinQuery;
 use crate::sandbox::search::phrase_wildcard_query::PhraseWildcardQuery;
 use crate::sandbox::search::term_automaton_query::TermAutomatonQuery;
 #[cfg(test)]
+use crate::test::highlighter::search::highlight::custom::test_highlight_custom_query::HighlightCustomQuery;
+#[cfg(test)]
 use crate::test::queries::span::asserting_span_query::AssertingSpanQuery;
 #[cfg(test)]
 use crate::test_framework::core::search::asserting_query::AssertingQuery;
@@ -408,6 +410,8 @@ define_queries! {
     #[cfg(test)]
     Dummy1 => DummyQuery1,
     #[cfg(test)]
+    HighlightCustom => HighlightCustomQuery,
+    #[cfg(test)]
     TestLRU => TestLRUQuery,
     #[cfg(test)]
     DVCache => DVCacheQuery,
@@ -594,6 +598,8 @@ impl QueryBase for Query {
       },
       #[cfg(test)]
       Self::Dummy1(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      #[cfg(test)]
+      Self::HighlightCustom(q) => q.create_weight(searcher, score_mode, boost),
       #[cfg(test)]
       Self::TestLRU(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       #[cfg(test)]

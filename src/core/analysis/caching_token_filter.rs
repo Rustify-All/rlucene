@@ -50,6 +50,10 @@ impl<T> CachingTokenFilter<T> {
 impl<T: TokenStream<Attrs = Attributes>> TokenStream for CachingTokenFilter<T> {
   type Attrs = Attributes;
 
+  fn is_caching_token_filter(&self) -> bool {
+    true
+  }
+
   /// Resets the input before caching, or rewinds an existing cache.
   fn reset(&mut self) -> Result<()> {
     if let Some(cache) = &mut self.cache {

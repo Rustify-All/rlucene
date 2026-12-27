@@ -103,6 +103,10 @@ where
 }
 
 impl<LR> LeafReaderContext<LR> {
+  pub(crate) fn into_reader(self) -> LR {
+    self.reader
+  }
+
   pub(crate) fn clone_reader(&self) -> Option<LR> {
     self.clone_reader.map(|clone| clone(&self.reader))
   }

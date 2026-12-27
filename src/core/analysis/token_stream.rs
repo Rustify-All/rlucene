@@ -87,6 +87,23 @@ pub trait TokenStreamAttributes: AttributeSource {
 pub trait TokenStream: Closeable {
   type Attrs: TokenStreamAttributes;
 
+  /// Whether this stream itself is a caching filter, independent of whether
+  /// its cache has already been populated.
+  fn is_caching_token_filter(&self) -> bool {
+    false
+  }
+
+  /// Forward a direct term-vector source through stream holders. The callback
+  /// borrows a private highlighter value so this remains object safe even
+  /// when the stream and its concrete Terms type have both been erased.
+  #[doc(hidden)]
+  fn with_term_vector_terms(
+    &self,
+    _visit: &mut dyn FnMut(&dyn std::any::Any) -> Result<()>,
+  ) -> Result<()> {
+    Ok(())
+  }
+
   fn increment_token(&mut self) -> Result<bool> {
     Err(LuceneError::unsupported_operation(
       "must be implemented by sub",
@@ -183,6 +200,17 @@ macro_rules! either_token_stream {
             $( $T: TokenStream<Attrs = Attrs> ),+
         {
             type Attrs = Attrs;
+
+            fn is_caching_token_filter(&self) -> bool {
+                match self { $( Self::$Variant(inner) => inner.is_caching_token_filter(), )+ }
+            }
+
+            fn with_term_vector_terms(
+                &self,
+                visit: &mut dyn FnMut(&dyn std::any::Any) -> Result<()>,
+            ) -> Result<()> {
+                match self { $( Self::$Variant(inner) => inner.with_term_vector_terms(visit), )+ }
+            }
 
             #[inline]
             fn increment_token(&mut self) -> Result<bool> {
@@ -319,6 +347,17 @@ where
 {
   type Attrs = T::Attrs;
 
+  fn is_caching_token_filter(&self) -> bool {
+    (**self).is_caching_token_filter()
+  }
+
+  fn with_term_vector_terms(
+    &self,
+    visit: &mut dyn FnMut(&dyn std::any::Any) -> Result<()>,
+  ) -> Result<()> {
+    (**self).with_term_vector_terms(visit)
+  }
+
   fn increment_token(&mut self) -> Result<bool> {
     (**self).increment_token()
   }
@@ -361,6 +400,17 @@ impl Closeable for NormalizeTokenStream {
 impl TokenStream for NormalizeTokenStream {
   type Attrs = Attributes;
 
+  fn is_caching_token_filter(&self) -> bool {
+    self.0.is_caching_token_filter()
+  }
+
+  fn with_term_vector_terms(
+    &self,
+    visit: &mut dyn FnMut(&dyn std::any::Any) -> Result<()>,
+  ) -> Result<()> {
+    self.0.with_term_vector_terms(visit)
+  }
+
   fn increment_token(&mut self) -> Result<bool> {
     self.0.increment_token()
   }
@@ -398,6 +448,17 @@ where
   T: TokenStream,
 {
   type Attrs = T::Attrs;
+
+  fn is_caching_token_filter(&self) -> bool {
+    (**self).is_caching_token_filter()
+  }
+
+  fn with_term_vector_terms(
+    &self,
+    visit: &mut dyn FnMut(&dyn std::any::Any) -> Result<()>,
+  ) -> Result<()> {
+    (**self).with_term_vector_terms(visit)
+  }
 
   fn increment_token(&mut self) -> Result<bool> {
     (**self).increment_token()
@@ -447,6 +508,17 @@ where
 {
   type Attrs = T::Attrs;
 
+  fn is_caching_token_filter(&self) -> bool {
+    (**self).is_caching_token_filter()
+  }
+
+  fn with_term_vector_terms(
+    &self,
+    visit: &mut dyn FnMut(&dyn std::any::Any) -> Result<()>,
+  ) -> Result<()> {
+    (**self).with_term_vector_terms(visit)
+  }
+
   fn increment_token(&mut self) -> Result<bool> {
     (**self).increment_token()
   }
@@ -494,6 +566,17 @@ where
   T: TokenStream,
 {
   type Attrs = T::Attrs;
+
+  fn is_caching_token_filter(&self) -> bool {
+    (**self).is_caching_token_filter()
+  }
+
+  fn with_term_vector_terms(
+    &self,
+    visit: &mut dyn FnMut(&dyn std::any::Any) -> Result<()>,
+  ) -> Result<()> {
+    (**self).with_term_vector_terms(visit)
+  }
 
   fn increment_token(&mut self) -> Result<bool> {
     (**self).increment_token()

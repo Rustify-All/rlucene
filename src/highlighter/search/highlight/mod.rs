@@ -18,17 +18,25 @@ pub mod default_encoder;
 pub mod encoder;
 pub mod formatter;
 pub mod fragmenter;
+pub mod gradient_formatter;
 pub mod highlighter;
 pub mod null_fragmenter;
 pub mod offset_limit_token_filter;
+pub mod position_span;
+pub mod query_scorer;
 pub mod query_term_extractor;
 pub mod query_term_scorer;
 pub mod scorer;
 pub mod simple_fragmenter;
 pub mod simple_html_encoder;
 pub mod simple_html_formatter;
+pub mod simple_span_fragmenter;
+pub mod span_gradient_formatter;
+pub mod term_vector_leaf_reader;
 pub mod text_fragment;
 pub mod token_group;
+pub mod weighted_span_term;
+pub mod weighted_span_term_extractor;
 pub mod weighted_term;
 
 /// Java's `InvalidTokenOffsetsException`, raised when tokens are incompatible

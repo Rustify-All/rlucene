@@ -193,6 +193,29 @@ impl From<SpanQueryEnum> for Query {
   }
 }
 
+macro_rules! span_query_from_query {
+  ($query:expr, $span:ident => $value:expr) => {
+    match $query {
+      Query::SpanTerm($span) => Some(Self::Term($value)),
+      Query::SpanOr($span) => Some(Self::Or($value)),
+      Query::SpanNear($span) => Some(Self::Near($value)),
+      Query::SpanNot($span) => Some(Self::Not($value)),
+      Query::SpanPayloadCheck($span) => Some(Self::PayloadCheck($value)),
+      Query::PayloadScore($span) => Some(Self::PayloadScore($value)),
+      Query::SpanMultiTerm($span) => Some(Self::MultiTerm($value)),
+      Query::SpanPositionRange($span) => Some(Self::PositionRange($value)),
+      Query::SpanFirst($span) => Some(Self::First($value)),
+      Query::SpanWithin($span) => Some(Self::Within($value)),
+      Query::SpanContaining($span) => Some(Self::Containing($value)),
+      Query::FieldMaskingSpan($span) => Some(Self::FieldMasking($value)),
+      Query::SpanGap($span) => Some(Self::Gap($value)),
+      #[cfg(test)]
+      Query::AssertingSpan($span) => Some(Self::Asserting($value)),
+      _ => None,
+    }
+  };
+}
+
 impl SpanQueryEnum {
   /// Returns the name of the field matched by this query.
   pub fn get_field(&self) -> Option<&str> {
@@ -315,24 +338,11 @@ impl SpanQueryEnum {
   }
 
   pub(crate) fn from_query(query: Query) -> Option<Self> {
-    match query {
-      Query::SpanTerm(query) => Some(query.into()),
-      Query::SpanOr(query) => Some(query.into()),
-      Query::SpanNear(query) => Some(query.into()),
-      Query::SpanNot(query) => Some(query.into()),
-      Query::SpanPayloadCheck(query) => Some(query.into()),
-      Query::PayloadScore(query) => Some(query.into()),
-      Query::SpanMultiTerm(query) => Some(query.into()),
-      Query::SpanPositionRange(query) => Some(query.into()),
-      Query::SpanFirst(query) => Some(query.into()),
-      Query::SpanWithin(query) => Some(query.into()),
-      Query::SpanContaining(query) => Some(query.into()),
-      Query::FieldMaskingSpan(query) => Some(query.into()),
-      Query::SpanGap(query) => Some(Self::Gap(query)),
-      #[cfg(test)]
-      Query::AssertingSpan(query) => Some(Self::Asserting(query)),
-      _ => None,
-    }
+    span_query_from_query!(query, span => span)
+  }
+
+  pub(crate) fn from_query_ref(query: &Query) -> Option<Self> {
+    span_query_from_query!(query, span => span.clone())
   }
 
   pub(crate) fn visit<QV: QueryVisitor>(&self, visitor: &mut QV) -> Result<()> {
