@@ -214,7 +214,6 @@ impl QueryScorerBase for MyQueryScorer {
   }
 }
 
-// CustomQuery in TestHighlightCustomQuery.
 #[derive(Clone, Debug)]
 pub struct HighlightCustomQuery {
   id: Identity,
@@ -245,7 +244,6 @@ impl Accountable for HighlightCustomQuery {
 impl QueryBase for HighlightCustomQuery {
   type Weight<IRC: IndexReaderContext + 'static, SIM: Similarity> = QueryWeight<IRC, SIM>;
 
-  // Query.createWeight is unsupported until rewrite returns a primitive query.
   fn create_weight<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     self,
     _searcher: &IndexSearcher<IRC, SIM>,

@@ -31,7 +31,6 @@ use std::collections::{HashMap, HashSet};
 // TODO: Provide an option to boost fragments near the beginning of the
 // document based on fragment.getFragNum().
 pub struct QueryTermScorer {
-  // The highlighter owns the fragment. Retain its number across calls.
   current_text_fragment: Option<usize>,
   unique_terms_in_fragment: Option<HashSet<String>>,
   total_score: f32,
@@ -97,7 +96,6 @@ impl Scorer for QueryTermScorer {
     &mut self,
     mut token_stream: TS,
   ) -> Result<(Option<TS>, Self::Stream<TS>)> {
-    // Borrow the registered CharTermAttribute from the stream at scoring time.
     token_stream
       .get_attribute_source_mut()
       .ensure_packed_token_attributes(&[AttributeKey::CharTerm]);

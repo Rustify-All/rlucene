@@ -81,16 +81,12 @@ impl ExtractionReader {
 
   fn close(&self) -> Result<()> {
     if let Some(context) = &self.0 {
-      // Java keeps the closed reader on the extractor.
       context.close()?;
     }
     Ok(())
   }
 }
 
-// The three operations below correspond to the IndexSearcher blocks in
-// extract, extractWeightedSpanTerms and extractWeightedTerms. Dispatch once
-// on the original leaf context. Terms, postings and spans remain concrete.
 trait ExtractionLeafContext: Send + Sync {
   fn rewrite(self: Arc<Self>, query: &Query) -> Result<Option<Query>>;
   fn collect_span_terms(
@@ -145,8 +141,6 @@ impl<R: LeafReader + Send + Sync + 'static> ExtractionLeafContext
     }
 
     let mut span_positions = Vec::new();
-    // Reuse the same leaf context. The typed span weight retains get_spans
-    // when the searcher's query cache is disabled.
     let context = searcher.get_top_reader_context();
     let rewritten = SpanQueryEnum::from_query(searcher.rewrite(query)?)
       .ok_or_else(|| LuceneError::illegal_state("span query rewrote to a non-span query"))?;
@@ -677,7 +671,6 @@ impl<R: LeafReader> LeafReader for DelegatingLeafReader<R> {
     Ok(None)
   }
 
-  // The remaining FilterLeafReader methods keep the original field name.
   type Bits = R::Bits;
   fn get_live_docs(&self) -> Result<Option<Self::Bits>> {
     self.ensure_open()?;
@@ -799,7 +792,6 @@ impl<R: LeafReader> IndexReader for DelegatingLeafReader<R> {
     self.input.close()
   }
 
-  // LeafReader computes statistics through this wrapper's terms lookup.
   fn doc_freq(&self, term: &Term) -> Result<i32> {
     LeafReader::doc_freq(self, term)
   }

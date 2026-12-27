@@ -190,7 +190,6 @@ define_nodes! {
   }
   native_inline {
     MatchNone: search::match_no_docs_query::MatchNoDocsWeight,
-    // The anonymous ConstantScoreWeight returned by PhraseWildcardQuery.noMatchWeight in Java.
     PhraseWildcardNoMatch: crate::sandbox::search::phrase_wildcard_query::PhraseWildcardNoMatchWeight,
     SortedSetRange: document::sorted_set_doc_values_range_query::SortedSetDocValuesRangeQueryWeight,
     DocAndScore: search::abstract_knn_vector_query::DocAndScoreQueryWeight,

@@ -59,7 +59,6 @@ impl CharacterRunAutomaton {
     let iter = decode_utf16(chars[offset..offset + length].iter().cloned());
 
     for result in iter {
-      // Java's codePointAt returns an unpaired surrogate as its own code unit.
       let code_point = match result {
         Ok(ch) => ch as i32,
         Err(error) => i32::from(error.unpaired_surrogate()),

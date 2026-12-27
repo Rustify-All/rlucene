@@ -824,8 +824,6 @@ impl StandardTokenizerImpl {
       };
 
       self.zz_marked_pos = zz_marked_pos_l;
-      // Keep the matched length in Lucene offset units for both the caller
-      // and the next scan. A BMP-only window needs no second pass.
       self.match_length_units = self.yylength();
       if self.zz_end_read_units != self.zz_end_read {
         self.match_length_units += self.zz_buffer[self.zz_start_read..zz_marked_pos_l]

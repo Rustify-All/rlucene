@@ -45,7 +45,6 @@ fn test_hashcode_equals() -> Result<()> {
 
   let not1: Query = SpanNotQuery::new(q1.into(), q2.clone().into())?.into();
   let not2: Query = SpanNotQuery::new(q2.into(), q3.into())?.into();
-  // Java's QueryUtils.check also checks inequality against a different query class.
   let other = MatchNoDocsQuery::new().into();
   QueryUtils::check_from_query(&not1);
   QueryUtils::check_unequal(&not1, &other);

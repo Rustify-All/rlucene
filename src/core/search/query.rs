@@ -100,6 +100,8 @@ use crate::sandbox::search::term_automaton_query::TermAutomatonQuery;
 #[cfg(test)]
 use crate::test::highlighter::search::highlight::custom::test_highlight_custom_query::HighlightCustomQuery;
 #[cfg(test)]
+use crate::test::highlighter::search::highlight::test_highlighter::HighlightUnknownQuery;
+#[cfg(test)]
 use crate::test::queries::span::asserting_span_query::AssertingSpanQuery;
 #[cfg(test)]
 use crate::test_framework::core::search::asserting_query::AssertingQuery;
@@ -412,6 +414,8 @@ define_queries! {
     #[cfg(test)]
     HighlightCustom => HighlightCustomQuery,
     #[cfg(test)]
+    HighlightUnknown => HighlightUnknownQuery,
+    #[cfg(test)]
     TestLRU => TestLRUQuery,
     #[cfg(test)]
     DVCache => DVCacheQuery,
@@ -600,6 +604,8 @@ impl QueryBase for Query {
       Self::Dummy1(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       #[cfg(test)]
       Self::HighlightCustom(q) => q.create_weight(searcher, score_mode, boost),
+      #[cfg(test)]
+      Self::HighlightUnknown(q) => q.create_weight(searcher, score_mode, boost),
       #[cfg(test)]
       Self::TestLRU(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       #[cfg(test)]

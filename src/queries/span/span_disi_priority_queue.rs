@@ -38,7 +38,6 @@ impl SpanDisiPriorityQueue {
   }
 
   fn parent_node(node: usize) -> Option<usize> {
-    // The root has no parent. Java represents this with -1.
     node.checked_sub(1).map(|node| node >> 1)
   }
 

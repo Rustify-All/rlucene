@@ -453,8 +453,6 @@ impl Display for IntBlockTermState {
   }
 }
 
-// Borrow the embedded `BlockTermState`, corresponding to the Java superclass,
-// without changing state ownership.
 impl AsRef<BlockTermState> for IntBlockTermState {
   fn as_ref(&self) -> &BlockTermState {
     &self.base

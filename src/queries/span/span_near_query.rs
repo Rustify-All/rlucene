@@ -248,7 +248,6 @@ impl QueryBase for SpanNearQuery {
     }
     if actually_rewritten {
       let mut rewritten = self.clone();
-      // Java's clone produces a new query object when a child rewrites.
       rewritten.id = Identity::new();
       rewritten.clauses = Arc::new(rewritten_clauses);
       return Ok(Some(rewritten.into()));

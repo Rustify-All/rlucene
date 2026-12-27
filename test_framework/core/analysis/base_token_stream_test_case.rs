@@ -1344,7 +1344,6 @@ fn check_random_data_with_options<R: Rng + ?Sized, A: Analyzer + 'static>(
   check_reset_exception(a.as_ref(), "best effort")?;
   let seed = random.random();
   let use_char_filter = random.random();
-  // The test framework has no SimpleText postings format.
   let codec_ok = iterations as usize * max_word_length < 100_000;
   let dir = if rarely(random) && codec_ok {
     Some(new_fs_directory(
@@ -1434,7 +1433,6 @@ fn check_random_data_with_writer<A: Analyzer>(
   iw: Option<&RandomIndexWriter<DirEnum>>,
 ) -> Result<()> {
   let mut random = random_from_seed(seed);
-  // The Rust writer takes an RNG per operation. Keep it separate from the analysis replay.
   let mut writer_random = random_from_seed(seed);
   let bogus = StringReader::new("");
   let new_field = |ft: &FieldType| Field::from_reader("dummy", bogus.clone(), ft.clone());
@@ -1487,7 +1485,7 @@ fn check_random_data_with_writer<A: Analyzer>(
           doc.add(new_field(ft)?);
         } else {
           iw.add_document(&mut writer_random, &mut *doc)?;
-          // Back to one field. Indexing moved the Reader value out of every field.
+          // Back to one field.
           doc.remove_fields("dummy");
           doc.add(new_field(ft)?);
         }

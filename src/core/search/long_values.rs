@@ -29,7 +29,6 @@ pub trait LongValues {
   fn advance_exact(&mut self, doc: i32) -> Result<bool>;
 }
 
-// NumericDocValues already exposes both operations of Java's toLongValues adapter.
 impl<N: NumericDocValues> LongValues for N {
   #[inline]
   fn long_value(&mut self, _scores: Option<&mut dyn DoubleValues>) -> Result<i64> {

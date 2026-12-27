@@ -185,7 +185,6 @@ pub struct QueryParserInput<'query> {
 impl<'query> QueryParserInput<'query> {
   // Query  ::= ( Clause )*
   // Clause ::= ["+", "-"] [<TERM> ":"] ( <TERM> | "(" Query ")" )
-  // The generated switches use jj_ntk_f only when jj_ntk is unset.
   fn conjunction(&mut self) -> Result<Conjunction> {
     let mut ret = CONJ_NONE;
     match self.jj_ntk.map_or_else(|| self.jj_ntk_f(), Ok)? {
@@ -242,7 +241,6 @@ impl<'query> QueryParserInput<'query> {
     parser: &P,
     field: Option<&str>,
   ) -> Result<Option<Query>> {
-    // The setting can also be changed through `base_mut`.
     if !self.split_on_whitespace && parser.base().get_auto_generate_phrase_queries() {
       return Err(LuceneError::illegal_argument(
         AUTO_GENERATE_PHRASE_QUERIES_REQUIRES_SPLIT,
@@ -458,7 +456,6 @@ impl<'query> QueryParserInput<'query> {
           _ => self.jj_la1[14] = self.jj_gen,
         }
 
-        // Wildcard, prefix, and regexp take precedence over a fuzzy suffix.
         if let (BareTokenKind::Term, Some(fuzzy_slop)) = (bare_token_kind, fuzzy_slop) {
           bare_token_kind = BareTokenKind::Fuzzy(fuzzy_slop.image);
         }
@@ -755,7 +752,6 @@ impl<'query> QueryParserInput<'query> {
     Ok(false)
   }
 
-  // JavaCC's jj_la1_init_0 and jj_la1_init_1 tables.
   const JJ_LA1_0: [u32; 25] = [
     0x300, 0x300, 0x1c00, 0x1c00, 0xfda7c00, 0xfda7f00, 0xfda7f00, 0x120000, 0x40000, 0xfda6000,
     0x9d22000, 0x200000, 0x40000, 0x240000, 0x240000, 0x6000000, 0x90000000, 0x90000000,
@@ -830,11 +826,10 @@ impl<'query> QueryParserInput<'query> {
     } else {
       self.jj_scanpos += 1;
     }
-    if self.jj_rescan {
-      // The distance along Token.next is the difference between token indices.
-      if let Some(i) = self.jj_scanpos.checked_sub(self.token) {
-        self.jj_add_error_token(kind, i);
-      }
+    if self.jj_rescan
+      && let Some(i) = self.jj_scanpos.checked_sub(self.token)
+    {
+      self.jj_add_error_token(kind, i);
     }
     if self.tokens[self.jj_scanpos - self.token_offset].kind != kind {
       return Ok(true);
@@ -995,7 +990,6 @@ impl<'query> QueryParserInput<'query> {
     calls[i].arg = xla;
   }
 
-  // The indexed equivalent of reading Token.next or linking a new token.
   fn next_token(&mut self, token: usize) -> std::result::Result<usize, TokenMgrError> {
     let next = token + 1;
     if next - self.token_offset == self.tokens.len() {

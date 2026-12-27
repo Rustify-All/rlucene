@@ -15,6 +15,8 @@
  * limitations under the License.
  */
 pub(crate) mod custom;
+pub(crate) mod test_highlighter;
+mod test_highlighter_phrase;
 mod test_misses;
 mod test_offset_limit_token_filter;
 mod test_token_sources;

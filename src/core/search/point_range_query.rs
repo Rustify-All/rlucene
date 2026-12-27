@@ -211,7 +211,6 @@ impl PointRangeQuery {
 
 #[cfg(debug_assertions)]
 pub fn check_args(_field: &String, _lower_point: &[u8], _upper_point: &[u8]) -> Result<()> {
-  // not required in Rust Lucene, return Ok directly
   Ok(())
 }
 

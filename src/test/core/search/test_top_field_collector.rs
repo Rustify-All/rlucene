@@ -198,7 +198,6 @@ fn test_sort() -> Result<()> {
 }
 #[test]
 fn test_shared_hitcount_collector() -> Result<()> {
-  // Corresponds to Java's `newSearcher(ir, true, true, true)` fixture.
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let iw = RandomIndexWriter::new(&mut random, dir)?;

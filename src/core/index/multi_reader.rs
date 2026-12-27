@@ -95,8 +95,6 @@ where
 
 #[cfg(test)]
 impl MultiReader<DefaultCRReaderShared> {
-  // Like Java's new MultiReader(), there are no subreaders. Use the same
-  // searcher type as tests with multiple directory readers.
   pub fn empty() -> Result<Arc<Self>> {
     Ok(Arc::new(Self::new(vec![])?))
   }

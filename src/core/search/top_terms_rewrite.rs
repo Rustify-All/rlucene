@@ -134,7 +134,6 @@ impl TermCollectorImpl {
     let queue_size = max_size
       .checked_add(1)
       .ok_or_else(|| LuceneError::illegal_argument("top terms queue size overflow"))?;
-    // Like Java's PriorityQueue, allocate a small heap and grow as terms are collected.
     let st_queue = PriorityQueue::new(queue_size.min(11), cmp)?;
     Ok(Self {
       #[cfg(debug_assertions)]

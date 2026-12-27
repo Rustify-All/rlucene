@@ -114,7 +114,7 @@ impl<S: NGramTokenizerBase> NGramTokenizer<S> {
         "minGram must not be greater than maxGram",
       ));
     }
-    // Java reserves two UTF-16 units per code point plus 1024 for buffering
+    // Allow two UTF-16 units per code point and 1024 more for buffering
     // so the tokenizer does not have to keep polling the reader.
     let term_buffer_size = max_gram.wrapping_mul(2);
     let size = term_buffer_size.wrapping_add(1024);
@@ -123,8 +123,7 @@ impl<S: NGramTokenizerBase> NGramTokenizer<S> {
     }
     let char_buffer = CharacterUtils::new_character_buffer(size as usize)?;
     let buffer = vec!['\0'; char_buffer.get_buffer().len()];
-    // Make the term attribute large enough. Java's resizeBuffer leaves the
-    // current buffer in place when the requested size wraps to a negative int.
+    // Make the term attribute large enough.
     if let Ok(term_buffer_size) = usize::try_from(term_buffer_size) {
       att.resize_buffer(term_buffer_size)?;
     }
@@ -171,7 +170,7 @@ impl<S: NGramTokenizerBase> TokenStream for NGramTokenizer<S> {
           &mut self.base.input,
           self.buffer.len() - self.buffer_end as usize,
         )?;
-        // The reader already supplies code points, so copy the filled segment.
+        // Copy the code points.
         let length = self.char_buffer.get_length();
         let buffer_end = self.buffer_end as usize;
         self.buffer[buffer_end..buffer_end + length]
@@ -221,7 +220,6 @@ impl<S: NGramTokenizerBase> TokenStream for NGramTokenizer<S> {
         LuceneError::array_index_out_of_bounds("n-gram exceeds the term buffer size")
       })?;
       term_buffer.copy_from_slice(gram);
-      // The term attribute counts Rust chars. Offsets count UTF-16 units.
       let length: i32 = gram.iter().map(|ch| ch.len_utf16() as i32).sum();
       attrs.set_length(gram.len())?;
       attrs.set_position_increment(1)?;

@@ -67,12 +67,6 @@ impl CharacterUtils {
     }
   }
   /// Copies Rust `char` values into an integer code point buffer.
-  ///
-  /// # Java Lucene reference
-  ///
-  /// Retained for source comparison and tests. Java's `CharacterUtils.toCodePoints`
-  /// decodes UTF-16 code units. Rust `char` values are already Unicode scalar values,
-  /// so tokenizers use `char` slices directly.
   #[doc(alias = "toCodePoints")]
   pub fn get_code_points(
     src: &[char],
@@ -100,12 +94,6 @@ impl CharacterUtils {
     Ok(count)
   }
   /// Converts integer Unicode scalar values to Rust `char` values.
-  ///
-  /// # Java Lucene reference
-  ///
-  /// Retained for source comparison and tests. Java's `CharacterUtils.toChars`
-  /// encodes code points as UTF-16 code units. Rust tokenizers already store
-  /// Unicode scalar values and can copy their `char` slices directly.
   #[doc(alias = "toChars")]
   pub fn get_chars(
     src: &[i32],
@@ -163,16 +151,13 @@ impl CharacterUtils {
     let mut length = 0;
     let mut units_left = num_chars;
 
-    // Java carries the trailing high surrogate across fills. Reader supplies
-    // whole code points, so carry the corresponding supplementary character.
+    // Restore the previously saved trailing code point.
     if let Some(ch) = buffer.trailing_code_point.take() {
       buffer.buffer[0] = ch;
       length = 1;
       units_left -= 2;
     }
     while units_left > 0 {
-      // Limit each read to the number of code points that can fit even if
-      // every one takes two units. With one unit left, read one to detect EOF.
       let to_read = (units_left / 2).max(1);
       let count = reader.read_range(&mut buffer.buffer, length, to_read)?;
       if count == -1 {

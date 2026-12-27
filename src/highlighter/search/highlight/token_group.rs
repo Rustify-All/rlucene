@@ -47,7 +47,6 @@ impl TokenGroup {
     }
   }
 
-  // Borrow the current attributes only after the stream has advanced.
   pub(super) fn add_token<A: AttributeSource + ?Sized>(
     &mut self,
     score: f32,

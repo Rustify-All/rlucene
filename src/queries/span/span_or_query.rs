@@ -344,8 +344,6 @@ fn disjunction<P: PostingsEnum>(
   Ok(spans)
 }
 
-/// The anonymous Spans returned by SpanOrWeight.getSpans in Java.
-///
 /// A single vector owns the child cursors. The document and position queues
 /// refer to them by index, and the approximation borrows the same cursors.
 /// The two-phase mode is selected before the disjunction starts iterating.

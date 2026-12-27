@@ -42,7 +42,6 @@ impl<const MAX_HEAP: bool> NeighborQueue<MAX_HEAP> {
       incomplete: false,
     })
   }
-  // Same involution as Java's Order.apply, specialized for this queue's direction.
   // Unlike negation, -1 - v also reverses i64::MIN and i64::MAX correctly.
   fn apply_order(v: i64) -> i64 {
     if MAX_HEAP { -1 - v } else { v }

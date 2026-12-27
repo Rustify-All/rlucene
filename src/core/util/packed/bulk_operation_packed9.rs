@@ -35,8 +35,6 @@ impl Decoder for BulkOperationPacked9 {
     mut values_offset: usize,
     iterations: usize,
   ) {
-    // Java's generated per-group read/write sequence is shared by the
-    // complete-range fast path and the exact short-buffer fallback.
     macro_rules! decode_group {
       ($input:ident, $bi:ident, $output:ident, $vi:ident) => {{
         let block0 = $input[$bi];
@@ -185,8 +183,6 @@ impl Decoder for BulkOperationPacked9 {
     mut values_offset: usize,
     iterations: usize,
   ) {
-    // Java's generated per-group read/write sequence is shared by the
-    // complete-range fast path and the exact short-buffer fallback.
     macro_rules! decode_group {
       ($input:ident, $bi:ident, $output:ident, $vi:ident) => {{
         let byte0 = $input[$bi] as u64;
@@ -269,8 +265,6 @@ impl Decoder for BulkOperationPacked9 {
     mut values_offset: usize,
     iterations: usize,
   ) -> Result<()> {
-    // Java's generated per-group read/write sequence is shared by the
-    // complete-range fast path and the exact short-buffer fallback.
     macro_rules! decode_group {
       ($input:ident, $bi:ident, $output:ident, $vi:ident) => {{
         let block0 = $input[$bi];
@@ -396,8 +390,6 @@ impl Decoder for BulkOperationPacked9 {
     mut values_offset: usize,
     iterations: usize,
   ) -> Result<()> {
-    // Java's generated per-group read/write sequence is shared by the
-    // complete-range fast path and the exact short-buffer fallback.
     macro_rules! decode_group {
       ($input:ident, $bi:ident, $output:ident, $vi:ident) => {{
         let byte0 = $input[$bi] as i32;

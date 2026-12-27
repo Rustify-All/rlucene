@@ -184,7 +184,6 @@ fn test_equals_hash_code() -> Result<()> {
   }
   let base_query: Query = query.clone().into();
   QueryUtils::check_from_query(&base_query);
-  // Java's checkHashEquals also checks equality against an unrelated query class.
   QueryUtils::check_unequal(&base_query, &MatchNoDocsQuery::new().into());
   QueryUtils::check_unequal(
     &CommonTermsQuery::new(
@@ -571,7 +570,6 @@ fn test_random_index() -> Result<()> {
         .top()
         .expect("expected high-frequency terms")
         .freq;
-      // As in Java's "unlucky index" assumption, skip coinciding frequency ranges.
       if high_freq - 1 <= low_freq {
         return Ok(());
       }

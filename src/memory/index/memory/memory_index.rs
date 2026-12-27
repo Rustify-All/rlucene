@@ -262,7 +262,6 @@ impl<A: AllocatorI32> SlicedIntBlockPool<A> {
 
     let upto = pool.int_upto;
     pool.int_upto += size;
-    // IntBlockPool keeps only active blocks, so the last one is Java's current buffer.
     let buffer_upto = pool.buffers.len() - 1;
     pool.buffers[buffer_upto][(pool.int_upto - 1) as usize] = 16;
     Ok(upto)
@@ -357,7 +356,6 @@ impl SliceWriter {
 /// Reads integer slices written by a [`SliceWriter`].
 pub(crate) struct SliceReader {
   upto: i32,
-  // Retain the block index instead of a reference across writes to the pool.
   buffer_upto: usize,
   buffer_offset: i32,
   limit: i32,
@@ -663,7 +661,6 @@ where
   }
 }
 
-// Rust's typed counterpart to the Object passed to storeDocValues.
 enum DocValuesValue<'a> {
   Binary(BinaryValueEnum<'a>),
   Numeric(Number),
@@ -679,11 +676,9 @@ impl MemoryIndex {
   ) -> Result<()> {
     let (id, data) = self.get_info(field.name(), &field.field_type())?;
     let offset_gap = analyzer.get_offset_gap(field.name());
-    // A token stream borrows the field. Release it before reading the other values.
     let has_stream = {
       let mut reuse = None;
       let token_stream = field.token_stream(analyzer, &mut reuse)?;
-      // token_stream borrows the field mutably, so use its name from FieldInfo.
       let position_gap = analyzer.get_position_increment_gap(&data.infos[id].field_info.name);
       if let Some(mut stream) = token_stream {
         Self::store_terms(
@@ -1093,7 +1088,6 @@ impl MemoryIndex {
         attributes.ensure_payload_attribute();
       }
       stream.reset()?;
-      // Resolve the concrete token stream once, after reset and before the loop.
       let pos = visit(
         stream,
         StoreTerms {
@@ -1117,7 +1111,6 @@ impl MemoryIndex {
   }
 }
 
-// The incrementToken loop in storeTerms runs on the concrete stream.
 struct StoreTerms<'a> {
   data: &'a mut MemoryData,
   has_term: bool,
@@ -1634,7 +1627,6 @@ impl Info {
       self.terms.read().hash.size() as i32,
     );
     let value = similarity.compute_norm(&state)?;
-    // Like Java, publish the norm after the similarity callback returns.
     *self.norm.write() = Some(value);
     Ok(MemoryIndex::numeric_doc_values(value))
   }
@@ -1685,7 +1677,6 @@ impl<T> DocValuesIterator for MemoryDocValuesIterator<T> {
 }
 
 impl MemoryIndex {
-  // Both numericDocValues overloads use the same document cursor.
   fn numeric_doc_values<T>(value: T) -> MemoryDocValuesIterator<T> {
     MemoryDocValuesIterator::new(value)
   }
@@ -1857,7 +1848,6 @@ impl MemoryIndexReader {
       .filter(|f| *f.info().field_info.get_doc_values_type() == dv)
   }
 
-  // The private getSortedDocValues overload shared by the binary and sorted getters.
   fn get_sorted_doc_values_for_type(
     &self,
     field: &str,
@@ -1903,8 +1893,7 @@ impl LeafReader for MemoryIndexReader {
   }
   type BinaryDocValues = MemoryDocValuesIterator<Arc<BytesRef<Vec<u8>>>>;
   fn get_binary_doc_values(&self, field: &str) -> Result<Option<Self::BinaryDocValues>> {
-    // Expose the single sorted value as binary. Both Rust traits share the
-    // same iterator, so the binary view needs no forwarding wrapper.
+    // Expose the single sorted value as binary.
     Ok(self.get_sorted_doc_values_for_type(field, DocValuesType::Binary))
   }
 
@@ -2005,7 +1994,6 @@ impl LeafReader for MemoryIndexReader {
   fn terms(&self, field: &str) -> Result<Option<Self::Terms>> {
     self.fields.terms(field)
   }
-  // LeafReader requires these methods in the same implementation as terms.
   type NormNumericDocValues = MemoryDocValuesIterator<i64>;
   fn get_norm_values(&self, field: &str) -> Result<Option<Self::NormNumericDocValues>> {
     self
@@ -2202,7 +2190,6 @@ impl MemoryTermsEnum {
         length: 0,
       };
     };
-    // MemoryField keeps the pool alive while the cursor holds this position.
     let block = self
       .field
       .data
@@ -2438,7 +2425,6 @@ impl PointValues for MemoryIndexPointValues {
     Ok(self.0.info().field_info.get_point_dimension_count())
   }
   fn get_num_index_dimensions(&self) -> Result<usize> {
-    // MemoryIndex exposes all point dimensions as index dimensions.
     self.get_num_dimensions()
   }
   fn get_bytes_per_dimension(&self) -> Result<usize> {
@@ -2901,8 +2887,6 @@ impl VectorScorer for MemoryVectorScorer<u8> {
     )
   }
 }
-
-// Rust adapters for the analyzer, similarity and shared reader contracts.
 
 fn dv_name(t: DocValuesType) -> &'static str {
   match t {

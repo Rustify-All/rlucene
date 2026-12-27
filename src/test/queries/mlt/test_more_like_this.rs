@@ -64,7 +64,6 @@ struct TestMoreLikeThis {
   mlt: MoreLikeThis<DefaultCRReaderShared>,
   mlt_analyzer: MockAnalyzer,
   analyzer: MockAnalyzer,
-  // Java's LuceneTestCase keeps this cache for the entire test.
   field_to_type: HashMap<String, FieldType>,
 }
 
@@ -568,13 +567,11 @@ fn test_seed_document_map_query_fields_set_should_build_query_from_specified_fie
   test.tear_down()
 }
 
-// Java checks the wrapper's equality and hashing through QueryUtils.check.
 #[test]
 fn test_more_like_this_query() -> Result<()> {
   let mut random = random();
   let mut test = TestMoreLikeThis::set_up(&mut random)?;
 
-  // Supply the tokens from the Java test's example text directly.
   let query = MoreLikeThisQuery::new(
     ["this", "is", "a", "test"]
       .into_iter()
@@ -695,7 +692,6 @@ impl TestMoreLikeThis {
   }
 }
 
-// Java marks this test with @AwaitsFix for LUCENE-7161.
 // <https://issues.apache.org/jira/browse/LUCENE-7161>
 #[test]
 #[ignore = "LUCENE-7161: awaiting the upstream per-field BooleanQuery fix"]
@@ -798,7 +794,6 @@ fn test_multi_field_should_return_per_field_boolean_query() -> Result<()> {
       Ok(())
     }));
 
-    // Close the reader, directory, and analyzer in the order of Java's finally block.
     let close_result = catch_unwind(AssertUnwindSafe(|| {
       if let Some(reader) = reader {
         reader.close()?;

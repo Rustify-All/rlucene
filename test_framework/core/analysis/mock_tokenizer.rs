@@ -204,7 +204,6 @@ where
     if code_point < 0 {
       return Ok(code_point);
     }
-    // Reader returns a complete Rust char, while Lucene offsets count UTF-16 units.
     let ch = expect_invariant!(
       char::from_u32(code_point as u32),
       "Reader returns a Unicode scalar value"

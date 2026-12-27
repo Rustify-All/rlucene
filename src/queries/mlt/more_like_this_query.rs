@@ -134,7 +134,6 @@ impl QueryBase for MoreLikeThisQuery {
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    // Java inherits Query.createWeight for this rewrite-only wrapper.
     Err(LuceneError::unsupported_operation(
       "MoreLikeThisQuery must be rewritten before creating a weight",
     ))

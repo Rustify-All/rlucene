@@ -182,8 +182,6 @@ pub trait FunctionValues {
   }
 
   /// Returns the native representation of this document's value.
-  // Java's default implementation of `objectVal` boxes `floatVal(doc)`.
-  // Rust implementations supply their concrete object type.
   fn object_val(&mut self, doc: i32) -> Result<Option<Self::Object>>;
 
   /// Returns true if there is a value for this document.

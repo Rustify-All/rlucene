@@ -62,7 +62,6 @@ impl<S: Scorer, F: Formatter> Highlighter<S, F> {
 
 impl<S: Scorer, F: Formatter, E: Encoder> Highlighter<S, F, E> {
   pub fn with_formatter_and_encoder(formatter: F, encoder: E, fragment_scorer: S) -> Self {
-    // The three required values cannot be null, satisfying ensureArgumentNotNull.
     Self {
       formatter,
       encoder,
@@ -183,7 +182,6 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
     attributes.ensure_packed_token_attributes(&[AttributeKey::Offset]);
     let current_frag = TextFragment::new((), new_text.len(), doc_frags.len());
 
-    // QueryScorer accepts the limit. Other scorers leave it unchanged.
     self
       .fragment_scorer
       .set_max_doc_chars_to_analyze(self.max_doc_chars_to_analyze);
@@ -338,7 +336,6 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
 
       doc_frags[current_frag].text_end_pos = new_text.len();
 
-      // The text is complete. All results share the same string.
       let new_text = Rc::new(new_text);
 
       // Sort the most relevant sections of the text.
@@ -475,8 +472,6 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
     &self.text_fragmenter
   }
 
-  // Strategy setters take non-null values and return the highlighter with
-  // the new concrete strategy type. This keeps dispatch outside the token loop.
   #[must_use]
   pub fn set_text_fragmenter<T: Fragmenter<S>>(self, fragmenter: T) -> Highlighter<S, F, E, T> {
     Highlighter {
@@ -523,7 +518,6 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
   }
 }
 
-// PriorityQueue takes a comparator in place of Java's lessThan override.
 struct FragmentQueue;
 
 impl FragmentQueue {

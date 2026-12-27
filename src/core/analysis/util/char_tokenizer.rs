@@ -139,7 +139,6 @@ impl<S: CharTokenizerBase> CharTokenizerState<S> {
       }
       let c = self.io_buffer.get_buffer()[self.buffer_index];
       self.buffer_index += 1;
-      // Rust buffers contain scalar values; Lucene offsets count UTF-16 code units.
       let char_count = c.len_utf16() as i32;
       self.offset += char_count;
       if self.sub.is_token_char(&c) {

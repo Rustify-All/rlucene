@@ -1318,7 +1318,6 @@ impl Impacts for AssertingImpacts<'_> {
     if self.asserting {
       self.assert_still_valid();
     }
-    // Rust's Vec always provides random access.
     self.in_.get_impacts(level)
   }
 }

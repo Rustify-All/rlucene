@@ -244,13 +244,10 @@ impl<T: Terms> LeafReader for TermVectorLeafReader<T> {
     Ok(())
   }
   fn check_integrity(&self) -> Result<()> {
-    // No-op.
     Ok(())
   }
 
   fn get_metadata(&self) -> Result<&LeafMetaData> {
-    // Java constructs metadata here, so a missing minimum version fails on
-    // this call, not while opening the reader.
     static METADATA: LazyLock<Result<LeafMetaData>> =
       LazyLock::new(|| LeafMetaData::new(LATEST.major, None, None, false));
     METADATA.as_ref().map_err(Clone::clone)

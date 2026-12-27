@@ -190,7 +190,6 @@ fn test_n_grams_with_length<R: Rng>(
   length: i32,
   non_token_chars: &str,
 ) -> Result<()> {
-  // RandomStrings.randomAsciiLettersOfLengthBetween(length, length).
   let s: String = (0..length)
     .map(|_| {
       let letter = random.random_range(0..52u8);

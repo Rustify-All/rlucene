@@ -160,7 +160,6 @@ impl Lucene94FieldInfosFormat {
   where
     I: IndexInput,
   {
-    // Keep this explicit: the Lucene94 on-disk values are not the Rust enum discriminants.
     match b {
       0 => Ok(DocValuesType::None),
       1 => Ok(DocValuesType::Numeric),

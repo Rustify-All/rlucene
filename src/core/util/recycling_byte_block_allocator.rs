@@ -28,8 +28,6 @@ use std::sync::Arc;
 /// This is an internal API.
 #[derive(Debug)]
 pub struct RecyclingByteBlockAllocator {
-  // The vector length corresponds to Java's `freeBlocks` count.
-  // The reserved capacity covers the entire buffer limit.
   free_byte_blocks: Vec<Vec<u8>>,
   max_buffered_blocks: usize,
   bytes_used: SharedCounter,
@@ -71,7 +69,6 @@ impl AllocatorByte for RecyclingByteBlockAllocator {
 
   fn recycle_byte_blocks(&mut self, blocks: &mut [Vec<u8>], start: usize, end: usize) {
     let num_blocks = (self.max_buffered_blocks - self.free_byte_blocks.len()).min(end - start);
-    // Java grows the reference array when full. The Vec already reserves max_buffered_blocks.
     let stop = start + num_blocks;
     for block in &mut blocks[start..stop] {
       self.free_byte_blocks.push(mem::take(block));

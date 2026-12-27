@@ -64,7 +64,6 @@ impl Analyzer for MockBytesAnalyzer {
 
 crate::impl_analyzer_close!(MockBytesAnalyzer);
 
-// Rust supplies the UTF-16LE term bytes alongside the tokenizer's character attribute.
 struct Utf16TermFilter<T> {
   base: TokenFilterBase<T>,
 }

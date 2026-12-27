@@ -137,7 +137,6 @@ impl InvertedWriteState {
   }
 }
 
-/// Rust representation of the anonymous `FilterCodec` in `testInvertedWrite`.
 pub struct InvertedWriteCodec {
   delegate: Box<Codecs>,
   state: Arc<InvertedWriteState>,

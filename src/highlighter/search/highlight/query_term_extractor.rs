@@ -47,7 +47,6 @@ impl QueryTermExtractor {
     let mut terms = Self::get_terms_for_field(query, false, field_name)?;
     let total_num_docs = reader.max_doc()?;
     for term in &mut terms {
-      // Term requires a field in Rust. A null field is distinct from an empty one.
       let field = field_name.ok_or_else(|| {
         LuceneError::illegal_argument(
           "a field name is required to look up a term's document frequency",
@@ -175,7 +174,6 @@ impl QueryVisitor for BoostedTermExtractor<'_> {
     if occur == Occur::MustNot && !*include_prohibited {
       return BoostedTermExtractor::Empty(EMPTY_VISITOR);
     }
-    // Reborrow the same collector for Java's return this.
     BoostedTermExtractor::new(*boost, terms, *include_prohibited, *field_selector)
   }
 }

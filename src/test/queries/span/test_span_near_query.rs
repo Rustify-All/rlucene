@@ -46,7 +46,6 @@ fn test_hashcode_equals() -> Result<()> {
   let near1: Query = SpanNearQuery::new([q1.into(), q2.clone().into()], 10, true)?.into();
   let near2: Query = SpanNearQuery::new([q2.into(), q3.into()], 10, true)?.into();
   QueryUtils::check_from_query(&near1);
-  // Java's QueryUtils.check also compares against a different query class.
   QueryUtils::check_unequal(&near1, &MatchNoDocsQuery::new().into());
   QueryUtils::check_from_query(&near2);
   QueryUtils::check_unequal(&near2, &MatchNoDocsQuery::new().into());

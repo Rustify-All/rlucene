@@ -1024,8 +1024,6 @@ pub trait BaseCompoundFormatTestCase:
   }
 }
 
-/// The named Rust equivalent of the anonymous `FilterDirectory` used by
-/// `testPassIOContext`.
 struct IOContextAssertingDirectoryWrapper<D> {
   in_: D,
   expected_context: &'static IOContext,

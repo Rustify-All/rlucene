@@ -1216,7 +1216,6 @@ fn test_keyword_without_token_stream() -> Result<()> {
     }
   }
   for ft in &legal_field_types {
-    // from_document consumes each field. Both values borrow this same frozen type.
     let fields = [(); 2].map(|_| MockIndexableField {
       field: "field",
       value: BytesRef::from("a"),

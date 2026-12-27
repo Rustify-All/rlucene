@@ -88,8 +88,6 @@ pub const DEFAULT_STOP_WORDS: Option<HashSet<String>> = None;
 /// [`get_max_clause_count`](crate::core::search::index_searcher::get_max_clause_count).
 pub const DEFAULT_MAX_QUERY_TERMS: i32 = 25;
 
-// Each field maps its terms to frequency counters. Rust updates the counters in
-// place through the map entries, serving the role of Java's mutable Int wrapper.
 type FieldTermFrequencies = HashMap<String, HashMap<String, i32>>;
 
 /// Builds a query for documents similar to an indexed document or to source text.

@@ -415,7 +415,6 @@ fn test_docs_enum_start() -> Result<()> {
   let searcher = memory.create_searcher()?;
   let reader = searcher.get_index_reader();
   TestUtil::check_reader(reader)?;
-  // TestUtil.docs(IndexReader, ...) wraps a single leaf in the first variant.
   let PostingsEnumEnum2::A(mut disi) = TestUtil::docs_with_reader(
     &mut rng,
     reader,
@@ -609,7 +608,6 @@ fn test_doc_values_memory_index_vs_normal_index() -> Result<()> {
       AnalyzerEnum::Custom(Box::new(analyzer.clone())),
     )?,
   )?;
-  // The writer borrows the document. MemoryIndex::from_document consumes its fields.
   writer.add_document(&mut doc)?;
   writer.close()?;
   let memory = MemoryIndex::from_document(doc, &analyzer)?;
@@ -740,7 +738,6 @@ fn test_point_values_memory_index_vs_normal_index() -> Result<()> {
       AnalyzerEnum::Custom(Box::new(analyzer.clone())),
     )?,
   )?;
-  // The writer borrows the document. MemoryIndex::from_document consumes its fields.
   writer.add_document(&mut doc)?;
   writer.close()?;
   let memory = MemoryIndex::from_document(doc, &analyzer)?;

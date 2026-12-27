@@ -58,6 +58,7 @@ windows-sys = { features = ["Win32_Foundation", "Win32_Globalization"], version 
 [dev-dependencies]
 num-integer = "0.1.47"
 rand_xoshiro = "0.8.2"
+roxmltree = "0.21.3"
 tempfile = "3.27.0"
 
 [features]

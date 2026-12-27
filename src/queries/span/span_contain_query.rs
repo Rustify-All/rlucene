@@ -139,7 +139,6 @@ impl SpanContainQuery {
     if rewritten_big.is_none() && rewritten_little.is_none() {
       return Ok(None);
     }
-    // Java clones the query and replaces both clauses after rewriting.
     Ok(Some(Self {
       big: rewritten_big.map_or_else(|| self.big.clone(), Arc::new),
       little: rewritten_little.map_or_else(|| self.little.clone(), Arc::new),

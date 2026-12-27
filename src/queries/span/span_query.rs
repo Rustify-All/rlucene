@@ -303,7 +303,6 @@ impl SpanQueryEnum {
     let Some(rewritten) = self.rewrite_query(searcher)? else {
       return Ok(None);
     };
-    // Java casts rewritten clauses back to SpanQuery before adding them.
     Self::from_query(rewritten).map(Some).ok_or_else(|| {
       LuceneError::illegal_state("span clause rewrote to a query that is not a SpanQuery")
     })
@@ -387,7 +386,6 @@ impl SpanQueryEnum {
 }
 
 /// Builds a map of terms to [`TermStates`] for use in constructing span weights.
-/// The map is ordered by term, as in Java's TreeMap.
 ///
 /// This API is for internal use.
 pub(crate) fn get_term_states<SIM: Similarity>(

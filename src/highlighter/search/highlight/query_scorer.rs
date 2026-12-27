@@ -53,7 +53,6 @@ pub struct QueryScorer<R = DummyIndexReader, H = QueryScorerDefaults> {
   found_terms: Option<HashSet<String>>,
   field_weighted_span_terms: Option<HashMap<String, WeightedSpanTerm>>,
   max_term_weight: f32,
-  // No position increment attribute is bound until init.
   position: Option<i32>,
   default_field: Option<String>,
   expand_multi_term_query: bool,

@@ -66,7 +66,6 @@ impl<'a> ByteSliceReader<'a> {
 
     self.buffer_upto = start_index / BYTE_BLOCK_SIZE as usize;
     self.buffer_offset = self.buffer_upto * BYTE_BLOCK_SIZE as usize;
-    // Like Java's nullable buffer, an unallocated block fails when read.
     self.buffer = self.pool.get_buffer_or_empty(self.buffer_upto);
     self.upto = start_index & BYTE_BLOCK_MASK as usize;
 
@@ -130,7 +129,6 @@ impl<'a> ByteSliceReader<'a> {
 
     self.buffer_upto = next_index / BYTE_BLOCK_SIZE as usize;
     self.buffer_offset = self.buffer_upto * BYTE_BLOCK_SIZE as usize;
-    // Like Java's nullable buffer, an unallocated block fails when read.
     self.buffer = self.pool.get_buffer_or_empty(self.buffer_upto);
     self.upto = next_index & BYTE_BLOCK_MASK as usize;
 
