@@ -324,7 +324,11 @@ impl Attributes {
     has_term
   }
 
-  fn ensure_packed_interfaces(&mut self, required: &[AttributeKey], interfaces: &[AttributeKey]) {
+  pub(crate) fn ensure_packed_interfaces(
+    &mut self,
+    required: &[AttributeKey],
+    interfaces: &[AttributeKey],
+  ) {
     debug_assert!(required.iter().all(|key| PACKED_INTERFACES.contains(key)));
     if self.packed_token().is_some() || required.iter().all(|key| self.has_attribute(*key)) {
       return;
@@ -574,6 +578,9 @@ impl Attributes {
         Ok(attribute.get_and_reset_clear_called())
       },
       Some(Implementation::BytesTerm(attribute)) => Ok(attribute.get_and_reset_clear_called()),
+      Some(Implementation::RandomTokenStream(attribute)) => {
+        Ok(attribute.get_and_reset_clear_called())
+      },
       _ => Err(LuceneError::unsupported_operation(
         "no check-clear attribute",
       )),

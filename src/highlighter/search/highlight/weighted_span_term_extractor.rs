@@ -14,9 +14,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use super::highlighter_input::{HighlighterStream, TermVectorReader};
 use super::offset_limit_token_filter::OffsetLimitTokenFilter;
 use super::position_span::PositionSpan;
 use super::term_vector_leaf_reader::TermVectorLeafReader;
+use super::token_stream_from_term_vector::TokenStreamFromTermVector;
 use super::weighted_span_term::WeightedSpanTerm;
 use crate::core::analysis::caching_token_filter::CachingTokenFilter;
 use crate::core::analysis::token_stream::{TokenStream, TokenStreamEnum2};
@@ -59,6 +61,18 @@ type ExtractorStream<TS> = TokenStreamEnum2<TS, CachingTokenFilter<OffsetLimitTo
 pub(super) struct ExtractionReader(Option<Arc<dyn ExtractionLeafContext>>);
 
 impl ExtractionReader {
+  pub(super) fn from_term_vector<T: Terms + Send + Sync + 'static>(
+    stream: &TokenStreamFromTermVector<T>,
+  ) -> Result<Self> {
+    let terms = stream.get_term_vector_terms();
+    if terms.has_positions() && terms.has_offsets() {
+      let reader =
+        TermVectorLeafReader::from_shared_terms(FIELD_NAME, stream.share_term_vector_terms())?;
+      return Self::from_leaf_reader(reader);
+    }
+    Ok(Self(None))
+  }
+
   fn from_leaf_reader<R: LeafReader + Send + Sync + 'static>(reader: R) -> Result<Self> {
     // Wrap the reader so that all queries use a common field.
     let reader = DelegatingLeafReader::new(reader)?;
@@ -178,22 +192,6 @@ impl<R: LeafReader + Send + Sync + 'static> ExtractionLeafContext
   }
 }
 
-// Preserve the vector's actual Terms type while opening its reader, even
-// through a dyn TokenStream. This is a view of the original Arc, not a copy.
-pub(super) trait TermVectorTerms: Send + Sync {
-  fn open_reader(self: Arc<Self>) -> Result<ExtractionReader>;
-}
-
-impl<T: Terms + Send + Sync + 'static> TermVectorTerms for T {
-  fn open_reader(self: Arc<Self>) -> Result<ExtractionReader> {
-    if self.has_positions() && self.has_offsets() {
-      let reader = TermVectorLeafReader::new(FIELD_NAME, self)?;
-      return ExtractionReader::from_leaf_reader(reader);
-    }
-    Ok(ExtractionReader(None))
-  }
-}
-
 /// Static dispatch for Java subclasses that handle wrapped or unknown queries.
 /// An override can call `WeightedSpanTermExtractorDefaults::extract` for
 /// `super.extract`. Nested queries still go through the override.
@@ -270,6 +268,7 @@ pub struct WeightedSpanTermExtractor<TS, H = WeightedSpanTermExtractorDefaults> 
   pub hook: H,
   field_name: Option<String>,
   token_stream: Option<ExtractorStream<TS>>, // Set by get_weighted_span_terms*.
+  term_vector_reader: Option<TermVectorReader<TS>>,
   default_field: Option<String>,
   expand_multi_term_query: bool,
   internal_reader: ExtractionReader,
@@ -297,6 +296,7 @@ impl<TS: TokenStream<Attrs = Attributes>, H: WeightedSpanTermExtractorBase>
       hook,
       field_name: None,
       token_stream: None,
+      term_vector_reader: None,
       default_field: default_field.map(str::to_owned),
       expand_multi_term_query: false,
       internal_reader: ExtractionReader(None),
@@ -570,17 +570,14 @@ impl<TS: TokenStream<Attrs = Attributes>, H: WeightedSpanTermExtractorBase>
       };
       let mut cache_it = self.wrap_to_caching && !stream.is_caching_token_filter();
 
-      // For a term-vector stream, simply wrap its underlying Terms in a reader.
-      // Only the highlighter interprets the opaque value passed through core.
-      // TODO IMPORTANT dyn?
-      stream.with_term_vector_terms(&mut |source| {
+      // A bare term-vector stream can use its underlying terms. A caching
+      // filter around the stream hides the vector, just as it does in Java.
+      if let Some(open_reader) = self.term_vector_reader
+        && let Some(reader) = open_reader(stream)?
+      {
         cache_it = false;
-        let terms = source
-          .downcast_ref::<Arc<dyn TermVectorTerms>>()
-          .ok_or_else(|| LuceneError::illegal_state("invalid term vector source"))?;
-        *internal_reader = Arc::clone(terms).open_reader()?;
-        Ok(())
-      })?;
+        *internal_reader = reader;
+      }
 
       // Use MemoryIndex to index and invert this stream now.
       if internal_reader.0.is_none() {
@@ -839,26 +836,28 @@ impl<TS: TokenStream<Attrs = Attributes>, H: WeightedSpanTermExtractorBase>
 {
   /// Creates a map of weighted span terms from the query that caused the hit
   /// and the token stream of the text to be highlighted.
-  pub fn get_weighted_span_terms(
+  pub fn get_weighted_span_terms<I: HighlighterStream<Stream = TS>>(
     &mut self,
     query: &Query,
     boost: f32,
-    token_stream: TS,
+    token_stream: I,
   ) -> Result<HashMap<String, WeightedSpanTerm>> {
     self.get_weighted_span_terms_for_field(query, boost, token_stream, None)
   }
 
   /// Restricts the terms used for highlighting by field name.
-  pub fn get_weighted_span_terms_for_field(
+  pub fn get_weighted_span_terms_for_field<I: HighlighterStream<Stream = TS>>(
     &mut self,
     query: &Query,
     boost: f32,
-    token_stream: TS,
+    token_stream: I,
     field_name: Option<&str>,
   ) -> Result<HashMap<String, WeightedSpanTerm>> {
     self.field_name = field_name.map(str::to_owned);
     let mut terms = PositionCheckingMap::default();
-    self.token_stream = Some(TokenStreamEnum2::A(token_stream));
+    let input = token_stream.into_highlighter_input();
+    self.token_stream = Some(TokenStreamEnum2::A(input.stream));
+    self.term_vector_reader = input.term_vector_reader;
     let result = catch_unwind(AssertUnwindSafe(|| {
       H::extract(self, query, boost, &mut terms)
     }));
@@ -870,16 +869,18 @@ impl<TS: TokenStream<Attrs = Attributes>, H: WeightedSpanTermExtractorBase>
   /// Uses a supplied index reader to weight terms with quasi tf/idf scores
   /// for gradient highlighting.
   /// If no field name is supplied, the document frequency is zero.
-  pub fn get_weighted_span_terms_with_scores<R: IndexReader>(
+  pub fn get_weighted_span_terms_with_scores<R: IndexReader, I: HighlighterStream<Stream = TS>>(
     &mut self,
     query: &Query,
     boost: f32,
-    token_stream: TS,
+    token_stream: I,
     field_name: Option<&str>,
     reader: &R,
   ) -> Result<HashMap<String, WeightedSpanTerm>> {
     self.field_name = field_name.map(str::to_owned);
-    self.token_stream = Some(TokenStreamEnum2::A(token_stream));
+    let input = token_stream.into_highlighter_input();
+    self.token_stream = Some(TokenStreamEnum2::A(input.stream));
+    self.term_vector_reader = input.term_vector_reader;
 
     let mut terms = PositionCheckingMap::default();
     H::extract(self, query, boost, &mut terms)?;

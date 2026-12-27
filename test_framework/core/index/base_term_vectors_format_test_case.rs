@@ -1905,12 +1905,49 @@ impl RandomTokenStream {
     random.fill_bytes(&mut bytes);
     Some(new_bytes_ref_from_bytes(random, bytes.as_slice()).expect("valid bytes"))
   }
+
+  pub fn has_payloads(&self) -> bool {
+    self
+      .payloads
+      .iter()
+      .flatten()
+      .any(|payload| payload.length > 0)
+  }
+
+  pub fn get_terms(&self) -> &[String] {
+    &self.terms
+  }
+
+  pub fn get_term_bytes(&self) -> &[BytesRef<Vec<u8>>] {
+    &self.term_bytes
+  }
+
+  pub fn get_positions_increments(&self) -> &[i32] {
+    &self.positions_increments
+  }
+
+  pub fn get_start_offsets(&self) -> &[i32] {
+    &self.start_offsets
+  }
+
+  pub fn get_end_offsets(&self) -> &[i32] {
+    &self.end_offsets
+  }
+
+  pub fn get_payloads(&self) -> &[Option<BytesRef<Vec<u8>>>] {
+    &self.payloads
+  }
 }
 
 impl crate::core::util::close::Closeable for RandomTokenStream {}
 
 impl TokenStream for RandomTokenStream {
   type Attrs = Attributes;
+
+  fn reset(&mut self) -> Result<()> {
+    self.i = 0;
+    Ok(())
+  }
 
   fn increment_token(&mut self) -> Result<bool> {
     if self.i < self.terms.len() {
@@ -1943,23 +1980,12 @@ impl TokenStream for RandomTokenStream {
     Ok(())
   }
 
-  fn reset(&mut self) -> Result<()> {
-    self.i = 0;
-    Ok(())
-  }
-
   fn get_attribute_source(&self) -> &Attributes {
     &self.attr
   }
 
   fn get_attribute_source_mut(&mut self) -> &mut Attributes {
     &mut self.attr
-  }
-}
-
-impl RandomTokenStream {
-  fn has_payloads(&self) -> bool {
-    self.payloads.iter().any(Option::is_some)
   }
 }
 
@@ -2261,7 +2287,7 @@ where
         if terms.has_positions() {
           assert!(indexes.iter().any(|index| {
             let index = *index;
-            tk.term_bytes[index].as_byte_slice()
+            tk.get_term_bytes()[index].as_byte_slice()
               == terms_enum.term().expect("term must exist").as_bytes()
               && tk.positions[index] == position
           }));
@@ -2269,7 +2295,7 @@ where
         if terms.has_offsets() {
           assert!(indexes.iter().any(|index| {
             let index = *index;
-            tk.term_bytes[index].as_byte_slice()
+            tk.get_term_bytes()[index].as_byte_slice()
               == terms_enum.term().expect("term must exist").as_bytes()
               && tk.start_offsets[index]
                 == docs_and_positions_enum
@@ -2284,7 +2310,7 @@ where
         if terms.has_payloads() {
           assert!(indexes.iter().any(|index| {
             let index = *index;
-            tk.term_bytes[index].as_byte_slice()
+            tk.get_term_bytes()[index].as_byte_slice()
               == terms_enum.term().expect("term must exist").as_bytes()
               && equals(
                 tk.payloads[index].as_ref(),
@@ -2310,7 +2336,7 @@ where
   assert!(terms_enum.next()?.is_none());
   for _ in 0..5 {
     let idx = random.random_range(0..tk.term_bytes.len());
-    let term = &tk.term_bytes[idx];
+    let term = &tk.get_term_bytes()[idx];
     assert!(terms_enum.seek_exact(term)?);
     assert_eq!(SeekStatus::Found, terms_enum.seek_ceil(term)?);
   }

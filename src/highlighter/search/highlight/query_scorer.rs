@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use super::highlighter_input::{HighlighterInput, HighlighterStream};
 use super::offset_limit_token_filter::OffsetLimitTokenFilter;
 use super::scorer::Scorer;
 use super::text_fragment::TextFragment;
@@ -216,21 +217,22 @@ impl<R: IndexReader, H: QueryScorerBase> QueryScorer<R, H> {
     Ok(score)
   }
 
-  pub fn init<TS: TokenStream<Attrs = Attributes>>(
+  pub fn init<TS: HighlighterStream>(
     &mut self,
-    mut token_stream: TS,
-  ) -> Result<<Self as Scorer>::Stream<TS>> {
+    token_stream: TS,
+  ) -> Result<<Self as Scorer>::Stream<TS::Stream>> {
+    let mut input = token_stream.into_highlighter_input();
     self.position = Some(-1);
-    let attributes = token_stream.get_attribute_source_mut();
+    let attributes = input.stream.get_attribute_source_mut();
     attributes.ensure_packed_token_attributes(&[AttributeKey::CharTerm]);
     attributes.ensure_packed_token_attributes(&[AttributeKey::PositionIncrement]);
     if !self.skip_init_extractor {
       if let Some(terms) = &mut self.field_weighted_span_terms {
         terms.clear();
       }
-      return self.init_extractor(token_stream);
+      return self.init_extractor(input);
     }
-    Ok(TokenStreamEnum2::A(token_stream))
+    Ok(TokenStreamEnum2::A(input.stream))
   }
 
   /// Retrieves the weighted span term for a token, useful for passing span
@@ -274,7 +276,7 @@ impl<R: IndexReader, H: QueryScorerBase> QueryScorer<R, H> {
 
   fn init_extractor<TS: TokenStream<Attrs = Attributes>>(
     &mut self,
-    token_stream: TS,
+    token_stream: HighlighterInput<TS>,
   ) -> Result<<Self as Scorer>::Stream<TS>> {
     let mut qse = self.hook.new_term_extractor(self.default_field.as_deref());
     qse.set_max_doc_chars_to_analyze(self.max_chars_to_analyze);
@@ -364,6 +366,13 @@ impl<R: IndexReader, H: QueryScorerBase> Scorer for QueryScorer<R, H> {
     token_stream: TS,
   ) -> Result<(Option<TS>, Self::Stream<TS>)> {
     self.init(token_stream).map(|stream| (None, stream))
+  }
+
+  fn init_with_input<TS: TokenStream<Attrs = Attributes>>(
+    &mut self,
+    input: HighlighterInput<TS>,
+  ) -> Result<(Option<TS>, Self::Stream<TS>)> {
+    self.init(input).map(|stream| (None, stream))
   }
 
   fn start_fragment(&mut self, new_fragment: &TextFragment<&str>) {

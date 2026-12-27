@@ -27,6 +27,7 @@ use crate::core::util::attribute::Attribute;
 use crate::core::util::attribute_impl::AttributeImpl;
 use crate::core::util::attribute_source::AttributeSource;
 use crate::core::util::error::lucene_error::Result;
+use crate::test_framework::core::analysis::base_token_stream_test_case::CheckClearAttributesAttribute;
 use std::collections::HashSet;
 
 #[derive(PartialEq, Eq, Hash, Clone)]
@@ -97,6 +98,12 @@ impl RandomTokenStreamAttr {
       p_att,
       attribute,
     })
+  }
+}
+
+impl CheckClearAttributesAttribute for RandomTokenStreamAttr {
+  fn get_and_reset_clear_called(&mut self) -> bool {
+    self.packed.get_and_reset_clear_called()
   }
 }
 

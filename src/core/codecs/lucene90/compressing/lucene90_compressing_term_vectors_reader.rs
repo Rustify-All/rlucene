@@ -65,7 +65,6 @@ use crate::core::util::packed::direct_writer::bits_required;
 use crate::core::util::packed::{PackedImpl, PackedInts, ReaderIterator};
 use crate::core::util::{ToInt, TryIntoInt};
 use std::io::Cursor;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -972,7 +971,7 @@ where
     )?;
     suffix_bytes.length = doc_len;
     let suffix_bytes = BytesRef::from_slice(
-      Rc::new(suffix_bytes.bytes),
+      Arc::new(suffix_bytes.bytes),
       suffix_bytes.offset,
       suffix_bytes.length,
     );
@@ -1040,7 +1039,7 @@ where
     let mut lengths = lengths.into_iter();
     let mut payload_index = payload_index.into_iter();
     for (((prefix_lengths, suffix_lengths), term_freqs), position_index) in required {
-      term_data.push(Rc::new(TVTermData {
+      term_data.push(Arc::new(TVTermData {
         prefix_lengths: prefix_lengths.into_boxed_slice(),
         suffix_lengths: suffix_lengths.into_boxed_slice(),
         term_freqs: term_freqs.into_boxed_slice(),
@@ -1206,11 +1205,11 @@ pub struct TVFields {
   field_flags: smallvec::SmallVec<u8, 8>,
   field_lengths: smallvec::SmallVec<usize, 1>,
 
-  term_data: smallvec::SmallVec<Rc<TVTermData>, 1>,
+  term_data: smallvec::SmallVec<Arc<TVTermData>, 1>,
 
   payload_offset: usize,
   payload_length: usize,
-  suffix_bytes: BytesRef<Rc<Vec<u8>>>,
+  suffix_bytes: BytesRef<Arc<Vec<u8>>>,
 
   field_infos: Arc<FieldInfos>,
 }
@@ -1221,10 +1220,10 @@ impl TVFields {
     field_flags: smallvec::SmallVec<u8, 8>,
     mut field_num_offs: smallvec::SmallVec<usize, 1>,
     field_lengths: smallvec::SmallVec<usize, 1>,
-    term_data: smallvec::SmallVec<Rc<TVTermData>, 1>,
+    term_data: smallvec::SmallVec<Arc<TVTermData>, 1>,
     payload_offset: usize,
     payload_length: usize,
-    suffix_bytes: BytesRef<Rc<Vec<u8>>>,
+    suffix_bytes: BytesRef<Arc<Vec<u8>>>,
     field_infos: Arc<FieldInfos>,
   ) -> Result<Self> {
     for off in &mut field_num_offs {
@@ -1354,21 +1353,21 @@ pub struct TVTerms {
   flags: i32,
   total_term_freq: i64,
 
-  term_data: Rc<TVTermData>,
+  term_data: Arc<TVTermData>,
 
   payload_offset: usize,
   payload_length: usize,
-  term_bytes: BytesRef<Rc<Vec<u8>>>,
+  term_bytes: BytesRef<Arc<Vec<u8>>>,
 }
 impl TVTerms {
   #[allow(clippy::too_many_arguments)]
   pub(crate) fn new(
     num_terms: usize,
     flags: i32,
-    term_data: Rc<TVTermData>,
+    term_data: Arc<TVTermData>,
     payload_offset: usize,
     payload_length: usize,
-    term_bytes: BytesRef<Rc<Vec<u8>>>,
+    term_bytes: BytesRef<Arc<Vec<u8>>>,
   ) -> Self {
     let total_term_freq = term_data
       .term_freqs
@@ -1457,9 +1456,9 @@ pub struct TVTermsEnum {
   start_pos: usize,
   ord: Option<usize>,
 
-  term_data: Rc<TVTermData>,
+  term_data: Arc<TVTermData>,
 
-  input: ByteArrayDataInput<Rc<Vec<u8>>>,
+  input: ByteArrayDataInput<Arc<Vec<u8>>>,
   payload_offset: usize,
   payload_length: usize,
   term: BytesRef<Vec<u8>>,
@@ -1469,10 +1468,10 @@ impl TVTermsEnum {
   pub(crate) fn new(
     num_terms: usize,
     _flags: i32,
-    term_data: Rc<TVTermData>,
+    term_data: Arc<TVTermData>,
     payload_offset: usize,
     payload_length: usize,
-    input: ByteArrayDataInput<Rc<Vec<u8>>>,
+    input: ByteArrayDataInput<Arc<Vec<u8>>>,
   ) -> Result<Self> {
     let start_pos = input.get_position();
     debug_assert!(start_pos <= i32::MAX as usize);
@@ -1650,11 +1649,11 @@ impl TermsEnum for TVTermsEnum {
     };
     let docs_enum = match reuse {
       Some(mut docs_enum) => {
-        if !Rc::ptr_eq(&docs_enum.term_data, &self.term_data) {
-          docs_enum.term_data = Rc::clone(&self.term_data);
+        if !Arc::ptr_eq(&docs_enum.term_data, &self.term_data) {
+          docs_enum.term_data = Arc::clone(&self.term_data);
         }
-        if !Rc::ptr_eq(&docs_enum.payload.bytes, &self.input.bytes) {
-          docs_enum.payload.bytes = Rc::clone(&self.input.bytes);
+        if !Arc::ptr_eq(&docs_enum.payload.bytes, &self.input.bytes) {
+          docs_enum.payload.bytes = Arc::clone(&self.input.bytes);
         }
         docs_enum.reset_cursor(freq, position_index, self.payload_offset);
         docs_enum
@@ -1662,9 +1661,9 @@ impl TermsEnum for TVTermsEnum {
       None => TVPostingsEnum::with_term(
         freq,
         position_index,
-        Rc::clone(&self.term_data),
+        Arc::clone(&self.term_data),
         BytesRef::from_slice(
-          Rc::clone(&self.input.bytes),
+          Arc::clone(&self.input.bytes),
           self.payload_offset,
           self.payload_length,
         ),
@@ -1686,12 +1685,12 @@ impl TermsEnum for TVTermsEnum {
 }
 
 pub struct TVPostingsEnum {
-  term_data: Rc<TVTermData>,
+  term_data: Arc<TVTermData>,
   doc: i32,
   term_freq: usize,
   position_index: usize,
 
-  payload: BytesRef<Rc<Vec<u8>>>,
+  payload: BytesRef<Arc<Vec<u8>>>,
   base_payload_offset: usize,
   i: Option<usize>,
 
@@ -1699,8 +1698,8 @@ pub struct TVPostingsEnum {
   payload_offset: usize,
 }
 struct EmptyTVBuffers {
-  term_data: Rc<TVTermData>,
-  payload: Rc<Vec<u8>>,
+  term_data: Arc<TVTermData>,
+  payload: Arc<Vec<u8>>,
 }
 impl Default for TVPostingsEnum {
   fn default() -> Self {
@@ -1712,12 +1711,12 @@ impl TVPostingsEnum {
   pub fn new() -> Self {
     thread_local! {
       static EMPTY_BUFFERS: EmptyTVBuffers = EmptyTVBuffers {
-        term_data: Rc::new(TVTermData::default()),
-        payload: Rc::new(Vec::new()),
+        term_data: Arc::new(TVTermData::default()),
+        payload: Arc::new(Vec::new()),
       };
     }
     let (term_data, payload) =
-      EMPTY_BUFFERS.with(|buffers| (Rc::clone(&buffers.term_data), Rc::clone(&buffers.payload)));
+      EMPTY_BUFFERS.with(|buffers| (Arc::clone(&buffers.term_data), Arc::clone(&buffers.payload)));
     Self::with_term(
       0,
       0,
@@ -1733,8 +1732,8 @@ impl TVPostingsEnum {
   fn with_term(
     term_freq: usize,
     position_index: usize,
-    term_data: Rc<TVTermData>,
-    payloads: BytesRef<Rc<Vec<u8>>>,
+    term_data: Arc<TVTermData>,
+    payloads: BytesRef<Arc<Vec<u8>>>,
   ) -> Self {
     Self {
       term_data,
@@ -1757,8 +1756,8 @@ impl TVPostingsEnum {
     &mut self,
     freq: usize,
     position_index: usize,
-    term_data: Rc<TVTermData>,
-    payloads: BytesRef<Rc<Vec<u8>>>,
+    term_data: Arc<TVTermData>,
+    payloads: BytesRef<Arc<Vec<u8>>>,
   ) {
     self.term_data = term_data;
     self.payload.bytes = payloads.bytes;

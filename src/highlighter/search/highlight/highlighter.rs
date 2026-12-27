@@ -18,6 +18,7 @@ use super::default_encoder::DefaultEncoder;
 use super::encoder::Encoder;
 use super::formatter::Formatter;
 use super::fragmenter::Fragmenter;
+use super::highlighter_input::HighlighterStream;
 use super::scorer::Scorer;
 use super::simple_fragmenter::SimpleFragmenter;
 use super::simple_html_formatter::SimpleHTMLFormatter;
@@ -26,7 +27,7 @@ use super::token_group::TokenGroup;
 use crate::core::analysis::analyzer::Analyzer;
 use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::array_util::ArrayUtil;
-use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attributes};
+use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
@@ -100,9 +101,9 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
   ///
   /// An end offset beyond the text's length causes an
   /// [`InvalidTokenOffsetsError`](super::InvalidTokenOffsetsError).
-  pub fn get_best_fragment<TS: TokenStream<Attrs = Attributes>>(
+  pub fn get_best_fragment<TS: HighlighterStream>(
     &mut self,
-    token_stream: &mut TS,
+    token_stream: TS,
     text: &str,
   ) -> Result<Option<String>> {
     let results = self.get_best_fragments(token_stream, text, 1)?;
@@ -134,9 +135,9 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
   ///
   /// An end offset beyond the text's length causes an
   /// [`InvalidTokenOffsetsError`](super::InvalidTokenOffsetsError).
-  pub fn get_best_fragments<TS: TokenStream<Attrs = Attributes>>(
+  pub fn get_best_fragments<TS: HighlighterStream>(
     &mut self,
-    token_stream: &mut TS,
+    token_stream: TS,
     text: &str,
     max_num_fragments: i32,
   ) -> Result<Vec<String>> {
@@ -160,12 +161,15 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
   ///
   /// Accepts either a stream or a mutable borrow of one. The highlighter ends
   /// and closes the stream selected by the scorer after processing.
+  /// Pass a bare term-vector stream with
+  /// [`HighlighterInput::from_term_vector`](super::highlighter_input::HighlighterInput::from_term_vector)
+  /// to let the scorer query the full term vector.
   ///
   /// An end offset beyond the text's length causes an
   /// [`InvalidTokenOffsetsError`](super::InvalidTokenOffsetsError).
-  pub fn get_best_text_fragments<TS: TokenStream<Attrs = Attributes>>(
+  pub fn get_best_text_fragments<TS: HighlighterStream>(
     &mut self,
-    mut token_stream: TS,
+    token_stream: TS,
     text: &str,
     merge_contiguous_fragments: bool,
     max_num_fragments: i32,
@@ -173,7 +177,8 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
     let mut doc_frags = Vec::new();
     let mut new_text = String::new();
 
-    let attributes = token_stream.get_attribute_source_mut();
+    let mut input = token_stream.into_highlighter_input();
+    let attributes = input.stream.get_attribute_source_mut();
     attributes.ensure_packed_token_attributes(&[AttributeKey::CharTerm]);
     attributes.ensure_packed_token_attributes(&[AttributeKey::Offset]);
     let current_frag = TextFragment::new((), new_text.len(), doc_frags.len());
@@ -182,7 +187,7 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
     self
       .fragment_scorer
       .set_max_doc_chars_to_analyze(self.max_doc_chars_to_analyze);
-    let streams = self.fragment_scorer.init(token_stream)?;
+    let streams = self.fragment_scorer.init_with_input(input)?;
     self
       .fragment_scorer
       .start_fragment(&current_frag.with_marked_up_text(new_text.as_str()));
@@ -440,9 +445,9 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
   ///
   /// An end offset beyond the text's length causes an
   /// [`InvalidTokenOffsetsError`](super::InvalidTokenOffsetsError).
-  pub fn get_best_fragments_with_separator<TS: TokenStream<Attrs = Attributes>>(
+  pub fn get_best_fragments_with_separator<TS: HighlighterStream>(
     &mut self,
-    token_stream: &mut TS,
+    token_stream: TS,
     text: &str,
     max_num_fragments: i32,
     separator: &str,

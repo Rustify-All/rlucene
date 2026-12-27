@@ -64,9 +64,13 @@ pub struct TermVectorLeafReader<T> {
 
 impl<T: Terms> TermVectorLeafReader<T> {
   pub fn new(field: &str, terms: T) -> Result<Self> {
+    Self::from_shared_terms(field, Arc::new(terms))
+  }
+
+  pub(super) fn from_shared_terms(field: &str, terms: Arc<T>) -> Result<Self> {
     let fields = Arc::new(TermVectorFields {
       names: vec![field.to_owned()],
-      terms: Arc::new(terms),
+      terms,
     });
     let terms = &fields.terms;
 

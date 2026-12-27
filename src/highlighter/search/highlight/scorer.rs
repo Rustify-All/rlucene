@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use super::highlighter_input::HighlighterInput;
 use super::text_fragment::TextFragment;
 use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::attribute_source::Attributes;
@@ -37,6 +38,14 @@ pub trait Scorer {
     &mut self,
     token_stream: TS,
   ) -> Result<(Option<TS>, Self::Stream<TS>)>;
+
+  #[doc(hidden)]
+  fn init_with_input<TS: TokenStream<Attrs = Attributes>>(
+    &mut self,
+    input: HighlighterInput<TS>,
+  ) -> Result<(Option<TS>, Self::Stream<TS>)> {
+    self.init(input.stream)
+  }
 
   /// Called when a new fragment is started for consideration. The text produced
   /// so far is borrowed for this call.
