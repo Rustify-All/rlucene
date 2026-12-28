@@ -43,6 +43,7 @@ use crate::core::search::sort_field::{SortField, SortFieldType};
 use crate::core::search::term_query::TermQuery;
 use crate::core::search::top_docs::TopDocsLike;
 use crate::core::util::TryIntoInt;
+use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::numeric_utils::NumericUtils;
 use crate::test_framework::core::codecs::asserting_codec::AssertingCodec;
@@ -50,9 +51,10 @@ use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::query_utils::QueryUtils;
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, new_bytes_ref_from_bytes, new_bytes_ref_from_string, new_directory_shared,
-  new_searcher_with_reader, new_searcher_with_wrap, random,
+  new_searcher, new_searcher_with_reader, new_searcher_with_wrap, random,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
+use crate::test_framework::f64_equals;
 use rand::RngExt;
 use std::sync::Arc;
 
@@ -115,8 +117,8 @@ fn test_duel_point_numeric_sorted_with_skipper_range_query() -> Result<()> {
 
   let num_docs = at_least(&mut random, 1000);
   for _ in 0..num_docs {
-    let value = TestUtil::next_long(&mut random, -100, 10000);
     let mut doc = Document::new();
+    let value = TestUtil::next_long(&mut random, -100, 10000);
 
     doc.add(NumericDocValuesField::indexed_field("dv", value));
     doc.add(LongPoint::new("idx", [value])?);
@@ -146,8 +148,10 @@ fn test_duel_point_numeric_sorted_with_skipper_range_query() -> Result<()> {
     assert_same_matches(&searcher, q1, q2, false)?;
   }
 
-  Ok(())
+  searcher.get_index_reader().close()?;
+  dir.close()
 }
+
 fn do_test_duel_point_range_numeric_range_query(
   sorted_numeric: bool,
   max_values_per_doc: i32,
@@ -234,6 +238,9 @@ fn do_test_duel_point_range_numeric_range_query(
 
       assert_same_matches(&searcher, q1, q2, false)?;
     }
+
+    searcher.get_index_reader().close()?;
+    dir.close()?;
   }
 
   Ok(())
@@ -526,8 +533,7 @@ where
   T2: Into<Query>,
   crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
 {
-  let irc = searcher.get_top_reader_context();
-  let max_doc = irc.reader().max_doc()?;
+  let max_doc = searcher.get_index_reader().max_doc()?;
 
   let sort = if scores {
     Arc::new(Sort::get_relevance()?)
@@ -547,15 +553,11 @@ where
     assert_eq!(sd1.doc(), sd2.doc());
 
     if scores {
-      let sd1_score = sd1.score();
-      let sd2_score = sd2.score();
-      if sd1_score.is_nan() && sd2_score.is_nan() {
-        // true
-        continue;
-      } else {
-        let diff = (sd1_score - sd2_score).abs();
-        assert!(diff <= 1e-6, "score diff={} idx={}", diff, i);
-      }
+      assert!(f64_equals(
+        f64::from(sd1.score()),
+        f64::from(sd2.score()),
+        10e-7
+      ));
     }
   }
 
@@ -709,9 +711,7 @@ fn test_missing_field() -> Result<()> {
   let reader = iw.get_reader(&mut random)?;
   iw.close(&mut random)?;
 
-  let searcher = new_searcher_with_reader(reader)?;
-  let leaves = searcher.get_top_reader_context().leaves()?;
-  let ctx = &leaves[0];
+  let searcher = new_searcher(&mut random, reader)?;
 
   let queries: Vec<Query> = vec![
     NumericDocValuesField::new_slow_range_query("foo", 2, 4).into(),
@@ -737,11 +737,16 @@ fn test_missing_field() -> Result<()> {
   for query in queries {
     let rewritten = searcher.rewrite(query)?;
     let w = searcher.create_weight(rewritten, ScoreMode::Complete, 1.0)?;
-    assert!(w.scorer(ctx, &searcher)?.is_none());
+    assert!(
+      w.scorer(&searcher.get_leaf_contexts()?[0], &searcher)?
+        .is_none()
+    );
   }
 
-  Ok(())
+  searcher.get_index_reader().close()?;
+  dir.close()
 }
+
 #[test]
 fn test_slow_range_query_rewrite() -> Result<()> {
   let mut random = random();
@@ -749,7 +754,7 @@ fn test_slow_range_query_rewrite() -> Result<()> {
   let iw = RandomIndexWriter::new(&mut random, dir.clone())?;
   let reader = iw.get_reader(&mut random)?;
   iw.close(&mut random)?;
-  let searcher = new_searcher_with_reader(reader)?;
+  let searcher = new_searcher(&mut random, reader)?;
 
   QueryUtils::check_equal(
     &NumericDocValuesField::new_slow_range_query("foo", 10, 1)
@@ -764,8 +769,10 @@ fn test_slow_range_query_rewrite() -> Result<()> {
     &FieldExistsQuery::new("foo").into(),
   );
 
-  Ok(())
+  searcher.get_index_reader().close()?;
+  dir.close()
 }
+
 #[test]
 fn test_sorted_numeric_npe() -> Result<()> {
   let mut random = random();
@@ -784,7 +791,7 @@ fn test_sorted_numeric_npe() -> Result<()> {
   ];
 
   for &v in nums.iter() {
-    let mut doc = Document::default();
+    let mut doc = Document::new();
     let sortable = NumericUtils::double_to_sortable_long(v);
     doc.add(SortedNumericDocValuesField::new("dv", sortable));
     iw.add_document(&mut random, doc)?;
@@ -793,21 +800,31 @@ fn test_sorted_numeric_npe() -> Result<()> {
   iw.commit(&mut random)?;
 
   let reader = iw.get_reader(&mut random)?;
-  let searcher = new_searcher_with_reader(reader)?;
+  let searcher = new_searcher(&mut random, reader)?;
   iw.close(&mut random)?;
 
   let lo = NumericUtils::double_to_sortable_long(8.701032080293731E-226_f64);
   let hi = NumericUtils::double_to_sortable_long(2.0801416404385346E-41_f64);
 
-  let max_doc = searcher.get_index_reader().max_doc()?;
-  let q1 = SortedNumericDocValuesField::new_slow_range_query("dv", lo, hi);
-  let max_doc: usize = max_doc.try_convert()?;
-  searcher.search_with_sort(q1, max_doc, Sort::get_index_order()?)?;
+  let query = SortedNumericDocValuesField::new_slow_range_query("dv", lo, hi);
+  // TODO: assert expected matches
+  searcher.search_with_sort(
+    query,
+    searcher.get_index_reader().max_doc()?.try_convert()?,
+    Sort::get_index_order()?,
+  )?;
 
-  let q2 = SortedNumericDocValuesField::new_slow_range_query("dv", hi, lo);
-  searcher.search_with_sort(q2, max_doc, Sort::get_index_order()?)?;
+  // swap order, should still work
+  let query = SortedNumericDocValuesField::new_slow_range_query("dv", hi, lo);
+  // TODO: assert expected matches
+  searcher.search_with_sort(
+    query,
+    searcher.get_index_reader().max_doc()?.try_convert()?,
+    Sort::get_index_order()?,
+  )?;
 
-  Ok(())
+  searcher.get_index_reader().close()?;
+  dir.close()
 }
 #[test]
 fn test_set_equals() -> Result<()> {

@@ -37,7 +37,7 @@ use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::search::query_utils::QueryUtils;
 use crate::test_framework::core::util::lucene_test_case::{
-  at_least, new_directory_shared, new_index_writer_config, new_searcher_with_reader, random,
+  at_least, new_directory_shared, new_index_writer_config, new_searcher, random,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use rand::RngExt;
@@ -51,6 +51,7 @@ fn test_use_index_for_selective_queries() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
 
   let mut iwc = new_index_writer_config(&mut random)?;
+  // relies on costs and PointValues.estimateCost so we need the default codec
   iwc.set_codec(TestUtil::get_default_codec());
 
   let writer = IndexWriter::new(dir.clone(), iwc)?;
@@ -75,7 +76,7 @@ fn test_use_index_for_selective_queries() -> Result<()> {
 
   writer.force_merge(1)?;
   let reader = directory_reader::open_from_writer(&writer)?;
-  let mut searcher = new_searcher_with_reader(reader)?;
+  let mut searcher = new_searcher(&mut random, reader)?;
   searcher.set_query_cache(None);
 
   // The term query is more selective, so the IndexOrDocValuesQuery should use doc values
@@ -94,8 +95,9 @@ fn test_use_index_for_selective_queries() -> Result<()> {
 
   let rewritten_q1 = searcher.rewrite(q1)?;
   let w1 = searcher.create_weight(rewritten_q1, ScoreMode::Complete, 1.0)?;
-  let leaves = searcher.get_leaf_contexts()?;
-  let s1 = w1.scorer(&leaves[0], &searcher)?.unwrap();
+  let s1 = w1
+    .scorer(&searcher.get_leaf_contexts()?[0], &searcher)?
+    .unwrap();
   assert!(s1.has_two_phase_iterator() == crate::core::search::scorer::TwoPhaseState::Yes); // means we use doc values
 
   // The term query is less selective, so the IndexOrDocValuesQuery should use points
@@ -115,7 +117,7 @@ fn test_use_index_for_selective_queries() -> Result<()> {
   let rewritten_q2 = searcher.rewrite(q2)?;
   let w2 = searcher.create_weight(rewritten_q2, ScoreMode::Complete, 1.0)?;
   let s2 = w2
-    .scorer(&leaves[0], &searcher)?
+    .scorer(&searcher.get_leaf_contexts()?[0], &searcher)?
     .ok_or_else(|| LuceneError::illegal_state("scorer is None"))?;
   assert!(s2.has_two_phase_iterator() == crate::core::search::scorer::TwoPhaseState::No); // means we use points
 
@@ -130,6 +132,7 @@ fn test_use_index_for_selective_multi_value_queries() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
 
   let mut iwc = new_index_writer_config(&mut random)?;
+  // relies on costs and PointValues.estimateCost so we need the default codec
   iwc.set_codec(TestUtil::get_default_codec());
   let writer = IndexWriter::new(dir.clone(), iwc)?;
 
@@ -155,7 +158,7 @@ fn test_use_index_for_selective_multi_value_queries() -> Result<()> {
 
   writer.force_merge(1)?;
   let reader = directory_reader::open_from_writer(&writer)?;
-  let mut searcher = new_searcher_with_reader(reader)?;
+  let mut searcher = new_searcher(&mut random, reader)?;
   searcher.set_query_cache(None);
 
   // The term query is less selective, so the IndexOrDocValuesQuery should use points
@@ -174,8 +177,9 @@ fn test_use_index_for_selective_multi_value_queries() -> Result<()> {
 
   let rewritten_q1 = searcher.rewrite(q1)?;
   let w1 = searcher.create_weight(rewritten_q1, ScoreMode::Complete, 1.0)?;
-  let leaves = searcher.get_leaf_contexts()?;
-  let s1 = w1.scorer(&leaves[0], &searcher)?.unwrap();
+  let s1 = w1
+    .scorer(&searcher.get_leaf_contexts()?[0], &searcher)?
+    .unwrap();
   assert!(s1.has_two_phase_iterator() == crate::core::search::scorer::TwoPhaseState::No); // means we use points
 
   // The term query is less selective, so the IndexOrDocValuesQuery should use points
@@ -194,7 +198,9 @@ fn test_use_index_for_selective_multi_value_queries() -> Result<()> {
 
   let rewritten_q2 = searcher.rewrite(q2)?;
   let w2 = searcher.create_weight(rewritten_q2, ScoreMode::Complete, 1.0)?;
-  let s2 = w2.scorer(&leaves[0], &searcher)?.unwrap();
+  let s2 = w2
+    .scorer(&searcher.get_leaf_contexts()?[0], &searcher)?
+    .unwrap();
   assert!(s2.has_two_phase_iterator() == crate::core::search::scorer::TwoPhaseState::No); // means we use points
 
   // The term query is more selective, so the IndexOrDocValuesQuery should use doc values
@@ -213,19 +219,24 @@ fn test_use_index_for_selective_multi_value_queries() -> Result<()> {
 
   let rewritten_q3 = searcher.rewrite(q3)?;
   let w3 = searcher.create_weight(rewritten_q3, ScoreMode::Complete, 1.0)?;
-  let s3 = w3.scorer(&leaves[0], &searcher)?.unwrap();
+  let s3 = w3
+    .scorer(&searcher.get_leaf_contexts()?[0], &searcher)?
+    .unwrap();
   assert!(s3.has_two_phase_iterator() == crate::core::search::scorer::TwoPhaseState::Yes); // means we use doc values
 
   searcher.get_index_reader().close()?;
   writer.close()?;
   dir.close()
 }
+
+// Weight#count is delegated to the inner weight
 #[test]
 fn test_query_matches_count() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
 
   let mut iwc = new_index_writer_config(&mut random)?;
+  // relies on costs and PointValues.estimateCost so we need the default codec
   iwc.set_codec(TestUtil::get_default_codec());
   let writer = IndexWriter::new(dir.clone(), iwc)?;
 
@@ -239,7 +250,7 @@ fn test_query_matches_count() -> Result<()> {
 
   writer.force_merge(1)?;
   let reader = directory_reader::open_from_writer(&writer)?;
-  let searcher = new_searcher_with_reader(reader)?;
+  let searcher = new_searcher(&mut random, reader)?;
 
   let query = IndexOrDocValuesQuery::new(
     LongPoint::new_exact_query("f2", 42i64)?,
@@ -251,10 +262,8 @@ fn test_query_matches_count() -> Result<()> {
   let search_count = searcher.count(query.clone())?;
 
   let weight = searcher.create_weight(query, ScoreMode::Complete, 1.0)?;
-  let leaves = searcher.get_leaf_contexts()?;
-
   let mut weight_count = 0;
-  for leaf in leaves {
+  for leaf in searcher.get_leaf_contexts()? {
     weight_count += weight.count(leaf, &searcher)?;
   }
 

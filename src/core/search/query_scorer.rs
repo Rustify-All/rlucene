@@ -46,7 +46,9 @@ use crate::core::search::approximation_disi::ApproximationDISI;
 use crate::core::search::block_max_conjunction_scorer::BlockMaxConjunctionScorer;
 use crate::core::search::boolean_scorer_supplier::FilterScorerImpl;
 use crate::core::search::conjunction_scorer::ConjunctionScorer;
-use crate::core::search::constant_score_scorer::ConstantScoreScorer;
+use crate::core::search::constant_score_scorer::{
+  ConstantScoreScorer, ConstantScoreTwoPhaseScorer, TopTpiState, TpiState,
+};
 use crate::core::search::disjunction_disi_approximation::DisjunctionDISIApproximation;
 use crate::core::search::disjunction_max_scorer::DisjunctionMaxScorer;
 use crate::core::search::disjunction_scorer::DisjunctionScorer;
@@ -71,6 +73,7 @@ use crate::core::search::phrase_weight::SimScorerType;
 use crate::core::search::req_excl_scorer::ReqExclScorer;
 use crate::core::search::req_opt_sum_scorer::ReqOptSumScorer;
 use crate::core::search::scorable::{ChildScorable, FixedScore, Scorable};
+use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::scorer::{Scorer, ScorerEnum2, ScorerEnum3, ScorerEnum4, TwoPhaseState};
 use crate::core::search::scorer_types::{LeafScorerTypes, ScorerTypes};
 use crate::core::search::similarities_impl::similarities::SimilaritySimScorer;
@@ -476,10 +479,10 @@ type OwnedSortedSet<ST> = SortedSetDocValuesEnum2<
 >;
 type SingletonNumeric<ST> = <OwnedSortedNumeric<ST> as SortedNumericDocValues>::NumericDocValues;
 type SingletonSorted<ST> = <OwnedSortedSet<ST> as SortedSetDocValues>::SortedDocValues;
-type NumericRangeTwoPhase<ST> = TwoPhaseIteratorEnum2<
-  sorted_numeric_doc_values_range_query::TwoPhaseIterator3<SingletonNumeric<ST>>,
-  sorted_numeric_doc_values_range_query::TwoPhaseIterator4<OwnedSortedNumeric<ST>>,
->;
+type NumericRangeSingleton<ST> =
+  sorted_numeric_doc_values_range_query::TwoPhaseIterator3<SingletonNumeric<ST>>;
+type NumericRangeMulti<ST> =
+  sorted_numeric_doc_values_range_query::TwoPhaseIterator4<OwnedSortedNumeric<ST>>;
 type NumericSetTwoPhase<ST> = TwoPhaseIteratorEnum2<
   sorted_numeric_doc_values_set_query::TwoPhaseIterator1<SingletonNumeric<ST>>,
   sorted_numeric_doc_values_set_query::TwoPhaseIterator2<OwnedSortedNumeric<ST>>,
@@ -711,10 +714,14 @@ scorer_nodes! {
     LatLonShapeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<lat_lon_doc_values_query::LatLonDocValuesTwoPhaseIterator<ST::SortedNumeric, LatLonGeometryType<LatLonGeometryEnumComponent2D>>>> => test,
     XYShape: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<xy_doc_values_point_in_geometry_query::XYDocValuesPointInGeometryTPI<ST::SortedNumeric, Arc<XYGeometryType<<XYGeometryEnum as Geometry>::Component2D>>>>> => test,
     XYShapeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<xy_doc_values_point_in_geometry_query::XYDocValuesPointInGeometryTPI<ST::SortedNumeric, Arc<XYGeometryType<<XYGeometryEnum as Geometry>::Component2D>>>>> => test,
-    NumericRange: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<NumericRangeTwoPhase<ST>>> => test,
-    NumericRangeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<NumericRangeTwoPhase<ST>>> => test,
-    NumericRangeWithSkip: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<DocValuesRangeIterator<NumericRangeTwoPhase<ST>, ST::Skipper>>> => test,
-    NumericRangeWithSkipTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<DocValuesRangeIterator<NumericRangeTwoPhase<ST>, ST::Skipper>>> => test,
+    NumericRangeSingleton: ConstantScoreScorer<TpiState<NumericRangeSingleton<ST>>> => test,
+    NumericRangeSingletonTop: ConstantScoreScorer<TopTpiState<NumericRangeSingleton<ST>>> => test,
+    NumericRangeSingletonWithSkip: ConstantScoreScorer<TpiState<DocValuesRangeIterator<NumericRangeSingleton<ST>, ST::Skipper>>> => test,
+    NumericRangeSingletonWithSkipTop: ConstantScoreScorer<TopTpiState<DocValuesRangeIterator<NumericRangeSingleton<ST>, ST::Skipper>>> => test,
+    NumericRangeMulti: ConstantScoreScorer<TpiState<NumericRangeMulti<ST>>> => test,
+    NumericRangeMultiTop: ConstantScoreScorer<TopTpiState<NumericRangeMulti<ST>>> => test,
+    NumericRangeMultiWithSkip: ConstantScoreScorer<TpiState<DocValuesRangeIterator<NumericRangeMulti<ST>, ST::Skipper>>> => test,
+    NumericRangeMultiWithSkipTop: ConstantScoreScorer<TopTpiState<DocValuesRangeIterator<NumericRangeMulti<ST>, ST::Skipper>>> => test,
     NumericSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<NumericSetTwoPhase<ST>>> => test,
     NumericSetTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<NumericSetTwoPhase<ST>>> => test,
     SortedRange: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<SortedRangeTwoPhase<ST>>> => test,
@@ -778,6 +785,28 @@ scorer_nodes! {
 impl<ST: ScorerTypes> BuiltinQueryScorer<ST> {
   pub fn new<S: IntoQueryScorer<ST>>(scorer: S) -> Self {
     scorer.into_query_scorer()
+  }
+
+  // Keep the singleton or multi-valued iterator concrete, including inside the skipper.
+  pub(crate) fn from_doc_values_range<T: TwoPhaseIterator>(
+    score: f32,
+    score_mode: ScoreMode,
+    iterator: T,
+    skipper: Option<ST::Skipper>,
+    lower_value: i64,
+    upper_value: i64,
+  ) -> Self
+  where
+    ConstantScoreTwoPhaseScorer<T>: IntoQueryScorer<ST>,
+    ConstantScoreTwoPhaseScorer<DocValuesRangeIterator<T, ST::Skipper>>: IntoQueryScorer<ST>,
+  {
+    if let Some(skipper) = skipper {
+      let iterator =
+        DocValuesRangeIterator::new(iterator, skipper, lower_value, upper_value, false);
+      Self::new(ConstantScoreScorer::from_tpi(score, score_mode, iterator))
+    } else {
+      Self::new(ConstantScoreScorer::from_tpi(score, score_mode, iterator))
+    }
   }
 }
 

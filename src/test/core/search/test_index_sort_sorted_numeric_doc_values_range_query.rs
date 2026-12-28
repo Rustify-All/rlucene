@@ -23,8 +23,8 @@ use crate::core::index::index_reader::IndexReader;
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::index_writer_config::IndexWriterConfig;
 use crate::test_framework::core::util::lucene_test_case::{
-  at_least, new_directory_shared, new_index_writer_config_with_analyzer, new_searcher_with_reader,
-  random,
+  at_least, new_directory_shared, new_index_writer_config_with_analyzer, new_searcher,
+  new_searcher_with_reader, random,
 };
 
 use crate::core::search::boolean_query::Builder;
@@ -42,6 +42,7 @@ use crate::core::search::sorted_numeric_sort_field::SortedNumericSortField;
 use crate::core::search::top_docs::TopDocsLike;
 use crate::core::search::weight::Weight;
 use crate::core::store::directory::Directory;
+use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::{HasIdentity, TryIntoInt};
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
@@ -516,16 +517,16 @@ fn test_no_index_sort() -> Result<()> {
   writer.add_document(&mut random, create_document("field", 0))?;
   test_index_sort_optimization_deactivated(&mut random, &writer)?;
   writer.close(&mut random)?;
-  Ok(())
+  dir.close()
 }
 
 /// Test that the index sort optimization is not activated when the sort is on the wrong field.
 #[test]
 fn test_index_sort_on_wrong_field() -> Result<()> {
   let mut random = random();
+  let dir = new_directory_shared(&mut random)?;
   let mock = MockAnalyzer::new(&mut random);
   let mut iwc = IndexWriterConfig::with_analyzer(mock)?;
-  let dir = new_directory_shared(&mut random)?;
   let sort_field = SortedNumericSortField::new("other-field", SortFieldType::Long)?;
   let sort = Sort::with_fields(vec![sort_field])?;
   iwc.set_index_sort(sort)?;
@@ -533,7 +534,7 @@ fn test_index_sort_on_wrong_field() -> Result<()> {
   writer.add_document(&mut random, create_document("field", 0))?;
   test_index_sort_optimization_deactivated(&mut random, &writer)?;
   writer.close(&mut random)?;
-  Ok(())
+  dir.close()
 }
 
 #[test]
@@ -551,6 +552,7 @@ fn test_other_sort_types() -> Result<()> {
     writer.add_document(&mut random, create_document("field", 0))?;
     test_index_sort_optimization_deactivated(&mut random, &writer)?;
     writer.close(&mut random)?;
+    dir.close()?;
   }
 
   Ok(())
@@ -575,7 +577,7 @@ fn test_multi_doc_values() -> Result<()> {
   test_index_sort_optimization_deactivated(&mut random, &writer)?;
 
   writer.close(&mut random)?;
-  Ok(())
+  dir.close()
 }
 
 fn test_index_sort_optimization_deactivated<R, D>(
@@ -587,18 +589,17 @@ where
   D: Directory + 'static,
 {
   let reader = writer.get_reader(random)?;
-  let searcher = new_searcher_with_reader(reader)?;
+  let searcher = new_searcher(random, reader)?;
   let query = create_query("field", 0, 0);
   let weight = query.create_weight(&searcher, &ScoreMode::TopScores, 1.0)?;
+
+  // Check that the two-phase iterator is not null, indicating that we've fallen
+  // back to SortedNumericDocValuesField.newSlowRangeQuery.
   for ctx in searcher.get_leaf_contexts()? {
-    let mut scorer = weight.scorer(ctx, &searcher)?;
-    assert!(
-      scorer.as_mut().unwrap().has_two_phase_iterator() == TwoPhaseState::Yes
-        || scorer.as_mut().unwrap().has_two_phase_iterator()
-          == crate::core::search::scorer::TwoPhaseState::Yes
-    );
+    let scorer = weight.scorer(ctx, &searcher)?.unwrap();
+    assert_eq!(TwoPhaseState::Yes, scorer.has_two_phase_iterator());
   }
-  Ok(())
+  searcher.get_index_reader().close()
 }
 
 #[test]

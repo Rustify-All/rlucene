@@ -30,7 +30,6 @@ use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
 use crate::core::search::doc_id_set_iterator::{
   AllDISI, DocIdSetIterator, DocIdSetIteratorEnum2, EmptyDISI, RangeDISI,
 };
-use crate::core::search::doc_values_range_iterator::DocValuesRangeIterator;
 use crate::core::search::explanation::Explanation;
 use crate::core::search::field_exists_query::FieldExistsQuery;
 use crate::core::search::index_searcher::IndexSearcher;
@@ -41,7 +40,7 @@ use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::segment_cacheable::SegmentCacheable;
 use crate::core::search::similarities_impl::similarities::Similarity;
-use crate::core::search::two_phase_iterator::{TwoPhaseIterator, TwoPhaseIteratorEnum2};
+use crate::core::search::two_phase_iterator::TwoPhaseIterator;
 use crate::core::search::weight::{DefaultScorerSupplier, Weight};
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::Result;
@@ -322,69 +321,61 @@ where
     {
       return Ok(None);
     }
-    let mut skipper_opt = context.reader().get_doc_values_skipper(&self.query.field)?;
-    if let Some(ref skipper) = skipper_opt {
+    let mut skipper = context.reader().get_doc_values_skipper(&self.query.field)?;
+    if let Some(ref skipper) = skipper {
       if skipper.min_value() > self.query.upper_value
         || skipper.max_value() < self.query.lower_value
       {
         return Ok(None);
       }
-
       if skipper.doc_count() == context.reader().max_doc()?
         && skipper.min_value() >= self.query.lower_value
         && skipper.max_value() <= self.query.upper_value
       {
-        let iter = AllDISI::new(skipper.doc_count());
-        let scorer = ConstantScoreScorer::from_disi(self.base.score(), self.score_mode, iter);
-        return Ok(Some(DefaultScorerSupplier::new(QueryWeightSsScorer::<
-          IRC,
-          SIM,
-        >::new(scorer))));
-      }
-    }
-    let mut values = DocValues::get_sorted_numeric(context.reader(), &self.query.field)?;
-    let iterator = if values.is_single_valued() {
-      let mut singleton = DocValues::unwrap_singleton_numeric(&mut values)?;
-      match skipper_opt {
-        Some(ref mut skipper) => {
-          let ps_iterator_opt = self.get_doc_id_set_iterator_or_null_for_primary_sort(
-            context.reader(),
-            &mut singleton,
-            skipper,
-          )?;
-          if let Some(ps_iterator) = ps_iterator_opt {
-            let v = DefaultScorerSupplier::new(QueryWeightSsScorer::<IRC, SIM>::new(
-              ConstantScoreScorer::from_disi(self.base.score(), self.score_mode, ps_iterator),
-            ));
-            return Ok(Some(v));
-          } else {
-            TwoPhaseIteratorEnum2::A(TwoPhaseIterator3::new(singleton, &self.query))
-          }
-        },
-        None => TwoPhaseIteratorEnum2::A(TwoPhaseIterator3::new(singleton, &self.query)),
-      }
-    } else {
-      TwoPhaseIteratorEnum2::B(TwoPhaseIterator4::new(values, &self.query))
-    };
-    match skipper_opt {
-      Some(skipper) => {
-        let v = DocValuesRangeIterator::new(
-          iterator,
-          skipper,
-          self.query.lower_value,
-          self.query.upper_value,
-          false,
+        let scorer = ConstantScoreScorer::from_disi(
+          self.base.score(),
+          self.score_mode,
+          AllDISI::new(skipper.doc_count()),
         );
-        let scorer = ConstantScoreScorer::from_tpi(self.base.score(), self.score_mode, v);
-        let v = DefaultScorerSupplier::new(QueryWeightSsScorer::<IRC, SIM>::new(scorer));
-        Ok(Some(v))
-      },
-      None => {
-        let scorer = ConstantScoreScorer::from_tpi(self.base.score(), self.score_mode, iterator);
-        let v = DefaultScorerSupplier::new(QueryWeightSsScorer::<IRC, SIM>::new(scorer));
-        Ok(Some(v))
-      },
+        let scorer = QueryWeightSsScorer::<IRC, SIM>::new(scorer);
+        return Ok(Some(DefaultScorerSupplier::new(scorer)));
+      }
     }
+
+    let mut values = DocValues::get_sorted_numeric(context.reader(), &self.query.field)?;
+    let scorer = if values.is_single_valued() {
+      let mut singleton = DocValues::unwrap_singleton_numeric(&mut values)?;
+      if let Some(ref mut skipper) = skipper
+        && let Some(ps_iterator) = self.get_doc_id_set_iterator_or_null_for_primary_sort(
+          context.reader(),
+          &mut singleton,
+          skipper,
+        )?
+      {
+        let scorer =
+          ConstantScoreScorer::from_disi(self.base.score(), self.score_mode, ps_iterator);
+        let scorer = QueryWeightSsScorer::<IRC, SIM>::new(scorer);
+        return Ok(Some(DefaultScorerSupplier::new(scorer)));
+      }
+      QueryWeightSsScorer::<IRC, SIM>::from_doc_values_range(
+        self.base.score(),
+        self.score_mode,
+        TwoPhaseIterator3::new(singleton, &self.query),
+        skipper,
+        self.query.lower_value,
+        self.query.upper_value,
+      )
+    } else {
+      QueryWeightSsScorer::<IRC, SIM>::from_doc_values_range(
+        self.base.score(),
+        self.score_mode,
+        TwoPhaseIterator4::new(values, &self.query),
+        skipper,
+        self.query.lower_value,
+        self.query.upper_value,
+      )
+    };
+    Ok(Some(DefaultScorerSupplier::new(scorer)))
   }
 }
 pub type DISI = DocIdSetIteratorEnum2<EmptyDISI, RangeDISI>;
@@ -457,7 +448,7 @@ where
   }
 
   fn match_cost(&self) -> f32 {
-    2f32
+    2.0 // 2 comparisons
   }
 }
 
@@ -528,23 +519,20 @@ where
   S: SortedNumericDocValues,
 {
   fn matches(&mut self) -> Result<bool> {
-    let lower = self.lower_value;
-    let upper = self.upper_value;
     let count = self.value.doc_value_count()?;
     for _ in 0..count {
       let value = self.value.next_value()?;
-
-      if value < lower {
+      if value < self.lower_value {
         continue;
       }
-      return Ok(value <= upper);
+      // Values are sorted, so the first value that is >= lower_value is our best candidate.
+      return Ok(value <= self.upper_value);
     }
-
-    Ok(false)
+    Ok(false) // all values were < lower_value
   }
 
   fn match_cost(&self) -> f32 {
-    2f32
+    2.0 // 2 comparisons
   }
 }
 
