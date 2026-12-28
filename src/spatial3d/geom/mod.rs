@@ -36,6 +36,11 @@
 //! The [bounding box factory](geo_bbox_factory::GeoBBoxFactory) selects a
 //! rectangle, zone, slice, line, point or the whole world from its angular
 //! limits. Longitude intervals can cross the date line.
+//!
+//! The [circle factory](geo_circle_factory::GeoCircleFactory) uses a single
+//! plane for a standard circle or a series of bounded planes for a specified
+//! surface distance and accuracy. An [S2 cell](geo_s2_shape::GeoS2Shape)
+//! is a convex polygon with four edges.
 pub mod arc_distance;
 pub mod base_planet_object;
 pub mod base_xyz_solid;
@@ -61,6 +66,7 @@ pub mod geo_bbox;
 pub mod geo_bbox_factory;
 pub mod geo_bounds;
 pub mod geo_circle;
+pub mod geo_circle_factory;
 pub mod geo_composite_area_shape;
 pub mod geo_composite_membership_shape;
 pub mod geo_composite_polygon;
@@ -71,6 +77,7 @@ pub mod geo_degenerate_point;
 pub mod geo_degenerate_vertical_line;
 pub mod geo_distance;
 pub mod geo_distance_shape;
+pub mod geo_exact_circle;
 pub mod geo_latitude_zone;
 pub mod geo_longitude_slice;
 pub mod geo_membership_shape;
@@ -83,10 +90,13 @@ pub mod geo_point_shape;
 pub mod geo_point_shape_factory;
 pub mod geo_polygon;
 pub mod geo_rectangle;
+pub mod geo_s2_shape;
+pub mod geo_s2_shape_factory;
 pub mod geo_shape;
 pub mod geo_sizeable;
 pub mod geo_south_latitude_zone;
 pub mod geo_south_rectangle;
+pub mod geo_standard_circle;
 pub mod geo_wide_degenerate_horizontal_line;
 pub mod geo_wide_longitude_slice;
 pub mod geo_wide_north_rectangle;

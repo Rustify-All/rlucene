@@ -14,9 +14,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::core::util::error::lucene_error::{LuceneError, Result};
-use crate::spatial3d::geom::geo_area::{CONTAINS, DISJOINT, OVERLAPS, WITHIN};
+use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
+use crate::spatial3d::geom::geo_area::{CONTAINS, DISJOINT, GeoArea, OVERLAPS, WITHIN};
+use crate::spatial3d::geom::geo_circle::GeoCircleEnum;
+use crate::spatial3d::geom::geo_circle_factory::GeoCircleFactory;
 use crate::spatial3d::geom::geo_point::GeoPoint;
+use crate::spatial3d::geom::geo_shape::GeoShape;
 use crate::spatial3d::geom::membership::Membership;
 use crate::spatial3d::geom::planet_model::{PlanetModel, SPHERE, WGS84};
 use crate::spatial3d::geom::standard_objects::GeoAreaShapeEnum;
@@ -29,8 +32,13 @@ use std::sync::Arc;
 #[allow(dead_code)] // for quick search
 struct RandomGeo3dShapeGenerator;
 
+/// Maximum attempts to build a shape satisfying one set of constraints.
+const MAX_SHAPE_ITERATIONS: usize = 20;
 /// Maximum attempts to find a point satisfying one set of constraints.
 const MAX_POINT_ITERATIONS: usize = 1000;
+
+/// Selects an exact circle with a random surface radius and accuracy.
+pub(super) const EXACT_CIRCLE: i32 = 11;
 
 /// Forks a private generator from the current test's random stream.
 fn random<R: Rng + ?Sized>(context: &mut R) -> StdRng {
@@ -94,12 +102,111 @@ fn random_geo_point_with_constraints<R: Rng + ?Sized>(
   Ok(None)
 }
 
+/// Generate an area of the requested type, retrying with fresh constraints until successful.
+pub(super) fn random_geo_area_shape<R: Rng + ?Sized>(
+  context: &mut R,
+  shape_type: i32,
+  planet_model: &Arc<PlanetModel>,
+) -> Result<GeoAreaShapeEnum> {
+  loop {
+    if let Some(shape) = random_geo_area_shape_with_constraints(
+      context,
+      shape_type,
+      planet_model,
+      &Constraints::default(),
+    )? {
+      return Ok(shape);
+    }
+  }
+}
+
+/// Return no area if the generator exhausts its attempts under these constraints.
+fn random_geo_area_shape_with_constraints<R: Rng + ?Sized>(
+  context: &mut R,
+  shape_type: i32,
+  planet_model: &Arc<PlanetModel>,
+  constraints: &Constraints,
+) -> Result<Option<GeoAreaShapeEnum>> {
+  random_geo_shape_with_constraints(context, shape_type, planet_model, constraints)
+}
+
+/// Dispatch to the generator for the requested shape type.
+fn random_geo_shape_with_constraints<R: Rng + ?Sized>(
+  context: &mut R,
+  shape_type: i32,
+  planet_model: &Arc<PlanetModel>,
+  constraints: &Constraints,
+) -> Result<Option<GeoAreaShapeEnum>> {
+  match shape_type {
+    EXACT_CIRCLE => Ok(exact_circle(context, planet_model, constraints)?.map(Into::into)),
+    _ => Err(LuceneError::illegal_state("Unexpected shape type")),
+  }
+}
+
+/// Try a new center, radius and accuracy if a circle cannot be constructed or
+/// fails a required relationship. Only illegal arguments are retried.
+fn exact_circle<R: Rng + ?Sized>(
+  context: &mut R,
+  planet_model: &Arc<PlanetModel>,
+  constraints: &Constraints,
+) -> Result<Option<GeoCircleEnum>> {
+  let mut iterations = 0;
+  while iterations < MAX_SHAPE_ITERATIONS {
+    iterations += 1;
+    let Some(center) = random_geo_point_with_constraints(context, planet_model, constraints)?
+    else {
+      continue;
+    };
+    let radius = random_cutoff_angle(context);
+    let pow: i32 = random(context).random_range(0..10) + 3;
+    let accuracy = random(context).random::<f64>() * 10.0_f64.powi(-pow);
+    let candidate = GeoCircleFactory::make_exact_geo_circle(
+      Arc::clone(planet_model),
+      center.get_latitude(),
+      center.get_longitude(),
+      radius,
+      accuracy,
+    )
+    .and_then(|circle| {
+      if !constraints.valid(Some(&circle))? {
+        return Ok(None);
+      }
+      Ok(Some(circle))
+    });
+    match candidate {
+      Ok(None) => continue,
+      Err(error) if matches!(error.kind(), LuceneErrorKind::IllegalArgument(_)) => continue,
+      result => return result,
+    }
+  }
+  Ok(None)
+}
+
+/// Sample a cutoff angle in radians from zero up to π.
+fn random_cutoff_angle<R: Rng + ?Sized>(context: &mut R) -> f64 {
+  context.random::<f64>() * PI
+}
+
 /// Each area constrains the relationship of the shape being generated.
+#[derive(Default)]
 struct Constraints {
   relationships: HashMap<GeoAreaShapeEnum, i32>,
 }
 
 impl Constraints {
+  /// A candidate must exist and satisfy the relationship with each constraining area.
+  fn valid<S: GeoShape>(&self, shape: Option<&S>) -> Result<bool> {
+    let Some(shape) = shape else {
+      return Ok(false);
+    };
+    for (constraint, &relationship) in &self.relationships {
+      if constraint.get_relationship(shape)? != relationship {
+        return Ok(false);
+      }
+    }
+    Ok(true)
+  }
+
   /// Rejects a candidate as soon as it violates any point constraint.
   fn is_within(&self, point: &GeoPoint) -> Result<bool> {
     for (shape, &relationship) in &self.relationships {

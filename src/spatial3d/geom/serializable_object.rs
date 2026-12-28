@@ -97,7 +97,7 @@ fn read_object_of_class_with_planet_model<R: Read + ?Sized>(
   // Select one concrete stream constructor by class code. Constructor failures
   // are wrapped only after a matching class has been found.
   macro_rules! read_registered {
-    ($($module:ident::$bbox:ident),+ $(,)?) => {
+    ($($kind:ident { $($module:ident::$shape:ident),+ $(,)? })+) => {
       match class {
         StandardObjects::GeoPoint => invoke_constructor(class, || {
           GeoPoint::read_with_planet_model(&planet_model, input_stream)
@@ -111,9 +111,9 @@ fn read_object_of_class_with_planet_model<R: Read + ?Sized>(
         StandardObjects::GeoCompositeAreaShape => invoke_constructor(class, || {
           GeoCompositeAreaShape::read(planet_model, input_stream)
         }).map(SpatialObject::GeoCompositeAreaShape),
-        $(StandardObjects::$bbox => invoke_constructor(class, || {
-          super::$module::$bbox::read(planet_model, input_stream)
-        }).map(SpatialObject::$bbox),)+
+        $($(StandardObjects::$shape => invoke_constructor(class, || {
+          super::$module::$shape::read(planet_model, input_stream)
+        }).map(SpatialObject::$shape),)+)+
         _ => Err(missing_constructor(
           class,
           "org.apache.lucene.spatial3d.geom.PlanetModel,java.io.InputStream",
@@ -121,7 +121,7 @@ fn read_object_of_class_with_planet_model<R: Read + ?Sized>(
       }
     };
   }
-  super::standard_objects::bbox_classes!(read_registered)
+  super::standard_objects::shape_classes!(read_registered)
 }
 
 /// Selects the constructor that takes only a stream.

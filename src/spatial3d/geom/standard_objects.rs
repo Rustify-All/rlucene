@@ -27,9 +27,12 @@ use super::geo_area_shape::GeoAreaShape;
 use super::geo_base_composite_shape::CompositeMember;
 use super::geo_bbox::GeoBBox;
 use super::geo_bounds::GeoBounds;
+use super::geo_circle::GeoCircle;
 use super::geo_composite_area_shape::GeoCompositeAreaShape;
 use super::geo_composite_membership_shape::GeoCompositeMembershipShape;
 use super::geo_composite_polygon::GeoCompositePolygon;
+use super::geo_distance::GeoDistance;
+use super::geo_distance_shape::GeoDistanceShape;
 use super::geo_membership_shape::GeoMembershipShape;
 use super::geo_outside_distance::GeoOutsideDistance;
 use super::geo_point::GeoPoint;
@@ -338,40 +341,145 @@ macro_rules! area_members {
   };
 }
 
-// The factory result and stream constructors must agree on the concrete
-// classes. Declare them once, in the order of their standard class codes.
-macro_rules! bbox_classes {
+// The same concrete classes are used by the factories, composite members
+// and stream constructors. A degenerate point belongs to both the box and
+// circle interfaces, but has only one stream constructor.
+macro_rules! shape_classes {
   ($consumer:ident) => {
     $consumer! {
-      geo_rectangle::GeoRectangle,
-      geo_degenerate_point::GeoDegeneratePoint,
-      geo_degenerate_horizontal_line::GeoDegenerateHorizontalLine,
-      geo_degenerate_latitude_zone::GeoDegenerateLatitudeZone,
-      geo_degenerate_longitude_slice::GeoDegenerateLongitudeSlice,
-      geo_degenerate_vertical_line::GeoDegenerateVerticalLine,
-      geo_latitude_zone::GeoLatitudeZone,
-      geo_longitude_slice::GeoLongitudeSlice,
-      geo_north_latitude_zone::GeoNorthLatitudeZone,
-      geo_north_rectangle::GeoNorthRectangle,
-      geo_south_latitude_zone::GeoSouthLatitudeZone,
-      geo_south_rectangle::GeoSouthRectangle,
-      geo_wide_degenerate_horizontal_line::GeoWideDegenerateHorizontalLine,
-      geo_wide_longitude_slice::GeoWideLongitudeSlice,
-      geo_wide_north_rectangle::GeoWideNorthRectangle,
-      geo_wide_rectangle::GeoWideRectangle,
-      geo_wide_south_rectangle::GeoWideSouthRectangle,
-      geo_world::GeoWorld,
+      boxes {
+        geo_rectangle::GeoRectangle,
+        geo_degenerate_point::GeoDegeneratePoint,
+        geo_degenerate_horizontal_line::GeoDegenerateHorizontalLine,
+        geo_degenerate_latitude_zone::GeoDegenerateLatitudeZone,
+        geo_degenerate_longitude_slice::GeoDegenerateLongitudeSlice,
+        geo_degenerate_vertical_line::GeoDegenerateVerticalLine,
+        geo_latitude_zone::GeoLatitudeZone,
+        geo_longitude_slice::GeoLongitudeSlice,
+        geo_north_latitude_zone::GeoNorthLatitudeZone,
+        geo_north_rectangle::GeoNorthRectangle,
+        geo_south_latitude_zone::GeoSouthLatitudeZone,
+        geo_south_rectangle::GeoSouthRectangle,
+        geo_wide_degenerate_horizontal_line::GeoWideDegenerateHorizontalLine,
+        geo_wide_longitude_slice::GeoWideLongitudeSlice,
+        geo_wide_north_rectangle::GeoWideNorthRectangle,
+        geo_wide_rectangle::GeoWideRectangle,
+        geo_wide_south_rectangle::GeoWideSouthRectangle,
+        geo_world::GeoWorld,
+      }
+      circles {
+        geo_standard_circle::GeoStandardCircle,
+        geo_exact_circle::GeoExactCircle,
+      }
+      polygons {
+        geo_s2_shape::GeoS2Shape,
+      }
     }
   };
 }
-pub(super) use bbox_classes;
+pub(super) use shape_classes;
 
-// Keep the same concrete alternatives in the factory result, both composite
-// member sets and the stream registry. Moving a box into a composite selects
-// its concrete variant once, without introducing a nested enum.
+// Factory results borrow the original center, including when a degenerate
+// point is its own center. Moving a result into a composite selects the
+// concrete member once and keeps subsequent dispatch flat.
+macro_rules! sizeable_members {
+  ($(#[$doc:meta])* $members:ident : $interface:ident { $($shape:ident),+ $(,)? }) => {
+    area_members! { $(#[$doc])* $members: $interface { $($shape),+ } }
+
+    impl GeoSizeable for $members {
+      type Center = GeoPoint;
+
+      fn get_radius(&self) -> f64 {
+        match self {
+          $(Self::$shape(shape) => shape.get_radius(),)+
+        }
+      }
+
+      fn get_center(&self) -> &Self::Center {
+        match self {
+          $(Self::$shape(shape) => shape.get_center().as_ref(),)+
+        }
+      }
+    }
+
+    impl From<$members> for GeoAreaShapeEnum {
+      fn from(shape: $members) -> Self {
+        match shape {
+          $($members::$shape(value) => Self::$shape(value),)+
+        }
+      }
+    }
+
+    impl From<$members> for GeoMembershipShapeEnum {
+      fn from(shape: $members) -> Self {
+        match shape {
+          $($members::$shape(value) => Self::$shape(value),)+
+        }
+      }
+    }
+  };
+}
+
+macro_rules! circle_members {
+  ($($circle:ident),+ $(,)?) => {
+    sizeable_members! {
+      /// A standard circle, a circle with a specified accuracy, or a single point.
+      GeoCircleEnum: GeoCircle { $($circle,)+ }
+    }
+
+    impl GeoDistance for GeoCircleEnum {
+      fn compute_distance<D: DistanceStyle>(&self, style: &D, point: &GeoPoint) -> Result<f64> {
+        match self {
+          $(Self::$circle(shape) => shape.compute_distance(style, point),)+
+        }
+      }
+
+      fn compute_distance_xyz<D: DistanceStyle>(
+        &self, style: &D, x: f64, y: f64, z: f64,
+      ) -> Result<f64> {
+        match self {
+          $(Self::$circle(shape) => shape.compute_distance_xyz(style, x, y, z),)+
+        }
+      }
+
+      fn compute_delta_distance<D: DistanceStyle>(&self, style: &D, point: &GeoPoint) -> Result<f64> {
+        match self {
+          $(Self::$circle(shape) => shape.compute_delta_distance(style, point),)+
+        }
+      }
+
+      fn compute_delta_distance_xyz<D: DistanceStyle>(
+        &self, style: &D, x: f64, y: f64, z: f64,
+      ) -> Result<f64> {
+        match self {
+          $(Self::$circle(shape) => shape.compute_delta_distance_xyz(style, x, y, z),)+
+        }
+      }
+    }
+
+    impl GeoDistanceShape for GeoCircleEnum {
+      fn get_distance_bounds<B: Bounds, D: DistanceStyle>(
+        &self, bounds: &mut B, style: &D, distance_value: f64,
+      ) -> Result<()> {
+        match self {
+          $(Self::$circle(shape) => shape.get_distance_bounds(bounds, style, distance_value),)+
+        }
+      }
+    }
+
+    impl GeoCircle for GeoCircleEnum {}
+  };
+}
+
 macro_rules! register_shapes {
-  ($($module:ident::$bbox:ident),+ $(,)?) => {
-    $(use super::$module::$bbox;)+
+  (
+    boxes { $($box_mod:ident::$bbox:ident),+ $(,)? }
+    circles { $($circle_mod:ident::$circle:ident),+ $(,)? }
+    polygons { $($polygon_mod:ident::$polygon:ident),+ $(,)? }
+  ) => {
+    $(use super::$box_mod::$bbox;)+
+    $(use super::$circle_mod::$circle;)+
+    $(use super::$polygon_mod::$polygon;)+
 
     spatial_objects! {
       GeoPoint(GeoPoint),
@@ -379,6 +487,8 @@ macro_rules! register_shapes {
       GeoCompositeMembershipShape(GeoCompositeMembershipShape),
       GeoCompositeAreaShape(GeoCompositeAreaShape),
       $($bbox($bbox),)+
+      $($circle($circle),)+
+      $($polygon($polygon),)+
       PlanetModel(Arc<PlanetModel>),
     }
 
@@ -386,7 +496,7 @@ macro_rules! register_shapes {
       /// The member types accepted by [`GeoCompositeMembershipShape`].
       GeoMembershipShapeEnum: GeoMembershipShape {
         GeoCompositePolygon, GeoCompositeMembershipShape, GeoCompositeAreaShape,
-        $($bbox,)+
+        $($bbox,)+ $($circle,)+ $($polygon,)+
       }
     }
 
@@ -394,31 +504,13 @@ macro_rules! register_shapes {
       /// The member types accepted by [`GeoCompositeAreaShape`].
       GeoAreaShapeEnum: GeoAreaShape {
         GeoCompositePolygon, GeoCompositeAreaShape,
-        $($bbox,)+
+        $($bbox,)+ $($circle,)+ $($polygon,)+
       }
     }
 
-    area_members! {
+    sizeable_members! {
       /// A bounding box selected from latitude and longitude limits.
       GeoBBoxEnum: GeoBBox { $($bbox,)+ }
-    }
-
-    impl GeoSizeable for GeoBBoxEnum {
-      // The common point view borrows the original center even when the box
-      // is a degenerate point and its concrete center is the shape itself.
-      type Center = GeoPoint;
-
-      fn get_radius(&self) -> f64 {
-        match self {
-          $(Self::$bbox(shape) => shape.get_radius(),)+
-        }
-      }
-
-      fn get_center(&self) -> &Self::Center {
-        match self {
-          $(Self::$bbox(shape) => shape.get_center().as_ref(),)+
-        }
-      }
     }
 
     impl GeoBBox for GeoBBoxEnum {
@@ -431,31 +523,30 @@ macro_rules! register_shapes {
       }
     }
 
-    impl From<GeoBBoxEnum> for GeoAreaShapeEnum {
-      fn from(bbox: GeoBBoxEnum) -> Self {
-        match bbox {
-          $(GeoBBoxEnum::$bbox(shape) => Self::$bbox(shape),)+
-        }
+    circle_members!(GeoDegeneratePoint, $($circle,)+);
+
+    area_members! {
+      /// The member types accepted by [`GeoCompositePolygon`].
+      #[allow(clippy::large_enum_variant)] // Store S2 cells inline without allocating per cell.
+      GeoPolygonEnum: GeoPolygon {
+        GeoCompositePolygon, $($polygon,)+
       }
     }
 
-    impl From<GeoBBoxEnum> for GeoMembershipShapeEnum {
-      fn from(bbox: GeoBBoxEnum) -> Self {
-        match bbox {
-          $(GeoBBoxEnum::$bbox(shape) => Self::$bbox(shape),)+
-        }
-      }
-    }
+    impl GeoPolygon for GeoPolygonEnum {}
   };
 }
 
-bbox_classes!(register_shapes);
+shape_classes!(register_shapes);
 
-area_members! {
-  /// The member types accepted by [`GeoCompositePolygon`].
-  GeoPolygonEnum: GeoPolygon {
-    GeoCompositePolygon,
+impl TryFrom<SpatialObject> for GeoPoint {
+  type Error = LuceneError;
+
+  /// Checks the class after reading a tagged point from the stream.
+  fn try_from(object: SpatialObject) -> Result<Self> {
+    match object {
+      SpatialObject::GeoPoint(point) => Ok(point),
+      _ => Err(LuceneError::illegal_argument("expected GeoPoint")),
+    }
   }
 }
-
-impl GeoPolygon for GeoPolygonEnum {}

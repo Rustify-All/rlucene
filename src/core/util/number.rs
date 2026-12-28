@@ -95,6 +95,106 @@ pub(crate) fn java_hypot(x: f64, y: f64) -> f64 {
   length
 }
 
+/// Computes the sine and cosine of a geographic angle with the rounding of the
+/// JDK 23 x86-64 HotSpot Math.sin and Math.cos intrinsics. One bit in a projected
+/// coordinate can change the normal of a plane through nearly coincident points.
+pub(crate) fn java_sin_cos(angle: f64) -> (f64, f64) {
+  use std::f64::consts::{FRAC_1_SQRT_2, PI};
+
+  // Each table value serves as both sin(t) and cos(π/2 - t). Keep the
+  // rounding error for addition, and split off an exact power of two for
+  // multiplication by the reduced angle.
+  #[derive(Clone, Copy)]
+  struct Sample {
+    hi: f64,
+    lo: f64,
+    scale: f64,
+    offset: f64,
+  }
+
+  impl Sample {
+    const fn new(hi: f64, lo: f64, scale: f64) -> Self {
+      Self {
+        hi,
+        lo,
+        scale,
+        offset: (hi - scale) + lo,
+      }
+    }
+  }
+
+  // sin(kπ/32) for k = 0..16, rounded once for hi and again for the remainder.
+  const QUARTER: [Sample; 17] = [
+    Sample::new(0.0, 0.0, 0.0),
+    Sample::new(0.0980171403295606, -1.634582362244256e-18, 0.125),
+    Sample::new(0.19509032201612828, -7.991079068461731e-18, 0.25),
+    Sample::new(0.2902846772544624, -1.892797870777425e-17, 0.25),
+    Sample::new(0.3826834323650898, -1.0050772696461588e-17, 0.5),
+    Sample::new(0.47139673682599764, 6.516678136069013e-18, 0.5),
+    Sample::new(0.5555702330196022, 4.709410940561677e-17, 0.5),
+    Sample::new(0.6343932841636455, 1.0420901929280035e-17, 0.5),
+    Sample::new(FRAC_1_SQRT_2, -4.833646656726457e-17, 0.5),
+    Sample::new(0.773010453362737, -3.256590703364977e-17, 1.0),
+    Sample::new(0.8314696123025452, 1.4073856984728024e-18, 1.0),
+    Sample::new(0.881921264348355, -1.9843248405890562e-17, 1.0),
+    Sample::new(0.9238795325112867, 1.7645047084336677e-17, 1.0),
+    Sample::new(0.9569403357322088, 4.05538698618757e-17, 1.0),
+    Sample::new(0.9807852804032304, 1.8546939997825006e-17, 1.0),
+    Sample::new(0.9951847266721969, -4.248691367830441e-17, 1.0),
+    Sample::new(1.0, 0.0, 1.0),
+  ];
+
+  // GeoPoint checks the latitude and longitude after projection. Preserve
+  // the existing behavior for non-finite and out-of-range arguments.
+  if !(-PI..=PI).contains(&angle) {
+    return (pxfm::f_sin(angle), pxfm::f_cos(angle));
+  }
+
+  // Reduce |angle| to nπ/32 + r + tail, with |r| ≤ π/64. Splitting π/32
+  // keeps both leading products exact even near a quadrant boundary.
+  let x = angle.abs();
+  let n = (x * (32.0 / PI) + 0.5) as usize;
+  let k = n as f64;
+  let first = x - k * f64::from_bits(0x3fb9_21fb_5440_0000);
+  let middle = k * f64::from_bits(0x3d90_b461_1a60_0000);
+  let r = first - middle;
+  let tail = ((first - r) - middle) - k * f64::from_bits(0x3b63_198a_2e03_7073);
+
+  // Evaluate (sin(r) - r) / r³ and (cos(r) - 1) / r² together. The highest
+  // term uses the first remainder, as in the two HotSpot intrinsics.
+  let r2 = r * r;
+  let r4 = r2 * r2;
+  let sin_poly =
+    (-1.0 / 6.0 + (1.0 / 120.0) * r2) + r4 * (-1.0 / 5040.0 + (1.0 / 362880.0) * first * r);
+  let cos_poly = (-0.5 + (1.0 / 24.0) * r2) + r4 * (-1.0 / 720.0 + (1.0 / 40320.0) * first * r);
+
+  // Reconstruct sin(t + r + tail). Recover both addition errors in the
+  // linear term before adding the two polynomial corrections in order.
+  let evaluate = |sin: Sample, cos: Sample, sign: f64| {
+    let large = sign * cos.scale * r;
+    let small = sign * cos.offset * r;
+    let partial = sin.hi + large;
+    let high = partial + small;
+    let error1 = (sin.hi - partial) + large;
+    let error2 = (partial - high) + small;
+    let cosine = sign * (cos.scale + cos.offset);
+    let correction = sin.lo + tail * (cosine - sin.hi * r);
+    let low =
+      correction + error1 + error2 + sin_poly * (cosine * r * r2) + cos_poly * (sin.hi * r2);
+    high + low
+  };
+
+  // Reflect the table index at π/2. The cosine is a quarter turn ahead.
+  let i = n.abs_diff(16);
+  let sin = QUARTER[16 - i];
+  let cos = QUARTER[i];
+  let sign = if n > 16 { -1.0 } else { 1.0 };
+  (
+    evaluate(sin, cos, sign).copysign(angle),
+    sign * evaluate(cos, sin, -sign),
+  )
+}
+
 /// Uses the decimal and exponent conventions of Java's Float.toString and Double.toString.
 pub(crate) fn format_java_float<T>(value: T) -> String
 where

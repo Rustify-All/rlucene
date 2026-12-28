@@ -16,6 +16,7 @@
  */
 use crate::spatial3d::geom::geo_distance_shape::GeoDistanceShape;
 use crate::spatial3d::geom::geo_sizeable::GeoSizeable;
+pub use crate::spatial3d::geom::standard_objects::GeoCircleEnum;
 
 /// A circular area with a center and radius that can measure distances
 /// to points within it.

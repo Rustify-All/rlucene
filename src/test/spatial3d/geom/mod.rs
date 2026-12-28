@@ -14,12 +14,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Tests for points, planes, bounding boxes and binary serialization on the sphere
+//! Tests for points, planes, bounding boxes, circles and binary serialization on the sphere
 //! and ellipsoids. Random plane tests include nearly coincident points.
 //! Angles are in radians. The Cartesian fixtures use the radii of the selected model.
 
 mod geo_3d_util;
 mod test_geo_bbox;
+mod test_geo_circle;
+mod test_geo_exact_circle;
 mod test_geo_model;
 mod test_geo_point;
 mod test_plane;

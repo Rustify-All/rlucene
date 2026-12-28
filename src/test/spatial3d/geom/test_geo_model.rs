@@ -18,10 +18,12 @@ use crate::core::util::error::lucene_error::Result;
 use crate::spatial3d::geom::bounded::Bounded;
 use crate::spatial3d::geom::geo_bbox_factory::GeoBBoxFactory;
 use crate::spatial3d::geom::geo_point::GeoPoint;
+use crate::spatial3d::geom::geo_standard_circle::GeoStandardCircle;
 use crate::spatial3d::geom::lat_lon_bounds::LatLonBounds;
 use crate::spatial3d::geom::membership::Membership;
 use crate::spatial3d::geom::planet_model::PlanetModel;
 use crate::test_framework::f64_equals;
+use std::f64::consts::PI;
 use std::sync::{Arc, LazyLock};
 
 /// Test basic geometry on a non-spherical planet.
@@ -31,9 +33,92 @@ struct TestGeoModel;
 static SCALED_MODEL: LazyLock<Arc<PlanetModel>> =
   LazyLock::new(|| Arc::new(PlanetModel::new(1.2, 1.5).expect("valid scaled model")));
 
-/// Check polar and non-polar circle bounds on the scaled model. Pending GeoStandardCircle.
+/// Exercise ordinary circle operations on a markedly non-spherical planet.
 #[test]
-fn test_basic_circle() {}
+fn test_basic_circle() -> Result<()> {
+  // Make sure that the north pole is in the circle and the south pole isn't.
+  let north_pole = GeoPoint::new(&SCALED_MODEL, PI * 0.5, 0.0)?;
+  let south_pole = GeoPoint::new(&SCALED_MODEL, -PI * 0.5, 0.0)?;
+  let point1 = GeoPoint::new(&SCALED_MODEL, PI * 0.25, 0.0)?;
+  let point2 = GeoPoint::new(&SCALED_MODEL, PI * 0.125, 0.0)?;
+
+  let mut circle = GeoStandardCircle::new(Arc::clone(&SCALED_MODEL), PI * 0.5, 0.0, 0.01)?;
+  assert!(circle.is_within_vector(&north_pole)?);
+  assert!(!circle.is_within_vector(&south_pole)?);
+  assert!(!circle.is_within_vector(&point1)?);
+  let mut bounds = LatLonBounds::new();
+  circle.get_bounds(&mut bounds)?;
+  assert!(bounds.check_no_longitude_bound());
+  assert!(bounds.check_no_top_latitude_bound());
+  assert!(!bounds.check_no_bottom_latitude_bound());
+  assert!(f64_equals(
+    PI * 0.5 - 0.01,
+    bounds.get_min_latitude().expect("minimum latitude"),
+    0.01
+  ));
+
+  circle = GeoStandardCircle::new(Arc::clone(&SCALED_MODEL), PI * 0.25, 0.0, 0.01)?;
+  assert!(circle.is_within_vector(&point1)?);
+  assert!(!circle.is_within_vector(&north_pole)?);
+  assert!(!circle.is_within_vector(&south_pole)?);
+  bounds = LatLonBounds::new();
+  circle.get_bounds(&mut bounds)?;
+  assert!(!bounds.check_no_top_latitude_bound());
+  assert!(!bounds.check_no_longitude_bound());
+  assert!(!bounds.check_no_bottom_latitude_bound());
+  assert!(f64_equals(
+    PI * 0.25 + 0.01,
+    bounds.get_max_latitude().expect("maximum latitude"),
+    0.00001
+  ));
+  assert!(f64_equals(
+    PI * 0.25 - 0.01,
+    bounds.get_min_latitude().expect("minimum latitude"),
+    0.00001
+  ));
+  assert!(f64_equals(
+    -0.0125,
+    bounds.get_left_longitude().expect("left longitude"),
+    0.0001
+  ));
+  assert!(f64_equals(
+    0.0125,
+    bounds.get_right_longitude().expect("right longitude"),
+    0.0001
+  ));
+
+  circle = GeoStandardCircle::new(Arc::clone(&SCALED_MODEL), PI * 0.125, 0.0, 0.01)?;
+  assert!(circle.is_within_vector(&point2)?);
+  assert!(!circle.is_within_vector(&north_pole)?);
+  assert!(!circle.is_within_vector(&south_pole)?);
+  bounds = LatLonBounds::new();
+  circle.get_bounds(&mut bounds)?;
+  assert!(!bounds.check_no_longitude_bound());
+  assert!(!bounds.check_no_top_latitude_bound());
+  assert!(!bounds.check_no_bottom_latitude_bound());
+  // Symmetric, as expected.
+  assert!(f64_equals(
+    PI * 0.125 - 0.01,
+    bounds.get_min_latitude().expect("minimum latitude"),
+    0.00001
+  ));
+  assert!(f64_equals(
+    PI * 0.125 + 0.01,
+    bounds.get_max_latitude().expect("maximum latitude"),
+    0.00001
+  ));
+  assert!(f64_equals(
+    -0.0089,
+    bounds.get_left_longitude().expect("left longitude"),
+    0.0001
+  ));
+  assert!(f64_equals(
+    0.0089,
+    bounds.get_right_longitude().expect("right longitude"),
+    0.0001
+  ));
+  Ok(())
+}
 
 /// Check membership on each side of a rectangle and recover its latitude and longitude bounds.
 #[test]

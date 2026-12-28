@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-use crate::core::util::number::format_java_float;
+use crate::core::util::number::{format_java_float, java_sin_cos};
 use crate::spatial3d::geom::planet_model::PlanetModel;
 use crate::spatial3d::geom::serializable_object::{SerializableObject, read_double, write_double};
 use crate::spatial3d::geom::tools::Tools;
@@ -125,15 +125,10 @@ impl GeoPoint {
   /// Latitude ranges from `-π/2` to `π/2` and longitude from `-π` to `π`.
   /// The direction is scaled to intersect the model's surface.
   pub fn new(planet_model: &PlanetModel, lat: f64, lon: f64) -> Result<Self> {
-    Self::from_sin_cos_with_lat_lon(
-      planet_model,
-      pxfm::f_sin(lat),
-      pxfm::f_sin(lon),
-      pxfm::f_cos(lat),
-      pxfm::f_cos(lon),
-      lat,
-      lon,
-    )
+    // Share the angle reduction between Math.sin and Math.cos for each coordinate.
+    let (sin_lat, cos_lat) = java_sin_cos(lat);
+    let (sin_lon, cos_lon) = java_sin_cos(lon);
+    Self::from_sin_cos_with_lat_lon(planet_model, sin_lat, sin_lon, cos_lat, cos_lon, lat, lon)
   }
 
   /// Reads a point from a stream associated with a planet model. The stored
