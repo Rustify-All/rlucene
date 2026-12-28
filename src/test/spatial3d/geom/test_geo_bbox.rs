@@ -16,15 +16,22 @@
  */
 use super::geo_3d_util::Geo3DUtil;
 use crate::core::util::error::lucene_error::Result;
+use crate::spatial3d::geom::bounded::Bounded;
 use crate::spatial3d::geom::distance_style::{ARC, NORMAL};
+use crate::spatial3d::geom::geo_area::{CONTAINS, GeoArea, OVERLAPS, WITHIN};
 use crate::spatial3d::geom::geo_area_factory::GeoAreaFactory;
 use crate::spatial3d::geom::geo_bbox::GeoBBox;
 use crate::spatial3d::geom::geo_bbox_factory::GeoBBoxFactory;
+use crate::spatial3d::geom::geo_north_rectangle::GeoNorthRectangle;
 use crate::spatial3d::geom::geo_outside_distance::GeoOutsideDistance;
 use crate::spatial3d::geom::geo_point::GeoPoint;
+use crate::spatial3d::geom::geo_rectangle::GeoRectangle;
+use crate::spatial3d::geom::lat_lon_bounds::LatLonBounds;
 use crate::spatial3d::geom::membership::Membership;
-use crate::spatial3d::geom::planet_model::SPHERE;
+use crate::spatial3d::geom::planet_model::{SPHERE, WGS84};
 use crate::spatial3d::geom::vector::Vector;
+use crate::spatial3d::geom::xyz_bounds::XYZBounds;
+use crate::spatial3d::geom::xyz_solid_factory::XYZSolidFactory;
 use crate::test_framework::core::geo::geo_test_util::GeoTestUtil;
 use crate::test_framework::core::util::lucene_test_case::random;
 use crate::test_framework::f64_equals;
@@ -139,17 +146,502 @@ fn test_bbox_expand() -> Result<()> {
   Ok(())
 }
 
-/// Check latitude, longitude and Cartesian bounds. Pending GeoAreaFactory.makeGeoArea with XYZ bounds.
+/// Check latitude, longitude and Cartesian bounds for rectangles, slices and zones.
 #[test]
-fn test_bbox_bounds() {}
+#[allow(clippy::approx_constant)] // Keep the six-decimal Z limits used with the 1e-6 tolerance.
+fn test_bbox_bounds() -> Result<()> {
+  let mut c = GeoBBoxFactory::make_geo_bbox(
+    Arc::clone(&SPHERE),
+    0.7570958596622309,
+    -0.7458670829264561,
+    -0.9566079379002148,
+    1.4802570961901191,
+  )?;
+  let mut solid = GeoAreaFactory::make_geo_area_xyz(
+    Arc::clone(&SPHERE),
+    0.10922258701604912,
+    0.1248184603754517,
+    -0.8172414690802067,
+    0.9959041483215542,
+    -0.6136586624726926,
+    0.6821740363641521,
+  )?;
+  let mut point = GeoPoint::new(&SPHERE, 0.3719987557178081, 1.4529582778845198)?;
+  assert!(c.is_within_vector(&point)?);
+  assert!(solid.is_within_vector(&point)?);
+  let mut relationship = solid.get_relationship(&c)?;
+  assert!(relationship == OVERLAPS || relationship == CONTAINS || relationship == WITHIN);
 
-/// Check the enclosing solid of a narrow north rectangle. Pending XYZSolidFactory.makeXYZSolid.
-#[test]
-fn test_failure_case_1() {}
+  c = GeoBBoxFactory::make_geo_bbox(
+    Arc::clone(&SPHERE),
+    0.006607096847842122,
+    -0.002828135860810422,
+    -0.0012934461873348349,
+    0.006727418645092394,
+  )?;
+  solid = GeoAreaFactory::make_geo_area_xyz(
+    Arc::clone(&SPHERE),
+    0.9999995988328008,
+    1.0000000002328306,
+    -0.0012934708508166816,
+    0.006727393021214471,
+    -0.002828157275369464,
+    0.006607074060760007,
+  )?;
+  point = GeoPoint::new(&SPHERE, -5.236470872437899E-4, 3.992578692654256E-4)?;
+  assert!(c.is_within_vector(&point)?);
+  assert!(solid.is_within_vector(&point)?);
+  relationship = solid.get_relationship(&c)?;
+  assert!(relationship == OVERLAPS || relationship == CONTAINS || relationship == WITHIN);
 
-/// Compare membership near the prime meridian. Pending XYZSolidFactory.makeXYZSolid.
+  c = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), PI * 0.25, -PI * 0.25, -1.0, 1.0)?;
+  let mut b = LatLonBounds::new();
+  c.get_bounds(&mut b)?;
+  let mut xyzb = XYZBounds::new();
+  c.get_bounds(&mut xyzb)?;
+  assert!(!b.check_no_longitude_bound());
+  assert!(!b.check_no_top_latitude_bound());
+  assert!(!b.check_no_bottom_latitude_bound());
+  assert!(f64_equals(
+    -1.0,
+    b.get_left_longitude().expect("left longitude"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    1.0,
+    b.get_right_longitude().expect("right longitude"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    -PI * 0.25,
+    b.get_min_latitude().expect("minimum latitude"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    PI * 0.25,
+    b.get_max_latitude().expect("maximum latitude"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    0.382051,
+    xyzb.get_minimum_x().expect("minimum X"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    1.0,
+    xyzb.get_maximum_x().expect("maximum X"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    -0.841471,
+    xyzb.get_minimum_y().expect("minimum Y"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    0.841471,
+    xyzb.get_maximum_y().expect("maximum Y"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    -0.707107,
+    xyzb.get_minimum_z().expect("minimum Z"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    0.707107,
+    xyzb.get_maximum_z().expect("maximum Z"),
+    0.000001
+  ));
+
+  let area = GeoAreaFactory::make_geo_area_xyz(
+    Arc::clone(&SPHERE),
+    xyzb.get_minimum_x().expect("minimum X") - 2.0 * Vector::MINIMUM_RESOLUTION,
+    xyzb.get_maximum_x().expect("maximum X") + 2.0 * Vector::MINIMUM_RESOLUTION,
+    xyzb.get_minimum_y().expect("minimum Y") - 2.0 * Vector::MINIMUM_RESOLUTION,
+    xyzb.get_maximum_y().expect("maximum Y") + 2.0 * Vector::MINIMUM_RESOLUTION,
+    xyzb.get_minimum_z().expect("minimum Z") - 2.0 * Vector::MINIMUM_RESOLUTION,
+    xyzb.get_maximum_z().expect("maximum Z") + 2.0 * Vector::MINIMUM_RESOLUTION,
+  )?;
+  assert_eq!(WITHIN, area.get_relationship(&c)?);
+
+  c = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), 0.0, -PI * 0.25, -1.0, 1.0)?;
+  b = LatLonBounds::new();
+  c.get_bounds(&mut b)?;
+  xyzb = XYZBounds::new();
+  c.get_bounds(&mut xyzb)?;
+  assert!(!b.check_no_longitude_bound());
+  assert!(!b.check_no_top_latitude_bound());
+  assert!(!b.check_no_bottom_latitude_bound());
+  assert!(f64_equals(
+    -1.0,
+    b.get_left_longitude().expect("left longitude"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    1.0,
+    b.get_right_longitude().expect("right longitude"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    -PI * 0.25,
+    b.get_min_latitude().expect("minimum latitude"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    0.0,
+    b.get_max_latitude().expect("maximum latitude"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    0.382051,
+    xyzb.get_minimum_x().expect("minimum X"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    1.0,
+    xyzb.get_maximum_x().expect("maximum X"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    -0.841471,
+    xyzb.get_minimum_y().expect("minimum Y"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    0.841471,
+    xyzb.get_maximum_y().expect("maximum Y"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    -0.707107,
+    xyzb.get_minimum_z().expect("minimum Z"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    0.0,
+    xyzb.get_maximum_z().expect("maximum Z"),
+    0.000001
+  ));
+
+  c = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), 0.0, -PI * 0.25, 1.0, -1.0)?;
+
+  b = LatLonBounds::new();
+  c.get_bounds(&mut b)?;
+  xyzb = XYZBounds::new();
+  c.get_bounds(&mut xyzb)?;
+  assert!(b.check_no_longitude_bound());
+  assert!(!b.check_no_top_latitude_bound());
+  assert!(!b.check_no_bottom_latitude_bound());
+  assert!(f64_equals(
+    -PI * 0.25,
+    b.get_min_latitude().expect("minimum latitude"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    0.0,
+    b.get_max_latitude().expect("maximum latitude"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    -1.0,
+    xyzb.get_minimum_x().expect("minimum X"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    0.540303,
+    xyzb.get_maximum_x().expect("maximum X"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    -1.0,
+    xyzb.get_minimum_y().expect("minimum Y"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    1.0,
+    xyzb.get_maximum_y().expect("maximum Y"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    -0.707107,
+    xyzb.get_minimum_z().expect("minimum Z"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    0.0,
+    xyzb.get_maximum_z().expect("maximum Z"),
+    0.000001
+  ));
+
+  c = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), PI * 0.5, -PI * 0.5, -1.0, 1.0)?;
+
+  b = LatLonBounds::new();
+  c.get_bounds(&mut b)?;
+  xyzb = XYZBounds::new();
+  c.get_bounds(&mut xyzb)?;
+  assert!(b.check_no_longitude_bound());
+  assert!(b.check_no_top_latitude_bound());
+  assert!(b.check_no_bottom_latitude_bound());
+  assert!(f64_equals(
+    0.0,
+    xyzb.get_minimum_x().expect("minimum X"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    1.0,
+    xyzb.get_maximum_x().expect("maximum X"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    -0.841471,
+    xyzb.get_minimum_y().expect("minimum Y"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    0.841471,
+    xyzb.get_maximum_y().expect("maximum Y"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    -1.0,
+    xyzb.get_minimum_z().expect("minimum Z"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    1.0,
+    xyzb.get_maximum_z().expect("maximum Z"),
+    0.000001
+  ));
+
+  c = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), PI * 0.5, -PI * 0.5, 1.0, -1.0)?;
+
+  b = LatLonBounds::new();
+  c.get_bounds(&mut b)?;
+  xyzb = XYZBounds::new();
+  c.get_bounds(&mut xyzb)?;
+  assert!(b.check_no_longitude_bound());
+  assert!(b.check_no_top_latitude_bound());
+  assert!(b.check_no_bottom_latitude_bound());
+  assert!(f64_equals(
+    -1.0,
+    xyzb.get_minimum_x().expect("minimum X"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    0.540303,
+    xyzb.get_maximum_x().expect("maximum X"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    -1.0,
+    xyzb.get_minimum_y().expect("minimum Y"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    1.0,
+    xyzb.get_maximum_y().expect("maximum Y"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    -1.0,
+    xyzb.get_minimum_z().expect("minimum Z"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    1.0,
+    xyzb.get_maximum_z().expect("maximum Z"),
+    0.000001
+  ));
+
+  // Check wide variants of rectangle and longitude slice
+
+  c = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), 0.0, -PI * 0.25, -PI + 0.1, PI - 0.1)?;
+
+  b = LatLonBounds::new();
+  c.get_bounds(&mut b)?;
+  assert!(b.check_no_longitude_bound());
+  assert!(!b.check_no_top_latitude_bound());
+  assert!(!b.check_no_bottom_latitude_bound());
+  assert!(f64_equals(
+    -PI * 0.25,
+    b.get_min_latitude().expect("minimum latitude"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    0.0,
+    b.get_max_latitude().expect("maximum latitude"),
+    0.000001
+  ));
+
+  c = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), 0.0, -PI * 0.25, PI - 0.1, -PI + 0.1)?;
+
+  b = LatLonBounds::new();
+  c.get_bounds(&mut b)?;
+  assert!(!b.check_no_longitude_bound());
+  assert!(!b.check_no_top_latitude_bound());
+  assert!(!b.check_no_bottom_latitude_bound());
+  assert!(f64_equals(
+    PI - 0.1,
+    b.get_left_longitude().expect("left longitude"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    -PI + 0.1,
+    b.get_right_longitude().expect("right longitude"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    -PI * 0.25,
+    b.get_min_latitude().expect("minimum latitude"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    0.0,
+    b.get_max_latitude().expect("maximum latitude"),
+    0.000001
+  ));
+
+  c = GeoBBoxFactory::make_geo_bbox(
+    Arc::clone(&SPHERE),
+    PI * 0.5,
+    -PI * 0.5,
+    -PI + 0.1,
+    PI - 0.1,
+  )?;
+
+  b = LatLonBounds::new();
+  c.get_bounds(&mut b)?;
+  assert!(b.check_no_longitude_bound());
+  assert!(b.check_no_top_latitude_bound());
+  assert!(b.check_no_bottom_latitude_bound());
+
+  c = GeoBBoxFactory::make_geo_bbox(
+    Arc::clone(&SPHERE),
+    PI * 0.5,
+    -PI * 0.5,
+    PI - 0.1,
+    -PI + 0.1,
+  )?;
+
+  b = LatLonBounds::new();
+  c.get_bounds(&mut b)?;
+  assert!(b.check_no_longitude_bound());
+  assert!(b.check_no_top_latitude_bound());
+  assert!(b.check_no_bottom_latitude_bound());
+
+  // Check latitude zone
+  c = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), 1.0, -1.0, -PI, PI)?;
+
+  b = LatLonBounds::new();
+  c.get_bounds(&mut b)?;
+  assert!(b.check_no_longitude_bound());
+  assert!(!b.check_no_top_latitude_bound());
+  assert!(!b.check_no_bottom_latitude_bound());
+  assert!(f64_equals(
+    -1.0,
+    b.get_min_latitude().expect("minimum latitude"),
+    0.000001
+  ));
+  assert!(f64_equals(
+    1.0,
+    b.get_max_latitude().expect("maximum latitude"),
+    0.000001
+  ));
+
+  // Now, combine a few things to test the bounds object
+
+  let mut c1 = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), PI * 0.5, -PI * 0.5, -PI, 0.0)?;
+  let mut c2 = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), PI * 0.5, -PI * 0.5, 0.0, PI)?;
+
+  b = LatLonBounds::new();
+  c1.get_bounds(&mut b)?;
+  c2.get_bounds(&mut b)?;
+  assert!(b.check_no_longitude_bound());
+  assert!(b.check_no_top_latitude_bound());
+  assert!(b.check_no_bottom_latitude_bound());
+
+  c1 = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), PI * 0.5, -PI * 0.5, -PI, 0.0)?;
+  c2 = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), PI * 0.5, -PI * 0.5, 0.0, PI * 0.5)?;
+
+  b = LatLonBounds::new();
+  c1.get_bounds(&mut b)?;
+  c2.get_bounds(&mut b)?;
+  assert!(b.check_no_longitude_bound());
+  assert!(b.check_no_top_latitude_bound());
+  assert!(b.check_no_bottom_latitude_bound());
+
+  c1 = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), PI * 0.5, -PI * 0.5, -PI * 0.5, 0.0)?;
+  c2 = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), PI * 0.5, -PI * 0.5, 0.0, PI)?;
+
+  b = LatLonBounds::new();
+  c1.get_bounds(&mut b)?;
+  c2.get_bounds(&mut b)?;
+  assert!(b.check_no_longitude_bound());
+  assert!(b.check_no_top_latitude_bound());
+  assert!(b.check_no_bottom_latitude_bound());
+  Ok(())
+}
+
+/// Check the enclosing solid of a narrow north rectangle.
 #[test]
-fn test_failure_case_2() {}
+fn test_failure_case_1() -> Result<()> {
+  let point = GeoPoint::from_xyz(
+    -0.017413370801260174,
+    -2.132522881412925E-18,
+    0.9976113450663769,
+  );
+  let bbox = GeoNorthRectangle::new(
+    Arc::clone(&WGS84),
+    0.35451471030934045,
+    9.908337057950734E-15,
+    2.891004593509811E-11,
+  )?;
+  let mut bounds = XYZBounds::new();
+  bbox.get_bounds(&mut bounds)?;
+  let solid = XYZSolidFactory::make_xyz_solid(
+    Arc::clone(&WGS84),
+    bounds.get_minimum_x().expect("minimum X"),
+    bounds.get_maximum_x().expect("maximum X"),
+    bounds.get_minimum_y().expect("minimum Y"),
+    bounds.get_maximum_y().expect("maximum Y"),
+    bounds.get_minimum_z().expect("minimum Z"),
+    bounds.get_maximum_z().expect("maximum Z"),
+  )?;
+
+  assert!(!bbox.is_within_vector(&point)? || solid.is_within_vector(&point)?);
+  Ok(())
+}
+
+/// Compare membership near the prime meridian.
+#[test]
+fn test_failure_case_2() -> Result<()> {
+  let point = GeoPoint::from_xyz(
+    -0.737564708579924,
+    -9.032562595264542E-17,
+    0.6746626165197899,
+  );
+  let bbox = GeoRectangle::new(
+    Arc::clone(&WGS84),
+    0.7988584710911523,
+    0.25383311815493353,
+    -1.2236144735575564E-12,
+    7.356011300929654E-49,
+  )?;
+  let mut bounds = XYZBounds::new();
+  bbox.get_bounds(&mut bounds)?;
+  let solid = XYZSolidFactory::make_xyz_solid(
+    Arc::clone(&WGS84),
+    bounds.get_minimum_x().expect("minimum X"),
+    bounds.get_maximum_x().expect("maximum X"),
+    bounds.get_minimum_y().expect("minimum Y"),
+    bounds.get_maximum_y().expect("maximum Y"),
+    bounds.get_minimum_z().expect("minimum Z"),
+    bounds.get_maximum_z().expect("maximum Z"),
+  )?;
+
+  assert!(bbox.is_within_vector(&point)? == solid.is_within_vector(&point)?);
+  Ok(())
+}
 
 /// A narrow latitude interval at the south pole must produce a valid area.
 #[test]

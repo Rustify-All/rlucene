@@ -14,8 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Tests for points, planes, bounding boxes, circles and binary serialization on the sphere
-//! and ellipsoids. Random plane tests include nearly coincident points.
+//! Tests for points, planes, bounding boxes, circles, XYZ solids and binary serialization
+//! on the sphere and ellipsoids. Random plane tests include nearly coincident points.
 //! Angles are in radians. The Cartesian fixtures use the radii of the selected model.
 
 mod geo_3d_util;
@@ -27,3 +27,4 @@ mod test_geo_point;
 mod test_plane;
 mod test_random_binary_codec;
 mod test_random_plane;
+mod test_xyz_solid;

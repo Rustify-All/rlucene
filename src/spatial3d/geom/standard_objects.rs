@@ -45,6 +45,7 @@ use super::planet_model::PlanetModel;
 use super::planet_object::PlanetObject;
 use super::serializable_object::SerializableObject;
 use super::vector::Vector;
+use super::xyz_solid::XYZSolid;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::borrow::Cow;
 use std::fmt;
@@ -152,6 +153,7 @@ macro_rules! spatial_objects {
   ($($class:ident($value:ty)),+ $(,)?) => {
     /// A deserialized object before the caller checks the required interface.
     /// A point can be read with a planet model even though it carries no model itself.
+    #[allow(non_camel_case_types)] // The d prefix identifies a degenerate axis in the class name.
     #[derive(Clone, Debug, PartialEq)]
     pub enum SpatialObject {
       $($class($value),)+
@@ -188,9 +190,9 @@ macro_rules! spatial_objects {
   };
 }
 
-// Each member enum has one variant per admissible concrete class. Keep the
-// dispatch flat even when a polygon is used as a general membership shape.
-macro_rules! shape_members {
+// Keep a single level of concrete variants for each interface. Both shapes
+// and Cartesian solids can carry a planet model in a stream.
+macro_rules! planet_objects {
   ($(#[$doc:meta])* $members:ident : $interface:ident { $($shape:ident),+ $(,)? }) => {
     $(#[$doc])*
     #[derive(Clone, Debug, PartialEq, Hash)]
@@ -239,6 +241,20 @@ macro_rules! shape_members {
       }
     }
 
+    impl fmt::Display for $members {
+      fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+          $(Self::$shape(shape) => fmt::Display::fmt(shape, f),)+
+        }
+      }
+    }
+  };
+}
+
+macro_rules! membership_objects {
+  ($(#[$doc:meta])* $members:ident : $interface:ident { $($shape:ident),+ $(,)? }) => {
+    planet_objects! { $(#[$doc])* $members: $interface { $($shape),+ } }
+
     // Forward the point overloads as well. A member may implement them
     // differently from the corresponding Cartesian coordinate overloads.
     impl Membership for $members {
@@ -254,6 +270,12 @@ macro_rules! shape_members {
         }
       }
     }
+  };
+}
+
+macro_rules! shape_members {
+  ($(#[$doc:meta])* $members:ident : $interface:ident { $($shape:ident),+ $(,)? }) => {
+    membership_objects! { $(#[$doc])* $members: $interface { $($shape),+ } }
 
     impl Bounded for $members {
       fn get_bounds<B: Bounds>(&self, bounds: &mut B) -> Result<()> {
@@ -308,14 +330,6 @@ macro_rules! shape_members {
         }
       }
     }
-
-    impl fmt::Display for $members {
-      fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-          $(Self::$shape(shape) => fmt::Display::fmt(shape, f),)+
-        }
-      }
-    }
   };
 }
 
@@ -331,6 +345,12 @@ macro_rules! area_members {
       }
     }
 
+    impl_geo_area!($members, $($shape),+);
+  };
+}
+
+macro_rules! impl_geo_area {
+  ($members:ident, $($shape:ident),+) => {
     impl GeoArea for $members {
       fn get_relationship<S: GeoShape>(&self, geo_shape: &S) -> Result<i32> {
         match self {
@@ -373,6 +393,16 @@ macro_rules! shape_classes {
       }
       polygons {
         geo_s2_shape::GeoS2Shape,
+      }
+      solids {
+        d_x_d_y_d_z_solid::dXdYdZSolid,
+        d_x_d_yz_solid::dXdYZSolid,
+        d_xy_d_z_solid::dXYdZSolid,
+        d_xyz_solid::dXYZSolid,
+        x_d_y_d_z_solid::XdYdZSolid,
+        x_d_yz_solid::XdYZSolid,
+        xy_d_z_solid::XYdZSolid,
+        standard_xyz_solid::StandardXYZSolid,
       }
     }
   };
@@ -476,10 +506,12 @@ macro_rules! register_shapes {
     boxes { $($box_mod:ident::$bbox:ident),+ $(,)? }
     circles { $($circle_mod:ident::$circle:ident),+ $(,)? }
     polygons { $($polygon_mod:ident::$polygon:ident),+ $(,)? }
+    solids { $($solid_mod:ident::$solid:ident),+ $(,)? }
   ) => {
     $(use super::$box_mod::$bbox;)+
     $(use super::$circle_mod::$circle;)+
     $(use super::$polygon_mod::$polygon;)+
+    $(use super::$solid_mod::$solid;)+
 
     spatial_objects! {
       GeoPoint(GeoPoint),
@@ -489,8 +521,28 @@ macro_rules! register_shapes {
       $($bbox($bbox),)+
       $($circle($circle),)+
       $($polygon($polygon),)+
+      $($solid($solid),)+
       PlanetModel(Arc<PlanetModel>),
     }
+
+    planet_objects! {
+      /// A planet object read from a stream, including shapes and Cartesian solids.
+      #[allow(non_camel_case_types)] // Preserve the registered solid class names.
+      PlanetObjectEnum: PlanetObject {
+        GeoCompositePolygon, GeoCompositeMembershipShape, GeoCompositeAreaShape,
+        $($bbox,)+ $($circle,)+ $($polygon,)+ $($solid,)+
+      }
+    }
+
+    // XYZSolid is a GeoArea. It has no shape intersection or distance methods
+    // and cannot be added as a member of a composite shape.
+    membership_objects! {
+      /// A solid selected by the number and direction of its degenerate axes.
+      #[allow(non_camel_case_types)] // Preserve the registered solid class names.
+      XYZSolidEnum: XYZSolid { $($solid,)+ }
+    }
+    impl_geo_area!(XYZSolidEnum, $($solid),+);
+    impl XYZSolid for XYZSolidEnum {}
 
     shape_members! {
       /// The member types accepted by [`GeoCompositeMembershipShape`].

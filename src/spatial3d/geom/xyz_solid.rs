@@ -16,6 +16,7 @@
  */
 use crate::spatial3d::geom::geo_area::GeoArea;
 use crate::spatial3d::geom::planet_object::PlanetObject;
+pub use crate::spatial3d::geom::standard_objects::XYZSolidEnum;
 
 /// A rectangular solid clipped by lower and upper limits along the X, Y
 /// and Z axes. Its intersection with the planet's surface defines the area.

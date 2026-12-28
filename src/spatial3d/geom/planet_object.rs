@@ -16,9 +16,10 @@
  */
 use crate::spatial3d::geom::planet_model::PlanetModel;
 use crate::spatial3d::geom::serializable_object::SerializableObject;
+pub use crate::spatial3d::geom::standard_objects::PlanetObjectEnum;
 use std::sync::Arc;
 
-/// Associates a 3D shape with a particular planet model.
+/// Associates a 3D shape or solid with a particular planet model.
 ///
 /// The model determines the surface on which the shape's points lie and
 /// supplies the coordinate limits used when encoding them.

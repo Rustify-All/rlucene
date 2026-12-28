@@ -17,6 +17,8 @@
 use super::geo_bbox::GeoBBoxEnum;
 use super::geo_bbox_factory::GeoBBoxFactory;
 use super::planet_model::PlanetModel;
+use super::xyz_solid::XYZSolidEnum;
+use super::xyz_solid_factory::XYZSolidFactory;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 
@@ -33,5 +35,18 @@ impl GeoAreaFactory {
     right_lon: f64,
   ) -> Result<GeoBBoxEnum> {
     GeoBBoxFactory::make_geo_bbox(planet_model, top_lat, bottom_lat, left_lon, right_lon)
+  }
+
+  /// Creates an area from the minimum and maximum Cartesian coordinates on each axis.
+  pub fn make_geo_area_xyz(
+    planet_model: Arc<PlanetModel>,
+    min_x: f64,
+    max_x: f64,
+    min_y: f64,
+    max_y: f64,
+    min_z: f64,
+    max_z: f64,
+  ) -> Result<XYZSolidEnum> {
+    XYZSolidFactory::make_xyz_solid(planet_model, min_x, max_x, min_y, max_y, min_z, max_z)
   }
 }

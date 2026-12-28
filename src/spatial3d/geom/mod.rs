@@ -41,11 +41,19 @@
 //! plane for a standard circle or a series of bounded planes for a specified
 //! surface distance and accuracy. An [S2 cell](geo_s2_shape::GeoS2Shape)
 //! is a convex polygon with four edges.
+//!
+//! The [solid factory](xyz_solid_factory::XYZSolidFactory) clips the planet
+//! to three Cartesian intervals. A solid can degenerate to a plane, a line
+//! or a point. It supports area relationships but has no shape boundary API.
 pub mod arc_distance;
 pub mod base_planet_object;
 pub mod base_xyz_solid;
 pub mod bounded;
 pub mod bounds;
+pub mod d_x_d_y_d_z_solid;
+pub mod d_x_d_yz_solid;
+pub mod d_xy_d_z_solid;
+pub mod d_xyz_solid;
 pub mod distance_style;
 pub mod geo_area;
 pub mod geo_area_factory;
@@ -115,7 +123,12 @@ pub mod planet_object;
 pub mod serializable_object;
 pub mod sided_plane;
 pub mod standard_objects;
+pub mod standard_xyz_solid;
 pub mod tools;
 pub mod vector;
+pub mod x_d_y_d_z_solid;
+pub mod x_d_yz_solid;
+pub mod xy_d_z_solid;
 pub mod xyz_bounds;
 pub mod xyz_solid;
+pub mod xyz_solid_factory;

@@ -22,7 +22,7 @@ use super::geo_polygon::GeoPolygon;
 use super::planet_model::PlanetModel;
 use super::planet_object::PlanetObject;
 use super::standard_objects::{
-  GeoMembershipShapeEnum, GeoPolygonEnum, ObjectClass, SpatialObject, StandardObjects, TaggedObject,
+  GeoPolygonEnum, ObjectClass, PlanetObjectEnum, SpatialObject, StandardObjects, TaggedObject,
 };
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
@@ -45,14 +45,13 @@ pub fn write_planet_object<T: PlanetObject + TaggedObject, W: Write + ?Sized>(
   write_object(output_stream, object)
 }
 
-/// Reads the model and the complete object before checking that it carries a planet model.
-pub fn read_planet_object<R: Read + ?Sized>(
-  input_stream: &mut R,
-) -> Result<GeoMembershipShapeEnum> {
+/// Reads the model and the complete object before checking that the object
+/// implements [`PlanetObject`]. Both shapes and XYZ solids carry a model.
+pub fn read_planet_object<R: Read + ?Sized>(input_stream: &mut R) -> Result<PlanetObjectEnum> {
   let pm = Arc::new(PlanetModel::read(input_stream)?);
   let object = read_object_with_planet_model(pm, input_stream)?;
   let class = object.standard_class();
-  GeoMembershipShapeEnum::try_from(object).map_err(|_| {
+  PlanetObjectEnum::try_from(object).map_err(|_| {
     Error::new(
       ErrorKind::InvalidData,
       format!(

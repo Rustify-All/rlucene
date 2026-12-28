@@ -34,20 +34,15 @@ pub const Y_VERTICAL_PLANE: Plane = Plane::new(1.0, 0.0, 0.0, 0.0);
 /// Empty sample set for a boundary with no points to report.
 pub const EMPTY_POINTS: &[GeoPoint] = &[];
 
-/// Joins the point arrays in order, preserving repeated points and the
-/// order within each array. The total count determines the allocation size.
-pub fn glue_together(point_arrays: &[&[GeoPoint]]) -> Vec<GeoPoint> {
-  let mut count = 0;
-  for point_array in point_arrays {
-    count += point_array.len();
+/// Joins the point arrays in order, retaining repeated points. The solid
+/// takes ownership of the points so adjacent faces can borrow the same samples.
+pub fn glue_together<const N: usize>(point_arrays: [Vec<GeoPoint>; N]) -> Vec<GeoPoint> {
+  let count = point_arrays.iter().map(Vec::len).sum();
+  let mut points = Vec::with_capacity(count);
+  for array in point_arrays {
+    points.extend(array);
   }
-  let mut rval = Vec::with_capacity(count);
-  for &point_array in point_arrays {
-    for point in point_array {
-      rval.push(point.clone());
-    }
-  }
-  rval
+  points
 }
 
 /// All edge points are inside the other shape.
