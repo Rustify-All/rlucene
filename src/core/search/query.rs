@@ -20,12 +20,15 @@ use crate::core::search::query_scorer::QueryScorer;
 use crate::core::search::scorer_types::LeafScorerTypes;
 use crate::core::search::similarities_impl::similarities::Similarity;
 
-use crate::core::document::binary_range_field_range_query::BinaryRangeFieldRangeQuery;
+use crate::core::document::double_range_slow_range_query::DoubleRangeSlowRangeQuery;
 use crate::core::document::feature_query::FeatureQuery;
+use crate::core::document::float_range_slow_range_query::FloatRangeSlowRangeQuery;
+use crate::core::document::int_range_slow_range_query::IntRangeSlowRangeQuery;
 use crate::core::document::lat_lon_doc_values_box_query::LatLonDocValuesBoxQuery;
 use crate::core::document::lat_lon_doc_values_query::LatLonDocValuesQuery;
 use crate::core::document::lat_lon_point_distance_feature_query::LatLonPointDistanceFeatureQuery;
 use crate::core::document::lat_lon_point_distance_query::LatLonPointDistanceQuery;
+use crate::core::document::long_range_slow_range_query::LongRangeSlowRangeQuery;
 use crate::core::document::range_field_query::RangeFieldQuery;
 use crate::core::document::sorted_numeric_doc_values_range_query::SortedNumericDocValuesRangeQuery;
 use crate::core::document::sorted_numeric_doc_values_set_query::SortedNumericDocValuesSetQuery;
@@ -171,7 +174,10 @@ macro_rules! impl_into_box_query {
     };
 }
 impl_into_box_query!(
-  BinaryRangeFieldRangeQuery,
+  DoubleRangeSlowRangeQuery,
+  FloatRangeSlowRangeQuery,
+  IntRangeSlowRangeQuery,
+  LongRangeSlowRangeQuery,
   BlendedTermQuery,
   BooleanQuery,
   BoostQuery,
@@ -337,7 +343,10 @@ macro_rules! define_queries {
 
 define_queries! {
   $; owned {
-    BinaryRangeFieldRange => BinaryRangeFieldRangeQuery,
+    DoubleRangeSlowRange => DoubleRangeSlowRangeQuery,
+    FloatRangeSlowRange => FloatRangeSlowRangeQuery,
+    IntRangeSlowRange => IntRangeSlowRangeQuery,
+    LongRangeSlowRange => LongRangeSlowRangeQuery,
     BlendedTerm => BlendedTermQuery,
     Boolean => BooleanQuery,
     Boost => BoostQuery,
@@ -500,9 +509,10 @@ impl QueryBase for Query {
     Self: Sized,
   {
     match self {
-      Self::BinaryRangeFieldRange(q) => {
-        q.create_weight(searcher, score_mode, boost).map(Into::into)
-      },
+      Self::DoubleRangeSlowRange(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::FloatRangeSlowRange(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::IntRangeSlowRange(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::LongRangeSlowRange(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::BlendedTerm(q) => q.create_weight(searcher, score_mode, boost),
       Self::Boolean(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::Boost(q) => q.create_weight(searcher, score_mode, boost),

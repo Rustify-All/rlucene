@@ -15,13 +15,9 @@
  * limitations under the License.
  */
 use crate::core::document::binary_range_doc_values::BinaryRangeDocValues;
-use crate::core::document::double_range_slow_range_query::DoubleRangeSlowRangeQuery;
-use crate::core::document::float_range_slow_range_query::FloatRangeSlowRangeQuery;
-use crate::core::document::int_range_slow_range_query::IntRangeSlowRangeQuery;
-use crate::core::document::long_range_slow_range_query::LongRangeSlowRangeQuery;
 use crate::core::document::range_field_query::QueryType;
 use crate::core::index::binary_doc_values::BinaryDocValues;
-use crate::core::index::doc_values::DocValues;
+use crate::core::index::doc_values::{Binary, DocValues};
 use crate::core::index::index_reader::Identity;
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
 use crate::core::index::leaf_reader::LeafReader;
@@ -45,58 +41,44 @@ use crate::core::search::weight::{DefaultScorerSupplier, Weight};
 use crate::core::util::array_util::{ArrayUtil, ByteArrayComparatorEnum};
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-use crate::impl_from_for_enum;
 use std::fmt::Debug;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+/// Shared state and operations for queries over binary range doc values.
 #[derive(Clone)]
 pub struct BinaryRangeFieldRangeQuery {
-  id: Identity,
-  data: Arc<BinaryRangeFieldRangeQueryData>,
-  num_dims: usize,
-  num_bytes_per_dimension: usize,
-  query_type: QueryType,
-  comparator: ByteArrayComparatorEnum,
-}
-
-struct BinaryRangeFieldRangeQueryData {
+  pub(crate) field: Arc<str>,
   query_packed_value: Arc<[u8]>,
-  sub: BinaryRangeFieldRangeQueryEnum,
+  num_bytes_per_dimension: usize,
+  comparator: ByteArrayComparatorEnum,
+  pub(crate) num_dims: usize,
+  query_type: QueryType,
+  id: Identity,
 }
 
 impl BinaryRangeFieldRangeQuery {
-  pub fn new<T, V>(
-    query_packed_value: V,
+  pub(crate) fn new(
+    field: String,
+    query_packed_value: Vec<u8>,
     num_bytes_per_dimension: usize,
     num_dims: usize,
     query_type: QueryType,
-    sub: T,
-  ) -> Result<Self>
-  where
-    T: Into<BinaryRangeFieldRangeQueryEnum>,
-    V: Into<Vec<u8>>,
-  {
+  ) -> Result<Self> {
+    let comparator = ArrayUtil::get_unsigned_comparator(num_bytes_per_dimension);
     if query_type != QueryType::Intersects {
       return Err(LuceneError::unsupported_operation(
         "INTERSECTS is the only query type supported for this field type right now",
       ));
     }
-    let comparator = ArrayUtil::get_unsigned_comparator(num_bytes_per_dimension);
-    let sub = sub.into();
     Ok(Self {
-      id: Identity::new(),
-      data: Arc::new(BinaryRangeFieldRangeQueryData {
-        query_packed_value: {
-          let value: Vec<u8> = query_packed_value.into();
-          value.into()
-        },
-        sub,
-      }),
-      num_dims,
+      field: field.into(),
+      query_packed_value: query_packed_value.into(),
       num_bytes_per_dimension,
-      query_type,
       comparator,
+      num_dims,
+      query_type,
+      id: Identity::new(),
     })
   }
 }
@@ -104,26 +86,23 @@ impl BinaryRangeFieldRangeQuery {
 impl Debug for BinaryRangeFieldRangeQuery {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     f.debug_struct("BinaryRangeFieldRangeQuery")
-      .field("field", &self.data.sub.field())
+      .field("field", &self.field)
       .finish()
   }
 }
 
 impl PartialEq for BinaryRangeFieldRangeQuery {
   fn eq(&self, other: &Self) -> bool {
-    // Preserve the original Arc equality fast path; packed bytes are not part of equality.
-    Arc::ptr_eq(&self.data, &other.data) || self.data.sub == other.data.sub
+    self.field == other.field && self.query_packed_value == other.query_packed_value
   }
 }
 
 impl Eq for BinaryRangeFieldRangeQuery {}
 
 impl Hash for BinaryRangeFieldRangeQuery {
-  fn hash<H>(&self, state: &mut H)
-  where
-    H: Hasher,
-  {
-    self.data.sub.hash(state);
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.field.hash(state);
+    self.query_packed_value.hash(state);
   }
 }
 
@@ -133,83 +112,74 @@ impl HasIdentity for BinaryRangeFieldRangeQuery {
   }
 }
 
-impl QueryBase for BinaryRangeFieldRangeQuery {
-  type Weight<IRC, SIM>
-    = BinaryRangeFieldRangeWeight
-  where
-    SIM: Similarity,
-    IRC: IndexReaderContext + 'static;
-
-  fn to_string(&self, field: &str) -> Result<String> {
-    if self.data.sub.field() == field {
-      return Ok(self.data.sub.range_string());
-    }
-    let mut sb = String::new();
-    sb.push_str(self.data.sub.field());
-    sb.push(':');
-    sb.push_str(&self.data.sub.range_string());
-    Ok(sb)
-  }
-
-  fn create_weight<IRC, SIM>(
-    self,
-    _searcher: &IndexSearcher<IRC, SIM>,
-    score_mode: &ScoreMode,
-    boost: f32,
-  ) -> Result<Self::Weight<IRC, SIM>>
-  where
-    SIM: Similarity,
-    IRC: IndexReaderContext + 'static,
-    Self: Sized,
-    IndexSearcher<IRC, SIM>: Sync,
-  {
-    Ok(BinaryRangeFieldRangeWeight::new(self, *score_mode, boost))
-  }
-
-  fn visit<QV>(&self, visitor: &mut QV) -> Result<()>
-  where
-    QV: QueryVisitor,
-  {
-    let query = self.into();
-    if visitor.accept_field(self.data.sub.field()) {
+impl BinaryRangeFieldRangeQuery {
+  pub(crate) fn visit<QV: QueryVisitor>(
+    &self,
+    visitor: &mut QV,
+    query: QueryRef<'_>,
+  ) -> Result<()> {
+    if visitor.accept_field(&self.field) {
       visitor.visit_leaf(query)?;
     }
     Ok(())
   }
-}
 
-pub struct BinaryRangeFieldRangeWeight {
-  base: ConstantScoreWeight,
-  parent_query: BinaryRangeFieldRangeQuery,
-  score_mode: ScoreMode,
-  boost: f32,
-}
+  fn get_values<LR: LeafReader>(
+    &self,
+    reader: &LR,
+  ) -> Result<Option<BinaryRangeDocValues<Binary<LR>>>> {
+    if reader
+      .get_field_infos()?
+      .field_info_by_name(&self.field)?
+      .is_none()
+    {
+      // No field in this segment, so we can skip creating a scorer.
+      return Ok(None);
+    }
+    Ok(Some(BinaryRangeDocValues::new(
+      DocValues::get_binary(reader, &self.field)?,
+      self.num_dims,
+      self.num_bytes_per_dimension,
+    )))
+  }
 
-impl BinaryRangeFieldRangeWeight {
-  fn new(query: BinaryRangeFieldRangeQuery, score_mode: ScoreMode, boost: f32) -> Self {
-    let parent_query = query;
-    Self {
+  pub(crate) fn create_weight<Q: BinaryRangeFieldRangeQueryBase>(
+    query: Q,
+    score_mode: &ScoreMode,
+    boost: f32,
+  ) -> BinaryRangeFieldRangeWeight<Q> {
+    BinaryRangeFieldRangeWeight {
       base: ConstantScoreWeight::new(boost),
-      parent_query,
-      score_mode,
-      boost,
+      parent_query: query,
+      score_mode: *score_mode,
     }
   }
 }
 
-impl<IRC> SegmentCacheable<IRC> for BinaryRangeFieldRangeWeight
+pub(crate) trait BinaryRangeFieldRangeQueryBase {
+  fn binary_range_query(&self) -> &BinaryRangeFieldRangeQuery;
+}
+
+pub struct BinaryRangeFieldRangeWeight<Q> {
+  base: ConstantScoreWeight,
+  parent_query: Q,
+  score_mode: ScoreMode,
+}
+
+impl<Q, IRC> SegmentCacheable<IRC> for BinaryRangeFieldRangeWeight<Q>
 where
+  Q: BinaryRangeFieldRangeQueryBase,
   IRC: IndexReaderContext + 'static,
 {
   fn is_cacheable(&self, ctx: &LeafReaderContext<IRCLeafReader<IRC>>) -> Result<bool> {
-    let query = &self.parent_query;
-    let field = [query.data.sub.field()];
-    DocValues::is_cacheable(ctx, field)
+    DocValues::is_cacheable(ctx, [self.parent_query.binary_range_query().field.as_ref()])
   }
 }
 
-impl<IRC, SIM> Weight<IRC, SIM> for BinaryRangeFieldRangeWeight
+impl<Q, IRC, SIM> Weight<IRC, SIM> for BinaryRangeFieldRangeWeight<Q>
 where
+  Q: QueryBase + BinaryRangeFieldRangeQueryBase,
+  for<'a> QueryRef<'a>: From<&'a Q>,
   SIM: Similarity,
   IRC: IndexReaderContext + 'static,
 {
@@ -229,13 +199,11 @@ where
   }
 
   fn get_query(&self) -> QueryRef<'_> {
-    QueryRef::BinaryRangeFieldRange(&self.parent_query)
+    (&self.parent_query).into()
   }
 
   type ScorerSupplier = DefaultScorerSupplier<
-    ConstantScoreTwoPhaseScorer<
-      BinaryRangeFieldRangeTPI<crate::core::index::doc_values::Binary<IRCLeafReader<IRC>>>,
-    >,
+    ConstantScoreTwoPhaseScorer<BinaryRangeFieldRangeTPI<Binary<IRCLeafReader<IRC>>>>,
   >;
 
   fn scorer_supplier(
@@ -246,27 +214,12 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let query = &self.parent_query;
-    let field_infos = context.reader().get_field_infos()?;
-    let field_info = field_infos.field_info_by_name(query.data.sub.field())?;
-    if field_info.is_none() {
+    let query = self.parent_query.binary_range_query();
+    let Some(values) = query.get_values(context.reader())? else {
       return Ok(None);
-    }
-    let binary_doc_values = DocValues::get_binary(context.reader(), query.data.sub.field())?;
-    let brdv = BinaryRangeDocValues::new(
-      binary_doc_values,
-      query.num_dims,
-      query.num_bytes_per_dimension,
-    );
-    let tpi = BinaryRangeFieldRangeTPI::new(
-      brdv,
-      query.data.query_packed_value.clone(),
-      query.num_dims,
-      query.num_bytes_per_dimension,
-      query.query_type,
-      query.comparator.clone(),
-    );
-    let scorer = ConstantScoreScorer::from_tpi(self.boost, self.score_mode, tpi);
+    };
+    let tpi = BinaryRangeFieldRangeTPI::new(values, query);
+    let scorer = ConstantScoreScorer::from_tpi(self.base.score(), self.score_mode, tpi);
     Ok(Some(DefaultScorerSupplier::new(scorer)))
   }
 }
@@ -286,21 +239,14 @@ pub struct BinaryRangeFieldRangeTPI<T> {
 }
 
 impl<T> BinaryRangeFieldRangeTPI<T> {
-  fn new(
-    values: BinaryRangeDocValues<T>,
-    query_packed_value: Arc<[u8]>,
-    num_dims: usize,
-    num_bytes_per_dimension: usize,
-    query_type: QueryType,
-    comparator: ByteArrayComparatorEnum,
-  ) -> Self {
+  fn new(values: BinaryRangeDocValues<T>, query: &BinaryRangeFieldRangeQuery) -> Self {
     Self {
       values,
-      query_packed_value,
-      num_dims,
-      num_bytes_per_dimension,
-      query_type,
-      comparator,
+      query_packed_value: query.query_packed_value.clone(),
+      num_dims: query.num_dims,
+      num_bytes_per_dimension: query.num_bytes_per_dimension,
+      query_type: query.query_type,
+      comparator: query.comparator.clone(),
     }
   }
 }
@@ -368,83 +314,5 @@ where
 
   fn match_cost(&self) -> f32 {
     self.query_packed_value.len() as f32
-  }
-}
-
-#[derive(Clone)]
-pub enum BinaryRangeFieldRangeQueryEnum {
-  Double(DoubleRangeSlowRangeQuery),
-  Int(IntRangeSlowRangeQuery),
-  Float(FloatRangeSlowRangeQuery),
-  Long(LongRangeSlowRangeQuery),
-}
-impl BinaryRangeFieldRangeQueryEnum {
-  fn field(&self) -> &str {
-    match self {
-      BinaryRangeFieldRangeQueryEnum::Double(v) => v.field(),
-      BinaryRangeFieldRangeQueryEnum::Int(v) => v.field(),
-      BinaryRangeFieldRangeQueryEnum::Float(v) => v.field(),
-      BinaryRangeFieldRangeQueryEnum::Long(v) => v.field(),
-    }
-  }
-
-  fn range_string(&self) -> String {
-    match self {
-      BinaryRangeFieldRangeQueryEnum::Double(v) => {
-        format!("[{:?} TO {:?}]", v.min(), v.max())
-      },
-      BinaryRangeFieldRangeQueryEnum::Int(v) => {
-        format!("[{:?} TO {:?}]", v.min(), v.max())
-      },
-      BinaryRangeFieldRangeQueryEnum::Float(v) => {
-        format!("[{:?} TO {:?}]", v.min(), v.max())
-      },
-      BinaryRangeFieldRangeQueryEnum::Long(v) => {
-        format!("[{:?} TO {:?}]", v.min(), v.max())
-      },
-    }
-  }
-}
-impl Hash for BinaryRangeFieldRangeQueryEnum {
-  fn hash<H: Hasher>(&self, state: &mut H) {
-    match self {
-      BinaryRangeFieldRangeQueryEnum::Double(v) => v.hash(state),
-      BinaryRangeFieldRangeQueryEnum::Int(v) => v.hash(state),
-      BinaryRangeFieldRangeQueryEnum::Float(v) => v.hash(state),
-      BinaryRangeFieldRangeQueryEnum::Long(v) => v.hash(state),
-    }
-  }
-}
-impl PartialEq for BinaryRangeFieldRangeQueryEnum {
-  fn eq(&self, other: &Self) -> bool {
-    match (self, other) {
-      (BinaryRangeFieldRangeQueryEnum::Double(v1), BinaryRangeFieldRangeQueryEnum::Double(v2)) => {
-        v1 == v2
-      },
-      (BinaryRangeFieldRangeQueryEnum::Int(v1), BinaryRangeFieldRangeQueryEnum::Int(v2)) => {
-        v1 == v2
-      },
-      (BinaryRangeFieldRangeQueryEnum::Float(v1), BinaryRangeFieldRangeQueryEnum::Float(v2)) => {
-        v1 == v2
-      },
-      (BinaryRangeFieldRangeQueryEnum::Long(v1), BinaryRangeFieldRangeQueryEnum::Long(v2)) => {
-        v1 == v2
-      },
-      _ => false,
-    }
-  }
-}
-impl Eq for BinaryRangeFieldRangeQueryEnum {}
-impl_from_for_enum!(
-    BinaryRangeFieldRangeQueryEnum,
-    DoubleRangeSlowRangeQuery=> Double,
-    IntRangeSlowRangeQuery=> Int,
-    FloatRangeSlowRangeQuery=> Float,
-  LongRangeSlowRangeQuery => Long,
-);
-
-impl crate::core::util::accountable::Accountable for BinaryRangeFieldRangeQuery {
-  fn ram_bytes_used(&self) -> crate::core::util::error::lucene_error::Result<i64> {
-    Ok(crate::core::util::ram_usage_estimator::QUERY_DEFAULT_RAM_BYTES_USED)
   }
 }

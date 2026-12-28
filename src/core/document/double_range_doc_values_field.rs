@@ -17,7 +17,6 @@
 use crate::core::analysis::analyzer::Analyzer;
 use crate::core::analysis::reader::ReaderEnum;
 use crate::core::document::binary_doc_values_field::BinaryDocValuesField;
-use crate::core::document::binary_range_field_range_query::BinaryRangeFieldRangeQuery;
 use crate::core::document::double_range;
 use crate::core::document::double_range_slow_range_query::DoubleRangeSlowRangeQuery;
 use crate::core::document::field::{FieldBase, FieldDataEnum};
@@ -92,7 +91,7 @@ impl DoubleRangeDocValuesField {
     min: L,
     max: U,
     query_type: QueryType,
-  ) -> Result<BinaryRangeFieldRangeQuery>
+  ) -> Result<DoubleRangeSlowRangeQuery>
   where
     T: Into<String>,
     L: AsRef<[f64]>,
@@ -111,7 +110,7 @@ impl DoubleRangeDocValuesField {
     field: T,
     min: L,
     max: U,
-  ) -> Result<BinaryRangeFieldRangeQuery>
+  ) -> Result<DoubleRangeSlowRangeQuery>
   where
     T: Into<String>,
     L: AsRef<[f64]>,

@@ -377,7 +377,7 @@ pub fn encode(min: &[i32], max: &[i32]) -> Result<Vec<u8>> {
   Ok(b)
 }
 
-fn verify_and_encode(min: &[i32], max: &[i32], bytes: &mut [u8]) -> Result<()> {
+pub(crate) fn verify_and_encode(min: &[i32], max: &[i32], bytes: &mut [u8]) -> Result<()> {
   let n = min.len();
   let mut i = 0;
   let mut j = min.len() * BitUtil::INT_BYTES;

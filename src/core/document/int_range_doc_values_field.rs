@@ -17,7 +17,6 @@
 use crate::core::analysis::analyzer::Analyzer;
 use crate::core::analysis::reader::ReaderEnum;
 use crate::core::document::binary_doc_values_field::BinaryDocValuesField;
-use crate::core::document::binary_range_field_range_query::BinaryRangeFieldRangeQuery;
 use crate::core::document::field::{FieldBase, FieldDataEnum};
 use crate::core::document::field_type::FieldType;
 use crate::core::document::int_range;
@@ -92,7 +91,7 @@ impl IntRangeDocValuesField {
     min: L,
     max: U,
     query_type: QueryType,
-  ) -> Result<BinaryRangeFieldRangeQuery>
+  ) -> Result<IntRangeSlowRangeQuery>
   where
     T: Into<String>,
     L: AsRef<[i32]>,
@@ -111,7 +110,7 @@ impl IntRangeDocValuesField {
     field: T,
     min: L,
     max: U,
-  ) -> Result<BinaryRangeFieldRangeQuery>
+  ) -> Result<IntRangeSlowRangeQuery>
   where
     T: Into<String>,
     L: AsRef<[i32]>,

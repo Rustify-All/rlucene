@@ -21,12 +21,15 @@ use crate::core::document::float_range_doc_values_field::FloatRangeDocValuesFiel
 use crate::core::document::int_range_doc_values_field::IntRangeDocValuesField;
 use crate::core::document::long_range_doc_values_field::LongRangeDocValuesField;
 use crate::core::document::string_field::StringField;
-use crate::core::search::query::QueryBase;
-use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::index::index_reader::IndexReader;
+use crate::core::search::query::{Query, QueryBase};
+use crate::core::util::close::CloseableRef;
+use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::util::lucene_test_case::{
-  at_least, new_directory_shared, new_searcher_with_reader, random,
+  at_least, new_directory_shared, new_searcher, random,
 };
+use std::sync::Arc;
 
 #[allow(dead_code)] // for quick search
 struct TestRangeFieldsDocValuesQuery;
@@ -58,24 +61,27 @@ fn test_double_range_doc_values_intersects_query() -> Result<()> {
   iw.add_document(&mut random, doc)?;
   iw.commit(&mut random)?;
 
-  let reader = iw.get_reader(&mut random)?;
-  let searcher = new_searcher_with_reader(reader)?;
+  let reader = Arc::new(iw.get_reader(&mut random)?);
+  let searcher = new_searcher(&mut random, reader.clone())?;
   iw.close(&mut random)?;
 
   let low_range = [111.3, 294.4, 517.4];
   let high_range = [116.7, 319.4, 533.0];
 
-  let query = DoubleRangeDocValuesField::new_slow_intersects_query("dv", low_range, high_range)?;
+  let query: Query =
+    DoubleRangeDocValuesField::new_slow_intersects_query("dv", low_range, high_range)?.into();
   assert_eq!(searcher.count(query)?, iters);
 
   let low_range2 = [116.3, 299.3, 517.0];
   let high_range2 = [121.0, 317.1, 531.2];
 
-  let query = DoubleRangeDocValuesField::new_slow_intersects_query("dv", low_range2, high_range2)?;
+  let query: Query =
+    DoubleRangeDocValuesField::new_slow_intersects_query("dv", low_range2, high_range2)?.into();
 
   assert_eq!(searcher.count(query)?, iters);
 
-  Ok(())
+  reader.close()?;
+  dir.close()
 }
 
 #[test]
@@ -100,32 +106,36 @@ fn test_int_range_doc_values_intersects_query() -> Result<()> {
 
   iw.commit(&mut random)?;
 
-  let reader = iw.get_reader(&mut random)?;
-  let searcher = new_searcher_with_reader(reader)?;
+  let reader = Arc::new(iw.get_reader(&mut random)?);
+  let searcher = new_searcher(&mut random, reader.clone())?;
   iw.close(&mut random)?;
 
   let low_range = [6, 16, 19];
   let high_range = [29, 41, 42];
 
-  let query = IntRangeDocValuesField::new_slow_intersects_query("dv", low_range, high_range)?;
+  let query: Query =
+    IntRangeDocValuesField::new_slow_intersects_query("dv", low_range, high_range)?.into();
 
   assert_eq!(searcher.count(query)?, iters);
 
   let low_range2 = [2, 9, 18];
   let high_range2 = [25, 34, 41];
 
-  let query = IntRangeDocValuesField::new_slow_intersects_query("dv", low_range2, high_range2)?;
+  let query: Query =
+    IntRangeDocValuesField::new_slow_intersects_query("dv", low_range2, high_range2)?.into();
 
   assert_eq!(searcher.count(query)?, iters);
 
   let low_range3 = [101, 121, 153];
   let high_range3 = [156, 127, 176];
 
-  let query = IntRangeDocValuesField::new_slow_intersects_query("dv", low_range3, high_range3)?;
+  let query: Query =
+    IntRangeDocValuesField::new_slow_intersects_query("dv", low_range3, high_range3)?.into();
 
   assert_eq!(searcher.count(query)?, 0);
 
-  Ok(())
+  reader.close()?;
+  dir.close()
 }
 
 #[test]
@@ -149,25 +159,28 @@ fn test_long_range_doc_values_intersect_query() -> Result<()> {
 
   iw.commit(&mut random)?;
 
-  let reader = iw.get_reader(&mut random)?;
-  let searcher = new_searcher_with_reader(reader)?;
+  let reader = Arc::new(iw.get_reader(&mut random)?);
+  let searcher = new_searcher(&mut random, reader.clone())?;
   iw.close(&mut random)?;
 
   let low_range = [6i64, 12, 1];
   let high_range = [34i64, 24, 3];
 
-  let query = LongRangeDocValuesField::new_slow_intersects_query("dv", low_range, high_range)?;
+  let query: Query =
+    LongRangeDocValuesField::new_slow_intersects_query("dv", low_range, high_range)?.into();
 
   assert_eq!(searcher.count(query)?, iters);
 
   let low_range2 = [32i64, 18, 3];
   let high_range2 = [96i64, 29, 5];
 
-  let query = LongRangeDocValuesField::new_slow_intersects_query("dv", low_range2, high_range2)?;
+  let query: Query =
+    LongRangeDocValuesField::new_slow_intersects_query("dv", low_range2, high_range2)?.into();
 
   assert_eq!(searcher.count(query)?, iters);
 
-  Ok(())
+  reader.close()?;
+  dir.close()
 }
 
 #[test]
@@ -196,32 +209,36 @@ fn test_float_range_doc_values_intersect_query() -> Result<()> {
 
   iw.commit(&mut random)?;
 
-  let reader = iw.get_reader(&mut random)?;
-  let searcher = new_searcher_with_reader(reader)?;
+  let reader = Arc::new(iw.get_reader(&mut random)?);
+  let searcher = new_searcher(&mut random, reader.clone())?;
   iw.close(&mut random)?;
 
   let low_range = [1.2f32, 8.3, 21.4];
   let high_range = [6.0f32, 17.6, 47.1];
 
-  let query = FloatRangeDocValuesField::new_slow_intersects_query("dv", low_range, high_range)?;
+  let query: Query =
+    FloatRangeDocValuesField::new_slow_intersects_query("dv", low_range, high_range)?.into();
 
   assert_eq!(searcher.count(query)?, iters);
 
   let low_range2 = [6.1f32, 17.0, 31.3];
   let high_range2 = [14.2f32, 23.4, 61.1];
 
-  let query = FloatRangeDocValuesField::new_slow_intersects_query("dv", low_range2, high_range2)?;
+  let query: Query =
+    FloatRangeDocValuesField::new_slow_intersects_query("dv", low_range2, high_range2)?.into();
 
   assert_eq!(searcher.count(query)?, iters);
 
-  Ok(())
+  reader.close()?;
+  dir.close()
 }
 
 #[test]
 fn test_to_string() -> Result<()> {
   let double_min = [112.7, 296.0, 512.4f32 as f64];
   let double_max = [119.3, 314.8, 524.3f32 as f64];
-  let q1 = DoubleRangeDocValuesField::new_slow_intersects_query("foo", double_min, double_max)?;
+  let q1: Query =
+    DoubleRangeDocValuesField::new_slow_intersects_query("foo", double_min, double_max)?.into();
   assert_eq!(
     "foo:[[112.7, 296.0, 512.4000244140625] TO [119.3, 314.8, 524.2999877929688]]",
     q1.to_string("")?
@@ -229,12 +246,14 @@ fn test_to_string() -> Result<()> {
 
   let int_min = [3, 11, 17];
   let int_max = [27, 35, 49];
-  let q2 = IntRangeDocValuesField::new_slow_intersects_query("foo", int_min, int_max)?;
+  let q2: Query =
+    IntRangeDocValuesField::new_slow_intersects_query("foo", int_min, int_max)?.into();
   assert_eq!("foo:[[3, 11, 17] TO [27, 35, 49]]", q2.to_string("")?);
 
   let float_min = [3.7f32, 11.0, 33.4];
   let float_max = [8.3f32, 21.6, 59.8];
-  let q3 = FloatRangeDocValuesField::new_slow_intersects_query("foo", float_min, float_max)?;
+  let q3: Query =
+    FloatRangeDocValuesField::new_slow_intersects_query("foo", float_min, float_max)?.into();
   assert_eq!(
     "foo:[[3.7, 11.0, 33.4] TO [8.3, 21.6, 59.8]]",
     q3.to_string("")?
@@ -242,7 +261,8 @@ fn test_to_string() -> Result<()> {
 
   let long_min = [101i64, 124, 137];
   let long_max = [138i64, 145, 156];
-  let q4 = LongRangeDocValuesField::new_slow_intersects_query("foo", long_min, long_max)?;
+  let q4: Query =
+    LongRangeDocValuesField::new_slow_intersects_query("foo", long_min, long_max)?.into();
   assert_eq!(
     "foo:[[101, 124, 137] TO [138, 145, 156]]",
     q4.to_string("")?
@@ -260,22 +280,25 @@ fn test_no_data() -> Result<()> {
   doc.add(StringField::from_string("foo", "abc", Store::No)?);
   iw.add_document(&mut random, doc)?;
 
-  let reader = iw.get_reader(&mut random)?;
-  let searcher = new_searcher_with_reader(reader)?;
+  let reader = Arc::new(iw.get_reader(&mut random)?);
+  let searcher = new_searcher(&mut random, reader.clone())?;
   iw.close(&mut random)?;
 
   // test on field that doesn't exist
-  let q1 = LongRangeDocValuesField::new_slow_intersects_query("bar", [20i64], [27i64])?;
+  let q1: Query =
+    LongRangeDocValuesField::new_slow_intersects_query("bar", [20i64], [27i64])?.into();
   let r = searcher.search(q1, 10)?;
   assert_eq!(0, r.total_hits.value());
 
   // test on field of wrong type
-  let q2 = LongRangeDocValuesField::new_slow_intersects_query("foo", [20i64], [27i64])?;
+  let q2: Query =
+    LongRangeDocValuesField::new_slow_intersects_query("foo", [20i64], [27i64])?.into();
   let err = match searcher.search(q2, 10) {
     Ok(_) => unreachable!("search should fail"),
     Err(err) => err,
   };
   assert!(err.is_illegal_state_error());
 
-  Ok(())
+  reader.close()?;
+  dir.close()
 }

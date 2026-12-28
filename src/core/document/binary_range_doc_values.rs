@@ -18,6 +18,7 @@ use crate::core::index::BytesRefValue;
 use crate::core::index::binary_doc_values::BinaryDocValues;
 use crate::core::index::doc_values_iterator::DocValuesIterator;
 use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, NO_MORE_DOCS};
+use crate::core::util::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
 
 /// A binary representation of a range that wraps a BinaryDocValues field
@@ -52,10 +53,14 @@ impl<T: BinaryDocValues> BinaryRangeDocValues<T> {
   }
 
   fn decode_ranges(&mut self) -> Result<()> {
-    let bytes_ref = self.in_.binary_value()?;
+    let value = self.in_.binary_value()?;
+    let bytes_ref = value.as_bytes_ref();
+    // Reuse the packed buffer. All doc values for this field have the same encoded length.
     let len = 2 * self.num_dims * self.num_bytes_per_dimension;
-    let src = &bytes_ref.as_bytes()[..len];
-    self.packed_value[..len].copy_from_slice(src);
+    CoreHelper::check_from_index_size(bytes_ref.offset, len, bytes_ref.bytes.len())?;
+    self
+      .packed_value
+      .copy_from_slice(&bytes_ref.bytes[bytes_ref.offset..bytes_ref.offset + len]);
     Ok(())
   }
 }
@@ -88,10 +93,6 @@ impl<T: BinaryDocValues> DocIdSetIterator for BinaryRangeDocValues<T> {
       self.decode_ranges()?;
     }
     Ok(res)
-  }
-
-  fn slow_advance(&mut self, target: i32) -> Result<i32> {
-    self.in_.slow_advance(target)
   }
 
   fn cost(&self) -> Result<i64> {

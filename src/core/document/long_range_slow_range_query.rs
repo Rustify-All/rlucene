@@ -14,58 +14,63 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::core::document::binary_range_field_range_query::BinaryRangeFieldRangeQuery;
+use crate::core::document::binary_range_field_range_query::{
+  BinaryRangeFieldRangeQuery, BinaryRangeFieldRangeQueryBase, BinaryRangeFieldRangeWeight,
+};
 use crate::core::document::long_range;
 use crate::core::document::range_field_query::QueryType;
+use crate::core::index::index_reader::Identity;
+use crate::core::index::index_reader_context::IndexReaderContext;
+use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::query::QueryBase;
+use crate::core::search::query_visitor::QueryVisitor;
+use crate::core::search::score_mode::ScoreMode;
+use crate::core::search::similarities_impl::similarities::Similarity;
+use crate::core::util::accountable::Accountable;
+use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::Result;
 use smallvec::SmallVec;
-use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
 
-#[derive(Clone)]
+/// Intersects long ranges stored in binary doc values.
+#[derive(Clone, Debug)]
 pub struct LongRangeSlowRangeQuery {
-  field: String,
+  base: BinaryRangeFieldRangeQuery,
   limits: SmallVec<i64, 4>,
-  min_len: usize,
 }
 
 impl LongRangeSlowRangeQuery {
-  #[allow(clippy::new_ret_no_self)]
   pub(crate) fn new(
     field: String,
     min: &[i64],
     max: &[i64],
     query_type: QueryType,
-  ) -> Result<BinaryRangeFieldRangeQuery> {
-    let range = encode_ranges(min, max)?;
-    let len = min.len();
+  ) -> Result<Self> {
+    let base = BinaryRangeFieldRangeQuery::new(
+      field,
+      encode_ranges(min, max)?,
+      long_range::BYTES,
+      min.len(),
+      query_type,
+    )?;
     let mut limits = SmallVec::with_capacity(min.len() + max.len());
     limits.extend_from_slice_copy(min);
     limits.extend_from_slice_copy(max);
-    let sub = Self {
-      field,
-      limits,
-      min_len: len,
-    };
-    BinaryRangeFieldRangeQuery::new(range, long_range::BYTES, len, query_type, sub)
+    Ok(Self { base, limits })
   }
 
-  pub(crate) fn field(&self) -> &str {
-    &self.field
+  fn min(&self) -> &[i64] {
+    &self.limits[..self.base.num_dims]
   }
 
-  pub(crate) fn min(&self) -> &[i64] {
-    &self.limits[..self.min_len]
-  }
-
-  pub(crate) fn max(&self) -> &[i64] {
-    &self.limits[self.min_len..]
+  fn max(&self) -> &[i64] {
+    &self.limits[self.base.num_dims..]
   }
 }
 
 impl PartialEq for LongRangeSlowRangeQuery {
   fn eq(&self, other: &Self) -> bool {
-    self.field == other.field && self.min() == other.min() && self.max() == other.max()
+    self.base.field == other.base.field && self.min() == other.min() && self.max() == other.max()
   }
 }
 
@@ -73,19 +78,59 @@ impl Eq for LongRangeSlowRangeQuery {}
 
 impl Hash for LongRangeSlowRangeQuery {
   fn hash<H: Hasher>(&self, state: &mut H) {
-    self.field.hash(state);
-    for value in self.min() {
-      value.hash(state);
-    }
-    for value in self.max() {
-      value.hash(state);
-    }
+    self.base.field.hash(state);
+    self.min().hash(state);
+    self.max().hash(state);
   }
 }
 
-impl Display for LongRangeSlowRangeQuery {
-  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-    write!(f, "{}:{:?} TO {:?}", self.field, self.min(), self.max())
+impl BinaryRangeFieldRangeQueryBase for LongRangeSlowRangeQuery {
+  fn binary_range_query(&self) -> &BinaryRangeFieldRangeQuery {
+    &self.base
+  }
+}
+
+impl HasIdentity for LongRangeSlowRangeQuery {
+  fn identity(&self) -> &Identity {
+    self.base.identity()
+  }
+}
+
+impl QueryBase for LongRangeSlowRangeQuery {
+  type Weight<IRC, SIM>
+    = BinaryRangeFieldRangeWeight<Self>
+  where
+    SIM: Similarity,
+    IRC: IndexReaderContext + 'static;
+
+  fn visit<QV: QueryVisitor>(&self, visitor: &mut QV) -> Result<()> {
+    self.base.visit(visitor, self.into())
+  }
+
+  fn to_string(&self, field: &str) -> Result<String> {
+    let mut b = String::new();
+    if self.base.field.as_ref() != field {
+      b.push_str(&self.base.field);
+      b.push(':');
+    }
+    b.push_str(&format!("[{:?} TO {:?}]", self.min(), self.max()));
+    Ok(b)
+  }
+
+  fn create_weight<IRC, SIM>(
+    self,
+    _searcher: &IndexSearcher<IRC, SIM>,
+    score_mode: &ScoreMode,
+    boost: f32,
+  ) -> Result<Self::Weight<IRC, SIM>>
+  where
+    SIM: Similarity,
+    IRC: IndexReaderContext + 'static,
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    Ok(BinaryRangeFieldRangeQuery::create_weight(
+      self, score_mode, boost,
+    ))
   }
 }
 
@@ -93,4 +138,10 @@ fn encode_ranges(min: &[i64], max: &[i64]) -> Result<Vec<u8>> {
   let mut result = vec![0u8; 2 * long_range::BYTES * min.len()];
   long_range::verify_and_encode(min, max, &mut result)?;
   Ok(result)
+}
+
+impl Accountable for LongRangeSlowRangeQuery {
+  fn ram_bytes_used(&self) -> Result<i64> {
+    Ok(crate::core::util::ram_usage_estimator::QUERY_DEFAULT_RAM_BYTES_USED)
+  }
 }
