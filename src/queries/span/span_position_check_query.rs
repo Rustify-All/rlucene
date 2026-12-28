@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+use crate::core::index::index_reader::Identity;
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader::{LRPosting, LeafReader};
 use crate::core::index::leaf_reader_context::LeafReaderContext;
@@ -23,10 +24,11 @@ use crate::core::index::term::Term;
 use crate::core::index::term_states::TermStates;
 use crate::core::search::boolean_clause::Occur;
 use crate::core::search::index_searcher::IndexSearcher;
-use crate::core::search::query::QueryRef;
+use crate::core::search::query::{Query, QueryRef};
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::similarities_impl::similarities::Similarity;
+use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::Result;
 use crate::queries::span::filter_spans::{AcceptStatus, FilterSpans, SpanAcceptor};
 use crate::queries::span::span_query::{
@@ -35,18 +37,21 @@ use crate::queries::span::span_query::{
 use crate::queries::span::span_weight::{Postings, SpanWeight, SpanWeightBase};
 use crate::queries::span::spans::Spans;
 use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Holds the child query shared by span queries that check match positions.
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(super) struct SpanPositionCheckQueryBase {
+/// Filters a span query based on the position of each match.
+#[derive(Clone)]
+pub(super) struct SpanPositionCheckQuery {
   match_query: Arc<SpanQueryEnum>,
+  id: Identity,
 }
 
-impl SpanPositionCheckQueryBase {
+impl SpanPositionCheckQuery {
   pub(super) fn new(match_query: SpanQueryEnum) -> Self {
     Self {
       match_query: Arc::new(match_query),
+      id: Identity::new(),
     }
   }
 
@@ -57,23 +62,13 @@ impl SpanPositionCheckQueryBase {
   pub(super) fn get_field(&self) -> Option<&str> {
     self.match_query.get_field()
   }
-
-  pub(super) fn visit<QV: QueryVisitor>(
-    &self,
-    parent: QueryRef<'_>,
-    visitor: &mut QV,
-  ) -> Result<()> {
-    if visitor.accept_optional_field(self.get_field()) {
-      self
-        .match_query
-        .visit(&mut visitor.get_sub_visitor(Occur::Must, parent))?;
-    }
-    Ok(())
-  }
 }
 
 /// Checks whether a candidate span matches based on its position.
-pub(super) trait SpanPositionCheckQuery: SpanQuery + Clone {
+pub(super) trait SpanPositionCheckQueryBase: SpanQuery + Clone {
+  fn position_check(&self) -> &SpanPositionCheckQuery;
+  fn position_check_mut(&mut self) -> &mut SpanPositionCheckQuery;
+
   /// Checks the current position after the wrapped spans returned a valid start position.
   fn accept_position<S: Spans>(&self, spans: &S) -> AcceptStatus;
 
@@ -83,9 +78,39 @@ pub(super) trait SpanPositionCheckQuery: SpanQuery + Clone {
   ) -> SpanQuerySpans<P>;
 }
 
-impl<S: Spans, Q: SpanPositionCheckQuery> SpanAcceptor<S> for Q {
+impl<S: Spans, Q: SpanPositionCheckQueryBase> SpanAcceptor<S> for Q {
   fn accept(&mut self, candidate: &mut S) -> Result<AcceptStatus> {
     Ok(self.accept_position(candidate))
+  }
+}
+
+impl SpanPositionCheckQuery {
+  pub(super) fn create_weight<Q, IRC, SIM>(
+    query: Q,
+    searcher: &IndexSearcher<IRC, SIM>,
+    score_mode: &ScoreMode,
+    boost: f32,
+  ) -> Result<SpanWeight<SpanPositionCheckWeight<Q, SIM>, SIM>>
+  where
+    Q: SpanPositionCheckQueryBase,
+    SIM: Similarity,
+    for<'a> QueryRef<'a>: From<&'a Q>,
+    IRC: IndexReaderContext + 'static,
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    let match_weight = query
+      .position_check()
+      .get_match()
+      .clone()
+      .create_weight(searcher, score_mode, boost)?;
+    let terms = score_mode
+      .needs_scores()
+      .then(|| get_term_states(std::slice::from_ref(&match_weight)));
+    let weight = SpanPositionCheckWeight {
+      query,
+      match_weight: Box::new(match_weight),
+    };
+    SpanWeight::new(weight, searcher, terms.as_ref(), boost)
   }
 }
 
@@ -97,35 +122,9 @@ pub struct SpanPositionCheckWeight<Q, SIM: Similarity> {
   match_weight: Box<SpanQueryWeight<SIM>>,
 }
 
-impl<Q, SIM: Similarity> SpanPositionCheckWeight<Q, SIM> {
-  pub(super) fn create_weight<IRC>(
-    query: Q,
-    match_query: SpanQueryEnum,
-    searcher: &IndexSearcher<IRC, SIM>,
-    score_mode: &ScoreMode,
-    boost: f32,
-  ) -> Result<SpanWeight<Self, SIM>>
-  where
-    Q: SpanPositionCheckQuery,
-    for<'a> QueryRef<'a>: From<&'a Q>,
-    IRC: IndexReaderContext + 'static,
-    IndexSearcher<IRC, SIM>: Sync,
-  {
-    let match_weight = match_query.create_weight(searcher, score_mode, boost)?;
-    let terms = score_mode
-      .needs_scores()
-      .then(|| get_term_states(std::slice::from_ref(&match_weight)));
-    let weight = Self {
-      query,
-      match_weight: Box::new(match_weight),
-    };
-    SpanWeight::new(weight, searcher, terms.as_ref(), boost)
-  }
-}
-
 impl<Q, SIM> SpanWeightBase for SpanPositionCheckWeight<Q, SIM>
 where
-  Q: SpanPositionCheckQuery,
+  Q: SpanPositionCheckQueryBase,
   for<'a> QueryRef<'a>: From<&'a Q>,
   SIM: Similarity,
 {
@@ -133,6 +132,10 @@ where
 
   fn get_field(&self) -> Option<&str> {
     self.query.get_field()
+  }
+
+  fn is_cacheable<LR: LeafReader>(&self, context: &LeafReaderContext<LR>) -> Result<bool> {
+    self.match_weight.is_cacheable(context)
   }
 
   fn extract_term_states(&self, contexts: &mut BTreeMap<Arc<Term>, Arc<TermStates>>) {
@@ -151,8 +154,60 @@ where
   fn get_query(&self) -> QueryRef<'_> {
     (&self.query).into()
   }
+}
 
-  fn is_cacheable<LR: LeafReader>(&self, context: &LeafReaderContext<LR>) -> Result<bool> {
-    self.match_weight.is_cacheable(context)
+impl SpanPositionCheckQuery {
+  pub(super) fn rewrite<Q, IRC, SIM>(
+    query: &Q,
+    searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<Option<Query>>
+  where
+    Q: SpanPositionCheckQueryBase + Into<Query>,
+    SIM: Similarity,
+    IRC: IndexReaderContext + 'static,
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    let Some(rewritten) = query.position_check().get_match().rewrite(searcher)? else {
+      return Ok(None);
+    };
+
+    // Clone preserves the concrete query and its bounds. Replacing the shared
+    // state also gives the rewritten query a distinct identity.
+    let mut clone = query.clone();
+    *clone.position_check_mut() = Self::new(rewritten);
+    Ok(Some(clone.into()))
+  }
+
+  pub(super) fn visit<QV: QueryVisitor>(
+    &self,
+    parent: QueryRef<'_>,
+    visitor: &mut QV,
+  ) -> Result<()> {
+    if visitor.accept_optional_field(self.get_field()) {
+      self
+        .match_query
+        .visit(&mut visitor.get_sub_visitor(Occur::Must, parent))?;
+    }
+    Ok(())
+  }
+}
+
+impl PartialEq for SpanPositionCheckQuery {
+  fn eq(&self, other: &Self) -> bool {
+    self.match_query == other.match_query
+  }
+}
+
+impl Eq for SpanPositionCheckQuery {}
+
+impl Hash for SpanPositionCheckQuery {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.match_query.hash(state);
+  }
+}
+
+impl HasIdentity for SpanPositionCheckQuery {
+  fn identity(&self) -> &Identity {
+    &self.id
   }
 }

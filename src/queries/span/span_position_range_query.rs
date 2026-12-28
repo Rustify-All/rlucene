@@ -43,8 +43,7 @@ use std::hash::{Hash, Hasher};
 /// the case where the start position is zero.
 #[derive(Clone)]
 pub struct SpanPositionRangeQuery {
-  id: Identity,
-  pub(super) position_check: SpanPositionCheckQueryBase,
+  position_check: SpanPositionCheckQuery,
   start: i32,
   end: i32,
 }
@@ -52,8 +51,7 @@ pub struct SpanPositionRangeQuery {
 impl SpanPositionRangeQuery {
   pub fn new(match_query: SpanQueryEnum, start: i32, end: i32) -> Self {
     Self {
-      id: Identity::new(),
-      position_check: SpanPositionCheckQueryBase::new(match_query),
+      position_check: SpanPositionCheckQuery::new(match_query),
       start,
       end,
     }
@@ -75,7 +73,15 @@ impl SpanPositionRangeQuery {
   }
 }
 
-impl SpanPositionCheckQuery for SpanPositionRangeQuery {
+impl SpanPositionCheckQueryBase for SpanPositionRangeQuery {
+  fn position_check(&self) -> &SpanPositionCheckQuery {
+    &self.position_check
+  }
+
+  fn position_check_mut(&mut self) -> &mut SpanPositionCheckQuery {
+    &mut self.position_check
+  }
+
   fn accept_position<S: Spans>(&self, spans: &S) -> AcceptStatus {
     debug_assert_ne!(spans.start_position(), spans.end_position());
     if spans.start_position() >= self.end {
@@ -127,8 +133,7 @@ impl QueryBase for SpanPositionRangeQuery {
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let match_query = self.get_match().clone();
-    SpanPositionCheckWeight::create_weight(self, match_query, searcher, score_mode, boost)
+    SpanPositionCheckQuery::create_weight(self, searcher, score_mode, boost)
   }
 
   fn rewrite<IRC, SIM>(&self, searcher: &IndexSearcher<IRC, SIM>) -> Result<Option<Query>>
@@ -137,12 +142,7 @@ impl QueryBase for SpanPositionRangeQuery {
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    Ok(
-      self
-        .get_match()
-        .rewrite(searcher)?
-        .map(|rewritten| Self::new(rewritten, self.start, self.end).into()),
-    )
+    SpanPositionCheckQuery::rewrite(self, searcher)
   }
 
   fn visit<QV: QueryVisitor>(&self, visitor: &mut QV) -> Result<()> {
@@ -176,7 +176,7 @@ impl Debug for SpanPositionRangeQuery {
 
 impl HasIdentity for SpanPositionRangeQuery {
   fn identity(&self) -> &Identity {
-    &self.id
+    self.position_check.identity()
   }
 }
 

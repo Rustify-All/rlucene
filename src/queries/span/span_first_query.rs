@@ -28,7 +28,7 @@ use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::Result;
 use crate::queries::span::filter_spans::{AcceptStatus, FilterSpans};
 use crate::queries::span::span_position_check_query::{
-  SpanPositionCheckQuery, SpanPositionCheckWeight,
+  SpanPositionCheckQuery, SpanPositionCheckQueryBase, SpanPositionCheckWeight,
 };
 use crate::queries::span::span_position_range_query::SpanPositionRangeQuery;
 use crate::queries::span::span_query::{SpanQuery, SpanQueryEnum, SpanQuerySpans};
@@ -69,7 +69,15 @@ impl SpanFirstQuery {
   }
 }
 
-impl SpanPositionCheckQuery for SpanFirstQuery {
+impl SpanPositionCheckQueryBase for SpanFirstQuery {
+  fn position_check(&self) -> &SpanPositionCheckQuery {
+    self.base.position_check()
+  }
+
+  fn position_check_mut(&mut self) -> &mut SpanPositionCheckQuery {
+    self.base.position_check_mut()
+  }
+
   fn accept_position<S: Spans>(&self, spans: &S) -> AcceptStatus {
     debug_assert_ne!(
       spans.start_position(),
@@ -125,8 +133,7 @@ impl QueryBase for SpanFirstQuery {
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let match_query = self.get_match().clone();
-    SpanPositionCheckWeight::create_weight(self, match_query, searcher, score_mode, boost)
+    SpanPositionCheckQuery::create_weight(self, searcher, score_mode, boost)
   }
 
   fn rewrite<IRC, SIM>(&self, searcher: &IndexSearcher<IRC, SIM>) -> Result<Option<Query>>
@@ -135,16 +142,11 @@ impl QueryBase for SpanFirstQuery {
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    Ok(
-      self
-        .get_match()
-        .rewrite(searcher)?
-        .map(|rewritten| Self::new(rewritten, self.get_end()).into()),
-    )
+    SpanPositionCheckQuery::rewrite(self, searcher)
   }
 
   fn visit<QV: QueryVisitor>(&self, visitor: &mut QV) -> Result<()> {
-    self.base.position_check.visit(self.into(), visitor)
+    self.position_check().visit(self.into(), visitor)
   }
 }
 
