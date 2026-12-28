@@ -17,14 +17,14 @@
 use crate::core::document::document::Document;
 use crate::core::document::long_range::LongRange;
 use crate::core::index::index_reader::IndexReader;
-use crate::core::index::index_writer::IndexWriter;
 use crate::core::search::query::Query;
 use crate::core::util::error::lucene_error::Result;
+use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::base_range_field_query_test_case::{
   BaseRangeFieldQueryTestCase, Range, RangeBase,
 };
 use crate::test_framework::core::util::lucene_test_case::{
-  new_directory_shared, new_index_writer_config, new_searcher_with_reader, random,
+  new_directory_shared, new_searcher, random,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use rand::prelude::StdRng;
@@ -66,51 +66,51 @@ impl TestLongRangeFieldQueries {
     R: Rng + ?Sized,
   {
     let dir = new_directory_shared(random)?;
-    let writer = IndexWriter::new(dir, new_index_writer_config(random)?)?;
+    let writer = RandomIndexWriter::new(random, dir)?;
 
     // intersects (within)
     let mut document = Document::new();
     document.add(LongRange::new(FIELD_NAME, [-10, -10], [9, 10])?);
-    writer.add_document(document)?;
+    writer.add_document(random, document)?;
 
     // intersects (crosses)
     let mut document = Document::new();
     document.add(LongRange::new(FIELD_NAME, [10, -10], [20, 10])?);
-    writer.add_document(document)?;
+    writer.add_document(random, document)?;
 
     // intersects (contains, crosses)
     let mut document = Document::new();
     document.add(LongRange::new(FIELD_NAME, [-20, -20], [30, 30])?);
-    writer.add_document(document)?;
+    writer.add_document(random, document)?;
 
     // intersects (within)
     let mut document = Document::new();
     document.add(LongRange::new(FIELD_NAME, [-11, -11], [1, 11])?);
-    writer.add_document(document)?;
+    writer.add_document(random, document)?;
 
     // intersects (crosses)
     let mut document = Document::new();
     document.add(LongRange::new(FIELD_NAME, [12, 1], [15, 29])?);
-    writer.add_document(document)?;
+    writer.add_document(random, document)?;
 
     // disjoint
     let mut document = Document::new();
     document.add(LongRange::new(FIELD_NAME, [-122, 1], [-115, 29])?);
-    writer.add_document(document)?;
+    writer.add_document(random, document)?;
 
     // intersects (crosses)
     let mut document = Document::new();
     document.add(LongRange::new(FIELD_NAME, [i64::MIN, 1], [-11, 29])?);
-    writer.add_document(document)?;
+    writer.add_document(random, document)?;
 
     // equal (within, contains, intersects)
     let mut document = Document::new();
     document.add(LongRange::new(FIELD_NAME, [-11, -15], [15, 20])?);
-    writer.add_document(document)?;
+    writer.add_document(random, document)?;
 
     // search
-    let reader = crate::core::index::directory_reader::open_from_writer(&writer)?;
-    let searcher = new_searcher_with_reader(reader)?;
+    let reader = writer.get_reader(random)?;
+    let searcher = new_searcher(random, reader)?;
     assert_eq!(
       7,
       searcher.count(LongRange::new_intersects_query(
@@ -145,7 +145,7 @@ impl TestLongRangeFieldQueries {
     );
 
     searcher.get_index_reader().close()?;
-    writer.close()?;
+    writer.close(random)?;
     Ok(())
   }
 }

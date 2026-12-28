@@ -289,6 +289,29 @@ where
     };
     query.check_field_info(field_info.as_ref())?;
 
+    match &query.comparator {
+      ByteArrayComparatorEnum::U64(c) => self.scorer_supplier_with_comparator(reader, values, c),
+      ByteArrayComparatorEnum::U32(c) => self.scorer_supplier_with_comparator(reader, values, c),
+      ByteArrayComparatorEnum::Byte(c) => self.scorer_supplier_with_comparator(reader, values, c),
+      c => self.scorer_supplier_with_comparator(reader, values, c),
+    }
+  }
+}
+
+impl RangeFieldWeight {
+  // Keep the same concrete comparator for the segment bounds and the BKD visitor.
+  fn scorer_supplier_with_comparator<LR, C, SS>(
+    &self,
+    reader: &LR,
+    values: LR::PointValues,
+    comparator: &C,
+  ) -> Result<Option<SS>>
+  where
+    LR: LeafReader,
+    C: ByteArrayComparator + Clone,
+    SS: From<RangeFieldAllScorerSupplier> + From<RangeFieldScorerSupplier<LR::PointValues, C>>,
+  {
+    let query = self.parent_query.as_ref();
     let all_docs_match = values.get_doc_count()? == reader.max_doc()?
       && query.query_type.compare(
         &query.ranges,
@@ -302,46 +325,48 @@ where
           .as_ref(),
         query.num_dims,
         query.bytes_per_dim,
-        &query.comparator,
+        comparator,
       )? == Relation::CellInsideQuery;
 
     if all_docs_match {
       Ok(Some(
-        RangeFieldAllScorerSupplier::new(self.base.score(), self.score_mode, reader.max_doc()?)
-          .into(),
+        RangeFieldAllScorerSupplier::new(self.base.score(), self.score_mode).into(),
       ))
     } else {
       let result = DocIdSetBuilder::from_point_values(reader.max_doc()?, &values, &query.field)?;
       Ok(Some(
-        Box::new(RangeFieldScorerSupplier::new(
+        RangeFieldScorerSupplier::new(
           self.base.score(),
           self.score_mode,
           values,
           result,
           self.parent_query.clone(),
-        ))
+          comparator.clone(),
+        )
         .into(),
       ))
     }
   }
 }
 
-pub struct RangeFieldScorerSupplier<PV> {
+pub struct RangeFieldScorerSupplier<PV, C = ByteArrayComparatorEnum> {
   score: f32,
   score_mode: ScoreMode,
   values: PV,
   result: DocIdSetBuilder,
   query: Arc<RangeFieldQuery>,
+  comparator: C,
   cost: i64,
 }
 
-impl<PV> RangeFieldScorerSupplier<PV> {
+impl<PV, C> RangeFieldScorerSupplier<PV, C> {
   fn new(
     score: f32,
     score_mode: ScoreMode,
     values: PV,
     result: DocIdSetBuilder,
     query: Arc<RangeFieldQuery>,
+    comparator: C,
   ) -> Self {
     Self {
       score,
@@ -349,14 +374,16 @@ impl<PV> RangeFieldScorerSupplier<PV> {
       values,
       result,
       query,
+      comparator,
       cost: -1,
     }
   }
 }
 
-impl<IRC, SIM> ScorerSupplier<IRC, SIM>
-  for RangeFieldScorerSupplier<<IRCLeafReader<IRC> as LeafReader>::PointValues>
+impl<IRC, SIM, C> ScorerSupplier<IRC, SIM>
+  for RangeFieldScorerSupplier<<IRCLeafReader<IRC> as LeafReader>::PointValues, C>
 where
+  C: ByteArrayComparator,
   SIM: Similarity,
   IRC: IndexReaderContext + 'static,
   IRCLeafReader<IRC>: LeafReader,
@@ -374,8 +401,8 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let query = self.query.as_ref();
-    let mut visitor = RangeFieldIntersectVisitor::new(&mut self.result, query);
+    let mut visitor =
+      RangeFieldIntersectVisitor::new(&mut self.result, &self.query, &self.comparator);
     self.values.intersect(&mut visitor)?;
     let iterator = self.result.build_iterator()?;
     Ok(ConstantScoreScorer::from_disi(
@@ -405,8 +432,9 @@ where
     IndexSearcher<IRC, SIM>: Sync,
   {
     if self.cost == -1 {
-      let query = self.query.as_ref();
-      let visitor = RangeFieldIntersectVisitor::new(&mut self.result, query);
+      // Computing the cost may be expensive, so only do it if necessary.
+      let visitor =
+        RangeFieldIntersectVisitor::new(&mut self.result, &self.query, &self.comparator);
       self.cost = self.values.estimate_doc_count(&visitor)?;
       debug_assert!(self.cost >= 0);
     }
@@ -417,16 +445,11 @@ where
 pub struct RangeFieldAllScorerSupplier {
   score: f32,
   score_mode: ScoreMode,
-  max_doc: i32,
 }
 
 impl RangeFieldAllScorerSupplier {
-  fn new(score: f32, score_mode: ScoreMode, max_doc: i32) -> Self {
-    Self {
-      score,
-      score_mode,
-      max_doc,
-    }
+  fn new(score: f32, score_mode: ScoreMode) -> Self {
+    Self { score, score_mode }
   }
 }
 
@@ -448,11 +471,10 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    debug_assert!(context.reader().max_doc()? == self.max_doc);
     Ok(ConstantScoreScorer::from_disi(
       self.score,
       self.score_mode,
-      AllDISI::new(self.max_doc),
+      AllDISI::new(context.reader().max_doc()?),
     ))
   }
 
@@ -475,23 +497,27 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    debug_assert!(context.reader().max_doc()? == self.max_doc);
-    Ok(self.max_doc as i64)
+    Ok(context.reader().max_doc()? as i64)
   }
 }
 
-pub struct RangeFieldIntersectVisitor<'a> {
+pub struct RangeFieldIntersectVisitor<'a, C = ByteArrayComparatorEnum> {
   result: &'a mut DocIdSetBuilder,
   query: &'a RangeFieldQuery,
+  comparator: &'a C,
 }
 
-impl<'a> RangeFieldIntersectVisitor<'a> {
-  fn new(result: &'a mut DocIdSetBuilder, query: &'a RangeFieldQuery) -> Self {
-    Self { result, query }
+impl<'a, C> RangeFieldIntersectVisitor<'a, C> {
+  fn new(result: &'a mut DocIdSetBuilder, query: &'a RangeFieldQuery, comparator: &'a C) -> Self {
+    Self {
+      result,
+      query,
+      comparator,
+    }
   }
 }
 
-impl IntersectVisitor for RangeFieldIntersectVisitor<'_> {
+impl<C: ByteArrayComparator> IntersectVisitor for RangeFieldIntersectVisitor<'_, C> {
   fn grow(&mut self, count: usize) -> Result<()> {
     self.result.grow(count)?;
     Ok(())
@@ -506,8 +532,7 @@ impl IntersectVisitor for RangeFieldIntersectVisitor<'_> {
   where
     I: DocIdSetIterator,
   {
-    self.result.add_disi(iterator)?;
-    Ok(())
+    self.result.bulk_add_disi(iterator)
   }
 
   fn visit_with_packed_value(&mut self, doc_id: i32, leaf: &[u8]) -> Result<()> {
@@ -516,7 +541,7 @@ impl IntersectVisitor for RangeFieldIntersectVisitor<'_> {
       leaf,
       self.query.num_dims,
       self.query.bytes_per_dim,
-      &self.query.comparator,
+      self.comparator,
     )? {
       self.visit(doc_id)?;
     }
@@ -532,9 +557,9 @@ impl IntersectVisitor for RangeFieldIntersectVisitor<'_> {
       leaf,
       self.query.num_dims,
       self.query.bytes_per_dim,
-      &self.query.comparator,
+      self.comparator,
     )? {
-      self.result.add_disi(iterator)?;
+      self.result.bulk_add_disi(iterator)?;
     }
     Ok(())
   }
@@ -546,7 +571,7 @@ impl IntersectVisitor for RangeFieldIntersectVisitor<'_> {
       max_packed_value,
       self.query.num_dims,
       self.query.bytes_per_dim,
-      &self.query.comparator,
+      self.comparator,
     )
   }
 }
@@ -601,7 +626,7 @@ pub enum QueryType {
 
 impl QueryType {
   #[allow(clippy::too_many_arguments)]
-  fn compare_dim(
+  fn compare_dim<C: ByteArrayComparator>(
     &self,
     query_packed_value: &[u8],
     min_packed_value: &[u8],
@@ -609,7 +634,7 @@ impl QueryType {
     num_dims: usize,
     bytes_per_dim: usize,
     dim: usize,
-    comparator: &ByteArrayComparatorEnum,
+    comparator: &C,
   ) -> Result<Relation> {
     let min_offset = dim * bytes_per_dim;
     let max_offset = min_offset + bytes_per_dim * num_dims;
@@ -619,6 +644,7 @@ impl QueryType {
         if comparator.compare(query_packed_value, max_offset, min_packed_value, min_offset) < 0
           || comparator.compare(query_packed_value, min_offset, max_packed_value, max_offset) > 0
         {
+          // Disjoint.
           return Ok(Relation::CellOutsideQuery);
         }
 
@@ -634,6 +660,7 @@ impl QueryType {
         if comparator.compare(query_packed_value, max_offset, min_packed_value, max_offset) < 0
           || comparator.compare(query_packed_value, min_offset, max_packed_value, min_offset) > 0
         {
+          // All ranges have at least one point outside the query.
           return Ok(Relation::CellOutsideQuery);
         }
 
@@ -649,6 +676,7 @@ impl QueryType {
         if comparator.compare(query_packed_value, max_offset, max_packed_value, max_offset) > 0
           || comparator.compare(query_packed_value, min_offset, min_packed_value, min_offset) < 0
         {
+          // All ranges end before the query max or start after the query min.
           return Ok(Relation::CellOutsideQuery);
         }
 
@@ -664,14 +692,14 @@ impl QueryType {
     }
   }
 
-  pub fn compare(
+  pub fn compare<C: ByteArrayComparator>(
     &self,
     query_packed_value: &[u8],
     min_packed_value: &[u8],
     max_packed_value: &[u8],
     num_dims: usize,
     bytes_per_dim: usize,
-    comparator: &ByteArrayComparatorEnum,
+    comparator: &C,
   ) -> Result<Relation> {
     if self == &QueryType::Crosses {
       let intersect_relation = QueryType::Intersects.compare(
@@ -731,14 +759,14 @@ impl QueryType {
     }
   }
 
-  fn matches_dim(
+  fn matches_dim<C: ByteArrayComparator>(
     &self,
     query_packed_value: &[u8],
     packed_value: &[u8],
     num_dims: usize,
     bytes_per_dim: usize,
     dim: usize,
-    comparator: &ByteArrayComparatorEnum,
+    comparator: &C,
   ) -> Result<bool> {
     let min_offset = dim * bytes_per_dim;
     let max_offset = min_offset + bytes_per_dim * num_dims;
@@ -762,13 +790,13 @@ impl QueryType {
 
   /// Compares every dim for 2 encoded ranges and returns true if all dims match.
   /// Matching implementation is based on the [`QueryType`].
-  pub fn matches(
+  pub fn matches<C: ByteArrayComparator>(
     &self,
     query_packed_value: &[u8],
     packed_value: &[u8],
     num_dims: usize,
     bytes_per_dim: usize,
-    comparator: &ByteArrayComparatorEnum,
+    comparator: &C,
   ) -> Result<bool> {
     if self == &QueryType::Crosses {
       return Ok(

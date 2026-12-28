@@ -17,16 +17,16 @@
 use crate::core::document::document::Document;
 use crate::core::geo::geo_encoding_utils::GeoEncodingUtils;
 use crate::core::index::index_reader::IndexReader;
-use crate::core::index::index_writer::IndexWriter;
 use crate::core::search::query::Query;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::sandbox::document::lat_lon_bounding_box::LatLonBoundingBox;
 use crate::test_framework::core::geo::geo_test_util::GeoTestUtil;
+use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::base_range_field_query_test_case::{
   BaseRangeFieldQueryTestCase, Range, RangeBase,
 };
 use crate::test_framework::core::util::lucene_test_case::{
-  new_directory_shared, new_index_writer_config, new_searcher_with_reader, random,
+  new_directory_shared, new_searcher, random,
 };
 use rand::Rng;
 use rand::prelude::StdRng;
@@ -278,14 +278,14 @@ impl fmt::Display for GeoBBox {
 fn test_basics() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
-  let writer = IndexWriter::new(dir, new_index_writer_config(&mut random)?)?;
+  let writer = RandomIndexWriter::new(&mut random, dir)?;
 
   // Shared meridian test (disjoint)
   let mut document = Document::new();
   document.add(LatLonBoundingBox::new(
     FIELD_NAME, -20.0, -180.0, 20.0, -100.0,
   )?);
-  writer.add_document(document)?;
+  writer.add_document(&mut random, document)?;
 
   // intersects (crosses)
   let mut document = Document::new();
@@ -296,7 +296,7 @@ fn test_basics() -> Result<()> {
     10.0,
     20.0,
   )?);
-  writer.add_document(document)?;
+  writer.add_document(&mut random, document)?;
 
   // intersects (contains, crosses)
   let mut document = Document::new();
@@ -307,12 +307,12 @@ fn test_basics() -> Result<()> {
     1.0,
     14.096488952636719,
   )?);
-  writer.add_document(document)?;
+  writer.add_document(&mut random, document)?;
 
   // intersects (crosses)
   let mut document = Document::new();
   document.add(LatLonBoundingBox::new(FIELD_NAME, -1.0, -11.0, 1.0, 1.0)?);
-  writer.add_document(document)?;
+  writer.add_document(&mut random, document)?;
 
   // intersects (crosses)
   let mut document = Document::new();
@@ -323,7 +323,7 @@ fn test_basics() -> Result<()> {
     5.0,
     30.0,
   )?);
-  writer.add_document(document)?;
+  writer.add_document(&mut random, document)?;
 
   // intersects (within)
   let mut document = Document::new();
@@ -334,11 +334,11 @@ fn test_basics() -> Result<()> {
     -1.0,
     14.096488952636719,
   )?);
-  writer.add_document(document)?;
+  writer.add_document(&mut random, document)?;
 
   // search
-  let reader = crate::core::index::directory_reader::open_from_writer(&writer)?;
-  let searcher = new_searcher_with_reader(reader)?;
+  let reader = writer.get_reader(&mut random)?;
+  let searcher = new_searcher(&mut random, reader)?;
   assert_eq!(
     5,
     searcher.count(LatLonBoundingBox::new_intersects_query(
@@ -381,7 +381,7 @@ fn test_basics() -> Result<()> {
   );
 
   searcher.get_index_reader().close()?;
-  writer.close()?;
+  writer.close(&mut random)?;
   Ok(())
 }
 #[test]

@@ -17,15 +17,15 @@
 use crate::core::document::document::Document;
 use crate::core::document::float_range::FloatRange;
 use crate::core::index::index_reader::IndexReader;
-use crate::core::index::index_writer::IndexWriter;
 use crate::core::search::query::Query;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
+use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::base_range_field_query_test_case::{
   BaseRangeFieldQueryTestCase, Range, RangeBase,
 };
 use crate::test_framework::core::util::lucene_test_case::{
-  new_directory_shared, new_index_writer_config, new_searcher_with_reader, random,
+  new_directory_shared, new_searcher, random,
 };
 use rand::prelude::StdRng;
 use rand::{Rng, RngExt};
@@ -59,37 +59,37 @@ impl TestFloatRangeFieldQueries {
     R: Rng + ?Sized,
   {
     let dir = new_directory_shared(random)?;
-    let writer = IndexWriter::new(dir, new_index_writer_config(random)?)?;
+    let writer = RandomIndexWriter::new(random, dir)?;
 
     // intersects (within)
     let mut document = Document::new();
     document.add(FloatRange::new(FIELD_NAME, [-10.0, -10.0], [9.1, 10.1])?);
-    writer.add_document(document)?;
+    writer.add_document(random, document)?;
 
     // intersects (crosses)
     let mut document = Document::new();
     document.add(FloatRange::new(FIELD_NAME, [10.0, -10.0], [20.0, 10.0])?);
-    writer.add_document(document)?;
+    writer.add_document(random, document)?;
 
     // intersects (contains, crosses)
     let mut document = Document::new();
     document.add(FloatRange::new(FIELD_NAME, [-20.0, -20.0], [30.0, 30.1])?);
-    writer.add_document(document)?;
+    writer.add_document(random, document)?;
 
     // intersects (crosses)
     let mut document = Document::new();
     document.add(FloatRange::new(FIELD_NAME, [-11.1, -11.2], [1.23, 11.5])?);
-    writer.add_document(document)?;
+    writer.add_document(random, document)?;
 
     // intersects (crosses)
     let mut document = Document::new();
     document.add(FloatRange::new(FIELD_NAME, [12.33, 1.2], [15.1, 29.9])?);
-    writer.add_document(document)?;
+    writer.add_document(random, document)?;
 
     // disjoint
     let mut document = Document::new();
     document.add(FloatRange::new(FIELD_NAME, [-122.33, 1.2], [-115.1, 29.9])?);
-    writer.add_document(document)?;
+    writer.add_document(random, document)?;
 
     // intersects (crosses)
     let mut document = Document::new();
@@ -98,16 +98,16 @@ impl TestFloatRangeFieldQueries {
       [f32::NEG_INFINITY, 1.2],
       [-11.0, 29.9],
     )?);
-    writer.add_document(document)?;
+    writer.add_document(random, document)?;
 
     // equal (within, contains, intersects)
     let mut document = Document::new();
     document.add(FloatRange::new(FIELD_NAME, [-11.0, -15.0], [15.0, 20.0])?);
-    writer.add_document(document)?;
+    writer.add_document(random, document)?;
 
     // search
-    let reader = crate::core::index::directory_reader::open_from_writer(&writer)?;
-    let searcher = new_searcher_with_reader(reader)?;
+    let reader = writer.get_reader(random)?;
+    let searcher = new_searcher(random, reader)?;
     assert_eq!(
       7,
       searcher.count(FloatRange::new_intersects_query(
@@ -142,7 +142,7 @@ impl TestFloatRangeFieldQueries {
     );
 
     searcher.get_index_reader().close()?;
-    writer.close()?;
+    writer.close(random)?;
     Ok(())
   }
 }

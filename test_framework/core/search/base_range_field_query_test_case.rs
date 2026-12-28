@@ -37,7 +37,7 @@ use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::search::fixed_bit_set_collector::FixedBitSetCollector;
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, at_least_usize, create_temp_dir_with_prefix, new_directory_shared, new_fs_directory,
-  new_index_writer_config, new_searcher_with_reader,
+  new_index_writer_config, new_searcher,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use rand::{Rng, RngExt};
@@ -225,10 +225,9 @@ pub(crate) trait BaseRangeFieldQueryTestCase {
     let dir = if ranges.len() > 50000 {
       // Avoid slow codecs like SimpleText
       iwc.set_codec(TestUtil::get_default_codec());
-      new_fs_directory(
-        random,
-        create_temp_dir_with_prefix(std::any::type_name::<Self>())?,
-      )?
+      let name = std::any::type_name::<Self>();
+      let simple_name = name.rsplit_once("::").map_or(name, |(_, name)| name);
+      new_fs_directory(random, create_temp_dir_with_prefix(simple_name)?)?
     } else {
       new_directory_shared(random)?
     };
@@ -258,7 +257,7 @@ pub(crate) trait BaseRangeFieldQueryTestCase {
     }
     let r = directory_reader::open_from_writer(&w)?;
     w.close()?;
-    let s = new_searcher_with_reader(r)?;
+    let s = new_searcher(random, r)?;
 
     let dimensions = ranges[0][0].num_dimensions();
     let iters = at_least(random, 25);
@@ -290,9 +289,10 @@ pub(crate) trait BaseRangeFieldQueryTestCase {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
-        let is_live = live_docs
-          .as_ref()
-          .is_none_or(|live_docs| live_docs.get(doc_index).expect(""));
+        let is_live = match &live_docs {
+          Some(live_docs) => live_docs.get(doc_index)?,
+          None => true,
+        };
         let expected = if !is_live || ranges[id][0].is_missing() {
           false
         } else {
@@ -335,7 +335,7 @@ pub(crate) trait BaseRangeFieldQueryTestCase {
       }
     }
 
-    Ok(())
+    s.get_index_reader().close()
   }
 
   fn add_range(&self, doc: &mut Document, box_: &Self::Range) -> Result<()> {
