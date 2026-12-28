@@ -159,7 +159,7 @@ where
         self.sub_selector.swap(l, j.try_convert()?)?;
         j -= 1;
       }
-      for l in last..q.try_convert()? {
+      for l in ((q + 1).try_convert()?..=last).rev() {
         self.sub_selector.swap(l, i)?;
         i += 1;
       }
