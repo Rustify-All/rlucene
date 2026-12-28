@@ -50,7 +50,7 @@ use crate::core::search::two_phase_iterator::TwoPhaseIterator;
 use crate::core::search::vector_scorer::VectorScorer;
 use crate::core::search::vector_similarity_collector::VectorSimilarityCollector;
 use crate::core::search::weight::{DefaultBulkScorer, Weight};
-use crate::core::util::bit_set::{BitSet, of};
+use crate::core::util::bit_set::{BitSet, SparseFixedBitSetBitSet, of};
 use crate::core::util::bit_set_iterator::BitSetIterator;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::bits::Bits;
@@ -106,10 +106,14 @@ pub trait AbstractVectorSimilarityQuery: QueryBase {
     )
   }
 
+  type VectorScorer<LR>: VectorScorer
+  where
+    LR: LeafReader;
+
   fn create_vector_scorer<LR>(
     &self,
     context: &LeafReaderContext<LR>,
-  ) -> Result<Option<crate::core::search::vector_scorer::LeafVectorScorer<LR>>>
+  ) -> Result<Option<Self::VectorScorer<LR>>>
   where
     LR: LeafReader;
 
@@ -284,6 +288,7 @@ impl<Q, IRC, QT, SIM> Weight<IRC, SIM> for AbstractVectorSimilarityQueryWeight<Q
 where
   SIM: Similarity,
   Q: AbstractVectorSimilarityQuery + Clone + Into<Query>,
+  QueryWeightSs<IRC, SIM>: From<FilteredVectorSupplier<IRC, Q>>,
   for<'a> QueryRef<'a>: From<&'a Q>,
   IRC: IndexReaderContext + 'static,
   QT: QueryTimeout,
@@ -373,8 +378,6 @@ where
           // If the filter does not match any documents
           None => return Ok(None),
         };
-        let live_docs = reader.get_live_docs()?;
-
         // TODO IMPORTANT 复用 Bitset 未实现 是不是可以让 DISI 加一个 super 获取 bitset?
         let mut filtered = FilteredDocIdSetIteratorImpl::new(live_docs.as_ref(), scorer);
         let accept_docs = of(&mut filtered, reader.max_doc()? as usize)?;
@@ -399,21 +402,32 @@ where
               .map(|supplier| Box::new(supplier).into()),
           )
         } else {
-          let vector_scorer = self.query.create_vector_scorer(context)?;
+          // Return a lazy-loading iterator
           Ok(
-            VectorSimilarityScorerSupplier::from_accept_docs(
+            FilteredVectorSupplier::<IRC, Q>::from_accept_docs(
               self.boost,
-              vector_scorer,
+              self.query.create_vector_scorer(context)?,
               BitSetIterator::new(accept_docs, cardinality as i64)?,
               self.query.base().result_similarity,
             )?
-            .map(|supplier| Box::new(supplier).into()),
+            .map(Into::into),
           )
         }
       },
     }
   }
 }
+
+pub(crate) type FilteredVectorSupplier<IRC, Q> = VectorSimilarityScorerSupplier<
+  FilteredDocIdSetIteratorImpl1<
+    Q,
+    <Q as AbstractVectorSimilarityQuery>::VectorScorer<IRCLeafReader<IRC>>,
+    SparseFixedBitSetBitSet,
+  >,
+>;
+
+pub(crate) type FilteredVectorScorer<Q, V> =
+  ScorerImpl<FilteredDocIdSetIteratorImpl1<Q, V, SparseFixedBitSetBitSet>>;
 
 pub(crate) struct VectorSimilarityScorerSupplier<I> {
   iterator: Option<I>,
@@ -489,7 +503,7 @@ impl VectorSimilarityScorerSupplier<DocsIteratorImpl> {
     })
   }
 }
-impl<V, B> VectorSimilarityScorerSupplier<FilteredDocIdSetIteratorImpl1<V, B>>
+impl<Q, V, B> VectorSimilarityScorerSupplier<FilteredDocIdSetIteratorImpl1<Q, V, B>>
 where
   V: VectorScorer,
   B: BitSet,
@@ -736,14 +750,16 @@ pub trait CachedScoreHelper {
   fn cached_score(&self) -> f32;
 }
 
-pub(crate) struct FilteredDocIdSetIteratorImpl1<V, B> {
+pub(crate) struct FilteredDocIdSetIteratorImpl1<Q, V, B> {
+  // Byte and float vector values may use the same scorer type.
+  query_type: std::marker::PhantomData<fn() -> Q>,
   boost: f32,
   threshold: f32,
   cached_score: f32,
   base: FilteredDocIdSetIteratorBase<ConjunctionDISIWithBitSet<V, B>>,
 }
 
-impl<V, B> FilteredDocIdSetIteratorImpl1<V, B>
+impl<Q, V, B> FilteredDocIdSetIteratorImpl1<Q, V, B>
 where
   V: VectorScorer,
   B: BitSet,
@@ -760,6 +776,7 @@ where
     ])?;
     let base = FilteredDocIdSetIteratorBase::new(conjunction);
     Ok(Self {
+      query_type: std::marker::PhantomData,
       boost,
       threshold,
       cached_score: 0f32,
@@ -768,22 +785,22 @@ where
   }
 }
 
-impl<V, B> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions
-  for FilteredDocIdSetIteratorImpl1<V, B>
+impl<Q, V, B> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions
+  for FilteredDocIdSetIteratorImpl1<Q, V, B>
 where
   V: VectorScorer,
   B: BitSet,
 {
 }
-impl<V, B> crate::core::search::doc_id_set_iterator::BitSetIteratorAccess
-  for FilteredDocIdSetIteratorImpl1<V, B>
+impl<Q, V, B> crate::core::search::doc_id_set_iterator::BitSetIteratorAccess
+  for FilteredDocIdSetIteratorImpl1<Q, V, B>
 where
   V: VectorScorer,
   B: BitSet,
 {
 }
 
-impl<V, B> DocIdSetIterator for FilteredDocIdSetIteratorImpl1<V, B>
+impl<Q, V, B> DocIdSetIterator for FilteredDocIdSetIteratorImpl1<Q, V, B>
 where
   V: VectorScorer,
   B: BitSet,
@@ -804,7 +821,7 @@ where
     FilteredDocIdSetIterator::cost(self)
   }
 }
-impl<V, B> FilteredDocIdSetIterator for FilteredDocIdSetIteratorImpl1<V, B>
+impl<Q, V, B> FilteredDocIdSetIterator for FilteredDocIdSetIteratorImpl1<Q, V, B>
 where
   V: VectorScorer,
   B: BitSet,
@@ -827,7 +844,7 @@ where
     Ok(score >= self.threshold)
   }
 }
-impl<V, B> CachedScoreHelper for FilteredDocIdSetIteratorImpl1<V, B>
+impl<Q, V, B> CachedScoreHelper for FilteredDocIdSetIteratorImpl1<Q, V, B>
 where
   V: VectorScorer,
   B: BitSet,

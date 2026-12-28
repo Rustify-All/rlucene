@@ -14,11 +14,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::core::index::byte_vector_values::check_field;
 use crate::core::index::float_vector_values::FloatVectorValues;
 use crate::core::index::index_reader::Identity;
 use crate::core::index::index_reader_context::IndexReaderContext;
-use crate::core::index::leaf_reader::LeafReader;
+use crate::core::index::leaf_reader::{LRFloatVectorValues, LeafReader};
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::search::abstract_vector_similarity_query::{
   AbstractVectorSimilarityQuery, AbstractVectorSimilarityQueryBase,
@@ -272,10 +271,15 @@ impl AbstractVectorSimilarityQuery for FloatVectorSimilarityQuery {
     &self.base
   }
 
+  type VectorScorer<LR>
+    = <LRFloatVectorValues<LR> as FloatVectorValues>::VectorScorer
+  where
+    LR: LeafReader;
+
   fn create_vector_scorer<LR>(
     &self,
     context: &LeafReaderContext<LR>,
-  ) -> Result<Option<crate::core::search::vector_scorer::LeafVectorScorer<LR>>>
+  ) -> Result<Option<Self::VectorScorer<LR>>>
   where
     LR: LeafReader,
   {
@@ -285,17 +289,10 @@ impl AbstractVectorSimilarityQuery for FloatVectorSimilarityQuery {
         return Err(LuceneError::unsupported_operation(""));
       }
     }
-    let reader = context.reader();
-    let vector_values = match reader.get_float_vector_values(&self.base.field)? {
-      Some(vector_values) => vector_values,
-      None => {
-        check_field(reader, &self.base.field)?;
-        return Ok(None);
-      },
+    let Some(vector_values) = context.reader().get_float_vector_values(&self.base.field)? else {
+      return Ok(None);
     };
-    vector_values
-      .scorer(self.target.as_ref().as_slice())
-      .map(|scorer| scorer.map(crate::core::search::vector_scorer::VectorScorerEnum2::Float))
+    vector_values.scorer(self.target.as_ref().as_slice())
   }
 
   fn approximate_search<LR, B, K>(

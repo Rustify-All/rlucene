@@ -18,6 +18,7 @@
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::search::abstract_vector_similarity_query::FilteredVectorSupplier;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::multi_term_query_constant_score_blended_wrapper::BlendedRewritingWeight;
 use crate::core::search::multi_term_query_constant_score_wrapper::StandardRewritingWeight;
@@ -38,15 +39,6 @@ type RewriteSupplier<IRC, Q, R> =
     Q,
     R,
   >;
-type FilteredVectorSupplier<IRC, SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity> = search::abstract_vector_similarity_query::VectorSimilarityScorerSupplier<
-  search::abstract_vector_similarity_query::FilteredDocIdSetIteratorImpl1<
-    search::vector_scorer::VectorScorerEnum2<
-      <search::scorer_types::LeafScorerTypes<IRCLeafReader<IRC>, SIM> as search::scorer_types::ScorerTypes>::ByteScorer,
-      <search::scorer_types::LeafScorerTypes<IRCLeafReader<IRC>, SIM> as search::scorer_types::ScorerTypes>::FloatScorer,
-    >,
-    crate::core::util::bit_set::SparseFixedBitSetBitSet,
-  >,
->;
 pub struct BuiltinQueryScorerSupplier<
   IRC: IndexReaderContext + 'static,
   SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,
@@ -116,7 +108,8 @@ define_nodes! {
     #[cfg(not(test))] StandardRewriteTermSet: RewriteSupplier<IRC, search::term_in_set_query::TermInSetQuery, StandardRewritingWeight>,
     #[cfg(not(test))] BlendedRewriteTermSet: RewriteSupplier<IRC, search::term_in_set_query::TermInSetQuery, BlendedRewritingWeight>,
     VectorScores: search::abstract_vector_similarity_query::VectorSimilarityScorerSupplier<search::abstract_vector_similarity_query::DocsIteratorImpl>,
-    VectorFiltered: FilteredVectorSupplier<IRC, SIM>,
+    VectorFilteredByte: FilteredVectorSupplier<IRC, search::byte_vector_similarity_query::ByteVectorSimilarityQuery>,
+    VectorFilteredFloat: FilteredVectorSupplier<IRC, search::float_vector_similarity_query::FloatVectorSimilarityQuery>,
     CacheMiss: search::lru_query_cache::ScorerSupplierImpl1<<IRCLeafReader<IRC> as LeafReader>::CacheHelper, IRC, SIM>,
     CacheHit: search::lru_query_cache::ScorerSupplierImpl2,
     RangeField: document::range_field_query::RangeFieldScorerSupplier<PointValues<IRC>>,

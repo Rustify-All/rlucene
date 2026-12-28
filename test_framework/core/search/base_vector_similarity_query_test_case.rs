@@ -393,6 +393,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
     )?;
 
     let err = searcher.count(query).unwrap_err();
+    assert!(matches!(err.kind(), LuceneErrorKind::IllegalArgument(_)));
     assert_eq!(
       format!("vector query dimension: {new_dim} differs from field dimension: {dim}"),
       err.to_string()
@@ -612,11 +613,13 @@ pub trait BaseVectorSimilarityQueryTestCase {
     let dim = base.dim;
     let vector_field = &base.vector_field;
     let id_field = &base.id_field;
+    // Restrictive filter, along with similarity to visit a large number of nodes
     let num_filtered = random.random_range((num_docs / 10)..num_docs / 5);
+    let target_visited = random.random_range(num_filtered * 2..num_docs);
 
     let vectors = self.get_random_vectors(random, num_docs, dim);
     let query_vector = self.get_random_vector(random, dim);
-    let result_similarity = self.get_similarity(&vectors, &query_vector, num_docs)?;
+    let result_similarity = self.get_similarity(&vectors, &query_vector, target_visited)?;
     let filter: Query =
       IntField::new_set_query(id_field, self.get_filtered(random, num_filtered))?.into();
 
@@ -632,7 +635,8 @@ pub trait BaseVectorSimilarityQueryTestCase {
       Some(filter),
     )?;
 
-    let result = searcher.search(query, num_docs);
+    // Falls back to exact search
+    let result = searcher.count(query);
     assert!(matches!(
       result.as_ref().map_err(LuceneError::kind),
       Err(LuceneErrorKind::UnsupportedOperation(_))
@@ -675,7 +679,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
       Some(filter),
     )?;
 
-    // The filter restricts results
+    // Does not fall back to exact search
     assert!(searcher.count(query)? <= num_filtered as i32);
 
     Ok(())
