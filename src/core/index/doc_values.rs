@@ -105,17 +105,24 @@ impl DocValues {
     LR: LeafReader,
   {
     if let Some(fi) = reader.get_field_infos()?.field_info_by_name(field)? {
-      let actual = *fi.get_doc_values_type();
-      if !expected.contains(&actual) {
-        let expected_str = if expected.len() == 1 {
-          format!("={}", expected[0])
-        } else {
-          format!("one of {expected:?}")
-        };
-        return Err(LuceneError::illegal_state(format!(
-          "unexpected docvalues type {actual} for field '{field}' (expected {expected_str}). Re-index with correct docvalues type."
-        )));
-      }
+      let name = |value: &DocValuesType| match value {
+        DocValuesType::None => "NONE",
+        DocValuesType::Numeric => "NUMERIC",
+        DocValuesType::Binary => "BINARY",
+        DocValuesType::Sorted => "SORTED",
+        DocValuesType::SortedNumeric => "SORTED_NUMERIC",
+        DocValuesType::SortedSet => "SORTED_SET",
+      };
+      let actual = name(fi.get_doc_values_type());
+      let expected_str = if expected.len() == 1 {
+        format!("={}", name(&expected[0]))
+      } else {
+        let names = expected.iter().map(name).collect::<Vec<_>>().join(", ");
+        format!(" one of [{names}]")
+      };
+      return Err(LuceneError::illegal_state(format!(
+        "unexpected docvalues type {actual} for field '{field}' (expected{expected_str}). Re-index with correct docvalues type."
+      )));
     }
     Ok(())
   }
@@ -206,7 +213,11 @@ impl DocValues {
           Self::singleton_numeric(single)?,
         )),
         None => {
-          Self::check_field(reader, field, &[DocValuesType::SortedNumeric])?;
+          Self::check_field(
+            reader,
+            field,
+            &[DocValuesType::SortedNumeric, DocValuesType::Numeric],
+          )?;
           Ok(SortedNumericDocValuesEnum3WithEmpty::C(
             Self::empty_sorted_numeric()?,
           ))
