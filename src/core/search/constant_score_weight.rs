@@ -20,6 +20,7 @@ use std::fmt::Write as _;
 use crate::core::search::explanation::Explanation;
 use crate::core::search::scorer::Scorer;
 use crate::core::util::error::lucene_error::Result;
+use crate::core::util::number::format_java_float;
 /// A Weight that has a constant score equal to the boost of the wrapped query.
 /// This is typically useful when building queries which do not produce
 /// meaningful scores and are mostly useful for filtering.
@@ -57,7 +58,7 @@ impl ConstantScoreWeight {
         Ok(Explanation::match_no_details(self.score, query_str))
       } else {
         let mut query_str = query_str.into();
-        write!(query_str, "^{}", self.score)?;
+        write!(query_str, "^{}", format_java_float(self.score))?;
         Ok(Explanation::match_no_details(self.score, query_str))
       }
     } else {
