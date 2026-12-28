@@ -26,6 +26,7 @@ mod test_polygon;
 mod test_polygon2d;
 mod test_rectangle2d;
 mod test_simple_wkt_shape_parsing;
+mod test_tessellator;
 mod test_xy_circle;
 mod test_xy_line;
 mod test_xy_point;

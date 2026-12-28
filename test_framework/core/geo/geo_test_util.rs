@@ -24,7 +24,11 @@ use crate::core::util::error::lucene_error::{LuceneErrorKind, Result};
 use crate::core::util::numeric_utils::NumericUtils;
 use crate::core::util::{CoreHelper, SloppyMath};
 use crate::test_framework::core::util::test_util::TestUtil;
+use flate2::read::MultiGzDecoder;
 use rand::{Rng, RngExt};
+use std::fs::File;
+use std::io;
+use std::path::Path;
 
 /// static methods for testing geo
 pub struct GeoTestUtil;
@@ -677,5 +681,35 @@ impl GeoTestUtil {
       j += 1;
     }
     c
+  }
+
+  /// Reads a shape from a test resource.
+  pub fn read_shape(name: &str) -> Result<String> {
+    Loader::read_shape(name)
+  }
+}
+
+struct Loader;
+
+impl Loader {
+  fn read_shape(name: &str) -> Result<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+      .join("resources/geo")
+      .join(name);
+    let file = File::open(path).map_err(|err| {
+      if err.kind() == io::ErrorKind::NotFound {
+        io::Error::new(err.kind(), format!("classpath resource not found: {name}"))
+      } else {
+        err
+      }
+    })?;
+    let mut shape = if name.ends_with(".gz") {
+      io::read_to_string(MultiGzDecoder::new(file))?
+    } else {
+      io::read_to_string(file)?
+    };
+    // BufferedReader.lines() discards line terminators before concatenation.
+    shape.retain(|c| c != '\n' && c != '\r');
+    Ok(shape)
   }
 }
