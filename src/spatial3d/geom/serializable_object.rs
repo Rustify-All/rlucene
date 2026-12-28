@@ -14,14 +14,312 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use super::geo_composite_area_shape::GeoCompositeAreaShape;
+use super::geo_composite_membership_shape::GeoCompositeMembershipShape;
+use super::geo_composite_polygon::GeoCompositePolygon;
+use super::geo_point::GeoPoint;
+use super::geo_polygon::GeoPolygon;
+use super::planet_model::PlanetModel;
+use super::planet_object::PlanetObject;
+use super::standard_objects::{
+  GeoMembershipShapeEnum, GeoPolygonEnum, ObjectClass, SpatialObject, StandardObjects, TaggedObject,
+};
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::io::{Error, ErrorKind, Read, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 
 /// An object with a binary representation in the spatial3d stream format.
 pub trait SerializableObject {
   /// Writes the object's fields in the order expected by its stream constructor.
   fn write<W: Write + ?Sized>(&self, output_stream: &mut W) -> Result<()>;
+}
+
+/// Writes the planet model followed by the object's class and fields.
+pub fn write_planet_object<T: PlanetObject + TaggedObject, W: Write + ?Sized>(
+  output_stream: &mut W,
+  object: &T,
+) -> Result<()> {
+  object.get_planet_model().write(output_stream)?;
+  write_object(output_stream, object)
+}
+
+/// Reads the model and the complete object before checking that it carries a planet model.
+pub fn read_planet_object<R: Read + ?Sized>(
+  input_stream: &mut R,
+) -> Result<GeoMembershipShapeEnum> {
+  let pm = Arc::new(PlanetModel::read(input_stream)?);
+  let object = read_object_with_planet_model(pm, input_stream)?;
+  let class = object.standard_class();
+  GeoMembershipShapeEnum::try_from(object).map_err(|_| {
+    Error::new(
+      ErrorKind::InvalidData,
+      format!(
+        "Type of object is not expected PlanetObject: {}",
+        class.class_name()
+      ),
+    )
+    .into()
+  })
+}
+
+/// Writes the class header followed by the object's fields.
+pub fn write_object<T: TaggedObject, W: Write + ?Sized>(
+  output_stream: &mut W,
+  object: &T,
+) -> Result<()> {
+  write_class(output_stream, object.object_class())?;
+  object.write(output_stream)
+}
+
+/// Reads the class and invokes its stream constructor with the supplied planet model.
+pub fn read_object_with_planet_model<R: Read + ?Sized>(
+  planet_model: Arc<PlanetModel>,
+  input_stream: &mut R,
+) -> Result<SpatialObject> {
+  let class = read_class(input_stream)?;
+  read_object_of_class_with_planet_model(planet_model, input_stream, class)
+}
+
+/// Reads an object whose stream constructor takes no planet model.
+pub fn read_object<R: Read + ?Sized>(input_stream: &mut R) -> Result<SpatialObject> {
+  let class = read_class(input_stream)?;
+  read_object_of_class(input_stream, class)
+}
+
+/// Selects the constructor that takes a planet model and a stream.
+fn read_object_of_class_with_planet_model<R: Read + ?Sized>(
+  planet_model: Arc<PlanetModel>,
+  input_stream: &mut R,
+  class: StandardObjects,
+) -> Result<SpatialObject> {
+  match class {
+    StandardObjects::GeoPoint => invoke_constructor(class, || {
+      GeoPoint::read_with_planet_model(&planet_model, input_stream)
+    })
+    .map(SpatialObject::GeoPoint),
+    StandardObjects::GeoCompositePolygon => invoke_constructor(class, || {
+      GeoCompositePolygon::read(planet_model, input_stream)
+    })
+    .map(SpatialObject::GeoCompositePolygon),
+    StandardObjects::GeoCompositeMembershipShape => invoke_constructor(class, || {
+      GeoCompositeMembershipShape::read(planet_model, input_stream)
+    })
+    .map(SpatialObject::GeoCompositeMembershipShape),
+    StandardObjects::GeoCompositeAreaShape => invoke_constructor(class, || {
+      GeoCompositeAreaShape::read(planet_model, input_stream)
+    })
+    .map(SpatialObject::GeoCompositeAreaShape),
+    _ => Err(missing_constructor(
+      class,
+      "org.apache.lucene.spatial3d.geom.PlanetModel,java.io.InputStream",
+    )),
+  }
+}
+
+/// Selects the constructor that takes only a stream.
+fn read_object_of_class<R: Read + ?Sized>(
+  input_stream: &mut R,
+  class: StandardObjects,
+) -> Result<SpatialObject> {
+  match class {
+    StandardObjects::GeoPoint => {
+      invoke_constructor(class, || GeoPoint::read(input_stream)).map(SpatialObject::GeoPoint)
+    },
+    StandardObjects::PlanetModel => invoke_constructor(class, || PlanetModel::read(input_stream))
+      .map(|model| SpatialObject::PlanetModel(Arc::new(model))),
+    _ => Err(missing_constructor(class, "java.io.InputStream")),
+  }
+}
+
+// Constructor lookup fails before any fields are consumed.
+fn missing_constructor(class: StandardObjects, parameters: &str) -> LuceneError {
+  let name = class.class_name();
+  Error::new(
+    ErrorKind::InvalidData,
+    format!("No such method exception for class {name}: {name}.<init>({parameters})"),
+  )
+  .into()
+}
+
+// Reflective construction wraps failures from the constructor, including
+// assertion failures. Keep class lookup and the subsequent cast outside this
+// boundary. On failure the caller sees the stream at the point of failure.
+fn invoke_constructor<T, F: FnOnce() -> Result<T>>(
+  class: StandardObjects,
+  constructor: F,
+) -> Result<T> {
+  let cause = match catch_unwind(AssertUnwindSafe(constructor)) {
+    Ok(Ok(value)) => return Ok(value),
+    Ok(Err(error)) => error.to_string(),
+    Err(payload) => LuceneError::panic_payload_message(payload.as_ref()).into_owned(),
+  };
+  Err(
+    Error::new(
+      ErrorKind::InvalidData,
+      format!(
+        "Exception instantiating class {}: {cause}",
+        class.class_name()
+      ),
+    )
+    .into(),
+  )
+}
+
+/// A standard class uses its one-byte code. Other classes use their full name.
+fn write_class<W: Write + ?Sized>(output_stream: &mut W, class: ObjectClass) -> Result<()> {
+  match class {
+    ObjectClass::Standard(index) => {
+      write_boolean(output_stream, true)?;
+      output_stream.write_all(&[index as u8])?;
+      Ok(())
+    },
+    ObjectClass::Named(name) => {
+      write_boolean(output_stream, false)?;
+      write_string(output_stream, name)
+    },
+  }
+}
+
+/// Resolves either form of class header before choosing a constructor.
+fn read_class<R: Read + ?Sized>(input_stream: &mut R) -> Result<StandardObjects> {
+  if read_boolean(input_stream)? {
+    let mut index = [0];
+    if input_stream.read(&mut index)? != 0
+      && let Some(class) = StandardObjects::from_code(index[0])
+    {
+      return Ok(class);
+    }
+    // A missing code and an unknown code both leave the registry lookup empty.
+    Err(LuceneError::illegal_state(
+      "Missing spatial3d class for deserialization",
+    ))
+  } else {
+    let class_name = read_string(input_stream)?;
+    StandardObjects::from_name(&class_name).ok_or_else(|| {
+      Error::new(
+        ErrorKind::InvalidData,
+        format!("Can't find class for deserialization: {class_name}"),
+      )
+      .into()
+    })
+  }
+}
+
+/// Writes the UTF-8 bytes of a string with their byte count.
+pub fn write_string<W: Write + ?Sized>(output_stream: &mut W, value: &str) -> Result<()> {
+  write_byte_array(output_stream, value.as_bytes())
+}
+
+/// Decodes a length-prefixed UTF-8 string, replacing malformed sequences.
+pub fn read_string<R: Read + ?Sized>(input_stream: &mut R) -> Result<String> {
+  Ok(String::from_utf8_lossy(&read_byte_array(input_stream)?).into_owned())
+}
+
+/// Writes a homogeneous array of points without individual class headers.
+pub fn write_point_array<W: Write + ?Sized>(
+  output_stream: &mut W,
+  values: &[GeoPoint],
+) -> Result<()> {
+  write_homogeneous_array(output_stream, values)
+}
+
+/// Reads all the points with the same planet model.
+pub fn read_point_array<R: Read + ?Sized>(
+  planet_model: &PlanetModel,
+  input_stream: &mut R,
+) -> Result<Vec<GeoPoint>> {
+  read_homogeneous_array(input_stream, |input| {
+    invoke_constructor(StandardObjects::GeoPoint, || {
+      GeoPoint::read_with_planet_model(planet_model, input)
+    })
+  })
+}
+
+/// Writes the concrete class of each polygon alongside its fields.
+pub fn write_polygon_array<T: GeoPolygon + TaggedObject, W: Write + ?Sized>(
+  output_stream: &mut W,
+  values: &[T],
+) -> Result<()> {
+  write_heterogeneous_array(output_stream, values)
+}
+
+/// Reads a heterogeneous array, checking that each object is a polygon.
+pub fn read_polygon_array<R: Read + ?Sized>(
+  planet_model: Arc<PlanetModel>,
+  input_stream: &mut R,
+) -> Result<Vec<GeoPolygonEnum>> {
+  read_heterogeneous_array(planet_model, input_stream)
+}
+
+/// Writes the count followed by the fields of each object, all of one class.
+/// An empty slice also represents a missing array on the wire.
+pub fn write_homogeneous_array<T: SerializableObject, W: Write + ?Sized>(
+  output_stream: &mut W,
+  values: &[T],
+) -> Result<()> {
+  write_int(
+    output_stream,
+    i32::try_from(values.len()).map_err(|_| LuceneError::illegal_argument("array too long"))?,
+  )?;
+  for value in values {
+    value.write(output_stream)?;
+  }
+  Ok(())
+}
+
+/// Reads the count and invokes the same stream constructor for every member.
+pub fn read_homogeneous_array<
+  T: SerializableObject,
+  R: Read + ?Sized,
+  F: FnMut(&mut R) -> Result<T>,
+>(
+  input_stream: &mut R,
+  mut read: F,
+) -> Result<Vec<T>> {
+  let count = usize::try_from(read_int(input_stream)?)
+    .map_err(|_| LuceneError::illegal_argument("negative array length"))?;
+  let mut values = Vec::new();
+  for _ in 0..count {
+    values.push(read(input_stream)?);
+  }
+  Ok(values)
+}
+
+/// Writes the count followed by a class header and payload for each member.
+/// An empty slice also represents a missing array on the wire.
+pub fn write_heterogeneous_array<T: TaggedObject, W: Write + ?Sized>(
+  output_stream: &mut W,
+  values: &[T],
+) -> Result<()> {
+  write_int(
+    output_stream,
+    i32::try_from(values.len()).map_err(|_| LuceneError::illegal_argument("array too long"))?,
+  )?;
+  for value in values {
+    write_object(output_stream, value)?;
+  }
+  Ok(())
+}
+
+/// Reads each object with its own class header and the common planet model.
+/// The conversion to `T` is checked before the next header is read.
+pub fn read_heterogeneous_array<
+  T: SerializableObject + TryFrom<SpatialObject, Error = LuceneError>,
+  R: Read + ?Sized,
+>(
+  planet_model: Arc<PlanetModel>,
+  input_stream: &mut R,
+) -> Result<Vec<T>> {
+  let count = usize::try_from(read_int(input_stream)?)
+    .map_err(|_| LuceneError::illegal_argument("negative array length"))?;
+  let mut array = Vec::new();
+  for _ in 0..count {
+    let object = read_object_with_planet_model(planet_model.clone(), input_stream)?;
+    array.push(T::try_from(object)?);
+  }
+  Ok(array)
 }
 
 /// Bit zero is the low bit of the first byte. Trailing zero bytes are omitted.

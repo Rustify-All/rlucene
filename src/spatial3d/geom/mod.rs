@@ -27,18 +27,60 @@
 //! [geographic](lat_lon_bounds::LatLonBounds) or [Cartesian](xyz_bounds::XYZBounds)
 //! bounds.
 
+//!
+//! A [distance style](distance_style::DistanceStyle) determines how to measure
+//! the distance to a point or a bounded arc. A [composite](geo_base_composite_shape::GeoBaseCompositeShape)
+//! tests membership against the union of its members and keeps their individual
+//! boundaries for intersection and distance tests.
+pub mod arc_distance;
+pub mod base_planet_object;
+pub mod base_xyz_solid;
 pub mod bounded;
 pub mod bounds;
+pub mod distance_style;
 pub mod geo_area;
+pub mod geo_area_shape;
+pub mod geo_base_area_shape;
+pub mod geo_base_bbox;
+pub mod geo_base_bounds;
+pub mod geo_base_circle;
+pub mod geo_base_composite_area_shape;
+pub mod geo_base_composite_membership_shape;
+pub mod geo_base_composite_shape;
+pub mod geo_base_distance_shape;
+pub mod geo_base_membership_shape;
+pub mod geo_base_path;
+pub mod geo_base_polygon;
+pub mod geo_base_shape;
+pub mod geo_bbox;
 pub mod geo_bounds;
+pub mod geo_circle;
+pub mod geo_composite_area_shape;
+pub mod geo_composite_membership_shape;
+pub mod geo_composite_polygon;
+pub mod geo_distance;
+pub mod geo_distance_shape;
+pub mod geo_membership_shape;
+pub mod geo_outside_distance;
+pub mod geo_path;
 pub mod geo_point;
+pub mod geo_point_shape;
+pub mod geo_polygon;
 pub mod geo_shape;
+pub mod geo_sizeable;
 pub mod lat_lon_bounds;
+pub mod linear_distance;
+pub mod linear_squared_distance;
 pub mod membership;
+pub mod normal_distance;
+pub mod normal_squared_distance;
 pub mod plane;
 pub mod planet_model;
 pub mod planet_object;
 pub mod serializable_object;
+pub mod sided_plane;
+pub mod standard_objects;
 pub mod tools;
 pub mod vector;
 pub mod xyz_bounds;
+pub mod xyz_solid;

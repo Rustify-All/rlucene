@@ -15,5 +15,7 @@
  * limitations under the License.
  */
 //! Tests for spatial3d on spherical and ellipsoidal planet models.
+//! Geometry tests share a generator for planet models and constrained points.
 
 pub(crate) mod geom;
+mod random_geo_3d_shape_generator;

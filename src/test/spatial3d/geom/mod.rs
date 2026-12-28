@@ -14,8 +14,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Tests for points and plane sections on the sphere and the WGS84 ellipsoid.
+//! Tests for points, plane sections and binary serialization on the sphere
+//! and the WGS84 ellipsoid. Random plane tests include nearly coincident points.
 //! Angles are in radians. The Cartesian fixtures use the radii of the selected model.
 
 mod test_geo_point;
 mod test_plane;
+mod test_random_binary_codec;
+mod test_random_plane;

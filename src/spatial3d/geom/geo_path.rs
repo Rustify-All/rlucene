@@ -1,0 +1,66 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+use crate::core::util::error::lucene_error::Result;
+use crate::spatial3d::geom::distance_style::DistanceStyle;
+use crate::spatial3d::geom::geo_distance_shape::GeoDistanceShape;
+use crate::spatial3d::geom::geo_point::GeoPoint;
+
+/// A path on a planet's surface. Distances along the path and distances
+/// from its center line can be measured even for points outside the path.
+pub trait GeoPath: GeoDistanceShape {
+  /// Returns the distance along the path from its start to the point
+  /// on the path nearest to `point`. The perpendicular distance from the
+  /// path to `point` is excluded.
+  fn compute_nearest_distance<D: DistanceStyle>(
+    &self,
+    distance_style: &D,
+    point: &GeoPoint,
+  ) -> Result<f64> {
+    self.compute_nearest_distance_xyz(distance_style, point.x, point.y, point.z)
+  }
+
+  /// Locates the nearest path point to `(x, y, z)` and measures only the
+  /// distance traveled along the path to reach it. Propagates errors
+  /// encountered while locating or measuring that point.
+  fn compute_nearest_distance_xyz<D: DistanceStyle>(
+    &self,
+    distance_style: &D,
+    x: f64,
+    y: f64,
+    z: f64,
+  ) -> Result<f64>;
+
+  /// Returns the shortest distance from the center line to `point`.
+  /// Compare this value across paths to find the one that passes closest.
+  fn compute_path_center_distance<D: DistanceStyle>(
+    &self,
+    distance_style: &D,
+    point: &GeoPoint,
+  ) -> Result<f64> {
+    self.compute_path_center_distance_xyz(distance_style, point.x, point.y, point.z)
+  }
+
+  /// Measures the shortest distance from `(x, y, z)` to the center line
+  /// in the given metric. Propagates failures in the distance calculation.
+  fn compute_path_center_distance_xyz<D: DistanceStyle>(
+    &self,
+    distance_style: &D,
+    x: f64,
+    y: f64,
+    z: f64,
+  ) -> Result<f64>;
+}

@@ -65,6 +65,12 @@ impl Deref for GeoPoint {
   }
 }
 
+impl AsRef<GeoPoint> for GeoPoint {
+  fn as_ref(&self) -> &GeoPoint {
+    self
+  }
+}
+
 impl GeoPoint {
   /// Projects a direction onto the planet using precomputed sines and cosines.
   /// The supplied latitude and longitude are checked and retained in radians.

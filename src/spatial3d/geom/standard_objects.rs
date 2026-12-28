@@ -1,0 +1,368 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+//! The spatial3d class registry and the member types accepted by composites.
+//!
+//! A stream identifies each object by class. A composite can contain different
+//! classes, but every member must satisfy the composite's shape interface.
+
+use super::bounded::Bounded;
+use super::bounds::Bounds;
+use super::distance_style::DistanceStyle;
+use super::geo_area::GeoArea;
+use super::geo_area_shape::GeoAreaShape;
+use super::geo_base_composite_shape::CompositeMember;
+use super::geo_bounds::GeoBounds;
+use super::geo_composite_area_shape::GeoCompositeAreaShape;
+use super::geo_composite_membership_shape::GeoCompositeMembershipShape;
+use super::geo_composite_polygon::GeoCompositePolygon;
+use super::geo_membership_shape::GeoMembershipShape;
+use super::geo_outside_distance::GeoOutsideDistance;
+use super::geo_point::GeoPoint;
+use super::geo_polygon::GeoPolygon;
+use super::geo_shape::GeoShape;
+use super::membership::Membership;
+use super::plane::Plane;
+use super::planet_model::PlanetModel;
+use super::planet_object::PlanetObject;
+use super::serializable_object::SerializableObject;
+use super::vector::Vector;
+use crate::core::util::error::lucene_error::{LuceneError, Result};
+use std::borrow::Cow;
+use std::fmt;
+use std::io::Write;
+use std::sync::Arc;
+
+/// The class header that precedes an object in a heterogeneous stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjectClass {
+  /// One byte from the standard class registry.
+  Standard(StandardObjects),
+  /// Fully qualified class name for an object outside the registry.
+  Named(&'static str),
+}
+
+/// Objects that can supply their class header as well as their serialized fields.
+pub trait TaggedObject: SerializableObject {
+  /// Identifies the concrete class, including when stored in a composite.
+  fn object_class(&self) -> ObjectClass;
+}
+
+// The wire codes are fixed independently of the available constructors.
+// Use the same table for both lookup directions and retain the exact class names.
+macro_rules! standard_objects {
+  ($( $code:literal => $name:ident ),* $(,)?) => {
+    /// Standard classes with their one-byte spatial3d stream codes.
+    #[allow(non_camel_case_types)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[repr(u8)]
+    pub enum StandardObjects {
+      $($name = $code,)*
+    }
+
+    impl StandardObjects {
+      /// Looks up the class corresponding to a standard code.
+      pub fn from_code(code: u8) -> Option<Self> {
+        match code {
+          $($code => Some(Self::$name),)*
+          _ => None,
+        }
+      }
+
+      /// Resolves a fully qualified class name from a nonstandard header.
+      pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+          $(concat!("org.apache.lucene.spatial3d.geom.", stringify!($name)) => Some(Self::$name),)*
+          _ => None,
+        }
+      }
+
+      /// Returns the fully qualified class name.
+      pub fn class_name(self) -> &'static str {
+        match self {
+          $(Self::$name => concat!("org.apache.lucene.spatial3d.geom.", stringify!($name)),)*
+        }
+      }
+    }
+  };
+}
+
+standard_objects! {
+  0 => GeoPoint,
+  1 => GeoRectangle,
+  2 => GeoStandardCircle,
+  3 => GeoStandardPath,
+  4 => GeoConvexPolygon,
+  5 => GeoConcavePolygon,
+  6 => GeoComplexPolygon,
+  7 => GeoCompositePolygon,
+  8 => GeoCompositeMembershipShape,
+  9 => GeoCompositeAreaShape,
+  10 => GeoDegeneratePoint,
+  11 => GeoDegenerateHorizontalLine,
+  12 => GeoDegenerateLatitudeZone,
+  13 => GeoDegenerateLongitudeSlice,
+  14 => GeoDegenerateVerticalLine,
+  15 => GeoLatitudeZone,
+  16 => GeoLongitudeSlice,
+  17 => GeoNorthLatitudeZone,
+  18 => GeoNorthRectangle,
+  19 => GeoSouthLatitudeZone,
+  20 => GeoSouthRectangle,
+  21 => GeoWideDegenerateHorizontalLine,
+  22 => GeoWideLongitudeSlice,
+  23 => GeoWideNorthRectangle,
+  24 => GeoWideRectangle,
+  25 => GeoWideSouthRectangle,
+  26 => GeoWorld,
+  27 => dXdYdZSolid,
+  28 => dXdYZSolid,
+  29 => dXYdZSolid,
+  30 => dXYZSolid,
+  31 => XdYdZSolid,
+  32 => XdYZSolid,
+  33 => XYdZSolid,
+  34 => StandardXYZSolid,
+  35 => PlanetModel,
+  36 => GeoDegeneratePath,
+  37 => GeoExactCircle,
+  38 => GeoS2Shape,
+}
+
+// Keep each decoded variant paired with the class whose constructor produced it.
+macro_rules! spatial_objects {
+  ($($class:ident($value:ty)),+ $(,)?) => {
+    /// A deserialized object before the caller checks the required interface.
+    /// A point can be read with a planet model even though it carries no model itself.
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum SpatialObject {
+      $($class($value),)+
+    }
+
+    $(impl TaggedObject for $class {
+      fn object_class(&self) -> ObjectClass {
+        ObjectClass::Standard(StandardObjects::$class)
+      }
+    })+
+
+    impl SpatialObject {
+      /// Returns the concrete class recorded in the stream.
+      pub fn standard_class(&self) -> StandardObjects {
+        match self {
+          $(Self::$class(_) => StandardObjects::$class,)+
+        }
+      }
+    }
+
+    impl TaggedObject for SpatialObject {
+      fn object_class(&self) -> ObjectClass {
+        ObjectClass::Standard(self.standard_class())
+      }
+    }
+
+    impl SerializableObject for SpatialObject {
+      fn write<W: Write + ?Sized>(&self, output_stream: &mut W) -> Result<()> {
+        match self {
+          $(Self::$class(value) => value.write(output_stream),)+
+        }
+      }
+    }
+  };
+}
+
+spatial_objects! {
+  GeoPoint(GeoPoint),
+  GeoCompositePolygon(GeoCompositePolygon),
+  GeoCompositeMembershipShape(GeoCompositeMembershipShape),
+  GeoCompositeAreaShape(GeoCompositeAreaShape),
+  PlanetModel(Arc<PlanetModel>),
+}
+
+// Each member enum has one variant per admissible concrete class. Keep the
+// dispatch flat even when a polygon is used as a general membership shape.
+macro_rules! shape_members {
+  ($(#[$doc:meta])* $members:ident : $interface:ident { $($shape:ident),+ $(,)? }) => {
+    $(#[$doc])*
+    #[derive(Clone, Debug, PartialEq, Hash)]
+    pub enum $members {
+      $($shape($shape)),+
+    }
+
+    $(impl From<$shape> for $members {
+      fn from(shape: $shape) -> Self {
+        Self::$shape(shape)
+      }
+    })+
+
+    impl TryFrom<SpatialObject> for $members {
+      type Error = LuceneError;
+
+      fn try_from(object: SpatialObject) -> Result<Self> {
+        match object {
+          $(SpatialObject::$shape(shape) => Ok(Self::$shape(shape)),)+
+          _ => Err(LuceneError::illegal_argument(concat!("expected ", stringify!($interface)))),
+        }
+      }
+    }
+
+    impl SerializableObject for $members {
+      fn write<W: Write + ?Sized>(&self, output_stream: &mut W) -> Result<()> {
+        match self {
+          $(Self::$shape(shape) => shape.write(output_stream),)+
+        }
+      }
+    }
+
+    impl TaggedObject for $members {
+      fn object_class(&self) -> ObjectClass {
+        match self {
+          $(Self::$shape(shape) => shape.object_class(),)+
+        }
+      }
+    }
+
+    impl PlanetObject for $members {
+      fn get_planet_model(&self) -> &Arc<PlanetModel> {
+        match self {
+          $(Self::$shape(shape) => shape.get_planet_model(),)+
+        }
+      }
+    }
+
+    // Forward the point overloads as well. A member may implement them
+    // differently from the corresponding Cartesian coordinate overloads.
+    impl Membership for $members {
+      fn is_within_vector(&self, point: &Vector) -> Result<bool> {
+        match self {
+          $(Self::$shape(shape) => shape.is_within_vector(point),)+
+        }
+      }
+
+      fn is_within(&self, x: f64, y: f64, z: f64) -> Result<bool> {
+        match self {
+          $(Self::$shape(shape) => shape.is_within(x, y, z),)+
+        }
+      }
+    }
+
+    impl Bounded for $members {
+      fn get_bounds<B: Bounds>(&self, bounds: &mut B) -> Result<()> {
+        match self {
+          $(Self::$shape(shape) => shape.get_bounds(bounds),)+
+        }
+      }
+    }
+
+    impl GeoBounds for $members {}
+
+    impl GeoShape for $members {
+      fn get_edge_points(&self) -> Cow<'_, [GeoPoint]> {
+        match self {
+          $(Self::$shape(shape) => shape.get_edge_points(),)+
+        }
+      }
+
+      fn intersects<M: Membership + ?Sized>(
+        &self, plane: &Plane, notable_points: &[GeoPoint], bounds: &[&M],
+      ) -> Result<bool> {
+        match self {
+          $(Self::$shape(shape) => shape.intersects(plane, notable_points, bounds),)+
+        }
+      }
+    }
+
+    impl GeoOutsideDistance for $members {
+      fn compute_outside_distance<D: DistanceStyle>(
+        &self, distance_style: &D, point: &GeoPoint,
+      ) -> Result<f64> {
+        match self {
+          $(Self::$shape(shape) => shape.compute_outside_distance(distance_style, point),)+
+        }
+      }
+
+      fn compute_outside_distance_xyz<D: DistanceStyle>(
+        &self, distance_style: &D, x: f64, y: f64, z: f64,
+      ) -> Result<f64> {
+        match self {
+          $(Self::$shape(shape) => shape.compute_outside_distance_xyz(distance_style, x, y, z),)+
+        }
+      }
+    }
+
+    impl GeoMembershipShape for $members {}
+
+    impl CompositeMember for $members {
+      fn hash_code(&self) -> i32 {
+        match self {
+          $(Self::$shape(shape) => shape.hash_code(),)+
+        }
+      }
+    }
+
+    impl fmt::Display for $members {
+      fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+          $(Self::$shape(shape) => fmt::Display::fmt(shape, f),)+
+        }
+      }
+    }
+  };
+}
+
+macro_rules! area_members {
+  ($(#[$doc:meta])* $members:ident : $interface:ident { $($shape:ident),+ $(,)? }) => {
+    shape_members! { $(#[$doc])* $members: $interface { $($shape),+ } }
+
+    impl GeoAreaShape for $members {
+      fn intersects_shape<S: GeoShape>(&self, geo_shape: &S) -> Result<bool> {
+        match self {
+          $(Self::$shape(shape) => shape.intersects_shape(geo_shape),)+
+        }
+      }
+    }
+
+    impl GeoArea for $members {
+      fn get_relationship<S: GeoShape>(&self, geo_shape: &S) -> Result<i32> {
+        match self {
+          $(Self::$shape(shape) => shape.get_relationship(geo_shape),)+
+        }
+      }
+    }
+  };
+}
+
+shape_members! {
+  /// The member types accepted by [`GeoCompositeMembershipShape`].
+  GeoMembershipShapeEnum: GeoMembershipShape {
+    GeoCompositePolygon, GeoCompositeMembershipShape, GeoCompositeAreaShape,
+  }
+}
+
+area_members! {
+  /// The member types accepted by [`GeoCompositeAreaShape`].
+  GeoAreaShapeEnum: GeoAreaShape {
+    GeoCompositePolygon, GeoCompositeAreaShape,
+  }
+}
+
+area_members! {
+  /// The member types accepted by [`GeoCompositePolygon`].
+  GeoPolygonEnum: GeoPolygon {
+    GeoCompositePolygon,
+  }
+}
+
+impl GeoPolygon for GeoPolygonEnum {}
