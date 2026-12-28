@@ -56,7 +56,6 @@ pub struct TermRangeQuery {
   include_lower: bool,
   include_upper: bool,
   base: AutomatonQuery,
-  id: Identity,
 }
 impl TermRangeQuery {
   pub(crate) fn get_rewrite_method(&self) -> &RewriteMethodEnum {
@@ -143,7 +142,6 @@ impl TermRangeQuery {
       include_lower,
       include_upper,
       base,
-      id: Identity::default(),
     })
   }
   /// Factory that creates a new [`TermRangeQuery`] using `String` values
@@ -307,7 +305,7 @@ impl Debug for TermRangeQuery {
 
 impl HasIdentity for TermRangeQuery {
   fn identity(&self) -> &Identity {
-    &self.id
+    self.base.identity()
   }
 }
 

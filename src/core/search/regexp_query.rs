@@ -54,7 +54,6 @@ use std::hash::Hash;
 #[derive(Clone)]
 pub struct RegexpQuery {
   base: AutomatonQuery,
-  id: Identity,
 }
 
 impl RegexpQuery {
@@ -244,11 +243,7 @@ impl RegexpQuery {
     let re = RegExp::parse(term.text()?.into_owned(), syntax_flags, match_flags)?;
     let automaton = to_automaton(&re, determinize_work_limit, provider, do_determinization)?;
     let base = AutomatonQuery::new(term, automaton, false, rewrite_method)?;
-
-    Ok(Self {
-      base,
-      id: Identity::default(),
-    })
+    Ok(Self { base })
   }
 }
 
@@ -317,7 +312,7 @@ impl Debug for RegexpQuery {
 
 impl HasIdentity for RegexpQuery {
   fn identity(&self) -> &Identity {
-    &self.id
+    self.base.identity()
   }
 }
 
