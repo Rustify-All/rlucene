@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Geometry tests use radians for angles and model-scaled Cartesian coordinates.
+//! Tests for points and plane sections on the sphere and the WGS84 ellipsoid.
+//! Angles are in radians. The Cartesian fixtures use the radii of the selected model.
 
 mod test_geo_point;
+mod test_plane;
