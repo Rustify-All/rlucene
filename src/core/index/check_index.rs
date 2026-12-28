@@ -5012,9 +5012,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
 }
 
 /// Static information about CheckIndex's `-level` parameter.
-pub struct Level {
-  _private: (),
-}
+pub struct Level;
 
 impl Level {
   /// Minimum valid level.

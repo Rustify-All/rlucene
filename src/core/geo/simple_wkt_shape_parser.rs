@@ -23,9 +23,7 @@ use crate::core::util::number::parse_java_double;
 use std::fmt;
 
 /// Parses shapes in Well-Known Text (WKT) format.
-pub struct SimpleWKTShapeParser {
-  _private: (),
-}
+pub struct SimpleWKTShapeParser;
 
 impl SimpleWKTShapeParser {
   pub const EMPTY: &str = "EMPTY";
