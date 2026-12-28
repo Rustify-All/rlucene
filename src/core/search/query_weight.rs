@@ -188,6 +188,9 @@ define_nodes! {
     FloatVector: VectorWeight<search::float_vector_similarity_query::FloatVectorSimilarityQuery, IRC, SIM>,
     Caching: search::lru_query_cache::CachingWrapperWeight<IRC, SIM>,
     LatLonPoint: document::spatial_query::SpatialWeight<crate::core::geo::lat_lon_geometry::LatLonGeometryEnum, document::lat_lon_point_query::LatLonPointSpatial>,
+    LatLonShapeBoundingBox: document::spatial_query::SpatialWeight<crate::core::geo::rectangle::Rectangle, document::lat_lon_shape_bounding_box_query::LatLonShapeBoundingBoxSpatial>,
+    LatLonShape: document::spatial_query::SpatialWeight<crate::core::geo::lat_lon_geometry::LatLonGeometryEnum, document::lat_lon_shape_query::LatLonShapeSpatial>,
+    XYShape: document::spatial_query::SpatialWeight<crate::core::geo::xy_geometry::XYGeometryEnum, document::xy_shape_query::XYShapeSpatial>,
   }
   native_inline {
     MatchNone: search::match_no_docs_query::MatchNoDocsWeight,

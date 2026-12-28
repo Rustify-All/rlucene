@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::core::document::lat_lon_shape::LatLonShape;
+use crate::core::document::shape_field::QueryRelation;
 use crate::core::geo::circle::Circle;
 use crate::core::geo::geo_encoding_utils::GeoEncodingUtils;
 use crate::core::geo::geo_utils::GeoUtils;
@@ -24,9 +26,12 @@ use crate::core::geo::line::Line;
 use crate::core::geo::point::Point;
 use crate::core::geo::polygon::Polygon;
 use crate::core::geo::rectangle::Rectangle;
-use crate::core::util::error::lucene_error::Result;
+use crate::core::geo::tessellator::Tessellator;
+use crate::core::search::query::Query;
+use crate::core::util::error::lucene_error::{LuceneErrorKind, Result};
 use crate::test::core::document::base_spatial_test_case::{BaseSpatialTestCase, Encoder};
 use crate::test_framework::core::geo::geo_test_util::GeoTestUtil;
+use crate::test_framework::core::util::test_util::TestUtil;
 use rand::{Rng, RngExt};
 
 pub type LatLonComponent2D = LatLonGeometryType<LatLonGeometryEnumComponent2D>;
@@ -37,7 +42,6 @@ pub trait BaseLatLonSpatialTestCase:
     Line = Line,
     Polygon = Polygon,
     Rectangle = Rectangle,
-    Point = Point,
     Circle = Circle,
     Component2D = LatLonComponent2D,
     Encoder = LatLonEncoder,
@@ -48,6 +52,13 @@ pub trait BaseLatLonSpatialTestCase:
 pub struct BaseLatLonSpatialTestCaseDefaults;
 
 impl BaseLatLonSpatialTestCaseDefaults {
+  pub fn next_shape<R: Rng + ?Sized>(
+    shape_type: ShapeType,
+    random: &mut R,
+  ) -> Result<LatLonGeometryEnum> {
+    shape_type.next_shape(random)
+  }
+
   pub fn to_line_2d(lines: Vec<Line>) -> Result<LatLonComponent2D> {
     let geometries = lines
       .into_iter()
@@ -72,6 +83,14 @@ impl BaseLatLonSpatialTestCaseDefaults {
   ) -> Result<LatLonComponent2D> {
     let rectangle = Rectangle::new(min_y, max_y, min_x, max_x)?;
     create(&[LatLonGeometryEnum::from(rectangle)])
+  }
+
+  pub fn to_point_2d_from_coordinates(points: Vec<[f64; 2]>) -> Result<LatLonComponent2D> {
+    let mut point_array = Vec::with_capacity(points.len());
+    for [lat, lon] in points {
+      point_array.push(Point::new(lat, lon)?);
+    }
+    Self::to_point_2d(point_array)
   }
 
   pub fn to_point_2d(points: Vec<Point>) -> Result<LatLonComponent2D> {
@@ -107,19 +126,24 @@ impl BaseLatLonSpatialTestCaseDefaults {
     GeoTestUtil::next_box(random)
   }
 
-  pub fn next_points<R>(random: &mut R) -> Result<Vec<Point>>
-  where
-    R: Rng + ?Sized,
-  {
-    let num_points = random.random_range(1..=20);
+  pub fn next_points_as_coordinates<R: Rng + ?Sized>(random: &mut R) -> Vec<[f64; 2]> {
+    let num_points = TestUtil::next_usize(random, 1, 20);
     let mut points = Vec::with_capacity(num_points);
     for _ in 0..num_points {
-      points.push(Point::new(
+      points.push([
         GeoTestUtil::next_latitude(random),
         GeoTestUtil::next_longitude(random),
-      )?);
+      ]);
     }
-    Ok(points)
+    points
+  }
+
+  // Point and doc-values tests use Point as their associated query point type.
+  pub fn next_points<R: Rng + ?Sized>(random: &mut R) -> Result<Vec<Point>> {
+    Self::next_points_as_coordinates(random)
+      .into_iter()
+      .map(|[lat, lon]| Point::new(lat, lon))
+      .collect()
   }
 
   pub fn rect_min_x(rect: &Rectangle) -> f64 {
@@ -132,6 +156,15 @@ impl BaseLatLonSpatialTestCaseDefaults {
 
   pub fn rect_min_y(rect: &Rectangle) -> f64 {
     rect.min_lat
+  }
+
+  /// Factory method to create a new polygon query for the Polygon... overload.
+  pub fn new_polygon_query(
+    field: &str,
+    query_relation: QueryRelation,
+    polygons: Vec<Polygon>,
+  ) -> Result<Query> {
+    LatLonShape::new_polygon_query(field, query_relation, polygons)
   }
 
   pub fn rect_max_y(rect: &Rectangle) -> f64 {
@@ -191,5 +224,39 @@ impl Encoder for LatLonEncoder {
     GeoEncodingUtils::decode_latitude(
       GeoEncodingUtils::encode_latitude_ceil(raw).expect("latitude must be valid"),
     )
+  }
+}
+
+/// Internal shape type for testing different shape types.
+#[derive(Clone, Copy)]
+pub enum ShapeType {
+  Point,
+  Line,
+  Polygon,
+  #[allow(dead_code)]
+  Mixed,
+}
+
+impl ShapeType {
+  const SUB_LIST: [Self; 3] = [Self::Point, Self::Line, Self::Polygon];
+
+  pub fn next_shape<R: Rng + ?Sized>(self, random: &mut R) -> Result<LatLonGeometryEnum> {
+    match self {
+      Self::Point => Ok(GeoTestUtil::next_point(random)?.into()),
+      Self::Line => Ok(GeoTestUtil::next_line(random)?.into()),
+      Self::Polygon => loop {
+        let p = GeoTestUtil::next_polygon(random)?;
+        match Tessellator::tessellate(&p, random.random()) {
+          Ok(_) => return Ok(p.into()),
+          Err(error) if matches!(error.kind(), LuceneErrorKind::IllegalArgument(_)) => {
+            // If we can't tessellate, the random polygon generator created a malformed shape.
+          },
+          Err(error) => return Err(error),
+        }
+      },
+      Self::Mixed => {
+        Self::SUB_LIST[random.random_range(0..Self::SUB_LIST.len())].next_shape(random)
+      },
+    }
   }
 }

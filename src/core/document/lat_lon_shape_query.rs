@@ -1,0 +1,293 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+use crate::core::document::shape_field::{
+  DecodedTriangle, DecodedTriangleType, QueryRelation, ShapeField, decode_triangle,
+};
+use crate::core::document::spatial_query::{
+  SpatialQuery, SpatialQueryBase, SpatialVisitor, SpatialWeight,
+};
+use crate::core::geo::component2d::{Component2D, WithinRelation};
+use crate::core::geo::geo_encoding_utils::GeoEncodingUtils;
+use crate::core::geo::geometry::Geometry;
+use crate::core::geo::lat_lon_geometry::{self, LatLonGeometryEnum, LatLonGeometryType};
+use crate::core::index::index_reader_context::IndexReaderContext;
+use crate::core::index::point_values::Relation;
+use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::query::QueryBase;
+use crate::core::search::query_visitor::QueryVisitor;
+use crate::core::search::score_mode::ScoreMode;
+use crate::core::search::similarities_impl::similarities::Similarity;
+use crate::core::util::accountable::Accountable;
+use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::numeric_utils::NumericUtils;
+use std::sync::Arc;
+
+/// Finds indexed geo shapes that satisfy the given [`QueryRelation`] with the
+/// specified array of [`LatLonGeometry`](crate::core::geo::lat_lon_geometry::LatLonGeometry) values.
+///
+/// Each document must be indexed using the fields created by
+/// [`LatLonShape`](crate::core::document::lat_lon_shape::LatLonShape).
+pub type LatLonShapeQuery = SpatialQuery<LatLonGeometryEnum, LatLonShapeSpatial>;
+
+type QueryComponent2D = LatLonGeometryType<<LatLonGeometryEnum as Geometry>::Component2D>;
+
+#[derive(Clone)]
+pub struct LatLonShapeSpatial {
+  query_component2d: Arc<QueryComponent2D>,
+}
+
+impl LatLonShapeQuery {
+  /// Creates a query that matches indexed shapes against the provided geometries.
+  pub(crate) fn new(
+    field: String,
+    query_relation: QueryRelation,
+    geometries: Vec<LatLonGeometryEnum>,
+  ) -> Result<Self> {
+    SpatialQuery::from_geometries(
+      field,
+      query_relation,
+      Self::validate_geometries(query_relation, geometries)?,
+      |geometries| {
+        Ok(LatLonShapeSpatial {
+          query_component2d: Arc::new(Self::create_component2d(geometries)?),
+        })
+      },
+    )
+  }
+
+  fn validate_geometries(
+    query_relation: QueryRelation,
+    geometries: Vec<LatLonGeometryEnum>,
+  ) -> Result<Vec<LatLonGeometryEnum>> {
+    if query_relation == QueryRelation::Within {
+      for geometry in &geometries {
+        if matches!(geometry, LatLonGeometryEnum::Line(_)) {
+          // TODO: line queries do not support within relations
+          return Err(LuceneError::illegal_argument(
+            "LatLonShapeQuery does not support WITHIN queries with line geometries",
+          ));
+        }
+      }
+    }
+    Ok(geometries)
+  }
+
+  fn create_component2d(geometries: &[LatLonGeometryEnum]) -> Result<QueryComponent2D> {
+    lat_lon_geometry::create(geometries)
+  }
+
+  pub(crate) fn get_spatial_visitor<C>(component2d: C) -> SpatialVisitorImpl<C>
+  where
+    C: Component2D,
+  {
+    SpatialVisitorImpl { component2d }
+  }
+}
+
+// Leaf scorers share this visitor. Keep each predicate's scratch triangle on the stack
+// so concurrent decoders never update the same triangle.
+pub struct SpatialVisitorImpl<C> {
+  component2d: C,
+}
+
+impl<C> SpatialVisitor for SpatialVisitorImpl<C>
+where
+  C: Component2D,
+{
+  fn relate(&self, min_triangle: &[u8], max_triangle: &[u8]) -> Result<Relation> {
+    let min_lat =
+      GeoEncodingUtils::decode_latitude(NumericUtils::sortable_bytes_to_int(min_triangle, 0));
+    let min_lon = GeoEncodingUtils::decode_longitude(NumericUtils::sortable_bytes_to_int(
+      min_triangle,
+      ShapeField::BYTES,
+    ));
+    let max_lat = GeoEncodingUtils::decode_latitude(NumericUtils::sortable_bytes_to_int(
+      max_triangle,
+      2 * ShapeField::BYTES,
+    ));
+    let max_lon = GeoEncodingUtils::decode_longitude(NumericUtils::sortable_bytes_to_int(
+      max_triangle,
+      3 * ShapeField::BYTES,
+    ));
+
+    // Check the internal node against the query.
+    self.component2d.relate(min_lon, max_lon, min_lat, max_lat)
+  }
+
+  fn intersects(&self, triangle: &[u8]) -> Result<bool> {
+    let mut scratch_triangle = DecodedTriangle::new();
+    decode_triangle(triangle, &mut scratch_triangle)?;
+    match scratch_triangle.type_ {
+      DecodedTriangleType::Point => {
+        let a_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.a_y);
+        let a_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.a_x);
+        Ok(self.component2d.contains(a_lon, a_lat))
+      },
+      DecodedTriangleType::Line => {
+        let a_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.a_y);
+        let a_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.a_x);
+        let b_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.b_y);
+        let b_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.b_x);
+        Ok(
+          self
+            .component2d
+            .intersects_line_values(a_lon, a_lat, b_lon, b_lat),
+        )
+      },
+      DecodedTriangleType::Triangle => {
+        let a_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.a_y);
+        let a_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.a_x);
+        let b_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.b_y);
+        let b_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.b_x);
+        let c_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.c_y);
+        let c_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.c_x);
+        Ok(
+          self
+            .component2d
+            .intersects_triangle_values(a_lon, a_lat, b_lon, b_lat, c_lon, c_lat),
+        )
+      },
+    }
+  }
+
+  fn within(&self, triangle: &[u8]) -> Result<bool> {
+    let mut scratch_triangle = DecodedTriangle::new();
+    decode_triangle(triangle, &mut scratch_triangle)?;
+    match scratch_triangle.type_ {
+      DecodedTriangleType::Point => {
+        let a_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.a_y);
+        let a_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.a_x);
+        Ok(self.component2d.contains(a_lon, a_lat))
+      },
+      DecodedTriangleType::Line => {
+        let a_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.a_y);
+        let a_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.a_x);
+        let b_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.b_y);
+        let b_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.b_x);
+        Ok(
+          self
+            .component2d
+            .contains_line_values(a_lon, a_lat, b_lon, b_lat),
+        )
+      },
+      DecodedTriangleType::Triangle => {
+        let a_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.a_y);
+        let a_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.a_x);
+        let b_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.b_y);
+        let b_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.b_x);
+        let c_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.c_y);
+        let c_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.c_x);
+        Ok(
+          self
+            .component2d
+            .contains_triangle_values(a_lon, a_lat, b_lon, b_lat, c_lon, c_lat),
+        )
+      },
+    }
+  }
+
+  fn contains(&self, triangle: &[u8]) -> Result<WithinRelation> {
+    let mut scratch_triangle = DecodedTriangle::new();
+    decode_triangle(triangle, &mut scratch_triangle)?;
+    match scratch_triangle.type_ {
+      DecodedTriangleType::Point => {
+        let a_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.a_y);
+        let a_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.a_x);
+        self.component2d.within_point(a_lon, a_lat)
+      },
+      DecodedTriangleType::Line => {
+        let a_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.a_y);
+        let a_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.a_x);
+        let b_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.b_y);
+        let b_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.b_x);
+        self
+          .component2d
+          .within_line_values(a_lon, a_lat, scratch_triangle.ab, b_lon, b_lat)
+      },
+      DecodedTriangleType::Triangle => {
+        let a_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.a_y);
+        let a_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.a_x);
+        let b_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.b_y);
+        let b_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.b_x);
+        let c_lat = GeoEncodingUtils::decode_latitude(scratch_triangle.c_y);
+        let c_lon = GeoEncodingUtils::decode_longitude(scratch_triangle.c_x);
+        self.component2d.within_triangle_values(
+          a_lon,
+          a_lat,
+          scratch_triangle.ab,
+          b_lon,
+          b_lat,
+          scratch_triangle.bc,
+          c_lon,
+          c_lat,
+          scratch_triangle.ca,
+        )
+      },
+    }
+  }
+}
+
+impl SpatialQueryBase for LatLonShapeSpatial {
+  const QUERY_NAME: &'static str = "LatLonShapeQuery";
+  type SpatialVisitor = SpatialVisitorImpl<Arc<QueryComponent2D>>;
+
+  fn get_spatial_visitor(&self) -> Result<Self::SpatialVisitor> {
+    Ok(LatLonShapeQuery::get_spatial_visitor(
+      self.query_component2d.clone(),
+    ))
+  }
+}
+
+impl QueryBase for LatLonShapeQuery {
+  type Weight<IRC, SIM>
+    = SpatialWeight<LatLonGeometryEnum, LatLonShapeSpatial>
+  where
+    SIM: Similarity,
+    IRC: IndexReaderContext + 'static;
+
+  fn to_string(&self, field: &str) -> Result<String> {
+    self.default_to_string(field)
+  }
+
+  fn create_weight<IRC, SIM>(
+    self,
+    searcher: &IndexSearcher<IRC, SIM>,
+    score_mode: &ScoreMode,
+    boost: f32,
+  ) -> Result<Self::Weight<IRC, SIM>>
+  where
+    SIM: Similarity,
+    IRC: IndexReaderContext + 'static,
+    Self: Sized,
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    self.inner_create_weight(searcher, score_mode, boost)
+  }
+
+  fn visit<QV>(&self, visitor: &mut QV) -> Result<()>
+  where
+    QV: QueryVisitor,
+  {
+    SpatialQuery::visit(self, visitor, self.into())
+  }
+}
+
+impl Accountable for LatLonShapeQuery {
+  fn ram_bytes_used(&self) -> Result<i64> {
+    Ok(crate::core::util::ram_usage_estimator::QUERY_DEFAULT_RAM_BYTES_USED)
+  }
+}

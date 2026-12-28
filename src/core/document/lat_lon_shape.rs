@@ -15,22 +15,69 @@
  * limitations under the License.
  */
 use crate::core::document::fields::Fields;
-use crate::core::document::shape_field::Triangle;
+use crate::core::document::lat_lon_shape_bounding_box_query::LatLonShapeBoundingBoxQuery;
+use crate::core::document::lat_lon_shape_query::LatLonShapeQuery;
+use crate::core::document::shape_field::{QueryRelation, Triangle};
+use crate::core::geo::circle::Circle;
 use crate::core::geo::geo_encoding_utils::GeoEncodingUtils;
+use crate::core::geo::geo_utils::GeoUtils;
+use crate::core::geo::lat_lon_geometry::{LatLonGeometry, LatLonGeometryEnum};
 use crate::core::geo::line::Line;
+use crate::core::geo::point::Point;
+use crate::core::geo::polygon::Polygon;
+use crate::core::geo::rectangle::Rectangle;
+use crate::core::geo::tessellator::Tessellator;
+use crate::core::search::boolean_clause::Occur;
+use crate::core::search::boolean_query::Builder;
+use crate::core::search::constant_score_query::ConstantScoreQuery;
+use crate::core::search::query::Query;
 use crate::core::util::error::lucene_error::Result;
 
 /// A geo shape utility type for indexing and searching GIS geometries whose vertices are
 /// latitude, longitude values (in decimal degrees).
 ///
+/// Use [`Self::create_indexable_fields_from_polygon`] to index a polygon, or
+/// [`Self::create_indexable_fields_from_polygon_with_check_self_intersections`] to
+/// check for self-intersections. Use [`Self::create_indexable_fields_from_line`]
+/// for a linestring and [`Self::create_indexable_fields`] for a latitude, longitude point.
+/// Query indexed shapes with [`Self::new_box_query`], [`Self::new_line_query`],
+/// [`Self::new_polygon_query`], [`Self::new_point_query`], [`Self::new_distance_query`]
+/// or [`Self::new_geometry_query`].
+///
 /// **WARNING**: Like [`LatLonPoint`](crate::core::document::lat_lon_point::LatLonPoint), vertex values are indexed with some loss of precision from
 /// the original `f64` values (4.190951585769653E-8 for the latitude component and
 /// 8.381903171539307E-8 for longitude).
-pub struct LatLonShape {
-  _private: (),
-}
+///
+/// See [`PointValues`](crate::core::index::point_values::PointValues).
+pub struct LatLonShape;
 
 impl LatLonShape {
+  /// Creates indexable fields for a polygon.
+  pub fn create_indexable_fields_from_polygon(
+    field_name: &str,
+    polygon: &Polygon,
+  ) -> Result<Vec<Fields>> {
+    Self::create_indexable_fields_from_polygon_with_check_self_intersections(
+      field_name, polygon, false,
+    )
+  }
+
+  /// Creates indexable fields for a polygon. Enabling `check_self_intersections` checks
+  /// polygon validity at a small additional cost.
+  pub fn create_indexable_fields_from_polygon_with_check_self_intersections(
+    field_name: &str,
+    polygon: &Polygon,
+    check_self_intersections: bool,
+  ) -> Result<Vec<Fields>> {
+    // The tessellator does most of the indexing work.
+    let tessellation = Tessellator::tessellate(polygon, check_self_intersections)?;
+    let mut fields = Vec::with_capacity(tessellation.len());
+    for triangle in &tessellation {
+      fields.push(Triangle::from_tessellated_triangle(field_name, triangle)?.into());
+    }
+    Ok(fields)
+  }
+
   /// Creates indexable fields for line geometry.
   pub fn create_indexable_fields_from_line(field_name: &str, line: &Line) -> Result<Vec<Fields>> {
     let num_points = line.num_points();
@@ -71,5 +118,158 @@ impl LatLonShape {
       )?
       .into(),
     ])
+  }
+
+  /// Matches indexed shapes against a bounding box that may cross the dateline.
+  pub fn new_box_query(
+    field: &str,
+    query_relation: QueryRelation,
+    min_latitude: f64,
+    max_latitude: f64,
+    min_longitude: f64,
+    max_longitude: f64,
+  ) -> Result<Query> {
+    if query_relation == QueryRelation::Contains && min_longitude > max_longitude {
+      let mut builder = Builder::new();
+      // An out-of-range endpoint can make a split recurse on the same interval.
+      // Check each endpoint before descending into its half to avoid a Rust stack overflow.
+      GeoUtils::check_longitude(min_longitude)?;
+      builder.add(
+        Self::new_box_query(
+          field,
+          query_relation,
+          min_latitude,
+          max_latitude,
+          min_longitude,
+          GeoUtils::MAX_LON_INCL,
+        )?,
+        Occur::Must,
+      )?;
+      GeoUtils::check_longitude(max_longitude)?;
+      builder.add(
+        Self::new_box_query(
+          field,
+          query_relation,
+          min_latitude,
+          max_latitude,
+          GeoUtils::MIN_LON_INCL,
+          max_longitude,
+        )?,
+        Occur::Must,
+      )?;
+      return Ok(builder.build().into());
+    }
+    let rectangle = Rectangle::new(min_latitude, max_latitude, min_longitude, max_longitude)?;
+    Ok(LatLonShapeBoundingBoxQuery::new(field.to_string(), query_relation, rectangle)?.into())
+  }
+
+  /// Matches indexed shapes against one or more lines. Lines cannot cross the dateline.
+  pub fn new_line_query<I>(field: &str, query_relation: QueryRelation, lines: I) -> Result<Query>
+  where
+    I: IntoIterator<Item = Line>,
+  {
+    Self::new_geometry_query(field, query_relation, lines)
+  }
+
+  /// Matches indexed shapes against one or more polygons. Polygons cannot cross the dateline.
+  pub fn new_polygon_query<I>(
+    field: &str,
+    query_relation: QueryRelation,
+    polygons: I,
+  ) -> Result<Query>
+  where
+    I: IntoIterator<Item = Polygon>,
+  {
+    Self::new_geometry_query(field, query_relation, polygons)
+  }
+
+  /// Matches indexed shapes against points supplied as `[latitude, longitude]` pairs.
+  pub fn new_point_query(
+    field: &str,
+    query_relation: QueryRelation,
+    points: &[[f64; 2]],
+  ) -> Result<Query> {
+    let mut point_array = Vec::with_capacity(points.len());
+    for point in points {
+      point_array.push(Point::new(point[0], point[1])?);
+    }
+    Self::new_geometry_query(field, query_relation, point_array)
+  }
+
+  /// Matches indexed shapes against one or more circles.
+  pub fn new_distance_query<I>(
+    field: &str,
+    query_relation: QueryRelation,
+    circle: I,
+  ) -> Result<Query>
+  where
+    I: IntoIterator<Item = Circle>,
+  {
+    Self::new_geometry_query(field, query_relation, circle)
+  }
+
+  /// Matches indexed shapes against one or more geometries using the specified [`QueryRelation`].
+  #[allow(clippy::collapsible_else_if)]
+  pub fn new_geometry_query<T, I>(
+    field: &str,
+    query_relation: QueryRelation,
+    lat_lon_geometries: I,
+  ) -> Result<Query>
+  where
+    T: LatLonGeometry + Into<LatLonGeometryEnum>,
+    I: IntoIterator<Item = T>,
+  {
+    let lat_lon_geometries: Vec<LatLonGeometryEnum> =
+      lat_lon_geometries.into_iter().map(Into::into).collect();
+    if lat_lon_geometries.len() == 1 {
+      let geometry = &lat_lon_geometries[0];
+      if let LatLonGeometryEnum::Rectangle(rect) = geometry {
+        Self::new_box_query(
+          field,
+          query_relation,
+          rect.min_lat,
+          rect.max_lat,
+          rect.min_lon,
+          rect.max_lon,
+        )
+      } else {
+        Ok(LatLonShapeQuery::new(field.to_string(), query_relation, lat_lon_geometries)?.into())
+      }
+    } else {
+      if query_relation == QueryRelation::Contains {
+        Self::make_contains_geometry_query(field, lat_lon_geometries)
+      } else {
+        Ok(LatLonShapeQuery::new(field.to_string(), query_relation, lat_lon_geometries)?.into())
+      }
+    }
+  }
+
+  fn make_contains_geometry_query(
+    field: &str,
+    lat_lon_geometries: Vec<LatLonGeometryEnum>,
+  ) -> Result<Query> {
+    let mut builder = Builder::new();
+    for geometry in lat_lon_geometries {
+      if let LatLonGeometryEnum::Rectangle(rect) = geometry {
+        // This handles rectangles across the dateline.
+        builder.add(
+          Self::new_box_query(
+            field,
+            QueryRelation::Contains,
+            rect.min_lat,
+            rect.max_lat,
+            rect.min_lon,
+            rect.max_lon,
+          )?,
+          Occur::Must,
+        )?;
+      } else {
+        builder.add(
+          LatLonShapeQuery::new(field.to_string(), QueryRelation::Contains, vec![geometry])?,
+          Occur::Must,
+        )?;
+      }
+    }
+    Ok(ConstantScoreQuery::new(builder.build()).into())
   }
 }

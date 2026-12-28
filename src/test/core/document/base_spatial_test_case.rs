@@ -48,9 +48,10 @@ use crate::core::util::fixed_bit_set::FixedBitSet;
 use crate::core::util::io_utils::IOUtils;
 use crate::test_framework::core::search::fixed_bit_set_collector::FixedBitSetCollector;
 use crate::test_framework::core::util::lucene_test_case::{
-  at_least, at_least_usize, create_temp_dir_with_prefix, new_directory_shared, new_fs_directory,
-  new_index_writer_config, new_searcher,
+  at_least, at_least_usize, create_temp_dir_with_prefix, is_night_mode, new_directory_shared,
+  new_fs_directory, new_index_writer_config, new_searcher,
 };
+use crate::test_framework::core::util::test_util::TestUtil;
 use rand::{Rng, RngExt};
 use std::collections::HashSet;
 use std::fmt::Debug;
@@ -59,14 +60,14 @@ use std::sync::Arc;
 /// Name of the [`LatLonShape`](crate::core::document::lat_lon_shape::LatLonShape) indexed field.
 pub(crate) const FIELD_NAME: &str = "shape";
 
-const QUERY_RELATIONS: [QueryRelation; 4] = [
+pub(super) const QUERY_RELATIONS: [QueryRelation; 4] = [
   QueryRelation::Intersects,
   QueryRelation::Within,
   QueryRelation::Disjoint,
   QueryRelation::Contains,
 ];
 
-const POINT_LINE_RELATIONS: [QueryRelation; 3] = [
+pub(super) const POINT_LINE_RELATIONS: [QueryRelation; 3] = [
   QueryRelation::Intersects,
   QueryRelation::Disjoint,
   QueryRelation::Contains,
@@ -75,11 +76,11 @@ const POINT_LINE_RELATIONS: [QueryRelation; 3] = [
 /// Base test support for spherical and cartesian geometry indexing and search functionality.
 pub trait BaseSpatialTestCase {
   type Shape: Clone + Debug;
-  type Line: Clone;
-  type Polygon: Clone;
+  type Line: Clone + Debug;
+  type Polygon: Clone + Debug;
   type Rectangle: Clone;
-  type Point: Clone;
-  type Circle: Clone;
+  type Point: Clone + Debug;
+  type Circle: Clone + Debug;
   type Component2D: Component2D;
   type Encoder: Encoder;
   type Validator: Validator<Shape = Self::Shape, Encoder = Self::Encoder>;
@@ -89,7 +90,7 @@ pub trait BaseSpatialTestCase {
   where
     R: Rng + ?Sized,
   {
-    let num_shapes = if cfg!(feature = "nightly") {
+    let num_shapes = if is_night_mode() {
       at_least_usize(random, 50)
     } else {
       at_least_usize(random, 3)
@@ -108,7 +109,7 @@ pub trait BaseSpatialTestCase {
     R: Rng + ?Sized,
   {
     let num_shapes = at_least_usize(random, 20);
-    let cardinality = random.random_range(2..=20);
+    let cardinality = TestUtil::next_usize(random, 2, 20);
 
     let mut diff_shapes = Vec::with_capacity(cardinality);
     for _ in 0..cardinality {
@@ -155,11 +156,21 @@ pub trait BaseSpatialTestCase {
   {
     let num_shapes = at_least_usize(random, count);
 
+    if cfg!(feature = "test_log_verbose") {
+      println!(
+        "TEST: number of {} shapes={num_shapes}",
+        self.get_shape_type()
+      );
+    }
+
     let mut shapes = Vec::with_capacity(num_shapes);
-    for _id in 0..num_shapes {
+    for id in 0..num_shapes {
       let x = random.random_range(0..=20);
       if x == 17 {
         shapes.push(None);
+        if cfg!(feature = "test_log_verbose") {
+          println!("  id={id} is missing");
+        }
       } else {
         // Create a new shape.
         shapes.push(Some(self.next_shape(random)?));
@@ -168,7 +179,6 @@ pub trait BaseSpatialTestCase {
     self.verify(random, &shapes)
   }
 
-  #[allow(dead_code)]
   fn get_shape_type(&self) -> &'static str;
 
   fn next_shape<R>(&self, random: &mut R) -> Result<Self::Shape>
@@ -325,7 +335,13 @@ pub trait BaseSpatialTestCase {
     let dir = if shapes.len() > 1000 {
       new_fs_directory(
         random,
-        create_temp_dir_with_prefix(std::any::type_name::<Self>())?,
+        create_temp_dir_with_prefix(
+          std::any::type_name::<Self>()
+            .rsplit("::")
+            .next()
+            .unwrap_or("Shape")
+            .trim_end_matches('>'),
+        )?,
       )?
     } else {
       new_directory_shared(random)?
@@ -367,6 +383,9 @@ pub trait BaseSpatialTestCase {
         writer
           .delete_documents_with_terms(vec![Term::from_text("id", id_to_delete.to_string())])?;
         deleted.insert(id_to_delete);
+        if cfg!(feature = "test_log_verbose") {
+          println!("   delete id={id_to_delete}");
+        }
       }
     }
 
@@ -391,63 +410,76 @@ pub trait BaseSpatialTestCase {
     let mut validator = self.get_validator()?;
 
     // Test random bbox queries.
-    let searcher = new_searcher(random, reader.clone())?;
-    self.verify_random_bbox_queries(random, &searcher, shapes, &mut validator)?;
+    self.verify_random_bbox_queries(random, reader.clone(), shapes, &mut validator)?;
 
     // Test random line queries.
-    let searcher = new_searcher(random, reader.clone())?;
-    self.verify_random_line_queries(random, &searcher, shapes, &mut validator)?;
+    self.verify_random_line_queries(random, reader.clone(), shapes, &mut validator)?;
 
     // Test random polygon queries.
-    let searcher = new_searcher(random, reader.clone())?;
-    self.verify_random_polygon_queries(random, &searcher, shapes, &mut validator)?;
+    self.verify_random_polygon_queries(random, reader.clone(), shapes, &mut validator)?;
 
     // Test random point queries.
-    let searcher = new_searcher(random, reader.clone())?;
-    self.verify_random_point_queries(random, &searcher, shapes, &mut validator)?;
+    self.verify_random_point_queries(random, reader.clone(), shapes, &mut validator)?;
 
     // Test random distance queries.
-    let searcher = new_searcher(random, reader)?;
-    self.verify_random_distance_queries(random, &searcher, shapes, &mut validator)
+    self.verify_random_distance_queries(random, reader, shapes, &mut validator)
   }
 
   /// Tests random generated bounding boxes.
-  fn verify_random_bbox_queries<R, IRC, SIM>(
+  fn verify_random_bbox_queries<R, IR>(
     &self,
     random: &mut R,
-    searcher: &IndexSearcher<IRC, SIM>,
+    reader: Arc<IR>,
     shapes: &[Option<Self::Shape>],
     validator: &mut Self::Validator,
   ) -> Result<()>
   where
-    SIM: crate::core::search::similarities_impl::similarities::Similarity,
     R: Rng + ?Sized,
-    IRC: IndexReaderContext + Sync,
-    IRC::IndexReader: Clone,
-    crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
+    IR: IndexReader + Send + Sync + 'static,
+    IR::ContextKind: IndexReaderContextKind<Arc<IR>>,
+    IndexReaderContextType<Arc<IR>>: Sync,
   {
+    let searcher = new_searcher(random, reader.clone())?;
     let iters = self.scaled_iteration_count(random, shapes.len());
     let live_docs = get_live_docs(searcher.get_index_reader().clone())?;
     let max_doc = searcher.get_index_reader().max_doc()?;
 
-    for _iter in 0..iters {
+    for iter in 0..iters {
+      if cfg!(feature = "test_log_verbose") {
+        println!(
+          "\nTEST: iter={} of {iters} s={}",
+          iter + 1,
+          std::any::type_name_of_val(&searcher)
+        );
+      }
+
       // BBox
       let rect = self.random_query_box(random)?;
       let relations = self.get_supported_query_relations();
       let query_relation = relations[random.random_range(0..relations.len())];
-      let min_x = self.rect_min_x(&rect);
-      let max_x = self.rect_max_x(&rect);
-      let min_y = self.rect_min_y(&rect);
-      let max_y = self.rect_max_y(&rect);
-      let query = self.new_rect_query(FIELD_NAME, query_relation, min_x, max_x, min_y, max_y)?;
+      let query = self.new_rect_query(
+        FIELD_NAME,
+        query_relation,
+        self.rect_min_x(&rect),
+        self.rect_max_x(&rect),
+        self.rect_min_y(&rect),
+        self.rect_max_y(&rect),
+      )?;
 
-      let hits = self.search_index(searcher, query.clone(), max_doc)?;
-      let mut doc_id_to_id =
-        MultiDocValues::get_numeric_values(searcher.get_index_reader().clone(), "id")?
-          .ok_or_else(|| LuceneError::illegal_state("id numeric doc values must exist"))?;
+      if cfg!(feature = "test_log_verbose") {
+        println!("  query={query:?}, relation={query_relation:?}");
+      }
+
+      let hits = self.search_index(&searcher, query.clone(), max_doc)?;
+      let mut doc_id_to_id = MultiDocValues::get_numeric_values(reader.clone(), "id")?
+        .ok_or_else(|| LuceneError::illegal_state("id numeric doc values must exist"))?;
       for doc_id in 0..max_doc {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
+        let min_x = self.rect_min_x(&rect);
+        let max_x = self.rect_max_x(&rect);
+        let min_y = self.rect_min_y(&rect);
+        let max_y = self.rect_max_y(&rect);
         let is_live = match &live_docs {
           Some(live_docs) => live_docs.get(doc_id as usize)?,
           None => true,
@@ -461,9 +493,10 @@ pub trait BaseSpatialTestCase {
             let left = self.to_rectangle_2d(min_x, GeoUtils::MAX_LON_INCL, min_y, max_y)?;
             let right = self.to_rectangle_2d(GeoUtils::MIN_LON_INCL, max_x, min_y, max_y)?;
             validator.set_relation(query_relation);
-            let left_matches = validator.test_component_query_with_shape(&left, shape)?;
-            validator.set_relation(query_relation);
-            left_matches && validator.test_component_query_with_shape(&right, shape)?
+            validator.test_component_query_with_shape(&left, shape)? && {
+              validator.set_relation(query_relation);
+              validator.test_component_query_with_shape(&right, shape)?
+            }
           } else {
             let component = self.to_rectangle_2d(min_x, max_x, min_y, max_y)?;
             validator.set_relation(query_relation);
@@ -476,9 +509,20 @@ pub trait BaseSpatialTestCase {
         assert_eq!(
           hits.get(doc_id as usize)?,
           expected,
-          "wrong hit: id={id} relation={query_relation:?} query={query:?} docID={doc_id} shape={:?} deleted={}",
+          "wrong hit (first of possibly more): id={id} {} relation={query_relation:?} query={query:?} docID={doc_id} shape={:?} deleted?={} rect=Rectangle(lat={} TO {} lon={min_x} TO {})",
+          if expected {
+            "should match but did not"
+          } else {
+            "should not match but did"
+          },
           shapes[id],
-          !is_live
+          match &live_docs {
+            Some(live_docs) => !live_docs.get(doc_id as usize)?,
+            None => false,
+          },
+          validator.encoder().quantize_y_ceil(self.rect_min_y(&rect)),
+          validator.encoder().quantize_y(self.rect_max_y(&rect)),
+          validator.encoder().quantize_x(self.rect_max_x(&rect)),
         );
       }
     }
@@ -486,34 +530,45 @@ pub trait BaseSpatialTestCase {
   }
 
   /// Tests random generated lines.
-  fn verify_random_line_queries<R, IRC, SIM>(
+  fn verify_random_line_queries<R, IR>(
     &self,
     random: &mut R,
-    searcher: &IndexSearcher<IRC, SIM>,
+    reader: Arc<IR>,
     shapes: &[Option<Self::Shape>],
     validator: &mut Self::Validator,
   ) -> Result<()>
   where
-    SIM: crate::core::search::similarities_impl::similarities::Similarity,
     R: Rng + ?Sized,
-    IRC: IndexReaderContext + Sync,
-    IRC::IndexReader: Clone,
-    crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
+    IR: IndexReader + Send + Sync + 'static,
+    IR::ContextKind: IndexReaderContextKind<Arc<IR>>,
+    IndexReaderContextType<Arc<IR>>: Sync,
   {
+    let searcher = new_searcher(random, reader.clone())?;
     let iters = self.scaled_iteration_count(random, shapes.len());
     let live_docs = get_live_docs(searcher.get_index_reader().clone())?;
     let max_doc = searcher.get_index_reader().max_doc()?;
 
-    for _iter in 0..iters {
+    for iter in 0..iters {
+      if cfg!(feature = "test_log_verbose") {
+        println!(
+          "\nTEST: iter={} of {iters} s={}",
+          iter + 1,
+          std::any::type_name_of_val(&searcher)
+        );
+      }
+
       let query_line = self.random_query_line(random, shapes)?;
       let query_line_2d = self.to_line_2d(vec![query_line.clone()])?;
       let query_relation = POINT_LINE_RELATIONS[random.random_range(0..POINT_LINE_RELATIONS.len())];
-      let query = self.new_line_query(FIELD_NAME, query_relation, vec![query_line])?;
-      let hits = self.search_index(searcher, query.clone(), max_doc)?;
+      let query = self.new_line_query(FIELD_NAME, query_relation, vec![query_line.clone()])?;
+      if cfg!(feature = "test_log_verbose") {
+        println!("  query={query:?}, relation={query_relation:?}");
+      }
 
-      let mut doc_id_to_id =
-        MultiDocValues::get_numeric_values(searcher.get_index_reader().clone(), "id")?
-          .ok_or_else(|| LuceneError::illegal_state("id numeric doc values must exist"))?;
+      let hits = self.search_index(&searcher, query.clone(), max_doc)?;
+
+      let mut doc_id_to_id = MultiDocValues::get_numeric_values(reader.clone(), "id")?
+        .ok_or_else(|| LuceneError::illegal_state("id numeric doc values must exist"))?;
       for doc_id in 0..max_doc {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
@@ -534,9 +589,17 @@ pub trait BaseSpatialTestCase {
         assert_eq!(
           hits.get(doc_id as usize)?,
           expected,
-          "wrong hit: id={id} relation={query_relation:?} query={query:?} docID={doc_id} shape={:?} deleted={}",
+          "wrong hit (first of possibly more): id={id} {} relation={query_relation:?} query={query:?} docID={doc_id} shape={:?} deleted?={} queryPolygon={query_line:?}",
+          if expected {
+            "should match but did not"
+          } else {
+            "should not match but did"
+          },
           shapes[id],
-          !is_live
+          match &live_docs {
+            Some(live_docs) => !live_docs.get(doc_id as usize)?,
+            None => false,
+          },
         );
       }
     }
@@ -544,34 +607,46 @@ pub trait BaseSpatialTestCase {
   }
 
   /// Tests random generated polygons.
-  fn verify_random_polygon_queries<R, IRC, SIM>(
+  fn verify_random_polygon_queries<R, IR>(
     &self,
     random: &mut R,
-    searcher: &IndexSearcher<IRC, SIM>,
+    reader: Arc<IR>,
     shapes: &[Option<Self::Shape>],
     validator: &mut Self::Validator,
   ) -> Result<()>
   where
-    SIM: crate::core::search::similarities_impl::similarities::Similarity,
     R: Rng + ?Sized,
-    IRC: IndexReaderContext + Sync,
-    IRC::IndexReader: Clone,
-    crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
+    IR: IndexReader + Send + Sync + 'static,
+    IR::ContextKind: IndexReaderContextKind<Arc<IR>>,
+    IndexReaderContextType<Arc<IR>>: Sync,
   {
+    let searcher = new_searcher(random, reader.clone())?;
     let iters = self.scaled_iteration_count(random, shapes.len());
     let live_docs = get_live_docs(searcher.get_index_reader().clone())?;
     let max_doc = searcher.get_index_reader().max_doc()?;
 
-    for _iter in 0..iters {
+    for iter in 0..iters {
+      if cfg!(feature = "test_log_verbose") {
+        println!(
+          "\nTEST: iter={} of {iters} s={}",
+          iter + 1,
+          std::any::type_name_of_val(&searcher)
+        );
+      }
+
       let query_polygon = self.random_query_polygon(random)?;
       let query_polygon_2d = self.to_polygon_2d(vec![query_polygon.clone()])?;
       let query_relation = QUERY_RELATIONS[random.random_range(0..QUERY_RELATIONS.len())];
-      let query = self.new_polygon_query(FIELD_NAME, query_relation, vec![query_polygon])?;
-      let hits = self.search_index(searcher, query.clone(), max_doc)?;
+      let query =
+        self.new_polygon_query(FIELD_NAME, query_relation, vec![query_polygon.clone()])?;
+      if cfg!(feature = "test_log_verbose") {
+        println!("  query={query:?}, relation={query_relation:?}");
+      }
 
-      let mut doc_id_to_id =
-        MultiDocValues::get_numeric_values(searcher.get_index_reader().clone(), "id")?
-          .ok_or_else(|| LuceneError::illegal_state("id numeric doc values must exist"))?;
+      let hits = self.search_index(&searcher, query.clone(), max_doc)?;
+
+      let mut doc_id_to_id = MultiDocValues::get_numeric_values(reader.clone(), "id")?
+        .ok_or_else(|| LuceneError::illegal_state("id numeric doc values must exist"))?;
       for doc_id in 0..max_doc {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
@@ -592,9 +667,17 @@ pub trait BaseSpatialTestCase {
         assert_eq!(
           hits.get(doc_id as usize)?,
           expected,
-          "wrong hit: id={id} relation={query_relation:?} query={query:?} docID={doc_id} shape={:?} deleted={}",
+          "wrong hit (first of possibly more): id={id} {} relation={query_relation:?} query={query:?} docID={doc_id} shape={:?} deleted?={} queryPolygon={query_polygon:?}",
+          if expected {
+            "should match but did not"
+          } else {
+            "should not match but did"
+          },
           shapes[id],
-          !is_live
+          match &live_docs {
+            Some(live_docs) => !live_docs.get(doc_id as usize)?,
+            None => false,
+          },
         );
       }
     }
@@ -602,44 +685,54 @@ pub trait BaseSpatialTestCase {
   }
 
   /// Tests random generated point queries.
-  fn verify_random_point_queries<R, IRC, SIM>(
+  fn verify_random_point_queries<R, IR>(
     &self,
     random: &mut R,
-    searcher: &IndexSearcher<IRC, SIM>,
+    reader: Arc<IR>,
     shapes: &[Option<Self::Shape>],
     validator: &mut Self::Validator,
   ) -> Result<()>
   where
-    SIM: crate::core::search::similarities_impl::similarities::Similarity,
     R: Rng + ?Sized,
-    IRC: IndexReaderContext + Sync,
-    IRC::IndexReader: Clone,
-    crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
+    IR: IndexReader + Send + Sync + 'static,
+    IR::ContextKind: IndexReaderContextKind<Arc<IR>>,
+    IndexReaderContextType<Arc<IR>>: Sync,
   {
+    let searcher = new_searcher(random, reader.clone())?;
     let iters = self.scaled_iteration_count(random, shapes.len());
     let live_docs = get_live_docs(searcher.get_index_reader().clone())?;
     let max_doc = searcher.get_index_reader().max_doc()?;
 
-    for _iter in 0..iters {
+    for iter in 0..iters {
+      if cfg!(feature = "test_log_verbose") {
+        println!(
+          "\nTEST: iter={} of {iters} s={}",
+          iter + 1,
+          std::any::type_name_of_val(&searcher)
+        );
+      }
+
       let query_points = self.next_points(random)?;
       let query_relation = QUERY_RELATIONS[random.random_range(0..QUERY_RELATIONS.len())];
-      let points = if query_relation == QueryRelation::Contains {
-        vec![
-          query_points
-            .first()
-            .ok_or_else(|| LuceneError::illegal_state("next_points returned no points"))?
-            .clone(),
-        ]
+      let (query_points_2d, query) = if query_relation == QueryRelation::Contains {
+        (
+          self.to_point_2d(vec![query_points[0].clone()])?,
+          self.new_points_query(FIELD_NAME, query_relation, vec![query_points[0].clone()])?,
+        )
       } else {
-        query_points
+        (
+          self.to_point_2d(query_points.clone())?,
+          self.new_points_query(FIELD_NAME, query_relation, query_points.clone())?,
+        )
       };
-      let query_points_2d = self.to_point_2d(points.clone())?;
-      let query = self.new_points_query(FIELD_NAME, query_relation, points)?;
-      let hits = self.search_index(searcher, query.clone(), max_doc)?;
+      if cfg!(feature = "test_log_verbose") {
+        println!("  query={query:?}, relation={query_relation:?}");
+      }
 
-      let mut doc_id_to_id =
-        MultiDocValues::get_numeric_values(searcher.get_index_reader().clone(), "id")?
-          .ok_or_else(|| LuceneError::illegal_state("id numeric doc values must exist"))?;
+      let hits = self.search_index(&searcher, query.clone(), max_doc)?;
+
+      let mut doc_id_to_id = MultiDocValues::get_numeric_values(reader.clone(), "id")?
+        .ok_or_else(|| LuceneError::illegal_state("id numeric doc values must exist"))?;
       for doc_id in 0..max_doc {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
@@ -660,9 +753,17 @@ pub trait BaseSpatialTestCase {
         assert_eq!(
           hits.get(doc_id as usize)?,
           expected,
-          "wrong hit: id={id} relation={query_relation:?} query={query:?} docID={doc_id} shape={:?} deleted={}",
+          "wrong hit (first of possibly more): id={id} {} relation={query_relation:?} query={query:?} docID={doc_id} shape={:?} deleted?={} rect=Points({query_points:?})",
+          if expected {
+            "should match but did not"
+          } else {
+            "should not match but did"
+          },
           shapes[id],
-          !is_live
+          match &live_docs {
+            Some(live_docs) => !live_docs.get(doc_id as usize)?,
+            None => false,
+          },
         );
       }
     }
@@ -670,34 +771,45 @@ pub trait BaseSpatialTestCase {
   }
 
   /// Tests random generated circles.
-  fn verify_random_distance_queries<R, IRC, SIM>(
+  fn verify_random_distance_queries<R, IR>(
     &self,
     random: &mut R,
-    searcher: &IndexSearcher<IRC, SIM>,
+    reader: Arc<IR>,
     shapes: &[Option<Self::Shape>],
     validator: &mut Self::Validator,
   ) -> Result<()>
   where
-    SIM: crate::core::search::similarities_impl::similarities::Similarity,
     R: Rng + ?Sized,
-    IRC: IndexReaderContext + Sync,
-    IRC::IndexReader: Clone,
-    crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
+    IR: IndexReader + Send + Sync + 'static,
+    IR::ContextKind: IndexReaderContextKind<Arc<IR>>,
+    IndexReaderContextType<Arc<IR>>: Sync,
   {
+    let searcher = new_searcher(random, reader.clone())?;
     let iters = self.scaled_iteration_count(random, shapes.len());
     let live_docs = get_live_docs(searcher.get_index_reader().clone())?;
     let max_doc = searcher.get_index_reader().max_doc()?;
 
-    for _iter in 0..iters {
+    for iter in 0..iters {
+      if cfg!(feature = "test_log_verbose") {
+        println!(
+          "\nTEST: iter={} of {iters} s={}",
+          iter + 1,
+          std::any::type_name_of_val(&searcher)
+        );
+      }
+
       let query_circle = self.random_query_circle(random)?;
       let query_circle_2d = self.to_circle_2d(query_circle.clone())?;
       let query_relation = QUERY_RELATIONS[random.random_range(0..QUERY_RELATIONS.len())];
-      let query = self.new_distance_query(FIELD_NAME, query_relation, query_circle)?;
-      let hits = self.search_index(searcher, query.clone(), max_doc)?;
+      let query = self.new_distance_query(FIELD_NAME, query_relation, query_circle.clone())?;
+      if cfg!(feature = "test_log_verbose") {
+        println!("  query={query:?}, relation={query_relation:?}");
+      }
 
-      let mut doc_id_to_id =
-        MultiDocValues::get_numeric_values(searcher.get_index_reader().clone(), "id")?
-          .ok_or_else(|| LuceneError::illegal_state("id numeric doc values must exist"))?;
+      let hits = self.search_index(&searcher, query.clone(), max_doc)?;
+
+      let mut doc_id_to_id = MultiDocValues::get_numeric_values(reader.clone(), "id")?
+        .ok_or_else(|| LuceneError::illegal_state("id numeric doc values must exist"))?;
       for doc_id in 0..max_doc {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
@@ -718,9 +830,17 @@ pub trait BaseSpatialTestCase {
         assert_eq!(
           hits.get(doc_id as usize)?,
           expected,
-          "wrong hit: id={id} relation={query_relation:?} query={query:?} docID={doc_id} shape={:?} deleted={}",
+          "wrong hit (first of possibly more): id={id} {} relation={query_relation:?} query={query:?} docID={doc_id} shape={:?} deleted?={} distanceQuery={query_circle:?}",
+          if expected {
+            "should match but did not"
+          } else {
+            "should not match but did"
+          },
           shapes[id],
-          !is_live
+          match &live_docs {
+            Some(live_docs) => !live_docs.get(doc_id as usize)?,
+            None => false,
+          },
         );
       }
     }
@@ -788,11 +908,11 @@ pub trait Validator {
     QueryRelation::Intersects
   }
 
-  fn set_relation(&mut self, relation: QueryRelation);
-
   fn test_component_query_with_shape<T>(&self, query: &T, shape: &Self::Shape) -> Result<bool>
   where
     T: Component2D;
+
+  fn set_relation(&mut self, relation: QueryRelation);
 
   fn test_component_query<T>(&self, query: &T, fields: &[Fields]) -> Result<bool>
   where

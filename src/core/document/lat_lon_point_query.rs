@@ -33,6 +33,7 @@ use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::numeric_utils::NumericUtils;
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 /// Finds indexed geo points that satisfy the given [`QueryRelation`] for the
 /// specified geometries ([`LatLonGeometryEnum`]).
@@ -45,13 +46,38 @@ pub(crate) fn lat_lon_point_query(
   query_relation: QueryRelation,
   geometries: Vec<LatLonGeometryEnum>,
 ) -> Result<LatLonPointQuery> {
-  let sub = LatLonPointSpatial::new(geometries.as_slice())?;
-  SpatialQuery::new(
+  SpatialQuery::from_geometries(
     field,
     query_relation,
     validate_geometry(query_relation, geometries)?,
-    sub,
+    LatLonPointSpatial::new,
   )
+}
+
+fn validate_geometry(
+  query_relation: QueryRelation,
+  geometries: Vec<LatLonGeometryEnum>,
+) -> Result<Vec<LatLonGeometryEnum>> {
+  if query_relation == QueryRelation::Within {
+    for geometry in &geometries {
+      if matches!(geometry, LatLonGeometryEnum::Line(_)) {
+        return Err(LuceneError::illegal_argument(
+          "LatLonPointQuery does not support WITHIN queries with line geometries",
+        ));
+      }
+    }
+  }
+
+  if query_relation == QueryRelation::Contains {
+    for geometry in &geometries {
+      if !matches!(geometry, LatLonGeometryEnum::Point(_)) {
+        return Err(LuceneError::illegal_argument(
+          "LatLonPointQuery does not support CONTAINS queries with non-points geometries",
+        ));
+      }
+    }
+  }
+  Ok(geometries)
 }
 
 impl QueryBase for LatLonPointQuery {
@@ -62,7 +88,7 @@ impl QueryBase for LatLonPointQuery {
     IRC: IndexReaderContext + 'static;
 
   fn to_string(&self, field: &str) -> Result<String> {
-    self.to_string(field)
+    self.default_to_string(field)
   }
 
   fn create_weight<IRC, SIM>(
@@ -100,6 +126,7 @@ impl LatLonPointSpatial {
   }
 }
 impl SpatialQueryBase for LatLonPointSpatial {
+  const QUERY_NAME: &'static str = "LatLonPointQuery";
   type SpatialVisitor =
     SpatialVisitorImpl<Arc<LatLonGeometryType<<LatLonGeometryEnum as Geometry>::Component2D>>>;
 
@@ -122,6 +149,14 @@ impl SpatialQueryBase for LatLonPointSpatial {
       min_lon,
       max_lon,
     })
+  }
+
+  fn equals_to<G: Geometry>(query: &SpatialQuery<G, Self>, other: &SpatialQuery<G, Self>) -> bool {
+    query.geometries == other.geometries
+  }
+
+  fn hash_code<G: Geometry, H: Hasher>(query: &SpatialQuery<G, Self>, state: &mut H) {
+    query.geometries.hash(state);
   }
 }
 
@@ -216,34 +251,6 @@ where
       GeoEncodingUtils::decode_latitude(NumericUtils::sortable_bytes_to_int(packed_value, 0)),
     )
   }
-}
-
-fn validate_geometry(
-  query_relation: QueryRelation,
-  geometries: Vec<LatLonGeometryEnum>,
-) -> Result<Vec<LatLonGeometryEnum>> {
-  if query_relation == QueryRelation::Within {
-    for geometry in &geometries {
-      if matches!(geometry, LatLonGeometryEnum::Line(_)) {
-        return Err(LuceneError::illegal_argument(format!(
-          "LatLonPointQuery does not support {:?} queries with line geometries",
-          QueryRelation::Within
-        )));
-      }
-    }
-  }
-
-  if query_relation == QueryRelation::Contains {
-    for geometry in &geometries {
-      if !matches!(geometry, LatLonGeometryEnum::Point(_)) {
-        return Err(LuceneError::illegal_argument(format!(
-          "LatLonPointQuery does not support {:?} queries with non-points geometries",
-          QueryRelation::Contains
-        )));
-      }
-    }
-  }
-  Ok(geometries)
 }
 
 impl crate::core::util::accountable::Accountable for LatLonPointQuery {

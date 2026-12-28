@@ -44,6 +44,9 @@ use crate::core::search::float_vector_similarity_query::FloatVectorSimilarityQue
 use crate::core::search::index_searcher::IndexSearcher;
 
 use crate::core::document::lat_lon_point_query::LatLonPointQuery;
+use crate::core::document::lat_lon_shape_bounding_box_query::LatLonShapeBoundingBoxQuery;
+use crate::core::document::lat_lon_shape_query::LatLonShapeQuery;
+use crate::core::document::xy_shape_query::XYShapeQuery;
 use crate::core::search::abstract_knn_vector_query::DocAndScoreQuery;
 use crate::core::search::automaton_query::AutomatonQuery;
 use crate::core::search::blended_term_query::BlendedTermQuery;
@@ -196,6 +199,8 @@ impl_into_box_query!(
   LatLonPointDistanceFeatureQuery,
   LatLonPointDistanceQuery,
   LatLonPointQuery,
+  LatLonShapeBoundingBoxQuery,
+  LatLonShapeQuery,
   MatchAllDocsQuery,
   MatchNoDocsQuery,
   MoreLikeThisQuery,
@@ -228,6 +233,7 @@ impl_into_box_query!(
   TermAutomatonQuery,
   XYDocValuesPointInGeometryQuery,
   XYPointInGeometryQuery,
+  XYShapeQuery,
 );
 
 pub trait QueryBase: Debug + HasIdentity + Accountable {
@@ -359,6 +365,8 @@ define_queries! {
     LatLonPoint => LatLonPointQuery,
     LatLonPointDistance => LatLonPointDistanceQuery,
     LatLonPointDistanceFeature => LatLonPointDistanceFeatureQuery,
+    LatLonShapeBoundingBox => LatLonShapeBoundingBoxQuery,
+    LatLonShape => LatLonShapeQuery,
     MatchAllDocs => MatchAllDocsQuery,
     MatchNoDocs => MatchNoDocsQuery,
     MoreLikeThis => MoreLikeThisQuery,
@@ -394,6 +402,7 @@ define_queries! {
     TermAutomaton => TermAutomatonQuery,
     XYDocValuesPointInGeometry => XYDocValuesPointInGeometryQuery,
     XYPointInGeometry => XYPointInGeometryQuery,
+    XYShape => XYShapeQuery,
     #[cfg(test)]
     Asserting => AssertingQuery,
     #[cfg(test)]
@@ -523,6 +532,10 @@ impl QueryBase for Query {
       Self::LatLonDocValues(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::LatLonDocValuesBox(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::LatLonPoint(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::LatLonShapeBoundingBox(q) => {
+        q.create_weight(searcher, score_mode, boost).map(Into::into)
+      },
+      Self::LatLonShape(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::LatLonPointDistance(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::LatLonPointDistanceFeature(q) => {
         q.create_weight(searcher, score_mode, boost).map(Into::into)
@@ -576,6 +589,7 @@ impl QueryBase for Query {
         q.create_weight(searcher, score_mode, boost).map(Into::into)
       },
       Self::XYPointInGeometry(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::XYShape(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       #[cfg(test)]
       Self::Asserting(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       #[cfg(test)]

@@ -21,6 +21,7 @@ use crate::core::document::field::{Field, FieldBase, FieldDataEnum};
 use crate::core::document::field_type::FieldType;
 use crate::core::document::invertable_field::InvertableType;
 use crate::core::geo::geo_utils::GeoUtils;
+use crate::core::geo::tessellator::Triangle as TessellatorTriangle;
 use crate::core::index::BinaryValueEnum;
 use crate::core::index::BytesRef;
 use crate::core::index::indexable_field::{
@@ -47,6 +48,7 @@ use std::sync::LazyLock;
 /// values into 32 bit integers so they are sortable at index time.
 pub struct ShapeField;
 impl ShapeField {
+  /// Vertex coordinates are encoded as four-byte integers.
   pub const BYTES: usize = BitUtil::INT_BYTES;
 }
 
@@ -60,7 +62,9 @@ pub(crate) static TYPE_: LazyLock<FieldType> = LazyLock::new(|| {
   ft.freeze();
   ft
 });
-/// polygons are decomposed into tessellated triangles using Tessellator these triangles are encoded and inserted as separate indexed POINT fields
+
+/// Polygons are decomposed by [`Tessellator`](crate::core::geo::tessellator::Tessellator).
+/// Each triangle is encoded and inserted as a separate indexed point field.
 pub struct Triangle {
   parent_field: Field,
 }
@@ -93,25 +97,24 @@ impl Triangle {
     Ok(triangle)
   }
 
-  // TODO IMPORTANT Tessellator 未实现
-  // /// xtor from a given Tessellated Triangle object
-  // pub fn from_tessellated_triangle(name: &str, t: &TessellatorTriangle) -> Self {
-  //     let mut triangle = Self {
-  //         parent_field: Field::new(name.to_owned(), TYPE),
-  //     };
-  //     triangle.set_triangle_value(
-  //         t.get_encoded_x(0),
-  //         t.get_encoded_y(0),
-  //         t.is_edge_from_polygon(0),
-  //         t.get_encoded_x(1),
-  //         t.get_encoded_y(1),
-  //         t.is_edge_from_polygon(1),
-  //         t.get_encoded_x(2),
-  //         t.get_encoded_y(2),
-  //         t.is_edge_from_polygon(2),
-  //     );
-  //     triangle
-  // }
+  /// Creates a triangle field from a tessellated triangle.
+  pub(crate) fn from_tessellated_triangle(name: &str, t: &TessellatorTriangle) -> Result<Self> {
+    let mut triangle = Self {
+      parent_field: Field::new(name.to_owned(), Dummy(()), TYPE_.clone()),
+    };
+    triangle.set_triangle_value(
+      t.get_encoded_x(0),
+      t.get_encoded_y(0),
+      t.is_edge_from_polygon(0),
+      t.get_encoded_x(1),
+      t.get_encoded_y(1),
+      t.is_edge_from_polygon(1),
+      t.get_encoded_x(2),
+      t.get_encoded_y(2),
+      t.is_edge_from_polygon(2),
+    )?;
+    Ok(triangle)
+  }
 
   /// sets the vertices of the triangle as integer encoded values
   #[allow(clippy::too_many_arguments)]
@@ -243,10 +246,9 @@ const Y_MINX_MINY_MAXX_MAXY_X: i32 = 5;
 const MAXY_MINX_MINY_X_Y_MAXX: i32 = 6;
 const MINY_MINX_Y_MAXX_MAXY_X: i32 = 7;
 
-/// A triangle is encoded using 6 points and an extra point with encoded information in three bits
-/// of how to reconstruct it. Triangles are encoded with CCW orientation and might be rotated to
-/// limit the number of possible reconstructions to 2^3. Reconstruction always happens from west to
-/// east.
+/// A triangle is encoded using six coordinate values and a seventh integer whose low
+/// three bits identify how to reconstruct it. Triangles are oriented counterclockwise
+/// and may be rotated to limit reconstruction to eight layouts, from west to east.
 #[allow(clippy::too_many_arguments)]
 pub fn encode_triangle(
   bytes: &mut [u8],
@@ -262,6 +264,7 @@ pub fn encode_triangle(
 ) -> Result<()> {
   debug_assert_eq!(bytes.len(), 7 * ShapeField::BYTES);
 
+  // Rotate edges and place minX at the beginning.
   if b_x < a_x || c_x < a_x {
     let temp_x = a_x;
     let temp_y = a_y;
@@ -287,40 +290,46 @@ pub fn encode_triangle(
       b_y = temp_y;
       bc = temp_bool;
     }
-  } else if a_x == b_x && a_x == c_x && (b_y < a_y || c_y < a_y) {
-    let temp_x = a_x;
-    let temp_y = a_y;
-    let temp_bool = ab;
-    if b_y < c_y {
-      a_x = b_x;
-      a_y = b_y;
-      ab = bc;
-      b_x = c_x;
-      b_y = c_y;
-      bc = ca;
-      c_x = temp_x;
-      c_y = temp_y;
-      ca = temp_bool;
-    } else {
-      a_x = c_x;
-      a_y = c_y;
-      ab = ca;
-      c_x = b_x;
-      c_y = b_y;
-      ca = bc;
-      b_x = temp_x;
-      b_y = temp_y;
-      bc = temp_bool;
+  } else if a_x == b_x && a_x == c_x {
+    // All points have the same longitude. A must be an endpoint of the bounding segment.
+    if b_y < a_y || c_y < a_y {
+      let temp_x = a_x;
+      let temp_y = a_y;
+      let temp_bool = ab;
+      if b_y < c_y {
+        a_x = b_x;
+        a_y = b_y;
+        ab = bc;
+        b_x = c_x;
+        b_y = c_y;
+        bc = ca;
+        c_x = temp_x;
+        c_y = temp_y;
+        ca = temp_bool;
+      } else {
+        a_x = c_x;
+        a_y = c_y;
+        ab = ca;
+        c_x = b_x;
+        c_y = b_y;
+        ca = bc;
+        b_x = temp_x;
+        b_y = temp_y;
+        bc = temp_bool;
+      }
     }
   }
 
+  // Change orientation if clockwise.
   if GeoUtils::orient(
     a_x as f64, a_y as f64, b_x as f64, b_y as f64, c_x as f64, c_y as f64,
   ) == -1
   {
+    // Swap B with C, keeping A fixed.
     let temp_x = b_x;
     let temp_y = b_y;
     let temp_bool = ab;
+    // AB takes the previous BC flag. BC stays unchanged and CA takes the previous AB flag.
     ab = bc;
     b_x = c_x;
     b_y = c_y;
@@ -396,70 +405,70 @@ pub fn decode_triangle(t: &[u8], triangle: &mut DecodedTriangle) -> Result<()> {
   let bits = NumericUtils::sortable_bytes_to_int(t, 6 * ShapeField::BYTES);
   let t_code = ((1 << 3) - 1) & bits;
 
-  let (a_x, a_y, b_x, b_y, c_x, c_y) = match t_code {
+  let (a_y, a_x, b_y, b_x, c_y, c_x) = match t_code {
     MINY_MINX_MAXY_MAXX_Y_X => (
-      NumericUtils::sortable_bytes_to_int(t, ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 0),
-      NumericUtils::sortable_bytes_to_int(t, 3 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 2 * ShapeField::BYTES),
-      NumericUtils::sortable_bytes_to_int(t, 5 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, 3 * ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 4 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, 5 * ShapeField::BYTES),
     ),
     MINY_MINX_Y_X_MAXY_MAXX => (
-      NumericUtils::sortable_bytes_to_int(t, ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 0),
-      NumericUtils::sortable_bytes_to_int(t, 5 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 4 * ShapeField::BYTES),
-      NumericUtils::sortable_bytes_to_int(t, 3 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, 5 * ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 2 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, 3 * ShapeField::BYTES),
     ),
     MAXY_MINX_Y_X_MINY_MAXX => (
-      NumericUtils::sortable_bytes_to_int(t, ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 2 * ShapeField::BYTES),
-      NumericUtils::sortable_bytes_to_int(t, 5 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 4 * ShapeField::BYTES),
-      NumericUtils::sortable_bytes_to_int(t, 3 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, 5 * ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 0),
+      NumericUtils::sortable_bytes_to_int(t, 3 * ShapeField::BYTES),
     ),
     MAXY_MINX_MINY_MAXX_Y_X => (
-      NumericUtils::sortable_bytes_to_int(t, ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 2 * ShapeField::BYTES),
-      NumericUtils::sortable_bytes_to_int(t, 3 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 0),
-      NumericUtils::sortable_bytes_to_int(t, 5 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, 3 * ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 4 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, 5 * ShapeField::BYTES),
     ),
     Y_MINX_MINY_X_MAXY_MAXX => (
-      NumericUtils::sortable_bytes_to_int(t, ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 4 * ShapeField::BYTES),
-      NumericUtils::sortable_bytes_to_int(t, 5 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 0),
-      NumericUtils::sortable_bytes_to_int(t, 3 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, 5 * ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 2 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, 3 * ShapeField::BYTES),
     ),
     Y_MINX_MINY_MAXX_MAXY_X => (
-      NumericUtils::sortable_bytes_to_int(t, ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 4 * ShapeField::BYTES),
-      NumericUtils::sortable_bytes_to_int(t, 3 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 0),
-      NumericUtils::sortable_bytes_to_int(t, 5 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, 3 * ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 2 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, 5 * ShapeField::BYTES),
     ),
     MAXY_MINX_MINY_X_Y_MAXX => (
-      NumericUtils::sortable_bytes_to_int(t, ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 2 * ShapeField::BYTES),
-      NumericUtils::sortable_bytes_to_int(t, 5 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 0),
-      NumericUtils::sortable_bytes_to_int(t, 3 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, 5 * ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 4 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, 3 * ShapeField::BYTES),
     ),
     MINY_MINX_Y_MAXX_MAXY_X => (
-      NumericUtils::sortable_bytes_to_int(t, ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 0),
-      NumericUtils::sortable_bytes_to_int(t, 3 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 4 * ShapeField::BYTES),
-      NumericUtils::sortable_bytes_to_int(t, 5 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, 3 * ShapeField::BYTES),
       NumericUtils::sortable_bytes_to_int(t, 2 * ShapeField::BYTES),
+      NumericUtils::sortable_bytes_to_int(t, 5 * ShapeField::BYTES),
     ),
     _ => {
       return Err(LuceneError::illegal_argument(
@@ -467,6 +476,8 @@ pub fn decode_triangle(t: &[u8], triangle: &mut DecodedTriangle) -> Result<()> {
       ));
     },
   };
+
+  // Points of the decoded triangle must be collinear or counterclockwise.
 
   debug_assert!(
     GeoUtils::orient(
@@ -488,7 +499,8 @@ pub fn resolve_triangle_type(triangle: &mut DecodedTriangle) {
     if triangle.a_x == triangle.c_x && triangle.a_y == triangle.c_y {
       triangle.type_ = DecodedTriangleType::Point;
     } else {
-      triangle.ab = triangle.bc || triangle.ca;
+      // A and B are identical. Remove AB and merge BC and CA.
+      triangle.ab = triangle.bc | triangle.ca;
       triangle.b_x = triangle.c_x;
       triangle.b_y = triangle.c_y;
       triangle.c_x = triangle.a_x;
@@ -496,10 +508,12 @@ pub fn resolve_triangle_type(triangle: &mut DecodedTriangle) {
       triangle.type_ = DecodedTriangleType::Line;
     }
   } else if triangle.a_x == triangle.c_x && triangle.a_y == triangle.c_y {
-    triangle.ab = triangle.ab || triangle.bc;
+    // A and C are identical. Remove AC and merge AB and BC.
+    triangle.ab |= triangle.bc;
     triangle.type_ = DecodedTriangleType::Line;
   } else if triangle.b_x == triangle.c_x && triangle.b_y == triangle.c_y {
-    triangle.ab = triangle.ab || triangle.ca;
+    // B and C are identical. Remove BC and merge AB and CA.
+    triangle.ab |= triangle.ca;
     triangle.c_x = triangle.a_x;
     triangle.c_y = triangle.a_y;
     triangle.type_ = DecodedTriangleType::Line;
@@ -507,7 +521,19 @@ pub fn resolve_triangle_type(triangle: &mut DecodedTriangle) {
     triangle.type_ = DecodedTriangleType::Triangle;
   }
 }
-/// Represents a encoded triangle using [`decode_triangle`].
+/// Type of a decoded triangle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum DecodedTriangleType {
+  /// all coordinates are equal
+  Point,
+  /// first and third coordinates are equal
+  Line,
+  /// all coordinates are different
+  #[default]
+  Triangle,
+}
+
+/// Represents a triangle decoded by [`decode_triangle`].
 #[derive(Clone, Debug, Default)]
 pub struct DecodedTriangle {
   /// x coordinate, vertex one
@@ -539,18 +565,6 @@ pub struct DecodedTriangle {
 
   /// triangle type
   pub type_: DecodedTriangleType,
-}
-
-/// type of triangle
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-pub enum DecodedTriangleType {
-  /// all coordinates are equal
-  Point,
-  /// first and third coordinates are equal
-  Line,
-  /// all coordinates are different
-  #[default]
-  Triangle,
 }
 
 impl DecodedTriangle {
@@ -585,16 +599,6 @@ impl DecodedTriangle {
   }
 }
 
-impl PartialEq for DecodedTriangle {
-  fn eq(&self, other: &Self) -> bool {
-    (self.a_x == other.a_x && self.b_x == other.b_x && self.c_x == other.c_x)
-      && (self.a_y == other.a_y && self.b_y == other.b_y && self.c_y == other.c_y)
-      && (self.ab == other.ab && self.bc == other.bc && self.ca == other.ca)
-  }
-}
-
-impl Eq for DecodedTriangle {}
-
 impl std::hash::Hash for DecodedTriangle {
   fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
     self.a_x.hash(state);
@@ -608,6 +612,16 @@ impl std::hash::Hash for DecodedTriangle {
     self.ca.hash(state);
   }
 }
+
+impl PartialEq for DecodedTriangle {
+  fn eq(&self, other: &Self) -> bool {
+    (self.a_x == other.a_x && self.b_x == other.b_x && self.c_x == other.c_x)
+      && (self.a_y == other.a_y && self.b_y == other.b_y && self.c_y == other.c_y)
+      && (self.ab == other.ab && self.bc == other.bc && self.ca == other.ca)
+  }
+}
+
+impl Eq for DecodedTriangle {}
 
 impl std::fmt::Display for DecodedTriangle {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
