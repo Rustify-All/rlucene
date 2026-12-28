@@ -34,6 +34,10 @@ fs2 = "0.4.3"
 iana-time-zone = "0.1.65"
 linked-hash-map = "0.5.6"
 libc = "0.2.192"
+# Inverse trigonometric functions for spatial3d angles and surface distances.
+libm = "0.2.16"
+# Sine, cosine and tangent for ellipsoid coordinates, rotations and bearings.
+pxfm = "0.2.4"
 log = "0.4.35"
 memmap2 = "0.9.12"
 num-bigint = "0.5.1"

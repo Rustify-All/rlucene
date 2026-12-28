@@ -24,3 +24,5 @@ pub(crate) mod memory;
 pub(crate) mod queries;
 pub(crate) mod queryparser;
 pub(crate) mod sandbox;
+/// Tests for three-dimensional spatial geometry and its coordinate encodings.
+pub(crate) mod spatial3d;

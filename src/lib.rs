@@ -34,6 +34,8 @@ pub mod migration_notes;
 pub mod queries;
 pub mod queryparser;
 pub mod sandbox;
+/// Spatial geometry on spheres and ellipsoids using three-dimensional coordinates.
+pub mod spatial3d;
 
 #[cfg(test)]
 #[macro_use]
