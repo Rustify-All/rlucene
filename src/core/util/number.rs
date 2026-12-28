@@ -24,6 +24,77 @@ use crate::impl_from_for_enum;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
+/// Computes the length with the rounding of JDK 23 Math.hypot (FdLibm.Hypot).
+/// The order of the compensated products matters when quantizing line centroids.
+pub(crate) fn java_hypot(x: f64, y: f64) -> f64 {
+  let mut a = x.abs();
+  let mut b = y.abs();
+  if !a.is_finite() || !b.is_finite() {
+    return if a.is_infinite() || b.is_infinite() {
+      f64::INFINITY
+    } else {
+      a + b
+    };
+  }
+  if b > a {
+    std::mem::swap(&mut a, &mut b);
+  }
+
+  // Keep the exponent and upper 20 fraction bits for the magnitude test and split.
+  let mut hi_a = a.to_bits() >> 32;
+  let mut hi_b = b.to_bits() >> 32;
+  if hi_a - hi_b > 60 << 20 {
+    return a + b;
+  }
+
+  // Scale by exact powers of two so neither squaring nor splitting loses range.
+  let power_of_two = |exp: i32| f64::from_bits(((exp + 1023) as u64) << 52);
+  let mut scale = 0;
+  if hi_a > (1023 + 500) << 20 {
+    hi_a -= 600 << 20;
+    hi_b -= 600 << 20;
+    a *= power_of_two(-600);
+    b *= power_of_two(-600);
+    scale += 600;
+  }
+  if b < power_of_two(-500) {
+    if b < f64::MIN_POSITIVE {
+      if b == 0.0 {
+        return a;
+      }
+      a *= power_of_two(1022);
+      b *= power_of_two(1022);
+      scale -= 1022;
+    } else {
+      hi_a += 600 << 20;
+      hi_b += 600 << 20;
+      a *= power_of_two(600);
+      b *= power_of_two(600);
+      scale -= 600;
+    }
+  }
+
+  let difference = a - b;
+  let squared = if difference > b {
+    // Split a² into the square of its high part and the remaining product.
+    let high = f64::from_bits(hi_a << 32);
+    let low = a - high;
+    high * high - (b * -b - low * (a + high))
+  } else {
+    // Use (a - b)² + 2ab when the operands are close.
+    let b_high = f64::from_bits(hi_b << 32);
+    let b_low = b - b_high;
+    let twice_a_high = f64::from_bits((hi_a + (1 << 20)) << 32);
+    let twice_a_low = (a + a) - twice_a_high;
+    twice_a_high * b_high - (difference * -difference - (twice_a_high * b_low + twice_a_low * b))
+  };
+  let length = squared.sqrt();
+  if scale != 0 {
+    return power_of_two(scale) * length;
+  }
+  length
+}
+
 /// Uses the decimal and exponent conventions of Java's Float.toString and Double.toString.
 pub(crate) fn format_java_float<T>(value: T) -> String
 where

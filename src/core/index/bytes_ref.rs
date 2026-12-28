@@ -268,7 +268,7 @@ where
       if i > 0 {
         write!(f, " ")?;
       }
-      write!(f, "{byte:02x}")?;
+      write!(f, "{byte:x}")?;
     }
     write!(f, "]")?;
     Ok(())

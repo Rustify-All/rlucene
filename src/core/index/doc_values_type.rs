@@ -45,6 +45,20 @@ pub enum DocValuesType {
   /// 32,766 bytes.
   SortedSet,
 }
+
+impl DocValuesType {
+  pub(crate) fn name(&self) -> &'static str {
+    match self {
+      Self::None => "NONE",
+      Self::Numeric => "NUMERIC",
+      Self::Binary => "BINARY",
+      Self::Sorted => "SORTED",
+      Self::SortedNumeric => "SORTED_NUMERIC",
+      Self::SortedSet => "SORTED_SET",
+    }
+  }
+}
+
 /// Use Default for padding
 impl Default for DocValuesType {
   fn default() -> Self {

@@ -16,8 +16,13 @@
  */
 use crate::core::document::fields::Fields;
 use crate::core::document::lat_lon_shape_bounding_box_query::LatLonShapeBoundingBoxQuery;
+use crate::core::document::lat_lon_shape_doc_values::LatLonShapeDocValues;
+use crate::core::document::lat_lon_shape_doc_values_field::LatLonShapeDocValuesField;
+use crate::core::document::lat_lon_shape_doc_values_query::LatLonShapeDocValuesQuery;
 use crate::core::document::lat_lon_shape_query::LatLonShapeQuery;
-use crate::core::document::shape_field::{QueryRelation, Triangle};
+use crate::core::document::shape_field::{
+  DecodedTriangle, DecodedTriangleType, QueryRelation, ShapeField, Triangle, decode_triangle,
+};
 use crate::core::geo::circle::Circle;
 use crate::core::geo::geo_encoding_utils::GeoEncodingUtils;
 use crate::core::geo::geo_utils::GeoUtils;
@@ -27,10 +32,15 @@ use crate::core::geo::point::Point;
 use crate::core::geo::polygon::Polygon;
 use crate::core::geo::rectangle::Rectangle;
 use crate::core::geo::tessellator::Tessellator;
+use crate::core::index::BytesRef;
+use crate::core::index::indexable_field::IndexableField;
 use crate::core::search::boolean_clause::Occur;
 use crate::core::search::boolean_query::Builder;
 use crate::core::search::constant_score_query::ConstantScoreQuery;
 use crate::core::search::query::Query;
+use crate::core::util::CoreHelper;
+use crate::core::util::access::ByteSource;
+use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 
 /// A geo shape utility type for indexing and searching GIS geometries whose vertices are
@@ -62,6 +72,16 @@ impl LatLonShape {
     )
   }
 
+  /// Creates a polygon doc value directly from its geometry.
+  pub fn create_doc_value_field_from_polygon(
+    field_name: &str,
+    polygon: &Polygon,
+  ) -> Result<LatLonShapeDocValuesField> {
+    Self::create_doc_value_field_from_polygon_with_check_self_intersections(
+      field_name, polygon, false,
+    )
+  }
+
   /// Creates indexable fields for a polygon. Enabling `check_self_intersections` checks
   /// polygon validity at a small additional cost.
   pub fn create_indexable_fields_from_polygon_with_check_self_intersections(
@@ -76,6 +96,36 @@ impl LatLonShape {
       fields.push(Triangle::from_tessellated_triangle(field_name, triangle)?.into());
     }
     Ok(fields)
+  }
+
+  /// Creates a polygon doc value, optionally checking for self-intersections.
+  pub fn create_doc_value_field_from_polygon_with_check_self_intersections(
+    field_name: &str,
+    polygon: &Polygon,
+    check_self_intersections: bool,
+  ) -> Result<LatLonShapeDocValuesField> {
+    let tessellation = Tessellator::tessellate(polygon, check_self_intersections)?;
+    let mut triangles = Vec::with_capacity(tessellation.len());
+    for t in &tessellation {
+      let mut dt = DecodedTriangle {
+        type_: DecodedTriangleType::Triangle,
+        ..DecodedTriangle::new()
+      };
+      // The polygon doc values encoding in Lucene 10.1 uses edge 0 for both AB and BC.
+      dt.set_values(
+        t.get_encoded_x(0),
+        t.get_encoded_y(0),
+        t.is_edge_from_polygon(0),
+        t.get_encoded_x(1),
+        t.get_encoded_y(1),
+        t.is_edge_from_polygon(0),
+        t.get_encoded_x(2),
+        t.get_encoded_y(2),
+        t.is_edge_from_polygon(2),
+      );
+      triangles.push(dt);
+    }
+    LatLonShapeDocValuesField::from_tessellation(field_name, triangles)
   }
 
   /// Creates indexable fields for line geometry.
@@ -104,6 +154,39 @@ impl LatLonShape {
     Ok(fields)
   }
 
+  /// Creates a line doc value directly from its geometry.
+  pub fn create_doc_value_field_from_line(
+    field_name: &str,
+    line: &Line,
+  ) -> Result<LatLonShapeDocValuesField> {
+    let num_points = line.num_points();
+    let mut triangles = Vec::with_capacity(num_points - 1);
+    // Create "flat" triangles.
+    let mut i = 0;
+    let mut j = 1;
+    while j < num_points {
+      let mut t = DecodedTriangle {
+        type_: DecodedTriangleType::Line,
+        ..DecodedTriangle::new()
+      };
+      t.set_values(
+        GeoEncodingUtils::encode_longitude(line.get_lon(i))?,
+        GeoEncodingUtils::encode_latitude(line.get_lat(i))?,
+        true,
+        GeoEncodingUtils::encode_longitude(line.get_lon(j))?,
+        GeoEncodingUtils::encode_latitude(line.get_lat(j))?,
+        true,
+        GeoEncodingUtils::encode_longitude(line.get_lon(i))?,
+        GeoEncodingUtils::encode_latitude(line.get_lat(i))?,
+        true,
+      );
+      triangles.push(t);
+      i += 1;
+      j += 1;
+    }
+    LatLonShapeDocValuesField::from_tessellation(field_name, triangles)
+  }
+
   /// Creates indexable fields for point geometry.
   pub fn create_indexable_fields(field_name: &str, lat: f64, lon: f64) -> Result<Vec<Fields>> {
     Ok(vec![
@@ -118,6 +201,70 @@ impl LatLonShape {
       )?
       .into(),
     ])
+  }
+
+  /// Creates a point doc value directly from its coordinates.
+  pub fn create_doc_value_field(
+    field_name: &str,
+    lat: f64,
+    lon: f64,
+  ) -> Result<LatLonShapeDocValuesField> {
+    let mut triangles = Vec::with_capacity(1);
+    let mut t = DecodedTriangle {
+      type_: DecodedTriangleType::Point,
+      ..DecodedTriangle::new()
+    };
+    t.set_values(
+      GeoEncodingUtils::encode_longitude(lon)?,
+      GeoEncodingUtils::encode_latitude(lat)?,
+      true,
+      GeoEncodingUtils::encode_longitude(lon)?,
+      GeoEncodingUtils::encode_latitude(lat)?,
+      true,
+      GeoEncodingUtils::encode_longitude(lon)?,
+      GeoEncodingUtils::encode_latitude(lat)?,
+      true,
+    );
+    triangles.push(t);
+    LatLonShapeDocValuesField::from_tessellation(field_name, triangles)
+  }
+
+  /// Creates a shape doc values field from an existing encoded representation.
+  pub fn create_doc_value_field_from_binary_value(
+    field_name: &str,
+    binary_value: BytesRef<Vec<u8>>,
+  ) -> Result<LatLonShapeDocValuesField> {
+    LatLonShapeDocValuesField::from_binary_value(field_name, binary_value)
+  }
+
+  /// Creates a shape doc values field from an existing tessellation.
+  pub fn create_doc_value_field_from_tessellation(
+    field_name: &str,
+    tessellation: Vec<DecodedTriangle>,
+  ) -> Result<LatLonShapeDocValuesField> {
+    LatLonShapeDocValuesField::from_tessellation(field_name, tessellation)
+  }
+
+  /// Creates a geographic shape doc values field from indexed triangle fields.
+  pub fn create_doc_value_field_from_indexable_fields(
+    field_name: &str,
+    indexable_fields: &[Fields],
+  ) -> Result<LatLonShapeDocValuesField> {
+    let mut tess = Vec::with_capacity(indexable_fields.len());
+    let mut scratch = [0u8; 7 * ShapeField::BYTES];
+    for field in indexable_fields {
+      let br = field
+        .binary_value()?
+        .ok_or_else(|| LuceneError::illegal_state("expected a binary triangle field"))?;
+      let br = br.as_bytes_ref();
+      debug_assert_eq!(br.length, 7 * ShapeField::BYTES);
+      CoreHelper::check_from_index_size(br.offset, scratch.len(), br.bytes.len())?;
+      scratch.copy_from_slice(&br.bytes[br.offset..br.offset + 7 * ShapeField::BYTES]);
+      let mut t = DecodedTriangle::new();
+      decode_triangle(&scratch, &mut t)?;
+      tess.push(t);
+    }
+    LatLonShapeDocValuesField::from_tessellation(field_name, tess)
   }
 
   /// Matches indexed shapes against a bounding box that may cross the dateline.
@@ -161,6 +308,51 @@ impl LatLonShape {
     }
     let rectangle = Rectangle::new(min_latitude, max_latitude, min_longitude, max_longitude)?;
     Ok(LatLonShapeBoundingBoxQuery::new(field.to_string(), query_relation, rectangle)?.into())
+  }
+
+  /// Matches geographic shape doc values against a bounding box.
+  pub fn new_slow_doc_values_box_query(
+    field: &str,
+    query_relation: QueryRelation,
+    min_latitude: f64,
+    max_latitude: f64,
+    min_longitude: f64,
+    max_longitude: f64,
+  ) -> Result<Query> {
+    if query_relation == QueryRelation::Contains && min_longitude > max_longitude {
+      let mut builder = Builder::new();
+      builder.add(
+        Self::new_box_query(
+          field,
+          query_relation,
+          min_latitude,
+          max_latitude,
+          min_longitude,
+          GeoUtils::MAX_LON_INCL,
+        )?,
+        Occur::Must,
+      )?;
+      builder.add(
+        Self::new_box_query(
+          field,
+          query_relation,
+          min_latitude,
+          max_latitude,
+          GeoUtils::MIN_LON_INCL,
+          max_longitude,
+        )?,
+        Occur::Must,
+      )?;
+      return Ok(builder.build().into());
+    }
+    Ok(
+      LatLonShapeDocValuesQuery::new(
+        field.to_string(),
+        query_relation,
+        vec![Rectangle::new(min_latitude, max_latitude, min_longitude, max_longitude)?.into()],
+      )?
+      .into(),
+    )
   }
 
   /// Matches indexed shapes against one or more lines. Lines cannot cross the dateline.
@@ -242,6 +434,16 @@ impl LatLonShape {
         Ok(LatLonShapeQuery::new(field.to_string(), query_relation, lat_lon_geometries)?.into())
       }
     }
+  }
+
+  /// Reads the encoded shape doc value, preserving the backing byte source.
+  pub fn create_lat_lon_shape_doc_values<B>(
+    bytes_ref: BytesRef<B>,
+  ) -> Result<LatLonShapeDocValues<B>>
+  where
+    B: ByteSource,
+  {
+    LatLonShapeDocValues::from_binary_value(bytes_ref)
   }
 
   fn make_contains_geometry_query(

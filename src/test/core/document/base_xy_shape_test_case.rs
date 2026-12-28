@@ -70,7 +70,7 @@ pub trait BaseXYShapeTestCaseHook {
 }
 
 pub struct BaseXYShapeTestCaseOwner<H: BaseXYShapeTestCaseHook> {
-  hook: H,
+  pub(super) hook: H,
   validator: H::Validator,
 }
 

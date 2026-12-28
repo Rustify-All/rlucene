@@ -165,6 +165,8 @@ define_nodes! {
     NumericSet: document::sorted_numeric_doc_values_set_query::SortedNumericDocValuesSetQueryWeight,
     LatLonDocValues: document::lat_lon_doc_values_query::LatLonDocValuesQueryWeight,
     LatLonBox: document::lat_lon_doc_values_box_query::LatLonDocValuesBoxQueryWeight,
+    LatLonShapeDocValues: document::base_shape_doc_values_query::ShapeDocValuesWeight<document::lat_lon_shape_doc_values_query::LatLonShapeDocValuesQuery>,
+    XYShapeDocValues: document::base_shape_doc_values_query::ShapeDocValuesWeight<document::xy_shape_doc_values_query::XYShapeDocValuesQuery>,
     LatLonDistance: document::lat_lon_point_distance_query::LatLonPointDistanceWeight,
     LatLonDistanceFeature: document::lat_lon_point_distance_feature_query::LatLonPointDistanceFeatureWeight,
     XYDocValues: document::xy_doc_values_point_in_geometry_query::XYDocValuesPointInGeometryQueryWeight,

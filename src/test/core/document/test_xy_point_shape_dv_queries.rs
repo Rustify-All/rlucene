@@ -1,0 +1,147 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+use crate::core::document::fields::Fields;
+use crate::core::document::xy_shape::XYShape;
+use crate::core::geo::xy_geometry::XYGeometryEnum;
+use crate::core::geo::xy_point::XYPoint;
+use crate::core::index::index_reader::IndexReader;
+use crate::core::util::error::lucene_error::Result;
+use crate::test::core::document::base_spatial_test_case::{BaseSpatialTestCase, FIELD_NAME};
+use crate::test::core::document::base_xy_shape_doc_value_test_case::{
+  BaseXYShapeDocValueTestCaseHook, BaseXYShapeDocValueTestCaseOwner,
+};
+use crate::test::core::document::base_xy_shape_test_case::{
+  BaseXYShapeTestCaseHook, ShapeType, XYEncoder,
+};
+use crate::test::core::document::test_xy_point_shape_queries::PointValidator;
+use crate::test_framework::core::util::lucene_test_case::random;
+use rand::Rng;
+
+/// Tests queries over Cartesian point shape doc values.
+struct TestXYPointShapeDVQueries;
+
+impl BaseXYShapeTestCaseHook for TestXYPointShapeDVQueries {
+  type Shape = XYPoint;
+  type Validator = PointValidator;
+
+  fn get_shape_type(&self) -> ShapeType {
+    ShapeType::Point
+  }
+
+  fn next_shape<R: Rng + ?Sized>(&self, random: &mut R) -> Result<Self::Shape> {
+    let XYGeometryEnum::Point(point) = self.get_shape_type().next_shape(random)? else {
+      unreachable!("ShapeType::Point must produce an XYPoint");
+    };
+    Ok(point)
+  }
+
+  fn create_indexable_fields(&self, _field: &str, point: &Self::Shape) -> Result<Vec<Fields>> {
+    let mut fields = Vec::with_capacity(1);
+    let field = XYShape::create_doc_value_field(FIELD_NAME, point.get_x(), point.get_y())?;
+    fields.push(field.into());
+    Ok(fields)
+  }
+
+  fn get_validator(&self, encoder: XYEncoder) -> Self::Validator {
+    PointValidator::new(encoder)
+  }
+}
+
+impl BaseXYShapeDocValueTestCaseHook for TestXYPointShapeDVQueries {
+  /// Test random line queries.
+  fn verify_random_line_queries<IR: IndexReader>(
+    &self,
+    _reader: &IR,
+    _shapes: &[Option<Self::Shape>],
+  ) -> Result<()> {
+    // NOT IMPLEMENTED YET
+    Ok(())
+  }
+
+  /// Test random polygon queries.
+  fn verify_random_polygon_queries<IR: IndexReader>(
+    &self,
+    _reader: &IR,
+    _shapes: &[Option<Self::Shape>],
+  ) -> Result<()> {
+    // NOT IMPLEMENTED YET
+    Ok(())
+  }
+
+  /// Test random point queries.
+  fn verify_random_point_queries<IR: IndexReader>(
+    &self,
+    _reader: &IR,
+    _shapes: &[Option<Self::Shape>],
+  ) -> Result<()> {
+    // NOT IMPLEMENTED YET
+    Ok(())
+  }
+
+  /// Test random distance queries.
+  fn verify_random_distance_queries<IR: IndexReader>(
+    &self,
+    _reader: &IR,
+    _shapes: &[Option<Self::Shape>],
+  ) -> Result<()> {
+    // NOT IMPLEMENTED YET
+    Ok(())
+  }
+}
+
+fn run_case<F>(f: F) -> Result<()>
+where
+  F: FnOnce(
+    &BaseXYShapeDocValueTestCaseOwner<TestXYPointShapeDVQueries>,
+    &mut rand::rngs::StdRng,
+  ) -> Result<()>,
+{
+  let case = BaseXYShapeDocValueTestCaseOwner::new(TestXYPointShapeDVQueries);
+  let mut random = random();
+  f(&case, &mut random)
+}
+
+mod base_spatial_test_case_tests {
+  use super::*;
+
+  #[test]
+  fn test_same_shape_many_times() -> Result<()> {
+    run_case(|case, random| case.test_same_shape_many_times(random))
+  }
+
+  #[test]
+  fn test_low_cardinality_shape_many_times() -> Result<()> {
+    run_case(|case, random| case.test_low_cardinality_shape_many_times(random))
+  }
+
+  #[test]
+  fn test_random_tiny() -> Result<()> {
+    run_case(|case, random| case.test_random_tiny(random))
+  }
+
+  #[test]
+  fn test_random_medium() -> Result<()> {
+    run_case(|case, random| case.test_random_medium(random))
+  }
+
+  #[cfg(feature = "nightly")]
+  #[test]
+  #[ignore = "nightly"]
+  fn test_random_big() -> Result<()> {
+    run_case(|case, random| case.test_random_big(random))
+  }
+}

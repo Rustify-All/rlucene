@@ -620,7 +620,7 @@ impl fmt::Display for FieldType {
         result.push(',');
       }
       result.push_str("docValuesType=");
-      write!(result, "{:?}", self.doc_values_type)?;
+      result.push_str(self.doc_values_type.name());
     }
 
     write!(f, "{result}")

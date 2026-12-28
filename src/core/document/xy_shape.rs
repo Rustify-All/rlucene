@@ -15,7 +15,12 @@
  * limitations under the License.
  */
 use crate::core::document::fields::Fields;
-use crate::core::document::shape_field::{QueryRelation, Triangle};
+use crate::core::document::shape_field::{
+  DecodedTriangle, DecodedTriangleType, QueryRelation, Triangle,
+};
+use crate::core::document::xy_shape_doc_values::XYShapeDocValues;
+use crate::core::document::xy_shape_doc_values_field::XYShapeDocValuesField;
+use crate::core::document::xy_shape_doc_values_query::XYShapeDocValuesQuery;
 use crate::core::document::xy_shape_query::XYShapeQuery;
 use crate::core::geo::tessellator::Tessellator;
 use crate::core::geo::xy_circle::XYCircle;
@@ -25,10 +30,12 @@ use crate::core::geo::xy_line::XYLine;
 use crate::core::geo::xy_point::XYPoint;
 use crate::core::geo::xy_polygon::XYPolygon;
 use crate::core::geo::xy_rectangle::XYRectangle;
+use crate::core::index::BytesRef;
 use crate::core::search::boolean_clause::Occur;
 use crate::core::search::boolean_query::Builder;
 use crate::core::search::constant_score_query::ConstantScoreQuery;
 use crate::core::search::query::Query;
+use crate::core::util::access::ByteSource;
 use crate::core::util::error::lucene_error::Result;
 
 /// Indexes and searches Cartesian geometries with unitless x and y coordinates.
@@ -60,6 +67,16 @@ impl XYShape {
     )
   }
 
+  /// Creates a polygon doc value directly from its geometry.
+  pub fn create_doc_value_field_from_polygon(
+    field_name: &str,
+    polygon: &XYPolygon,
+  ) -> Result<XYShapeDocValuesField> {
+    Self::create_doc_value_field_from_polygon_with_check_self_intersections(
+      field_name, polygon, false,
+    )
+  }
+
   /// Creates indexable fields for a polygon. Enabling `check_self_intersections` checks
   /// polygon validity at a small additional cost.
   pub fn create_indexable_fields_from_polygon_with_check_self_intersections(
@@ -73,6 +90,36 @@ impl XYShape {
       fields.push(Triangle::from_tessellated_triangle(field_name, triangle)?.into());
     }
     Ok(fields)
+  }
+
+  /// Creates a polygon doc value, optionally checking for self-intersections.
+  pub fn create_doc_value_field_from_polygon_with_check_self_intersections(
+    field_name: &str,
+    polygon: &XYPolygon,
+    check_self_intersections: bool,
+  ) -> Result<XYShapeDocValuesField> {
+    let tessellation = Tessellator::tessellate_xy(polygon, check_self_intersections)?;
+    let mut triangles = Vec::with_capacity(tessellation.len());
+    for t in &tessellation {
+      let mut dt = DecodedTriangle {
+        type_: DecodedTriangleType::Triangle,
+        ..DecodedTriangle::new()
+      };
+      // The polygon doc values encoding in Lucene 10.1 uses edge 0 for both AB and BC.
+      dt.set_values(
+        t.get_encoded_x(0),
+        t.get_encoded_y(0),
+        t.is_edge_from_polygon(0),
+        t.get_encoded_x(1),
+        t.get_encoded_y(1),
+        t.is_edge_from_polygon(0),
+        t.get_encoded_x(2),
+        t.get_encoded_y(2),
+        t.is_edge_from_polygon(2),
+      );
+      triangles.push(dt);
+    }
+    XYShapeDocValuesField::from_tessellation(field_name, triangles)
   }
 
   /// Creates indexable fields for line geometry.
@@ -101,6 +148,39 @@ impl XYShape {
     Ok(fields)
   }
 
+  /// Creates a line doc value directly from its geometry.
+  pub fn create_doc_value_field_from_line(
+    field_name: &str,
+    line: &XYLine,
+  ) -> Result<XYShapeDocValuesField> {
+    let num_points = line.num_points();
+    let mut triangles = Vec::with_capacity(num_points - 1);
+    // Create "flat" triangles.
+    let mut i = 0;
+    let mut j = 1;
+    while j < num_points {
+      let mut t = DecodedTriangle {
+        type_: DecodedTriangleType::Line,
+        ..DecodedTriangle::new()
+      };
+      t.set_values(
+        XYEncodingUtils::encode(line.get_x(i))?,
+        XYEncodingUtils::encode(line.get_y(i))?,
+        true,
+        XYEncodingUtils::encode(line.get_x(j))?,
+        XYEncodingUtils::encode(line.get_y(j))?,
+        true,
+        XYEncodingUtils::encode(line.get_x(i))?,
+        XYEncodingUtils::encode(line.get_y(i))?,
+        true,
+      );
+      triangles.push(t);
+      i += 1;
+      j += 1;
+    }
+    XYShapeDocValuesField::from_tessellation(field_name, triangles)
+  }
+
   /// Creates indexable fields for point geometry.
   pub fn create_indexable_fields(field_name: &str, x: f32, y: f32) -> Result<Vec<Fields>> {
     Ok(vec![
@@ -117,6 +197,44 @@ impl XYShape {
     ])
   }
 
+  /// Creates a point doc value directly from its coordinates.
+  pub fn create_doc_value_field(field_name: &str, x: f32, y: f32) -> Result<XYShapeDocValuesField> {
+    let mut triangles = Vec::with_capacity(1);
+    let mut t = DecodedTriangle {
+      type_: DecodedTriangleType::Point,
+      ..DecodedTriangle::new()
+    };
+    t.set_values(
+      XYEncodingUtils::encode(x)?,
+      XYEncodingUtils::encode(y)?,
+      true,
+      XYEncodingUtils::encode(x)?,
+      XYEncodingUtils::encode(y)?,
+      true,
+      XYEncodingUtils::encode(x)?,
+      XYEncodingUtils::encode(y)?,
+      true,
+    );
+    triangles.push(t);
+    XYShapeDocValuesField::from_tessellation(field_name, triangles)
+  }
+
+  /// Creates a shape doc values field from an existing encoded representation.
+  pub fn create_doc_value_field_from_binary_value(
+    field_name: &str,
+    binary_value: BytesRef<Vec<u8>>,
+  ) -> Result<XYShapeDocValuesField> {
+    XYShapeDocValuesField::from_binary_value(field_name, binary_value)
+  }
+
+  /// Creates a shape doc values field from an existing tessellation.
+  pub fn create_doc_value_field_from_tessellation(
+    field_name: &str,
+    tessellation: Vec<DecodedTriangle>,
+  ) -> Result<XYShapeDocValuesField> {
+    XYShapeDocValuesField::from_tessellation(field_name, tessellation)
+  }
+
   /// Matches indexed Cartesian shapes against a bounding box.
   pub fn new_box_query(
     field: &str,
@@ -128,6 +246,25 @@ impl XYShape {
   ) -> Result<Query> {
     let rectangle = XYRectangle::new(min_x, max_x, min_y, max_y)?;
     Self::new_geometry_query(field, query_relation, [rectangle])
+  }
+
+  /// Matches Cartesian shape doc values against a bounding box.
+  pub fn new_slow_doc_values_box_query(
+    field: &str,
+    query_relation: QueryRelation,
+    min_x: f32,
+    max_x: f32,
+    min_y: f32,
+    max_y: f32,
+  ) -> Result<Query> {
+    Ok(
+      XYShapeDocValuesQuery::new(
+        field.to_string(),
+        query_relation,
+        vec![XYRectangle::new(min_x, max_x, min_y, max_y)?.into()],
+      )?
+      .into(),
+    )
   }
 
   /// Matches indexed shapes against one or more lines.
@@ -199,5 +336,13 @@ impl XYShape {
       return Ok(ConstantScoreQuery::new(builder.build()).into());
     }
     Ok(XYShapeQuery::new(field.to_string(), query_relation, xy_geometries)?.into())
+  }
+
+  /// Reads the encoded shape doc value, preserving the backing byte source.
+  pub fn create_xy_shape_doc_values<B>(bytes_ref: BytesRef<B>) -> Result<XYShapeDocValues<B>>
+  where
+    B: ByteSource,
+  {
+    XYShapeDocValues::from_binary_value(bytes_ref)
   }
 }

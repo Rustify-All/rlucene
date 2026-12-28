@@ -381,10 +381,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
         }
       },
       _ => {
-        return Err(LuceneError::illegal_argument(format!(
-          "cannot change value type from {:?} to String",
-          self.fields_data
-        )));
+        return Err(self.fields_data.cannot_change_type("String"));
       },
     }
     Ok(())
@@ -398,10 +395,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
     match &self.fields_data {
       FieldDataEnum::Reader(_) => {},
       _ => {
-        return Err(LuceneError::illegal_argument(format!(
-          "cannot change value type from {:?} to Reader",
-          self.fields_data
-        )));
+        return Err(self.fields_data.cannot_change_type("Reader"));
       },
     }
 
@@ -442,10 +436,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
         },
       },
       _ => {
-        return Err(LuceneError::illegal_argument(format!(
-          "cannot change value type from {:?} to BytesRef",
-          self.fields_data
-        )));
+        return Err(self.fields_data.cannot_change_type("BytesRef"));
       },
     }
     Ok(())
@@ -456,10 +447,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
     match &self.fields_data {
       FieldDataEnum::Number(Number::U8(_)) => {},
       _ => {
-        return Err(LuceneError::illegal_argument(format!(
-          "cannot change value type from {:?} to Byte",
-          self.fields_data
-        )));
+        return Err(self.fields_data.cannot_change_type("Byte"));
       },
     }
     self.fields_data = value.into();
@@ -471,10 +459,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
     match &self.fields_data {
       FieldDataEnum::Number(Number::I16(_)) => {},
       _ => {
-        return Err(LuceneError::illegal_argument(format!(
-          "cannot change value type from {:?} to Short",
-          self.fields_data
-        )));
+        return Err(self.fields_data.cannot_change_type("Short"));
       },
     }
     self.fields_data = FieldDataEnum::Number(Number::I16(value));
@@ -486,10 +471,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
     match &self.fields_data {
       FieldDataEnum::Number(Number::I32(_)) => {},
       _ => {
-        return Err(LuceneError::illegal_argument(format!(
-          "cannot change value type from {:?} to Integer",
-          self.fields_data
-        )));
+        return Err(self.fields_data.cannot_change_type("Integer"));
       },
     }
 
@@ -502,10 +484,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
     match &mut self.fields_data {
       FieldDataEnum::Number(Number::I64(current)) => *current = value,
       _ => {
-        return Err(LuceneError::illegal_argument(format!(
-          "cannot change value type from {:?} to Long",
-          self.fields_data
-        )));
+        return Err(self.fields_data.cannot_change_type("Long"));
       },
     }
     Ok(())
@@ -516,10 +495,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
     match &self.fields_data {
       FieldDataEnum::Number(Number::F32(_)) => {},
       _ => {
-        return Err(LuceneError::illegal_argument(format!(
-          "cannot change value type from {:?} to Float",
-          self.fields_data
-        )));
+        return Err(self.fields_data.cannot_change_type("Float"));
       },
     }
 
@@ -532,10 +508,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
     match &self.fields_data {
       FieldDataEnum::Number(Number::F64(_)) => {},
       _ => {
-        return Err(LuceneError::illegal_argument(format!(
-          "cannot change value type from {:?} to Double",
-          self.fields_data
-        )));
+        return Err(self.fields_data.cannot_change_type("Double"));
       },
     }
 
@@ -550,10 +523,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
     match &self.fields_data {
       FieldDataEnum::TokenStream(_) => {},
       _ => {
-        return Err(LuceneError::illegal_argument(format!(
-          "cannot change value type from {:?} to TokenStream",
-          self.fields_data
-        )));
+        return Err(self.fields_data.cannot_change_type("TokenStream"));
       },
     }
 
@@ -909,6 +879,27 @@ impl Debug for FieldDataEnum {
   }
 }
 impl FieldDataEnum {
+  #[cold]
+  fn cannot_change_type(&self, target: &str) -> LuceneError {
+    let from = match self {
+      Self::Binary(_) => "BytesRef",
+      Self::String(_) | Self::SharedString(_) | Self::SharedText(_) => "String",
+      Self::Number(Number::U8(_)) => "Byte",
+      Self::Number(Number::I16(_)) => "Short",
+      Self::Number(Number::I32(_)) => "Integer",
+      Self::Number(Number::I64(_)) => "Long",
+      Self::Number(Number::F32(_)) => "Float",
+      Self::Number(Number::F64(_)) => "Double",
+      Self::Number(Number::BigInt(_)) => "BigInteger",
+      Self::Reader(_) => "Reader",
+      Self::TokenStream(_) => "TokenStream",
+      Self::VectorValue(VectorValueEnum::Byte(_)) => "byte[]",
+      Self::VectorValue(VectorValueEnum::Float(_)) => "float[]",
+      Self::Dummy(()) => "null",
+    };
+    LuceneError::illegal_argument(format!("cannot change value type from {from} to {target}"))
+  }
+
   /// Clones field data when its value supports independent ownership.
   ///
   /// Token streams carry mutable iteration state and cannot be cloned.

@@ -105,19 +105,15 @@ impl DocValues {
     LR: LeafReader,
   {
     if let Some(fi) = reader.get_field_infos()?.field_info_by_name(field)? {
-      let name = |value: &DocValuesType| match value {
-        DocValuesType::None => "NONE",
-        DocValuesType::Numeric => "NUMERIC",
-        DocValuesType::Binary => "BINARY",
-        DocValuesType::Sorted => "SORTED",
-        DocValuesType::SortedNumeric => "SORTED_NUMERIC",
-        DocValuesType::SortedSet => "SORTED_SET",
-      };
-      let actual = name(fi.get_doc_values_type());
+      let actual = fi.get_doc_values_type().name();
       let expected_str = if expected.len() == 1 {
-        format!("={}", name(&expected[0]))
+        format!("={}", expected[0].name())
       } else {
-        let names = expected.iter().map(name).collect::<Vec<_>>().join(", ");
+        let names = expected
+          .iter()
+          .map(DocValuesType::name)
+          .collect::<Vec<_>>()
+          .join(", ");
         format!(" one of [{names}]")
       };
       return Err(LuceneError::illegal_state(format!(

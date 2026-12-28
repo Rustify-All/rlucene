@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+pub(crate) mod base_shape_doc_values_query;
 pub mod binary_doc_values_field;
 pub mod binary_point;
 pub mod binary_range_doc_values;
@@ -65,6 +66,9 @@ pub(crate) mod lat_lon_point_query;
 pub(crate) mod lat_lon_point_sort_field;
 pub mod lat_lon_shape;
 pub(crate) mod lat_lon_shape_bounding_box_query;
+pub mod lat_lon_shape_doc_values;
+pub mod lat_lon_shape_doc_values_field;
+pub(crate) mod lat_lon_shape_doc_values_query;
 pub(crate) mod lat_lon_shape_query;
 pub mod long_field;
 pub mod long_point;
@@ -74,6 +78,8 @@ pub mod long_range_slow_range_query;
 mod nearest_neighbor;
 pub mod numeric_doc_values_field;
 pub mod range_field_query;
+pub(crate) mod shape_doc_values;
+pub mod shape_doc_values_field;
 pub mod shape_field;
 pub mod sorted_doc_values_field;
 pub mod sorted_numeric_doc_values_field;
@@ -92,4 +98,7 @@ pub mod xy_point_field;
 pub(crate) mod xy_point_in_geometry_query;
 pub(crate) mod xy_point_sort_field;
 pub mod xy_shape;
+pub mod xy_shape_doc_values;
+pub mod xy_shape_doc_values_field;
+pub(crate) mod xy_shape_doc_values_query;
 pub(crate) mod xy_shape_query;

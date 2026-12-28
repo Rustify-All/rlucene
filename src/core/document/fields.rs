@@ -44,6 +44,7 @@ use crate::core::document::knn_byte_vector_field::KnnByteVectorField;
 use crate::core::document::knn_float_vector_field::KnnFloatVectorField;
 use crate::core::document::lat_lon_doc_values_field::LatLonDocValuesField;
 use crate::core::document::lat_lon_point::LatLonPoint;
+use crate::core::document::lat_lon_shape_doc_values_field::LatLonShapeDocValuesField;
 use crate::core::document::long_field::LongField;
 use crate::core::document::long_point::LongPoint;
 use crate::core::document::long_range::LongRange;
@@ -58,6 +59,7 @@ use crate::core::document::string_field::StringField;
 use crate::core::document::text_field::TextField;
 use crate::core::document::xy_doc_values_field::XYDocValuesField;
 use crate::core::document::xy_point_field::XYPointField;
+use crate::core::document::xy_shape_doc_values_field::XYShapeDocValuesField;
 use crate::core::index::BinaryValueEnum;
 use crate::core::index::BytesRef;
 use crate::core::index::indexable_field::{
@@ -118,6 +120,7 @@ pub enum Fields {
   KnnFloatVector(KnnFloatVectorField),
   LatLonBoundingBox(LatLonBoundingBox),
   LatLonDocValues(LatLonDocValuesField),
+  LatLonShapeDocValues(LatLonShapeDocValuesField),
   LatLonPoint(LatLonPoint),
   LongField(LongField),
   LongPoint(LongPoint),
@@ -133,6 +136,7 @@ pub enum Fields {
   Text(TextField),
   Triangle(Triangle),
   XYDocValues(XYDocValuesField),
+  XYShapeDocValues(XYShapeDocValuesField),
   XYPoint(XYPointField),
 }
 
@@ -174,6 +178,7 @@ macro_rules! dispatch_fields {
       Fields::KnnFloatVector($inner) => $body,
       Fields::LatLonBoundingBox($inner) => $body,
       Fields::LatLonDocValues($inner) => $body,
+      Fields::LatLonShapeDocValues($inner) => $body,
       Fields::LatLonPoint($inner) => $body,
       Fields::LongField($inner) => $body,
       Fields::LongPoint($inner) => $body,
@@ -189,6 +194,7 @@ macro_rules! dispatch_fields {
       Fields::Text($inner) => $body,
       Fields::Triangle($inner) => $body,
       Fields::XYDocValues($inner) => $body,
+      Fields::XYShapeDocValues($inner) => $body,
       Fields::XYPoint($inner) => $body,
     }
   }};
@@ -225,6 +231,7 @@ impl_from_for_enum!(
     KnnFloatVectorField => KnnFloatVector,
     LatLonBoundingBox => LatLonBoundingBox,
     LatLonDocValuesField => LatLonDocValues,
+    LatLonShapeDocValuesField => LatLonShapeDocValues,
     LatLonPoint => LatLonPoint,
     LongField => LongField,
     LongPoint => LongPoint,
@@ -240,6 +247,7 @@ impl_from_for_enum!(
     TextField => Text,
     Triangle=> Triangle,
     XYDocValuesField => XYDocValues,
+    XYShapeDocValuesField => XYShapeDocValues,
     XYPointField=> XYPoint,
 );
 #[cfg(test)]

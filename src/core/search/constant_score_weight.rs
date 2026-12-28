@@ -41,6 +41,20 @@ impl ConstantScoreWeight {
     S: Scorer,
     T: Into<String>,
   {
+    self.explain_with(scorer, doc, || Ok(query_str.into()))
+  }
+
+  /// Render the query only after the scorer has checked the document.
+  pub(crate) fn explain_with<S, F>(
+    &self,
+    scorer: Option<S>,
+    doc: i32,
+    query_string: F,
+  ) -> Result<Explanation>
+  where
+    S: Scorer,
+    F: FnOnce() -> Result<String>,
+  {
     let exists = match scorer {
       None => false,
       Some(mut s) => {
@@ -53,16 +67,13 @@ impl ConstantScoreWeight {
     };
 
     if exists {
-      if self.score == 1.0 {
-        let query_str: String = query_str.into();
-        Ok(Explanation::match_no_details(self.score, query_str))
-      } else {
-        let mut query_str = query_str.into();
+      let mut query_str = query_string()?;
+      if self.score != 1.0 {
         write!(query_str, "^{}", format_java_float(self.score))?;
-        Ok(Explanation::match_no_details(self.score, query_str))
       }
+      Ok(Explanation::match_no_details(self.score, query_str))
     } else {
-      let mut query_str = query_str.into();
+      let mut query_str = query_string()?;
       write!(query_str, " doesn't match id {}", doc)?;
       Ok(Explanation::no_match(query_str, vec![]))
     }

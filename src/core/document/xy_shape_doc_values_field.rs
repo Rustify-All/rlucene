@@ -1,0 +1,79 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+use crate::core::document::shape_doc_values_field::{ShapeDocValuesField, ShapeDocValuesFieldBase};
+use crate::core::document::shape_field::DecodedTriangle;
+use crate::core::document::xy_shape_doc_values::XYShapeDocValues;
+use crate::core::geo::xy_encoding_utils::XYEncodingUtils;
+use crate::core::geo::xy_point::XYPoint;
+use crate::core::geo::xy_rectangle::XYRectangle;
+use crate::core::index::BytesRef;
+use crate::core::util::error::lucene_error::Result;
+
+/// A binary doc values field for Cartesian geometries.
+///
+/// Use [`XYShape`](crate::core::document::xy_shape::XYShape) to create this field
+/// from a polygon, a line, a point, a tessellation, or an existing encoding.
+pub struct XYShapeDocValuesField {
+  pub(super) base: ShapeDocValuesField<XYShapeDocValues>,
+}
+
+impl XYShapeDocValuesField {
+  /// Constructs a field from a pre-tessellated geometry.
+  pub(crate) fn from_tessellation(name: &str, tessellation: Vec<DecodedTriangle>) -> Result<Self> {
+    Ok(Self {
+      base: ShapeDocValuesField::new(name, XYShapeDocValues::from_tessellation(tessellation)?),
+    })
+  }
+
+  /// Creates a field from a serialized value.
+  pub(crate) fn from_binary_value(name: &str, binary_value: BytesRef<Vec<u8>>) -> Result<Self> {
+    Ok(Self {
+      base: ShapeDocValuesField::new(name, XYShapeDocValues::from_binary_value(binary_value)?),
+    })
+  }
+
+  /// Returns the centroid of the geometry.
+  pub fn get_centroid(&self) -> &XYPoint {
+    ShapeDocValuesFieldBase::get_centroid(self)
+  }
+
+  /// Returns the bounding box of the geometry.
+  pub fn get_bounding_box(&self) -> &XYRectangle {
+    ShapeDocValuesFieldBase::get_bounding_box(self)
+  }
+}
+
+impl ShapeDocValuesFieldBase for XYShapeDocValuesField {
+  type Centroid = XYPoint;
+  type BoundingBox = XYRectangle;
+
+  fn get_centroid(&self) -> &Self::Centroid {
+    self.base.shape_doc_values.get_centroid()
+  }
+
+  fn get_bounding_box(&self) -> &Self::BoundingBox {
+    self.base.shape_doc_values.get_bounding_box()
+  }
+
+  fn decode_x(&self, encoded: i32) -> f64 {
+    f64::from(XYEncodingUtils::decode(encoded))
+  }
+
+  fn decode_y(&self, encoded: i32) -> f64 {
+    f64::from(XYEncodingUtils::decode(encoded))
+  }
+}

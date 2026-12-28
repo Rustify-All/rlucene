@@ -377,10 +377,10 @@ impl<G: Geometry> PartialEq for SpatialQuery<G> {
 impl<G: Geometry> Eq for SpatialQuery<G> {}
 
 pub struct SpatialWeight<Q: SpatialQueryBase> {
-  parent_query: Q,
-  base: ConstantScoreWeight,
+  pub(super) parent_query: Q,
+  pub(super) base: ConstantScoreWeight,
   spatial_visitor: Arc<Q::SpatialVisitor>,
-  score_mode: ScoreMode,
+  pub(super) score_mode: ScoreMode,
 }
 
 impl<Q, IRC> SegmentCacheable<IRC> for SpatialWeight<Q>
@@ -418,11 +418,9 @@ where
     IndexSearcher<IRC, SIM>: Sync,
   {
     let scorer = self.scorer(context, searcher)?;
-    self.base.explain(
-      scorer,
-      doc,
-      QueryRef::from(&self.parent_query).to_string("")?,
-    )
+    self.base.explain_with(scorer, doc, || {
+      QueryRef::from(&self.parent_query).to_string("")
+    })
   }
 
   fn get_query(&self) -> QueryRef<'_> {

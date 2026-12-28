@@ -21,10 +21,11 @@ use crate::core::document::feature_field::{
   LinearScorer, LogScorer, SaturationScorer, SigmoidScorer,
 };
 use crate::core::document::{
-  binary_range_field_range_query, lat_lon_doc_values_box_query, lat_lon_doc_values_query,
-  lat_lon_point_distance_feature_query, sorted_numeric_doc_values_range_query,
+  base_shape_doc_values_query::ShapeDocValuesTwoPhaseIterator, binary_range_field_range_query,
+  lat_lon_doc_values_box_query, lat_lon_doc_values_query, lat_lon_point_distance_feature_query,
+  lat_lon_shape_doc_values_query::LatLonShapeDocValuesQuery, sorted_numeric_doc_values_range_query,
   sorted_numeric_doc_values_set_query, sorted_set_doc_values_range_query,
-  xy_doc_values_point_in_geometry_query,
+  xy_doc_values_point_in_geometry_query, xy_shape_doc_values_query::XYShapeDocValuesQuery,
 };
 use crate::core::geo::geometry::Geometry;
 use crate::core::geo::lat_lon_geometry::{LatLonGeometryEnumComponent2D, LatLonGeometryType};
@@ -711,9 +712,13 @@ scorer_nodes! {
     LatLonBox: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<lat_lon_doc_values_box_query::LatLonDocValuesBoxTwoPhaseIterator<ST::SortedNumeric>>> => test,
     LatLonBoxTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<lat_lon_doc_values_box_query::LatLonDocValuesBoxTwoPhaseIterator<ST::SortedNumeric>>> => test,
     LatLonShape: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<lat_lon_doc_values_query::LatLonDocValuesTwoPhaseIterator<ST::SortedNumeric, LatLonGeometryType<LatLonGeometryEnumComponent2D>>>> => test,
+    LatLonShapeDocValues: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<ShapeDocValuesTwoPhaseIterator<ST::Binary, LatLonShapeDocValuesQuery>>> => test,
     LatLonShapeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<lat_lon_doc_values_query::LatLonDocValuesTwoPhaseIterator<ST::SortedNumeric, LatLonGeometryType<LatLonGeometryEnumComponent2D>>>> => test,
+    LatLonShapeDocValuesTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<ShapeDocValuesTwoPhaseIterator<ST::Binary, LatLonShapeDocValuesQuery>>> => test,
     XYShape: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<xy_doc_values_point_in_geometry_query::XYDocValuesPointInGeometryTPI<ST::SortedNumeric, Arc<XYGeometryType<<XYGeometryEnum as Geometry>::Component2D>>>>> => test,
+    XYShapeDocValues: ConstantScoreScorer<crate::core::search::constant_score_scorer::TpiState<ShapeDocValuesTwoPhaseIterator<ST::Binary, XYShapeDocValuesQuery>>> => test,
     XYShapeTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<xy_doc_values_point_in_geometry_query::XYDocValuesPointInGeometryTPI<ST::SortedNumeric, Arc<XYGeometryType<<XYGeometryEnum as Geometry>::Component2D>>>>> => test,
+    XYShapeDocValuesTop: ConstantScoreScorer<crate::core::search::constant_score_scorer::TopTpiState<ShapeDocValuesTwoPhaseIterator<ST::Binary, XYShapeDocValuesQuery>>> => test,
     NumericRangeSingleton: ConstantScoreScorer<TpiState<NumericRangeSingleton<ST>>> => test,
     NumericRangeSingletonTop: ConstantScoreScorer<TopTpiState<NumericRangeSingleton<ST>>> => test,
     NumericRangeSingletonWithSkip: ConstantScoreScorer<TpiState<DocValuesRangeIterator<NumericRangeSingleton<ST>, ST::Skipper>>> => test,

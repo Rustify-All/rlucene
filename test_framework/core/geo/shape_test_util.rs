@@ -23,6 +23,7 @@ use crate::core::geo::xy_polygon::XYPolygon;
 use crate::core::geo::xy_rectangle::XYRectangle;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::{LuceneErrorKind, Result};
+use crate::core::util::numeric_utils::NumericUtils;
 use crate::test_framework::core::util::lucene_test_case::is_night_mode;
 use crate::test_framework::core::util::test_util::TestUtil;
 use rand::{Rng, RngExt};
@@ -210,7 +211,8 @@ impl ShapeTestUtil {
     y[gons] = y[0];
     x[gons] = x[0];
 
-    XYPolygon::new(x, y, vec![])
+    // ShapeTestUtil stores y in result[0] and x in result[1].
+    XYPolygon::new(y, x, vec![])
   }
   pub fn next_float<R>(random: &mut R) -> f32
   where
@@ -223,35 +225,7 @@ impl ShapeTestUtil {
   where
     R: Rng + ?Sized,
   {
-    assert!(!min.is_nan(), "min must not be NaN");
-    assert!(!max.is_nan(), "max must not be NaN");
-    assert!(min <= max, "min must be <= max");
-
-    if min == max {
-      return min;
-    }
-
-    match random.random_range(0..10) {
-      0 => return min,
-      1 => return max,
-      2 if min <= 0.0 && 0.0 <= max => return 0.0,
-      _ => {},
-    }
-
-    if min.is_infinite() || max.is_infinite() {
-      loop {
-        let v = Self::next_float(random);
-        if v >= min && v <= max {
-          return v;
-        }
-      }
-    }
-
-    let t = random.random::<f64>();
-    let value = (min as f64) + ((max as f64) - (min as f64)) * t;
-    let value = value.clamp(min as f64, max as f64) as f32;
-
-    value.clamp(min, max)
+    BiasedNumbers::random_float_between(random, min, max)
   }
   /// Simple slow point in polygon check (for testing)
   // direct port of PNPOLY C code (https://www.ecse.rpi.edu/~wrf/Research/Short_Notes/pnpoly.html)
@@ -335,5 +309,146 @@ impl ShapeTestUtil {
     }
 
     c
+  }
+}
+
+/// Float sampling used by randomizedtesting-runner 2.8.1.
+struct BiasedNumbers;
+
+impl BiasedNumbers {
+  const EVIL_RANGE_LEFT: i32 = 1;
+  const EVIL_RANGE_RIGHT: i32 = 1;
+  const EVIL_VERY_CLOSE_RANGE_ENDS: i32 = 20;
+  const EVIL_ZERO_OR_NEAR: i32 = 5;
+  const EVIL_SIMPLE_PROPORTION: i32 = 10;
+  const EVIL_RANDOM_REPRESENTATION_BITS: i32 = 10;
+
+  fn random_float_between<R: Rng + ?Sized>(random: &mut R, mut min: f32, mut max: f32) -> f32 {
+    assert!(max >= min, "max must be >= min: {min}, {max}");
+    assert!(!min.is_nan() && !max.is_nan());
+
+    let has_zero = min <= 0.0 && max >= 0.0;
+    let mut pick = random.random_range(
+      0..Self::EVIL_RANGE_LEFT
+        + Self::EVIL_RANGE_RIGHT
+        + Self::EVIL_VERY_CLOSE_RANGE_ENDS
+        + if has_zero { Self::EVIL_ZERO_OR_NEAR } else { 0 }
+        + Self::EVIL_SIMPLE_PROPORTION
+        + Self::EVIL_RANDOM_REPRESENTATION_BITS,
+    );
+
+    // Exact range ends
+    pick -= Self::EVIL_RANGE_LEFT;
+    if pick < 0 || min == max {
+      return min;
+    }
+    pick -= Self::EVIL_RANGE_RIGHT;
+    if pick < 0 {
+      return max;
+    }
+
+    // If we're dealing with infinities, adjust them to discrete values.
+    assert!(min != max);
+    if min.is_infinite() {
+      min = min.next_up();
+    }
+    if max.is_infinite() {
+      max = max.next_down();
+    }
+
+    // Numbers a few floating point representation steps (ulps) away from range ends.
+    pick -= Self::EVIL_VERY_CLOSE_RANGE_ENDS;
+    if pick < 0 {
+      if random.random::<bool>() {
+        return Self::fuzz_up(random, min, max);
+      } else {
+        return Self::fuzz_down(random, max, min);
+      }
+    }
+
+    // Zero or near-zero values, if within the range.
+    if has_zero {
+      pick -= Self::EVIL_ZERO_OR_NEAR;
+      if pick < 0 {
+        return match random.random_range(0..4) {
+          0 => 0.0,
+          1 => -0.0,
+          2 => Self::fuzz_down(random, 0.0, min),
+          3 => Self::fuzz_up(random, 0.0, max),
+          _ => unreachable!(),
+        };
+      }
+    }
+
+    // Simple proportional selection.
+    pick -= Self::EVIL_SIMPLE_PROPORTION;
+    if pick < 0 {
+      return (f64::from(min) + ((f64::from(max) - f64::from(min)) * random.random::<f64>()))
+        as f32;
+    }
+
+    // Random representation space selection overselects tiny values, if allowed.
+    pick -= Self::EVIL_RANDOM_REPRESENTATION_BITS;
+    if pick < 0 {
+      let from = NumericUtils::float_to_sortable_int(min);
+      let to = NumericUtils::float_to_sortable_int(max);
+      return NumericUtils::sortable_int_to_float(RandomNumbers::random_int_between(
+        random, from, to,
+      ));
+    }
+    unreachable!()
+  }
+
+  fn fuzz_down<R: Rng + ?Sized>(random: &mut R, mut v: f32, min: f32) -> f32 {
+    assert!(v >= min);
+    let mut steps = RandomNumbers::random_int_between(random, 1, 10);
+    while steps > 0 && v > min {
+      v = v.next_down();
+      steps -= 1;
+    }
+    v
+  }
+
+  fn fuzz_up<R: Rng + ?Sized>(random: &mut R, mut v: f32, max: f32) -> f32 {
+    assert!(v <= max);
+    let mut steps = RandomNumbers::random_int_between(random, 1, 10);
+    while steps > 0 && v < max {
+      v = v.next_up();
+      steps -= 1;
+    }
+    v
+  }
+}
+
+struct RandomNumbers;
+
+impl RandomNumbers {
+  fn random_int_between<R: Rng + ?Sized>(random: &mut R, min: i32, max: i32) -> i32 {
+    assert!(max >= min, "max must be >= min: {min}, {max}");
+    let range = i64::from(max) - i64::from(min);
+    if range < i64::from(i32::MAX) {
+      min + random.random_range(0..1 + range as i32)
+    } else {
+      (i64::from(min) + Self::next_long(random, 1 + range)) as i32
+    }
+  }
+
+  fn next_long<R: Rng + ?Sized>(random: &mut R, n: i64) -> i64 {
+    assert!(n > 0, "n <= 0: {n}");
+    let mut value = random.random::<i64>();
+    let range = n - 1;
+    if n & range == 0 {
+      value &= range;
+    } else {
+      let mut u = (value as u64 >> 1) as i64;
+      loop {
+        value = u % n;
+        if u.wrapping_add(range).wrapping_sub(value) >= 0 {
+          break;
+        }
+        u = (random.random::<u64>() >> 1) as i64;
+      }
+    }
+    value
   }
 }

@@ -88,22 +88,23 @@ impl GeoTestUtil {
     assert!(base_value >= low);
     assert!(base_value <= high);
 
+    // Java selects Math.nextAfter(float, double) for the int adjustMe.
     let adjust_me = random.random_range(0..17);
     if adjust_me == 0 {
-      Self::next_after(adjust_me as f64, high)
+      f64::from(Self::next_after(adjust_me as f32, high))
     } else if adjust_me == 1 {
-      Self::next_after(adjust_me as f64, low)
+      f64::from(Self::next_after(adjust_me as f32, low))
     } else {
       base_value
     }
   }
-  fn next_after(start: f64, direction: f64) -> f64 {
-    if direction > start {
+  fn next_after(start: f32, direction: f64) -> f32 {
+    if direction > f64::from(start) {
       start.next_up()
-    } else if direction < start {
+    } else if direction < f64::from(start) {
       start.next_down()
     } else {
-      direction
+      direction as f32
     }
   }
   /// Returns a pseudorandom latitude near `other_latitude`.
