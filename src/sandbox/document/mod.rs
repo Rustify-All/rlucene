@@ -15,5 +15,6 @@
  * limitations under the License.
  */
 pub mod big_integer_point;
+pub mod float_point_nearest_neighbor;
 pub mod half_float_point;
 pub mod lat_lon_bounding_box;
