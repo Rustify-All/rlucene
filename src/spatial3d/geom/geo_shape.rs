@@ -41,6 +41,8 @@ pub trait GeoShape: GeoBounds {
   /// Its `notable_points` are intersections of that plane with the limiting
   /// boundaries. When the plane coincides with an edge plane, these points
   /// help determine whether the two bounded arcs have any point in common.
+  /// A slice may contain points or references to corners shared by adjacent
+  /// edges. Pass [`Plane::NO_POINTS`] for a section without samples.
   ///
   /// A composite shape may also report an intersection with an internal edge
   /// of an overlapping component. A bounding box can then report
@@ -51,10 +53,10 @@ pub trait GeoShape: GeoBounds {
   ///
   /// Propagates errors encountered while computing intersections or testing
   /// candidate points against the membership constraints.
-  fn intersects<M: Membership + ?Sized>(
+  fn intersects<P: AsRef<GeoPoint>, M: Membership + ?Sized>(
     &self,
     plane: &Plane,
-    notable_points: &[GeoPoint],
+    notable_points: &[P],
     bounds: &[&M],
   ) -> Result<bool>;
 }

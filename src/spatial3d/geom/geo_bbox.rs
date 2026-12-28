@@ -17,6 +17,7 @@
 use crate::core::util::error::lucene_error::Result;
 use crate::spatial3d::geom::geo_area_shape::GeoAreaShape;
 use crate::spatial3d::geom::geo_sizeable::GeoSizeable;
+pub use crate::spatial3d::geom::standard_objects::GeoBBoxEnum;
 
 /// A latitude and longitude bounding box with an enclosing circle and
 /// support for angular expansion.

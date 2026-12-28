@@ -94,28 +94,34 @@ fn read_object_of_class_with_planet_model<R: Read + ?Sized>(
   input_stream: &mut R,
   class: StandardObjects,
 ) -> Result<SpatialObject> {
-  match class {
-    StandardObjects::GeoPoint => invoke_constructor(class, || {
-      GeoPoint::read_with_planet_model(&planet_model, input_stream)
-    })
-    .map(SpatialObject::GeoPoint),
-    StandardObjects::GeoCompositePolygon => invoke_constructor(class, || {
-      GeoCompositePolygon::read(planet_model, input_stream)
-    })
-    .map(SpatialObject::GeoCompositePolygon),
-    StandardObjects::GeoCompositeMembershipShape => invoke_constructor(class, || {
-      GeoCompositeMembershipShape::read(planet_model, input_stream)
-    })
-    .map(SpatialObject::GeoCompositeMembershipShape),
-    StandardObjects::GeoCompositeAreaShape => invoke_constructor(class, || {
-      GeoCompositeAreaShape::read(planet_model, input_stream)
-    })
-    .map(SpatialObject::GeoCompositeAreaShape),
-    _ => Err(missing_constructor(
-      class,
-      "org.apache.lucene.spatial3d.geom.PlanetModel,java.io.InputStream",
-    )),
+  // Select one concrete stream constructor by class code. Constructor failures
+  // are wrapped only after a matching class has been found.
+  macro_rules! read_registered {
+    ($($module:ident::$bbox:ident),+ $(,)?) => {
+      match class {
+        StandardObjects::GeoPoint => invoke_constructor(class, || {
+          GeoPoint::read_with_planet_model(&planet_model, input_stream)
+        }).map(SpatialObject::GeoPoint),
+        StandardObjects::GeoCompositePolygon => invoke_constructor(class, || {
+          GeoCompositePolygon::read(planet_model, input_stream)
+        }).map(SpatialObject::GeoCompositePolygon),
+        StandardObjects::GeoCompositeMembershipShape => invoke_constructor(class, || {
+          GeoCompositeMembershipShape::read(planet_model, input_stream)
+        }).map(SpatialObject::GeoCompositeMembershipShape),
+        StandardObjects::GeoCompositeAreaShape => invoke_constructor(class, || {
+          GeoCompositeAreaShape::read(planet_model, input_stream)
+        }).map(SpatialObject::GeoCompositeAreaShape),
+        $(StandardObjects::$bbox => invoke_constructor(class, || {
+          super::$module::$bbox::read(planet_model, input_stream)
+        }).map(SpatialObject::$bbox),)+
+        _ => Err(missing_constructor(
+          class,
+          "org.apache.lucene.spatial3d.geom.PlanetModel,java.io.InputStream",
+        )),
+      }
+    };
   }
+  super::standard_objects::bbox_classes!(read_registered)
 }
 
 /// Selects the constructor that takes only a stream.

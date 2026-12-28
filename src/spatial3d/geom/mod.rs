@@ -32,6 +32,10 @@
 //! the distance to a point or a bounded arc. A [composite](geo_base_composite_shape::GeoBaseCompositeShape)
 //! tests membership against the union of its members and keeps their individual
 //! boundaries for intersection and distance tests.
+//!
+//! The [bounding box factory](geo_bbox_factory::GeoBBoxFactory) selects a
+//! rectangle, zone, slice, line, point or the whole world from its angular
+//! limits. Longitude intervals can cross the date line.
 pub mod arc_distance;
 pub mod base_planet_object;
 pub mod base_xyz_solid;
@@ -39,6 +43,7 @@ pub mod bounded;
 pub mod bounds;
 pub mod distance_style;
 pub mod geo_area;
+pub mod geo_area_factory;
 pub mod geo_area_shape;
 pub mod geo_base_area_shape;
 pub mod geo_base_bbox;
@@ -53,21 +58,41 @@ pub mod geo_base_path;
 pub mod geo_base_polygon;
 pub mod geo_base_shape;
 pub mod geo_bbox;
+pub mod geo_bbox_factory;
 pub mod geo_bounds;
 pub mod geo_circle;
 pub mod geo_composite_area_shape;
 pub mod geo_composite_membership_shape;
 pub mod geo_composite_polygon;
+pub mod geo_degenerate_horizontal_line;
+pub mod geo_degenerate_latitude_zone;
+pub mod geo_degenerate_longitude_slice;
+pub mod geo_degenerate_point;
+pub mod geo_degenerate_vertical_line;
 pub mod geo_distance;
 pub mod geo_distance_shape;
+pub mod geo_latitude_zone;
+pub mod geo_longitude_slice;
 pub mod geo_membership_shape;
+pub mod geo_north_latitude_zone;
+pub mod geo_north_rectangle;
 pub mod geo_outside_distance;
 pub mod geo_path;
 pub mod geo_point;
 pub mod geo_point_shape;
+pub mod geo_point_shape_factory;
 pub mod geo_polygon;
+pub mod geo_rectangle;
 pub mod geo_shape;
 pub mod geo_sizeable;
+pub mod geo_south_latitude_zone;
+pub mod geo_south_rectangle;
+pub mod geo_wide_degenerate_horizontal_line;
+pub mod geo_wide_longitude_slice;
+pub mod geo_wide_north_rectangle;
+pub mod geo_wide_rectangle;
+pub mod geo_wide_south_rectangle;
+pub mod geo_world;
 pub mod lat_lon_bounds;
 pub mod linear_distance;
 pub mod linear_squared_distance;

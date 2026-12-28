@@ -126,10 +126,10 @@ impl GeoShape for GeoCompositePolygon {
     self.area.get_edge_points()
   }
 
-  fn intersects<M: Membership + ?Sized>(
+  fn intersects<P: AsRef<GeoPoint>, M: Membership + ?Sized>(
     &self,
     plane: &Plane,
-    notable_points: &[GeoPoint],
+    notable_points: &[P],
     bounds: &[&M],
   ) -> Result<bool> {
     self.area.intersects(plane, notable_points, bounds)

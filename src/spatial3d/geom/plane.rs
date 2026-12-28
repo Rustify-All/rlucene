@@ -2264,16 +2264,23 @@ impl Plane {
   /// the plane in `notable_points` and `more_notable_points`. Any sample that
   /// satisfies all constraints establishes overlap. With no samples the
   /// coincident case returns `false`.
+  /// Each section can supply its own points or borrow them from its edges.
+  /// Use [`Self::NO_POINTS`] for a section without samples.
   ///
   /// # Errors
   ///
   /// Propagates membership errors up to the first qualifying point.
-  pub fn intersects<M: Membership + ?Sized, N: Membership + ?Sized>(
+  pub fn intersects<
+    P: AsRef<GeoPoint>,
+    Q: AsRef<GeoPoint>,
+    M: Membership + ?Sized,
+    N: Membership + ?Sized,
+  >(
     &self,
     planet_model: &PlanetModel,
     q: &Plane,
-    notable_points: &[GeoPoint],
-    more_notable_points: &[GeoPoint],
+    notable_points: &[P],
+    more_notable_points: &[Q],
     bounds: &[&M],
     more_bounds: &[&N],
   ) -> Result<bool> {
@@ -2282,12 +2289,12 @@ impl Plane {
     if self.is_numerically_identical(q) {
       // A single shared sample establishes an intersection.
       for p in notable_points {
-        if Self::meets_all_bounds_with_more(p, bounds, more_bounds)? {
+        if Self::meets_all_bounds_with_more(p.as_ref(), bounds, more_bounds)? {
           return Ok(true);
         }
       }
       for p in more_notable_points {
-        if Self::meets_all_bounds_with_more(p, bounds, more_bounds)? {
+        if Self::meets_all_bounds_with_more(p.as_ref(), bounds, more_bounds)? {
           return Ok(true);
         }
       }

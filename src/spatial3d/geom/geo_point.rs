@@ -252,7 +252,7 @@ impl GeoPoint {
 
   /// Returns the latitude in radians, deriving it from Z and the magnitude if needed.
   pub fn get_latitude(&self) -> f64 {
-    let mut lat = f64::from_bits(self.latitude.load(Ordering::SeqCst));
+    let mut lat = self.stored_latitude();
     if lat == f64::NEG_INFINITY {
       lat = libm::asin(self.z / self.magnitude());
       self.latitude.store(lat.to_bits(), Ordering::SeqCst);
@@ -263,7 +263,7 @@ impl GeoPoint {
   /// Returns the longitude in radians. When deriving it at a pole, both
   /// horizontal components are negligible and the longitude defaults to zero.
   pub fn get_longitude(&self) -> f64 {
-    let mut lon = f64::from_bits(self.longitude.load(Ordering::SeqCst));
+    let mut lon = self.stored_longitude();
     if lon == f64::NEG_INFINITY {
       lon =
         if self.x.abs() < Vector::MINIMUM_RESOLUTION && self.y.abs() < Vector::MINIMUM_RESOLUTION {
@@ -275,6 +275,16 @@ impl GeoPoint {
       self.longitude.store(lon.to_bits(), Ordering::SeqCst);
     }
     lon
+  }
+
+  // GeoDegeneratePoint uses the stored angles directly, including when they
+  // came from a stream. These reads must not fill either lazy cache.
+  pub(super) fn stored_latitude(&self) -> f64 {
+    f64::from_bits(self.latitude.load(Ordering::SeqCst))
+  }
+
+  pub(super) fn stored_longitude(&self) -> f64 {
+    f64::from_bits(self.longitude.load(Ordering::SeqCst))
   }
 }
 

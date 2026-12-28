@@ -123,10 +123,10 @@ impl GeoShape for GeoCompositeMembershipShape {
     self.membership.get_edge_points()
   }
 
-  fn intersects<M: Membership + ?Sized>(
+  fn intersects<P: AsRef<GeoPoint>, M: Membership + ?Sized>(
     &self,
     plane: &Plane,
-    notable_points: &[GeoPoint],
+    notable_points: &[P],
     bounds: &[&M],
   ) -> Result<bool> {
     self.membership.intersects(plane, notable_points, bounds)

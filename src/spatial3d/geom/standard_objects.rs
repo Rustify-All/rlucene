@@ -25,6 +25,7 @@ use super::distance_style::DistanceStyle;
 use super::geo_area::GeoArea;
 use super::geo_area_shape::GeoAreaShape;
 use super::geo_base_composite_shape::CompositeMember;
+use super::geo_bbox::GeoBBox;
 use super::geo_bounds::GeoBounds;
 use super::geo_composite_area_shape::GeoCompositeAreaShape;
 use super::geo_composite_membership_shape::GeoCompositeMembershipShape;
@@ -34,6 +35,7 @@ use super::geo_outside_distance::GeoOutsideDistance;
 use super::geo_point::GeoPoint;
 use super::geo_polygon::GeoPolygon;
 use super::geo_shape::GeoShape;
+use super::geo_sizeable::GeoSizeable;
 use super::membership::Membership;
 use super::plane::Plane;
 use super::planet_model::PlanetModel;
@@ -183,14 +185,6 @@ macro_rules! spatial_objects {
   };
 }
 
-spatial_objects! {
-  GeoPoint(GeoPoint),
-  GeoCompositePolygon(GeoCompositePolygon),
-  GeoCompositeMembershipShape(GeoCompositeMembershipShape),
-  GeoCompositeAreaShape(GeoCompositeAreaShape),
-  PlanetModel(Arc<PlanetModel>),
-}
-
 // Each member enum has one variant per admissible concrete class. Keep the
 // dispatch flat even when a polygon is used as a general membership shape.
 macro_rules! shape_members {
@@ -275,8 +269,8 @@ macro_rules! shape_members {
         }
       }
 
-      fn intersects<M: Membership + ?Sized>(
-        &self, plane: &Plane, notable_points: &[GeoPoint], bounds: &[&M],
+      fn intersects<P: AsRef<GeoPoint>, M: Membership + ?Sized>(
+        &self, plane: &Plane, notable_points: &[P], bounds: &[&M],
       ) -> Result<bool> {
         match self {
           $(Self::$shape(shape) => shape.intersects(plane, notable_points, bounds),)+
@@ -344,19 +338,118 @@ macro_rules! area_members {
   };
 }
 
-shape_members! {
-  /// The member types accepted by [`GeoCompositeMembershipShape`].
-  GeoMembershipShapeEnum: GeoMembershipShape {
-    GeoCompositePolygon, GeoCompositeMembershipShape, GeoCompositeAreaShape,
-  }
+// The factory result and stream constructors must agree on the concrete
+// classes. Declare them once, in the order of their standard class codes.
+macro_rules! bbox_classes {
+  ($consumer:ident) => {
+    $consumer! {
+      geo_rectangle::GeoRectangle,
+      geo_degenerate_point::GeoDegeneratePoint,
+      geo_degenerate_horizontal_line::GeoDegenerateHorizontalLine,
+      geo_degenerate_latitude_zone::GeoDegenerateLatitudeZone,
+      geo_degenerate_longitude_slice::GeoDegenerateLongitudeSlice,
+      geo_degenerate_vertical_line::GeoDegenerateVerticalLine,
+      geo_latitude_zone::GeoLatitudeZone,
+      geo_longitude_slice::GeoLongitudeSlice,
+      geo_north_latitude_zone::GeoNorthLatitudeZone,
+      geo_north_rectangle::GeoNorthRectangle,
+      geo_south_latitude_zone::GeoSouthLatitudeZone,
+      geo_south_rectangle::GeoSouthRectangle,
+      geo_wide_degenerate_horizontal_line::GeoWideDegenerateHorizontalLine,
+      geo_wide_longitude_slice::GeoWideLongitudeSlice,
+      geo_wide_north_rectangle::GeoWideNorthRectangle,
+      geo_wide_rectangle::GeoWideRectangle,
+      geo_wide_south_rectangle::GeoWideSouthRectangle,
+      geo_world::GeoWorld,
+    }
+  };
+}
+pub(super) use bbox_classes;
+
+// Keep the same concrete alternatives in the factory result, both composite
+// member sets and the stream registry. Moving a box into a composite selects
+// its concrete variant once, without introducing a nested enum.
+macro_rules! register_shapes {
+  ($($module:ident::$bbox:ident),+ $(,)?) => {
+    $(use super::$module::$bbox;)+
+
+    spatial_objects! {
+      GeoPoint(GeoPoint),
+      GeoCompositePolygon(GeoCompositePolygon),
+      GeoCompositeMembershipShape(GeoCompositeMembershipShape),
+      GeoCompositeAreaShape(GeoCompositeAreaShape),
+      $($bbox($bbox),)+
+      PlanetModel(Arc<PlanetModel>),
+    }
+
+    shape_members! {
+      /// The member types accepted by [`GeoCompositeMembershipShape`].
+      GeoMembershipShapeEnum: GeoMembershipShape {
+        GeoCompositePolygon, GeoCompositeMembershipShape, GeoCompositeAreaShape,
+        $($bbox,)+
+      }
+    }
+
+    area_members! {
+      /// The member types accepted by [`GeoCompositeAreaShape`].
+      GeoAreaShapeEnum: GeoAreaShape {
+        GeoCompositePolygon, GeoCompositeAreaShape,
+        $($bbox,)+
+      }
+    }
+
+    area_members! {
+      /// A bounding box selected from latitude and longitude limits.
+      GeoBBoxEnum: GeoBBox { $($bbox,)+ }
+    }
+
+    impl GeoSizeable for GeoBBoxEnum {
+      // The common point view borrows the original center even when the box
+      // is a degenerate point and its concrete center is the shape itself.
+      type Center = GeoPoint;
+
+      fn get_radius(&self) -> f64 {
+        match self {
+          $(Self::$bbox(shape) => shape.get_radius(),)+
+        }
+      }
+
+      fn get_center(&self) -> &Self::Center {
+        match self {
+          $(Self::$bbox(shape) => shape.get_center().as_ref(),)+
+        }
+      }
+    }
+
+    impl GeoBBox for GeoBBoxEnum {
+      type Expanded = Self;
+
+      fn expand(&self, angle: f64) -> Result<Self> {
+        match self {
+          $(Self::$bbox(shape) => shape.expand(angle).map(Into::into),)+
+        }
+      }
+    }
+
+    impl From<GeoBBoxEnum> for GeoAreaShapeEnum {
+      fn from(bbox: GeoBBoxEnum) -> Self {
+        match bbox {
+          $(GeoBBoxEnum::$bbox(shape) => Self::$bbox(shape),)+
+        }
+      }
+    }
+
+    impl From<GeoBBoxEnum> for GeoMembershipShapeEnum {
+      fn from(bbox: GeoBBoxEnum) -> Self {
+        match bbox {
+          $(GeoBBoxEnum::$bbox(shape) => Self::$bbox(shape),)+
+        }
+      }
+    }
+  };
 }
 
-area_members! {
-  /// The member types accepted by [`GeoCompositeAreaShape`].
-  GeoAreaShapeEnum: GeoAreaShape {
-    GeoCompositePolygon, GeoCompositeAreaShape,
-  }
-}
+bbox_classes!(register_shapes);
 
 area_members! {
   /// The member types accepted by [`GeoCompositePolygon`].

@@ -165,10 +165,10 @@ impl<T: GeoShape> GeoBaseCompositeShape<T> {
   }
 
   /// Tests the same bounded arc against each member until an edge meets it.
-  pub fn intersects<M: Membership + ?Sized>(
+  pub fn intersects<P: AsRef<GeoPoint>, M: Membership + ?Sized>(
     &self,
     p: &Plane,
-    notable_points: &[GeoPoint],
+    notable_points: &[P],
     bounds: &[&M],
   ) -> Result<bool> {
     for shape in &self.shapes {
@@ -185,10 +185,10 @@ impl<T: GeoShape + TaggedObject> GeoShape for GeoBaseCompositeShape<T> {
     Self::get_edge_points(self)
   }
 
-  fn intersects<M: Membership + ?Sized>(
+  fn intersects<P: AsRef<GeoPoint>, M: Membership + ?Sized>(
     &self,
     plane: &Plane,
-    notable_points: &[GeoPoint],
+    notable_points: &[P],
     bounds: &[&M],
   ) -> Result<bool> {
     Self::intersects(self, plane, notable_points, bounds)
