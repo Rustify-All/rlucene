@@ -24,11 +24,12 @@ use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
+use crate::core::util::number::format_java_float;
 use std::fmt::Write as _;
 use std::fmt::{Display, Formatter};
 
 /// Represents a closed polygon on the earth's surface. You can either construct the Polygon directly
-/// yourself with `f64` coordinate slices, or use [`from_geo_json`] if you have a
+/// yourself with `f64` coordinate slices, or use [`Polygon::from_geo_json`] if you have a
 /// polygon already encoded as a [GeoJSON](http://geojson.org/geojson-spec.html) string.
 ///
 /// NOTES:
@@ -87,17 +88,17 @@ impl Polygon {
     if poly_lats[0] != poly_lats[poly_lats.len() - 1] {
       return Err(LuceneError::illegal_argument(format!(
         "first and last points of the polygon must be the same (it must close itself): polyLats[0]={} polyLats[{}]={}",
-        poly_lats[0],
+        format_java_float(poly_lats[0]),
         poly_lats.len() - 1,
-        poly_lats[poly_lats.len() - 1]
+        format_java_float(poly_lats[poly_lats.len() - 1])
       )));
     }
     if poly_lons[0] != poly_lons[poly_lons.len() - 1] {
       return Err(LuceneError::illegal_argument(format!(
         "first and last points of the polygon must be the same (it must close itself): polyLons[0]={} polyLons[{}]={}",
-        poly_lons[0],
+        format_java_float(poly_lons[0]),
         poly_lons.len() - 1,
-        poly_lons[poly_lons.len() - 1]
+        format_java_float(poly_lons[poly_lons.len() - 1])
       )));
     }
 
@@ -192,11 +193,17 @@ impl Polygon {
     self.holes.len()
   }
 
+  /// Returns vertices as GeoJSON longitude, latitude pairs.
   pub fn vertices_to_geo_json(lats: &[f64], lons: &[f64]) -> String {
     let mut s = String::new();
     s.push('[');
     for i in 0..lats.len() {
-      let _ = write!(s, "[{}, {}]", lons[i], lats[i]);
+      let _ = write!(
+        s,
+        "[{}, {}]",
+        format_java_float(lons[i]),
+        format_java_float(lats[i])
+      );
       if i != lats.len() - 1 {
         s.push_str(", ");
       }
@@ -204,10 +211,35 @@ impl Polygon {
     s.push(']');
     s
   }
+
+  /// Returns the GeoJSON coordinate array for the polygon shell followed by its holes.
+  pub fn to_geo_json(&self) -> String {
+    let mut s = String::new();
+    s.push('[');
+    s.push_str(&Self::vertices_to_geo_json(
+      &self.poly_lats,
+      &self.poly_lons,
+    ));
+    for hole in &self.holes {
+      s.push(',');
+      s.push_str(&Self::vertices_to_geo_json(
+        &hole.poly_lats,
+        &hole.poly_lons,
+      ));
+    }
+    s.push(']');
+    s
+  }
+
+  /// Parses a GeoJSON Polygon or MultiPolygon, optionally embedded in a Feature.
+  pub fn from_geo_json(geo_json: &str) -> Result<Vec<Polygon>> {
+    SimpleGeoJSONPolygonParser::new(geo_json).parse()
+  }
 }
 
+/// Parses a GeoJSON polygon using [`Polygon::from_geo_json`].
 pub fn from_geo_json(geo_json: &str) -> Result<Vec<Polygon>> {
-  SimpleGeoJSONPolygonParser::new(geo_json).parse()
+  Polygon::from_geo_json(geo_json)
 }
 impl Geometry for Polygon {
   type Component2D = Polygon2D;
@@ -243,10 +275,22 @@ impl Display for Polygon {
   fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
     write!(f, "Polygon")?;
     for i in 0..self.poly_lats.len() {
-      write!(f, "[{}, {}] ", self.poly_lats[i], self.poly_lons[i])?;
+      write!(
+        f,
+        "[{}, {}] ",
+        format_java_float(self.poly_lats[i]),
+        format_java_float(self.poly_lons[i])
+      )?;
     }
     if !self.holes.is_empty() {
-      write!(f, ", holes={:?}", self.holes)?;
+      write!(f, ", holes=[")?;
+      for (i, hole) in self.holes.iter().enumerate() {
+        if i > 0 {
+          write!(f, ", ")?;
+        }
+        write!(f, "{hole}")?;
+      }
+      write!(f, "]")?;
     }
     Ok(())
   }

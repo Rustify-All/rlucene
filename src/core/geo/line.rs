@@ -18,9 +18,11 @@ use crate::core::geo::geo_utils::GeoUtils;
 use crate::core::geo::geometry::Geometry;
 use crate::core::geo::lat_lon_geometry::LatLonGeometry;
 use crate::core::geo::line2d::{Line2D, create_from_line};
+use crate::core::geo::polygon::Polygon;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::number::format_java_float;
 use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
 /// Represents a line on the earth's surface. You can construct the [`Line`] directly with
@@ -119,6 +121,14 @@ impl Line {
   pub fn get_lons(&self) -> &[f64] {
     self.lons.as_slice()
   }
+
+  /// Returns the line's coordinate array in GeoJSON longitude, latitude order.
+  pub fn to_geo_json(&self) -> String {
+    format!(
+      "[{}]",
+      Polygon::vertices_to_geo_json(&self.lats, &self.lons)
+    )
+  }
 }
 impl PartialEq for Line {
   fn eq(&self, other: &Self) -> bool {
@@ -144,7 +154,12 @@ impl Display for Line {
   fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
     write!(f, "Line(")?;
     for i in 0..self.lats.len() {
-      write!(f, "[{}, {}]", self.lons[i], self.lats[i])?;
+      write!(
+        f,
+        "[{}, {}]",
+        format_java_float(self.lons[i]),
+        format_java_float(self.lats[i])
+      )?;
     }
     write!(f, ")")
   }

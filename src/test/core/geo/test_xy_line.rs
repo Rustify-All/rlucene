@@ -74,7 +74,7 @@ fn test_line_nan() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   if let Err(e) = err {
-    assert!(e.to_string().contains("invalid value NaN"));
+    assert!(e.to_string().contains("invalid value NaN"), "{e}");
   }
 }
 
@@ -89,9 +89,7 @@ fn test_line_positive_infinite() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   if let Err(e) = err {
-    assert!(
-      e.to_string().contains("invalid value inf") || e.to_string().contains("invalid value Inf")
-    );
+    assert!(e.to_string().contains("invalid value Inf"), "{e}");
   }
 }
 
@@ -106,9 +104,7 @@ fn test_line_negative_infinite() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   if let Err(e) = err {
-    assert!(
-      e.to_string().contains("invalid value -inf") || e.to_string().contains("invalid value -Inf")
-    );
+    assert!(e.to_string().contains("invalid value -Inf"), "{e}");
   }
 }
 

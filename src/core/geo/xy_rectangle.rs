@@ -16,11 +16,13 @@
  */
 use crate::core::geo::geometry::Geometry;
 use crate::core::geo::rectangle2d::{Rectangle2D, create_from_xy_rectangle};
+use crate::core::geo::xy_encoding_utils::XYEncodingUtils;
 use crate::core::geo::xy_geometry::XYGeometry;
 use crate::core::util::CoreHelper;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
+use crate::core::util::number::format_java_float;
 use std::fmt;
 use std::fmt::{Display, Formatter};
 
@@ -45,36 +47,42 @@ impl XYRectangle {
   pub fn new(min_x: f32, max_x: f32, min_y: f32, max_y: f32) -> Result<Self> {
     if min_x > max_x {
       return Err(LuceneError::illegal_argument(format!(
-        "minX must be lower than maxX, got {min_x} > {max_x}"
+        "minX must be lower than maxX, got {} > {}",
+        format_java_float(min_x),
+        format_java_float(max_x)
       )));
     }
     if min_y > max_y {
       return Err(LuceneError::illegal_argument(format!(
-        "minY must be lower than maxY, got {min_y} > {max_y}"
+        "minY must be lower than maxY, got {} > {}",
+        format_java_float(min_y),
+        format_java_float(max_y)
       )));
     }
 
     Ok(Self {
-      min_x: Self::check_val(min_x)?,
-      max_x: Self::check_val(max_x)?,
-      min_y: Self::check_val(min_y)?,
-      max_y: Self::check_val(max_y)?,
+      min_x: XYEncodingUtils::check_val(min_x)?,
+      max_x: XYEncodingUtils::check_val(max_x)?,
+      min_y: XYEncodingUtils::check_val(min_y)?,
+      max_y: XYEncodingUtils::check_val(max_y)?,
     })
   }
 
   /// Compute Bounding Box for a circle in cartesian geometry
   pub fn from_point_distance(x: f32, y: f32, radius: f32) -> Result<Self> {
-    Self::check_val(x)?;
-    Self::check_val(y)?;
+    XYEncodingUtils::check_val(x)?;
+    XYEncodingUtils::check_val(y)?;
 
     if radius < 0.0 {
       return Err(LuceneError::illegal_argument(format!(
-        "radius must be bigger than 0, got {radius}"
+        "radius must be bigger than 0, got {}",
+        format_java_float(radius)
       )));
     }
     if !radius.is_finite() {
       return Err(LuceneError::illegal_argument(format!(
-        "radius must be finite, got {radius}"
+        "radius must be finite, got {}",
+        format_java_float(radius)
       )));
     }
 
@@ -87,15 +95,6 @@ impl XYRectangle {
     let max_y = CoreHelper::min_f32(f32::MAX, y + distance_box);
 
     Self::new(min_x, max_x, min_y, max_y)
-  }
-
-  fn check_val(v: f32) -> Result<f32> {
-    if !v.is_finite() {
-      return Err(LuceneError::illegal_argument(format!(
-        "invalid value {v}: must be finite"
-      )));
-    }
-    Ok(v)
   }
 }
 impl Eq for XYRectangle {}
@@ -130,7 +129,10 @@ impl Display for XYRectangle {
     write!(
       f,
       "XYRectangle(x={} TO {} y={} TO {})",
-      self.min_x, self.max_x, self.min_y, self.max_y
+      format_java_float(self.min_x),
+      format_java_float(self.max_x),
+      format_java_float(self.min_y),
+      format_java_float(self.max_y)
     )
   }
 }

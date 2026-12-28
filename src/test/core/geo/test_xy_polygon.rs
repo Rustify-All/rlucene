@@ -19,8 +19,6 @@ use crate::core::util::CoreHelper;
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
 use crate::test_framework::core::geo::ShapeTestUtil;
 use crate::test_framework::core::util::lucene_test_case::random;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 #[allow(dead_code)] // for quick search
 struct TestXYPolygon;
 
@@ -76,7 +74,7 @@ fn test_polygon_not_closed() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   if let Err(e) = err {
-    assert!(e.to_string().contains("it must close itself"));
+    assert!(e.to_string().contains("it must close itself"), "{e}");
   }
 }
 
@@ -92,7 +90,7 @@ fn test_polygon_nan() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   if let Err(e) = err {
-    assert!(e.to_string().contains("invalid value NaN"));
+    assert!(e.to_string().contains("invalid value NaN"), "{e}");
   }
 }
 
@@ -108,7 +106,7 @@ fn test_polygon_positive_infinite() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   if let Err(e) = err {
-    assert!(e.to_string().contains("invalid value inf"));
+    assert!(e.to_string().contains("invalid value Inf"), "{e}");
   }
 }
 
@@ -124,7 +122,7 @@ fn test_polygon_negative_infinite() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   if let Err(e) = err {
-    assert!(e.to_string().contains("invalid value -inf"));
+    assert!(e.to_string().contains("invalid value -Inf"), "{e}");
   }
 }
 
@@ -139,29 +137,27 @@ fn test_equals_and_hash_code() -> Result<()> {
   )?;
   assert_eq!(polygon, copy);
 
-  let mut h1 = DefaultHasher::new();
-  polygon.hash(&mut h1);
-  let hash1 = h1.finish();
-
-  let mut h2 = DefaultHasher::new();
-  copy.hash(&mut h2);
-  assert_eq!(hash1, h2.finish());
+  assert_eq!(
+    CoreHelper::calculate_hash(&polygon),
+    CoreHelper::calculate_hash(&copy)
+  );
 
   let other_polygon = ShapeTestUtil::next_polygon(&mut rng)?;
-  let same = CoreHelper::array_equals_f32(polygon.get_poly_x(), other_polygon.get_poly_x())
-    && CoreHelper::array_equals_f32(polygon.get_poly_y(), other_polygon.get_poly_y())
-    && polygon.get_holes() == other_polygon.get_holes();
-
-  let mut h3 = DefaultHasher::new();
-  other_polygon.hash(&mut h3);
-  let hash3 = h3.finish();
-
-  if !same {
+  if !CoreHelper::array_equals_f32(polygon.get_poly_x(), other_polygon.get_poly_x())
+    || !CoreHelper::array_equals_f32(polygon.get_poly_y(), other_polygon.get_poly_y())
+    || polygon.get_holes() != other_polygon.get_holes()
+  {
     assert_ne!(polygon, other_polygon);
-    assert_ne!(hash1, hash3);
+    assert_ne!(
+      CoreHelper::calculate_hash(&polygon),
+      CoreHelper::calculate_hash(&other_polygon)
+    );
   } else {
     assert_eq!(polygon, other_polygon);
-    assert_eq!(hash1, hash3);
+    assert_eq!(
+      CoreHelper::calculate_hash(&polygon),
+      CoreHelper::calculate_hash(&other_polygon)
+    );
   }
 
   Ok(())

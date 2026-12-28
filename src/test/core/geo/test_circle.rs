@@ -34,7 +34,7 @@ fn test_invalid_lat() {
   assert!(
     err
       .to_string()
-      .contains("invalid latitude 134.14; must be between -90 and 90")
+      .contains("invalid latitude 134.14; must be between -90.0 and 90.0")
   );
 }
 
@@ -49,7 +49,7 @@ fn test_invalid_lon() {
   assert!(
     err
       .to_string()
-      .contains("invalid longitude 180.5; must be between -180 and 180")
+      .contains("invalid longitude 180.5; must be between -180.0 and 180.0")
   );
 }
 
@@ -61,7 +61,11 @@ fn test_negative_radius() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   let err = err.unwrap_err();
-  assert!(err.to_string().contains("radiusMeters: '-1000' is invalid"));
+  assert!(
+    err
+      .to_string()
+      .contains("radiusMeters: '-1000.0' is invalid")
+  );
 }
 
 #[test]
@@ -72,7 +76,11 @@ fn test_infinite_radius() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   let err = err.unwrap_err();
-  assert!(err.to_string().contains("radiusMeters: 'inf' is invalid"));
+  assert!(
+    err
+      .to_string()
+      .contains("radiusMeters: 'Infinity' is invalid")
+  );
 }
 
 #[test]

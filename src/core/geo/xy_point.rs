@@ -21,6 +21,7 @@ use crate::core::geo::xy_geometry::XYGeometry;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
+use crate::core::util::number::format_java_float;
 /// Represents a point on the x/y plane. You can construct the point directly
 /// with `f32` coordinates.
 ///
@@ -86,6 +87,11 @@ impl std::hash::Hash for XYPoint {
 
 impl std::fmt::Display for XYPoint {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    write!(f, "XYPoint({},{})", self.x, self.y)
+    write!(
+      f,
+      "XYPoint({},{})",
+      format_java_float(self.x),
+      format_java_float(self.y)
+    )
   }
 }

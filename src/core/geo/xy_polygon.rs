@@ -24,6 +24,7 @@ use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
+use crate::core::util::number::format_java_float;
 
 /// Represents a polygon in cartesian space. You can construct the Polygon directly with `Vec<f32>`,
 /// `Vec<f32>` x, y arrays coordinates.
@@ -73,17 +74,17 @@ impl XYPolygon {
     if x[0] != x[x.len() - 1] {
       return Err(LuceneError::illegal_argument(format!(
         "first and last points of the polygon must be the same (it must close itself): x[0]={} x[{}]={}",
-        x[0],
+        format_java_float(x[0]),
         x.len() - 1,
-        x[x.len() - 1]
+        format_java_float(x[x.len() - 1])
       )));
     }
     if y[0] != y[y.len() - 1] {
       return Err(LuceneError::illegal_argument(format!(
         "first and last points of the polygon must be the same (it must close itself): y[0]={} y[{}]={}",
-        y[0],
+        format_java_float(y[0]),
         y.len() - 1,
-        y[y.len() - 1]
+        format_java_float(y[y.len() - 1])
       )));
     }
     for inner in &holes {
@@ -205,7 +206,12 @@ impl std::fmt::Display for XYPolygon {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     write!(f, "XYPolygon")?;
     for i in 0..self.x.len() {
-      write!(f, "[{}, {}] ", self.x[i], self.y[i])?;
+      write!(
+        f,
+        "[{}, {}] ",
+        format_java_float(self.x[i]),
+        format_java_float(self.y[i])
+      )?;
     }
     if !self.holes.is_empty() {
       write!(f, ", holes=[")?;

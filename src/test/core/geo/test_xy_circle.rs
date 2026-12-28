@@ -19,8 +19,6 @@ use crate::core::util::CoreHelper;
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
 use crate::test_framework::core::geo::ShapeTestUtil;
 use crate::test_framework::core::util::lucene_test_case::random;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 #[allow(dead_code)] // for quick search
 struct TestXYCircle;
 
@@ -41,7 +39,7 @@ fn test_nan() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   if let Err(e) = err {
-    assert!(e.to_string().contains("invalid value NaN"));
+    assert!(e.to_string().contains("invalid value NaN"), "{e}");
   }
 }
 
@@ -53,7 +51,7 @@ fn test_positive_inf() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   if let Err(e) = err {
-    assert!(e.to_string().contains("invalid value inf"));
+    assert!(e.to_string().contains("invalid value Inf"));
   }
 
   let err = XYCircle::new(43.5, f32::INFINITY, 35.5);
@@ -62,7 +60,7 @@ fn test_positive_inf() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   if let Err(e) = err {
-    assert!(e.to_string().contains("invalid value inf"));
+    assert!(e.to_string().contains("invalid value Inf"), "{e}");
   }
 }
 
@@ -74,7 +72,7 @@ fn test_negative_inf() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   if let Err(e) = err {
-    assert!(e.to_string().contains("invalid value -inf"));
+    assert!(e.to_string().contains("invalid value -Inf"));
   }
 
   let err = XYCircle::new(43.5, f32::NEG_INFINITY, 35.5);
@@ -83,7 +81,7 @@ fn test_negative_inf() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   if let Err(e) = err {
-    assert!(e.to_string().contains("invalid value -inf"));
+    assert!(e.to_string().contains("invalid value -Inf"), "{e}");
   }
 }
 
@@ -97,7 +95,8 @@ fn test_negative_radius() {
   if let Err(e) = err {
     assert!(
       e.to_string()
-        .contains("radius must be bigger than 0, got -1000")
+        .contains("radius must be bigger than 0, got -1000.0"),
+      "{e}"
     );
   }
 }
@@ -111,10 +110,9 @@ fn test_infinite_radius() {
   ));
   if let Err(e) = err {
     assert!(
-      e.to_string().contains("radius must be finite, got inf")
-        || e
-          .to_string()
-          .contains("radius must be finite, got Infinity")
+      e.to_string()
+        .contains("radius must be finite, got Infinity"),
+      "{e}"
     );
   }
 }
@@ -126,26 +124,27 @@ fn test_equals_and_hash_code() -> Result<()> {
   let copy = XYCircle::new(circle.get_x(), circle.get_y(), circle.get_radius())?;
   assert_eq!(circle, copy);
 
-  let mut h1 = DefaultHasher::new();
-  circle.hash(&mut h1);
-  let mut h2 = DefaultHasher::new();
-  copy.hash(&mut h2);
-  assert_eq!(h1.finish(), h2.finish());
+  assert_eq!(
+    CoreHelper::calculate_hash(&circle),
+    CoreHelper::calculate_hash(&copy)
+  );
 
   let other_circle = ShapeTestUtil::next_circle(&mut rng)?;
-  let mut h3 = DefaultHasher::new();
-  other_circle.hash(&mut h3);
-  let hash3 = h3.finish();
-
   if !CoreHelper::compare_f32(circle.get_x(), other_circle.get_x()).is_eq()
     || !CoreHelper::compare_f32(circle.get_y(), other_circle.get_y()).is_eq()
     || !CoreHelper::compare_f32(circle.get_radius(), other_circle.get_radius()).is_eq()
   {
     assert_ne!(circle, other_circle);
-    assert_ne!(h1.finish(), hash3);
+    assert_ne!(
+      CoreHelper::calculate_hash(&circle),
+      CoreHelper::calculate_hash(&other_circle)
+    );
   } else {
     assert_eq!(circle, other_circle);
-    assert_eq!(h1.finish(), hash3);
+    assert_eq!(
+      CoreHelper::calculate_hash(&circle),
+      CoreHelper::calculate_hash(&other_circle)
+    );
   }
 
   Ok(())

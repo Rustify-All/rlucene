@@ -22,6 +22,7 @@ use crate::core::geo::point2d::Point2D;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
+use crate::core::util::number::format_java_float;
 /// Represents a point on the earth's surface. You can construct the point directly
 /// with `f64` coordinates.
 ///
@@ -86,6 +87,11 @@ impl std::hash::Hash for Point {
 
 impl std::fmt::Display for Point {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    write!(f, "Point({},{})", self.lon, self.lat)
+    write!(
+      f,
+      "Point({},{})",
+      format_java_float(self.lon),
+      format_java_float(self.lat)
+    )
   }
 }

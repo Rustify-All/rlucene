@@ -53,7 +53,7 @@ fn test_positive_inf() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   if let Err(e) = err {
-    assert!(e.to_string().contains("invalid value inf"));
+    assert!(e.to_string().contains("invalid value Inf"));
   }
 
   let err = XYPoint::new(43.5, f32::INFINITY);
@@ -62,7 +62,7 @@ fn test_positive_inf() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   if let Err(e) = err {
-    assert!(e.to_string().contains("invalid value inf"));
+    assert!(e.to_string().contains("invalid value Inf"));
   }
 }
 
@@ -74,7 +74,7 @@ fn test_negative_inf() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   if let Err(e) = err {
-    assert!(e.to_string().contains("invalid value -inf"));
+    assert!(e.to_string().contains("invalid value -Inf"));
   }
 
   let err = XYPoint::new(43.5, f32::NEG_INFINITY);
@@ -83,7 +83,7 @@ fn test_negative_inf() {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
   if let Err(e) = err {
-    assert!(e.to_string().contains("invalid value -inf"));
+    assert!(e.to_string().contains("invalid value -Inf"));
   }
 }
 
@@ -111,6 +111,7 @@ fn test_equals_and_hash_code() -> Result<()> {
     || !CoreHelper::compare_f32(point.get_y(), other_point.get_y()).is_eq()
   {
     assert_ne!(point, other_point);
+    // It is possible to have hashcode collisions.
   } else {
     assert_eq!(point, other_point);
 

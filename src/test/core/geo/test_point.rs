@@ -34,7 +34,7 @@ fn test_invalid_lat() {
   if let Err(e) = err {
     assert!(
       e.to_string()
-        .contains("invalid latitude 134.14; must be between -90 and 90")
+        .contains("invalid latitude 134.14; must be between -90.0 and 90.0")
     );
   }
 }
@@ -49,7 +49,7 @@ fn test_invalid_lon() {
   if let Err(e) = err {
     assert!(
       e.to_string()
-        .contains("invalid longitude 180.5; must be between -180 and 180")
+        .contains("invalid longitude 180.5; must be between -180.0 and 180.0")
     );
   }
 }
@@ -73,6 +73,7 @@ fn test_equals_and_hash_code() -> Result<()> {
     || !CoreHelper::compare_f64(point.get_lon(), other_point.get_lon()).is_eq()
   {
     assert_ne!(point, other_point);
+    // It is possible to have hashcode collisions.
   } else {
     assert_eq!(point, other_point);
 

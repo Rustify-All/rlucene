@@ -21,6 +21,7 @@ use crate::core::geo::lat_lon_geometry::LatLonGeometry;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::number::format_java_float;
 use std::fmt::{Display, Formatter};
 
 /// Represents a circle on the earth's surface.
@@ -52,7 +53,8 @@ impl Circle {
     GeoUtils::check_longitude(lon)?;
     if !radius_meters.is_finite() || radius_meters < 0.0 {
       return Err(LuceneError::illegal_argument(format!(
-        "radiusMeters: '{radius_meters}' is invalid"
+        "radiusMeters: '{}' is invalid",
+        format_java_float(radius_meters)
       )));
     }
     Ok(Self {
@@ -82,7 +84,9 @@ impl Display for Circle {
     write!(
       f,
       "Circle([{},{}] radius = {} meters)",
-      self.lat, self.lon, self.radius_meters
+      format_java_float(self.lat),
+      format_java_float(self.lon),
+      format_java_float(self.radius_meters)
     )
   }
 }

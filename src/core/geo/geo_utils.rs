@@ -19,6 +19,7 @@ use crate::core::index::point_values::Relation;
 use crate::core::util::SloppyMath;
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
+use crate::core::util::number::format_java_float;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 /// Basic reusable geo-spatial utility methods
@@ -53,9 +54,9 @@ impl GeoUtils {
     if latitude.is_nan() || !(Self::MIN_LAT_INCL..=Self::MAX_LAT_INCL).contains(&latitude) {
       return Err(LuceneError::illegal_argument(format!(
         "invalid latitude {}; must be between {} and {}",
-        latitude,
-        Self::MIN_LAT_INCL,
-        Self::MAX_LAT_INCL
+        format_java_float(latitude),
+        format_java_float(Self::MIN_LAT_INCL),
+        format_java_float(Self::MAX_LAT_INCL)
       )));
     }
 
@@ -67,9 +68,9 @@ impl GeoUtils {
     if longitude.is_nan() || !(Self::MIN_LON_INCL..=Self::MAX_LON_INCL).contains(&longitude) {
       return Err(LuceneError::illegal_argument(format!(
         "invalid longitude {}; must be between {} and {}",
-        longitude,
-        Self::MIN_LON_INCL,
-        Self::MAX_LON_INCL
+        format_java_float(longitude),
+        format_java_float(Self::MIN_LON_INCL),
+        format_java_float(Self::MAX_LON_INCL)
       )));
     }
 

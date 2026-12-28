@@ -16,6 +16,7 @@
  */
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
+use crate::core::util::number::format_java_float;
 use crate::core::util::numeric_utils::NumericUtils;
 
 pub struct XYEncodingUtils;
@@ -28,9 +29,10 @@ impl XYEncodingUtils {
   pub fn check_val(x: f32) -> Result<f32> {
     if !x.is_finite() {
       return Err(LuceneError::illegal_argument(format!(
-        "invalid value {x}; must be between {} and {}",
-        Self::MIN_VAL_INCL,
-        Self::MAX_VAL_INCL
+        "invalid value {}; must be between {} and {}",
+        format_java_float(x),
+        format_java_float(Self::MIN_VAL_INCL),
+        format_java_float(Self::MAX_VAL_INCL)
       )));
     }
     Ok(x)

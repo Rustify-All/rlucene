@@ -18,6 +18,8 @@ use std::borrow::Cow;
 
 use crate::core::geo::polygon::Polygon;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::error::parse::Parse;
+use crate::core::util::number::format_java_float;
 
 #[derive(Clone, Debug)]
 enum JsonValue {
@@ -49,26 +51,26 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
     self.parse_object("")?;
     self.read_end()?;
 
+    // JSON object keys can appear in any order. Assemble the polygons only after read_end.
     let coordinates = self
       .coordinates
-      .take()
+      .as_ref()
       .ok_or_else(|| self.new_parse_error("did not see any polygon coordinates"))?;
     let poly_type = self
       .poly_type
-      .take()
       .ok_or_else(|| self.new_parse_error("did not see type: Polygon or MultiPolygon"))?;
 
     if poly_type == "Polygon" {
-      Ok(vec![self.parse_polygon(&coordinates)?])
+      Ok(vec![self.parse_polygon(coordinates)?])
     } else {
       let mut polygons = Vec::with_capacity(coordinates.len());
-      for coordinate in &coordinates {
+      for coordinate in coordinates {
         let coordinate = match coordinate {
           JsonValue::Array(items) => items,
           _ => {
             return Err(self.new_parse_error(format_args!(
               "elements of coordinates array should be an array, but got: {}",
-              coordinate.type_name()
+              coordinate.class_name()
             )));
           },
         };
@@ -108,8 +110,8 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
 
       self.scan_char(':')?;
 
-      let upto_start = self.upto;
       let ch = self.peek()?;
+      let upto_start = self.upto;
 
       let value = if ch == '[' {
         let new_path = if path.is_empty() {
@@ -155,7 +157,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
             self.upto = upto_start;
             return Err(self.new_parse_error(format_args!(
               "crs.properties.name should be a string, but saw: {}",
-              value.type_name()
+              value
             )));
           },
         };
@@ -172,10 +174,9 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
           JsonValue::String(type_name) => type_name,
           _ => {
             self.upto = upto_start;
-            return Err(self.new_parse_error(format_args!(
-              "type should be a string, but got: {}",
-              value.type_name()
-            )));
+            return Err(
+              self.new_parse_error(format_args!("type should be a string, but got: {}", value)),
+            );
           },
         };
 
@@ -186,6 +187,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
         } else if (type_name == "FeatureCollection" || type_name == "Feature")
           && (path == "features.[]" || path.is_empty())
         {
+          // OK, we recurse.
         } else {
           self.upto = upto_start;
           return Err(self.new_parse_error(format_args!(
@@ -200,7 +202,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
             self.upto = upto_start;
             return Err(self.new_parse_error(format_args!(
               "coordinates should be an array, but got: {}",
-              other.type_name()
+              other.class_name()
             )));
           },
         };
@@ -223,16 +225,16 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
 
   fn parse_polygon(&self, coordinates: &[JsonValue]) -> Result<Polygon> {
     let mut holes = Vec::with_capacity(coordinates.len().saturating_sub(1));
-    let first = coordinates
-      .first()
-      .ok_or_else(|| self.new_parse_error("polygon array must not be empty"))?;
+    let first = coordinates.first().ok_or_else(|| {
+      LuceneError::array_index_out_of_bounds("Index 0 out of bounds for length 0")
+    })?;
 
     let poly_points = match first {
       JsonValue::Array(items) => self.parse_points(items)?,
       _ => {
         return Err(self.new_parse_error(format_args!(
           "first element of polygon array must be an array [[lat, lon], [lat, lon] ...] but got: {}",
-          first.type_name()
+          first
         )));
       },
     };
@@ -243,7 +245,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
         _ => {
           return Err(self.new_parse_error(format_args!(
             "elements of coordinates array must be an array [[lat, lon], [lat, lon] ...] but got: {}",
-            coordinate.type_name()
+            coordinate
           )));
         },
       };
@@ -258,43 +260,44 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
     let mut lons = Vec::with_capacity(values.len());
 
     for point in values {
-      let point = match point {
+      let point_list = match point {
         JsonValue::Array(items) => items,
         _ => {
           return Err(self.new_parse_error(format_args!(
             "elements of coordinates array must [lat, lon] array, but got: {}",
-            point.type_name()
+            point
           )));
         },
       };
 
-      if point.len() != 2 {
+      if point_list.len() != 2 {
         return Err(self.new_parse_error(format_args!(
           "elements of coordinates array must [lat, lon] array, but got wrong element count: {}",
-          point.len()
+          point
         )));
       }
 
-      let lon = match &point[0] {
+      let lon = match &point_list[0] {
         JsonValue::Number(value) => *value,
         _ => {
           return Err(self.new_parse_error(format_args!(
             "elements of coordinates array must [lat, lon] array, but first element is not a Double: {}",
-            point[0].type_name()
+            point_list[0]
           )));
         },
       };
 
-      let lat = match &point[1] {
+      let lat = match &point_list[1] {
         JsonValue::Number(value) => *value,
         _ => {
           return Err(self.new_parse_error(format_args!(
             "elements of coordinates array must [lat, lon] array, but second element is not a Double: {}",
-            point[1].type_name()
+            point_list[1]
           )));
         },
       };
 
+      // lon, lat ordering in GeoJSON!
       lons.push(lon);
       lats.push(lat);
     }
@@ -307,7 +310,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
     let mut child_path = None;
     self.scan_char('[')?;
     while self.upto < self.input.len() {
-      let ch = self.peek()?;
+      let mut ch = self.peek()?;
       if ch == ']' {
         self.scan_char(']')?;
         return Ok(JsonValue::Array(result));
@@ -325,12 +328,13 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
         if self.upto == self.input.len() {
           return Err(self.new_parse_error("hit EOF while parsing array"));
         }
+        ch = self.peek()?;
       }
 
-      let ch = self.peek()?;
       let value = if ch == '[' {
         self.parse_array(child_path.get_or_insert_with(|| format!("{}.[]", path)))?
       } else if ch == '{' {
+        // Only used when parsing the features in a FeatureCollection.
         self.parse_object(child_path.get_or_insert_with(|| format!("{}.[]", path)))?;
         JsonValue::Null
       } else if ch == '-' || ch == '.' || ch.is_ascii_digit() {
@@ -352,8 +356,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
 
   fn parse_number(&mut self) -> Result<f64> {
     let start = self.upto;
-    while self.upto < self.input.len() {
-      let ch = self.input.as_bytes()[self.upto] as char;
+    while let Some(ch) = self.input[self.upto..].chars().next() {
       if ch == '-' || ch == '.' || ch.is_ascii_digit() || ch == 'e' || ch == 'E' {
         self.upto += 1;
       } else {
@@ -379,8 +382,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
       return Ok(value);
     }
     let mut result = String::new();
-    while self.upto < self.input.len() {
-      let ch = self.input.as_bytes()[self.upto] as char;
+    while let Some(ch) = self.input[self.upto..].chars().next() {
       if ch == '"' {
         self.upto += 1;
         return Ok(result);
@@ -388,23 +390,21 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
 
       if ch == '\\' {
         self.upto += 1;
-        if self.upto == self.input.len() {
-          return Err(self.new_parse_error("hit EOF inside string literal"));
-        }
-
-        let escaped = self.input.as_bytes()[self.upto] as char;
+        let escaped = self.input[self.upto..]
+          .chars()
+          .next()
+          .ok_or_else(|| self.new_parse_error("hit EOF inside string literal"))?;
         if escaped == 'u' {
           self.upto += 1;
-          if self.upto + 4 > self.input.len() {
-            return Err(self.new_parse_error("hit EOF inside string literal"));
-          }
-          let hex = &self.input[self.upto..self.upto + 4];
-          let codepoint = u32::from_str_radix(hex, 16)
-            .map_err(|_| self.new_parse_error("invalid unicode escape in string literal"))?;
-          let ch = char::from_u32(codepoint)
-            .ok_or_else(|| self.new_parse_error("invalid unicode escape in string literal"))?;
-          result.push(ch);
-          self.upto += 4;
+          let hex = self
+            .substring(4)
+            .ok_or_else(|| self.new_parse_error("hit EOF inside string literal"))?;
+          let codepoint = i32::from_str_radix(&hex, 16).map_err(|_| {
+            LuceneError::number_format(format!(r#"For input string: "{hex}" under radix 16"#))
+          })?;
+          // StringBuilder.append(int) writes the decimal value. The next iteration reads
+          // the four hex digits at the current position.
+          result.push_str(&codepoint.to_string());
         } else if escaped == '\\' {
           result.push('\\');
           self.upto += 1;
@@ -416,7 +416,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
         }
       } else {
         result.push(ch);
-        self.upto += 1;
+        self.upto += ch.len_utf8();
       }
     }
 
@@ -424,8 +424,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
   }
 
   fn peek(&mut self) -> Result<char> {
-    while self.upto < self.input.len() {
-      let ch = self.input.as_bytes()[self.upto] as char;
+    while let Some(ch) = self.input[self.upto..].chars().next() {
       if Self::is_json_whitespace(ch) {
         self.upto += 1;
         continue;
@@ -437,8 +436,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
   }
 
   fn scan_char(&mut self, expected: char) -> Result<()> {
-    while self.upto < self.input.len() {
-      let ch = self.input.as_bytes()[self.upto] as char;
+    while let Some(ch) = self.input[self.upto..].chars().next() {
       if Self::is_json_whitespace(ch) {
         self.upto += 1;
         continue;
@@ -453,25 +451,8 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
     Err(self.new_parse_error(format_args!("expected '{}' but got EOF", expected)))
   }
 
-  fn scan_string(&mut self, expected: &str) -> Result<()> {
-    if self.upto + expected.len() > self.input.len() {
-      return Err(self.new_parse_error(format_args!("expected \"{}\" but hit EOF", expected)));
-    }
-
-    let substring = &self.input[self.upto..self.upto + expected.len()];
-    if substring != expected {
-      return Err(self.new_parse_error(format_args!(
-        "expected \"{}\" but got \"{}\"",
-        expected, substring
-      )));
-    }
-    self.upto += expected.len();
-    Ok(())
-  }
-
   fn read_end(&mut self) -> Result<()> {
-    while self.upto < self.input.len() {
-      let ch = self.input.as_bytes()[self.upto] as char;
+    while let Some(ch) = self.input[self.upto..].chars().next() {
       if !Self::is_json_whitespace(ch) {
         return Err(self.new_parse_error(format_args!(
           "unexpected character '{}' after end of GeoJSON object",
@@ -483,6 +464,32 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
     Ok(())
   }
 
+  fn scan_string(&mut self, expected: &str) -> Result<()> {
+    // All expected literals (true, false, null) are ASCII.
+    let substring = self
+      .substring(expected.len())
+      .ok_or_else(|| self.new_parse_error(format_args!(r#"expected "{expected}" but hit EOF"#)))?;
+    if substring != expected {
+      return Err(self.new_parse_error(format_args!(
+        r#"expected "{expected}" but got "{substring}""#
+      )));
+    }
+    self.upto += expected.len();
+    Ok(())
+  }
+
+  // Java substring lengths count UTF-16 code units. The cursor is a UTF-8 byte offset.
+  fn substring(&self, len: usize) -> Option<Cow<'_, str>> {
+    let rest = &self.input[self.upto..];
+    if let Some(s) = rest.get(..len)
+      && s.is_ascii()
+    {
+      return Some(Cow::Borrowed(s));
+    }
+    let units: Vec<_> = rest.encode_utf16().take(len).collect();
+    (units.len() == len).then(|| Cow::Owned(String::from_utf16_lossy(&units)))
+  }
+
   fn is_json_whitespace(ch: char) -> bool {
     matches!(ch, ' ' | '\t' | '\n' | '\r')
   }
@@ -491,31 +498,59 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
   where
     T: std::fmt::Display,
   {
-    let end = self.input.len().min(self.upto + 1);
-    let (prefix, fragment) = if self.upto < 50 {
-      ("", &self.input[..end])
-    } else {
-      ("...", &self.input[self.upto - 50..end])
-    };
-
-    LuceneError::illegal_state(format!(
-      "{} at character offset {}; fragment leading to this:\n{}{}",
-      details, self.upto, prefix, fragment
-    ))
+    // Java's character offsets and fragment lengths count UTF-16 code units.
+    let upto = self.input[..self.upto].encode_utf16().count();
+    let start = upto.saturating_sub(50);
+    let fragment = self
+      .input
+      .encode_utf16()
+      .skip(start)
+      .take(upto + 1 - start)
+      .collect::<Vec<_>>();
+    let prefix = if upto < 50 { "" } else { "..." };
+    Parse::new(
+      format!(
+        "{} at character offset {}; fragment leading to this:\n{}{}",
+        details,
+        upto,
+        prefix,
+        String::from_utf16_lossy(&fragment)
+      ),
+      upto as i32,
+    )
+    .into()
   }
 }
 
 impl JsonValue {
-  fn type_name(&self) -> &'static str {
+  fn class_name(&self) -> &'static str {
     match self {
-      JsonValue::Array(_) => "array",
-      JsonValue::Bool(value) => {
-        let _ = value;
-        "boolean"
+      Self::Array(_) => "class java.util.ArrayList",
+      Self::Bool(_) => "class java.lang.Boolean",
+      Self::Null => "null",
+      Self::Number(_) => "class java.lang.Double",
+      Self::String(_) => "class java.lang.String",
+    }
+  }
+}
+
+impl std::fmt::Display for JsonValue {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::Array(items) => {
+        f.write_str("[")?;
+        for (i, item) in items.iter().enumerate() {
+          if i != 0 {
+            f.write_str(", ")?;
+          }
+          write!(f, "{item}")?;
+        }
+        f.write_str("]")
       },
-      JsonValue::Null => "null",
-      JsonValue::Number(_) => "number",
-      JsonValue::String(_) => "string",
+      Self::Bool(value) => write!(f, "{value}"),
+      Self::Null => f.write_str("null"),
+      Self::Number(value) => f.write_str(&format_java_float(*value)),
+      Self::String(value) => f.write_str(value),
     }
   }
 }

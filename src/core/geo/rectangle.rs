@@ -23,6 +23,7 @@ use crate::core::util::SloppyMath;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
+use crate::core::util::number::format_java_float;
 use std::fmt;
 use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
@@ -214,7 +215,10 @@ impl Display for Rectangle {
     write!(
       f,
       "Rectangle(lat={} TO {} lon={} TO {}",
-      self.min_lat, self.max_lat, self.min_lon, self.max_lon
+      format_java_float(self.min_lat),
+      format_java_float(self.max_lat),
+      format_java_float(self.min_lon),
+      format_java_float(self.max_lon)
     )?;
     if self.max_lon < self.min_lon {
       write!(f, " [crosses dateline!]")?;

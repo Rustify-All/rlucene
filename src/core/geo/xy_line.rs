@@ -21,6 +21,7 @@ use crate::core::geo::xy_geometry::XYGeometry;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::number::format_java_float;
 use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
 /// Represents a line in Cartesian space. You can construct the line directly from `f32` x and y
@@ -147,7 +148,12 @@ impl Display for XYLine {
   fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
     write!(f, "XYLine(")?;
     for i in 0..self.x.len() {
-      write!(f, "[{}, {}]", self.x[i], self.y[i])?;
+      write!(
+        f,
+        "[{}, {}]",
+        format_java_float(self.x[i]),
+        format_java_float(self.y[i])
+      )?;
     }
     write!(f, ")")
   }

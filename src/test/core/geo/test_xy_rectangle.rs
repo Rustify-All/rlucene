@@ -19,6 +19,7 @@ use crate::core::geo::geometry::Geometry;
 use crate::core::geo::xy_rectangle::XYRectangle;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
+use crate::core::util::number::format_java_float;
 use crate::test_framework::core::geo::ShapeTestUtil;
 use crate::test_framework::core::util::lucene_test_case::{at_least, random};
 use crate::test_framework::core::util::test_util::TestUtil;
@@ -26,6 +27,8 @@ use rand::RngExt;
 #[allow(dead_code)] // for quick search
 struct TestXYRectangle;
 
+// Java's tesInvalidMinMaxX and tesInvalidMinMaxY lack the test prefix.
+// Keep both cases active and check the float text emitted by XYRectangle.
 #[test]
 fn test_invalid_min_max_x() {
   let err = XYRectangle::new(5.0, 4.0, 3.0, 4.0);
@@ -33,7 +36,7 @@ fn test_invalid_min_max_x() {
     err.as_ref().map_err(LuceneError::kind),
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
-  assert!(err.unwrap_err().to_string().contains("5 > 4"));
+  assert!(err.unwrap_err().to_string().contains("5.0 > 4.0"));
 }
 
 #[test]
@@ -43,7 +46,7 @@ fn test_invalid_min_max_y() {
     err.as_ref().map_err(LuceneError::kind),
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
-  assert!(err.unwrap_err().to_string().contains("5 > 4"));
+  assert!(err.unwrap_err().to_string().contains("5.0 > 4.0"));
 }
 
 #[test]
@@ -84,14 +87,14 @@ fn test_positive_inf() {
     err.as_ref().map_err(LuceneError::kind),
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
-  assert!(err.unwrap_err().to_string().contains("invalid value inf"));
+  assert!(err.unwrap_err().to_string().contains("invalid value Inf"));
 
   let err = XYRectangle::new(3.0, 4.0, 3.0, f32::INFINITY);
   assert!(matches!(
     err.as_ref().map_err(LuceneError::kind),
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
-  assert!(err.unwrap_err().to_string().contains("invalid value inf"));
+  assert!(err.unwrap_err().to_string().contains("invalid value Inf"));
 }
 
 #[test]
@@ -101,14 +104,14 @@ fn test_negative_inf() {
     err.as_ref().map_err(LuceneError::kind),
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
-  assert!(err.unwrap_err().to_string().contains("invalid value -inf"));
+  assert!(err.unwrap_err().to_string().contains("invalid value -Inf"));
 
   let err = XYRectangle::new(3.0, 4.0, f32::NEG_INFINITY, 4.0);
   assert!(matches!(
     err.as_ref().map_err(LuceneError::kind),
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
-  assert!(err.unwrap_err().to_string().contains("invalid value -inf"));
+  assert!(err.unwrap_err().to_string().contains("invalid value -Inf"));
 }
 
 #[test]
@@ -200,16 +203,36 @@ fn test_random_circle_to_bbox() -> Result<()> {
         )
       };
 
+      // Cartesian says it's within the circle.
       let cartesian_says = component_2d.contains(x, y);
+      // BBox says it's within the box.
       let bbox_says = x >= bbox.min_x as f64
         && x <= bbox.max_x as f64
         && y >= bbox.min_y as f64
         && y <= bbox.max_y as f64;
 
+      // A point outside the radius may still be inside the bounding box.
       if cartesian_says && !bbox_says {
-        unreachable!(
-          "point was within the distance according to cartesian distance, but the bbox doesn't contain it; centerX={} centerY={} radius={} bbox: x={} to {} y={} to {} point: x={} y={}",
-          center_x, center_y, radius, bbox.min_x, bbox.max_x, bbox.min_y, bbox.max_y, x, y
+        println!(
+          "  centerX={} centerY={} radius={}",
+          format_java_float(center_x),
+          format_java_float(center_y),
+          format_java_float(radius)
+        );
+        println!(
+          "  bbox: x={} to {} y={} to {}",
+          format_java_float(bbox.min_x),
+          format_java_float(bbox.max_x),
+          format_java_float(bbox.min_y),
+          format_java_float(bbox.max_y)
+        );
+        println!(
+          "  point: x={} y={}",
+          format_java_float(x),
+          format_java_float(y)
+        );
+        panic!(
+          "point was within the distance according to cartesian distance, but the bbox doesn't contain it"
         );
       }
     }

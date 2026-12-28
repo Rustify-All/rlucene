@@ -21,6 +21,7 @@ use crate::core::geo::xy_geometry::XYGeometry;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::number::format_java_float;
 /// Represents a circle on the XY plane.
 ///
 /// NOTES:
@@ -38,12 +39,14 @@ impl XYCircle {
   pub fn new(x: f32, y: f32, radius: f32) -> Result<Self> {
     if radius <= 0.0 {
       return Err(LuceneError::illegal_argument(format!(
-        "radius must be bigger than 0, got {radius}"
+        "radius must be bigger than 0, got {}",
+        format_java_float(radius)
       )));
     }
     if !radius.is_finite() {
       return Err(LuceneError::illegal_argument(format!(
-        "radius must be finite, got {radius}"
+        "radius must be finite, got {}",
+        format_java_float(radius)
       )));
     }
     Ok(Self {
@@ -102,7 +105,9 @@ impl std::fmt::Display for XYCircle {
     write!(
       f,
       "XYCircle([{},{}] radius = {})",
-      self.x, self.y, self.radius
+      format_java_float(self.x),
+      format_java_float(self.y),
+      format_java_float(self.radius)
     )
   }
 }
