@@ -17,7 +17,7 @@
 pub mod circle;
 pub(crate) mod circle2d;
 pub mod component2d;
-mod component_tree;
+pub(crate) mod component_tree;
 pub(crate) mod edge_tree;
 pub mod geo_encoding_utils;
 pub mod geo_utils;

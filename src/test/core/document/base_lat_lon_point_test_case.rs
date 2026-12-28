@@ -16,7 +16,7 @@
  */
 use crate::core::document::fields::Fields;
 use crate::core::document::lat_lon_point::LatLonPoint;
-use crate::core::document::lat_lon_point_query::lat_lon_point_query;
+use crate::core::document::lat_lon_point_query::LatLonPointQuery;
 use crate::core::document::shape_field::QueryRelation;
 use crate::core::geo::circle::Circle;
 use crate::core::geo::lat_lon_geometry::LatLonGeometryEnum;
@@ -145,7 +145,7 @@ impl BaseLatLonPointTestCaseDefaults {
       box_.min_lon,
       box_.max_lon,
     )?;
-    let q2: Query = lat_lon_point_query(
+    let q2: Query = LatLonPointQuery::new(
       FIELD_NAME.to_string(),
       QueryRelation::Intersects,
       vec![LatLonGeometryEnum::from(box_)],

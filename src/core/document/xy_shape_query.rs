@@ -18,12 +18,12 @@ use crate::core::document::shape_field::{
   DecodedTriangle, DecodedTriangleType, QueryRelation, ShapeField, decode_triangle,
 };
 use crate::core::document::spatial_query::{
-  SpatialQuery, SpatialQueryBase, SpatialVisitor, SpatialWeight,
+  QueryComponent2D, SpatialQuery, SpatialQueryBase, SpatialVisitor, SpatialWeight,
 };
 use crate::core::geo::component2d::{Component2D, WithinRelation};
-use crate::core::geo::geometry::Geometry;
 use crate::core::geo::xy_encoding_utils::XYEncodingUtils;
-use crate::core::geo::xy_geometry::{self, XYGeometryEnum, XYGeometryType};
+use crate::core::geo::xy_geometry::{self, XYGeometryEnum};
+use crate::core::index::index_reader::Identity;
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::point_values::Relation;
 use crate::core::search::index_searcher::IndexSearcher;
@@ -31,6 +31,7 @@ use crate::core::search::query::QueryBase;
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::similarities_impl::similarities::Similarity;
+use crate::core::util::HasIdentity;
 use crate::core::util::accountable::Accountable;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::numeric_utils::NumericUtils;
@@ -41,13 +42,9 @@ use std::sync::Arc;
 ///
 /// Each document must be indexed using the fields created by
 /// [`XYShape`](crate::core::document::xy_shape::XYShape).
-pub type XYShapeQuery = SpatialQuery<XYGeometryEnum, XYShapeSpatial>;
-
-type QueryComponent2D = XYGeometryType<<XYGeometryEnum as Geometry>::Component2D>;
-
-#[derive(Clone)]
-pub struct XYShapeSpatial {
-  query_component2d: Arc<QueryComponent2D>,
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct XYShapeQuery {
+  base: SpatialQuery<XYGeometryEnum>,
 }
 
 impl XYShapeQuery {
@@ -57,14 +54,11 @@ impl XYShapeQuery {
     query_relation: QueryRelation,
     geometries: Vec<XYGeometryEnum>,
   ) -> Result<Self> {
-    SpatialQuery::from_geometries(field, query_relation, geometries, |geometries| {
-      Ok(XYShapeSpatial {
-        query_component2d: Arc::new(Self::create_component2d(geometries)?),
-      })
-    })
+    let base = SpatialQuery::new(field, query_relation, geometries, Self::create_component2d)?;
+    Ok(Self { base })
   }
 
-  fn create_component2d(geometries: &[XYGeometryEnum]) -> Result<QueryComponent2D> {
+  fn create_component2d(geometries: &[XYGeometryEnum]) -> Result<QueryComponent2D<XYGeometryEnum>> {
     xy_geometry::create(geometries)
   }
 
@@ -212,31 +206,51 @@ where
   }
 }
 
-impl SpatialQueryBase for XYShapeSpatial {
-  const QUERY_NAME: &'static str = "XYShapeQuery";
-  type SpatialVisitor = SpatialVisitorImpl<Arc<QueryComponent2D>>;
+impl SpatialQueryBase for XYShapeQuery {
+  type Geometry = XYGeometryEnum;
+  type SpatialVisitor = SpatialVisitorImpl<Arc<QueryComponent2D<XYGeometryEnum>>>;
+
+  fn spatial_query(&self) -> &SpatialQuery<Self::Geometry> {
+    &self.base
+  }
 
   fn get_spatial_visitor(&self) -> Result<Self::SpatialVisitor> {
     Ok(XYShapeQuery::get_spatial_visitor(
-      self.query_component2d.clone(),
+      self.base.query_component2d.clone(),
     ))
+  }
+}
+
+impl XYShapeQuery {
+  pub fn get_field(&self) -> &str {
+    self.base.get_field()
+  }
+
+  pub fn get_query_relation(&self) -> QueryRelation {
+    self.base.get_query_relation()
+  }
+}
+
+impl HasIdentity for XYShapeQuery {
+  fn identity(&self) -> &Identity {
+    self.base.identity()
   }
 }
 
 impl QueryBase for XYShapeQuery {
   type Weight<IRC, SIM>
-    = SpatialWeight<XYGeometryEnum, XYShapeSpatial>
+    = SpatialWeight<Self>
   where
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
   fn to_string(&self, field: &str) -> Result<String> {
-    self.default_to_string(field)
+    self.base.to_string("XYShapeQuery", field)
   }
 
   fn create_weight<IRC, SIM>(
     self,
-    searcher: &IndexSearcher<IRC, SIM>,
+    _searcher: &IndexSearcher<IRC, SIM>,
     score_mode: &ScoreMode,
     boost: f32,
   ) -> Result<Self::Weight<IRC, SIM>>
@@ -246,14 +260,14 @@ impl QueryBase for XYShapeQuery {
     Self: Sized,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    self.inner_create_weight(searcher, score_mode, boost)
+    SpatialQuery::create_weight(self, score_mode, boost)
   }
 
   fn visit<QV>(&self, visitor: &mut QV) -> Result<()>
   where
     QV: QueryVisitor,
   {
-    SpatialQuery::visit(self, visitor, self.into())
+    self.base.visit(visitor, self.into())
   }
 }
 

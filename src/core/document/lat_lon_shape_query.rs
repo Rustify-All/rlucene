@@ -18,12 +18,12 @@ use crate::core::document::shape_field::{
   DecodedTriangle, DecodedTriangleType, QueryRelation, ShapeField, decode_triangle,
 };
 use crate::core::document::spatial_query::{
-  SpatialQuery, SpatialQueryBase, SpatialVisitor, SpatialWeight,
+  QueryComponent2D, SpatialQuery, SpatialQueryBase, SpatialVisitor, SpatialWeight,
 };
 use crate::core::geo::component2d::{Component2D, WithinRelation};
 use crate::core::geo::geo_encoding_utils::GeoEncodingUtils;
-use crate::core::geo::geometry::Geometry;
-use crate::core::geo::lat_lon_geometry::{self, LatLonGeometryEnum, LatLonGeometryType};
+use crate::core::geo::lat_lon_geometry::{self, LatLonGeometryEnum};
+use crate::core::index::index_reader::Identity;
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::point_values::Relation;
 use crate::core::search::index_searcher::IndexSearcher;
@@ -31,6 +31,7 @@ use crate::core::search::query::QueryBase;
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::similarities_impl::similarities::Similarity;
+use crate::core::util::HasIdentity;
 use crate::core::util::accountable::Accountable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::numeric_utils::NumericUtils;
@@ -41,13 +42,9 @@ use std::sync::Arc;
 ///
 /// Each document must be indexed using the fields created by
 /// [`LatLonShape`](crate::core::document::lat_lon_shape::LatLonShape).
-pub type LatLonShapeQuery = SpatialQuery<LatLonGeometryEnum, LatLonShapeSpatial>;
-
-type QueryComponent2D = LatLonGeometryType<<LatLonGeometryEnum as Geometry>::Component2D>;
-
-#[derive(Clone)]
-pub struct LatLonShapeSpatial {
-  query_component2d: Arc<QueryComponent2D>,
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LatLonShapeQuery {
+  base: SpatialQuery<LatLonGeometryEnum>,
 }
 
 impl LatLonShapeQuery {
@@ -57,16 +54,13 @@ impl LatLonShapeQuery {
     query_relation: QueryRelation,
     geometries: Vec<LatLonGeometryEnum>,
   ) -> Result<Self> {
-    SpatialQuery::from_geometries(
+    let base = SpatialQuery::new(
       field,
       query_relation,
       Self::validate_geometries(query_relation, geometries)?,
-      |geometries| {
-        Ok(LatLonShapeSpatial {
-          query_component2d: Arc::new(Self::create_component2d(geometries)?),
-        })
-      },
-    )
+      Self::create_component2d,
+    )?;
+    Ok(Self { base })
   }
 
   fn validate_geometries(
@@ -86,7 +80,9 @@ impl LatLonShapeQuery {
     Ok(geometries)
   }
 
-  fn create_component2d(geometries: &[LatLonGeometryEnum]) -> Result<QueryComponent2D> {
+  fn create_component2d(
+    geometries: &[LatLonGeometryEnum],
+  ) -> Result<QueryComponent2D<LatLonGeometryEnum>> {
     lat_lon_geometry::create(geometries)
   }
 
@@ -241,31 +237,51 @@ where
   }
 }
 
-impl SpatialQueryBase for LatLonShapeSpatial {
-  const QUERY_NAME: &'static str = "LatLonShapeQuery";
-  type SpatialVisitor = SpatialVisitorImpl<Arc<QueryComponent2D>>;
+impl SpatialQueryBase for LatLonShapeQuery {
+  type Geometry = LatLonGeometryEnum;
+  type SpatialVisitor = SpatialVisitorImpl<Arc<QueryComponent2D<LatLonGeometryEnum>>>;
+
+  fn spatial_query(&self) -> &SpatialQuery<Self::Geometry> {
+    &self.base
+  }
 
   fn get_spatial_visitor(&self) -> Result<Self::SpatialVisitor> {
     Ok(LatLonShapeQuery::get_spatial_visitor(
-      self.query_component2d.clone(),
+      self.base.query_component2d.clone(),
     ))
+  }
+}
+
+impl LatLonShapeQuery {
+  pub fn get_field(&self) -> &str {
+    self.base.get_field()
+  }
+
+  pub fn get_query_relation(&self) -> QueryRelation {
+    self.base.get_query_relation()
+  }
+}
+
+impl HasIdentity for LatLonShapeQuery {
+  fn identity(&self) -> &Identity {
+    self.base.identity()
   }
 }
 
 impl QueryBase for LatLonShapeQuery {
   type Weight<IRC, SIM>
-    = SpatialWeight<LatLonGeometryEnum, LatLonShapeSpatial>
+    = SpatialWeight<Self>
   where
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
   fn to_string(&self, field: &str) -> Result<String> {
-    self.default_to_string(field)
+    self.base.to_string("LatLonShapeQuery", field)
   }
 
   fn create_weight<IRC, SIM>(
     self,
-    searcher: &IndexSearcher<IRC, SIM>,
+    _searcher: &IndexSearcher<IRC, SIM>,
     score_mode: &ScoreMode,
     boost: f32,
   ) -> Result<Self::Weight<IRC, SIM>>
@@ -275,14 +291,14 @@ impl QueryBase for LatLonShapeQuery {
     Self: Sized,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    self.inner_create_weight(searcher, score_mode, boost)
+    SpatialQuery::create_weight(self, score_mode, boost)
   }
 
   fn visit<QV>(&self, visitor: &mut QV) -> Result<()>
   where
     QV: QueryVisitor,
   {
-    SpatialQuery::visit(self, visitor, self.into())
+    self.base.visit(visitor, self.into())
   }
 }
 

@@ -22,7 +22,7 @@ use crate::core::document::field_type::FieldType;
 use crate::core::document::invertable_field::InvertableType;
 use crate::core::document::lat_lon_point_distance_feature_query::LatLonPointDistanceFeatureQuery;
 use crate::core::document::lat_lon_point_distance_query::LatLonPointDistanceQuery;
-use crate::core::document::lat_lon_point_query::lat_lon_point_query;
+use crate::core::document::lat_lon_point_query::LatLonPointQuery;
 use crate::core::document::nearest_neighbor;
 use crate::core::document::shape_field::QueryRelation;
 use crate::core::geo::geo_encoding_utils::GeoEncodingUtils;
@@ -361,7 +361,7 @@ impl LatLonPoint {
       return Self::make_contains_geometry_query(field, lat_lon_geometries);
     }
 
-    Ok(lat_lon_point_query(field.to_string(), query_relation, lat_lon_geometries)?.into())
+    Ok(LatLonPointQuery::new(field.to_string(), query_relation, lat_lon_geometries)?.into())
   }
 
   fn make_contains_geometry_query<T>(field: &str, lat_lon_geometries: Vec<T>) -> Result<Query>
@@ -381,7 +381,7 @@ impl LatLonPoint {
         );
       }
       builder.add(
-        lat_lon_point_query(field.to_string(), QueryRelation::Contains, vec![geometry])?,
+        LatLonPointQuery::new(field.to_string(), QueryRelation::Contains, vec![geometry])?,
         Occur::Must,
       )?;
     }

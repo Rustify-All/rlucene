@@ -18,13 +18,13 @@ use crate::core::document::shape_field::{
   DecodedTriangle, DecodedTriangleType, QueryRelation, ShapeField, decode_triangle,
 };
 use crate::core::document::spatial_query::{
-  EncodedRectangle, SpatialQuery, SpatialQueryBase, SpatialVisitor, SpatialWeight,
+  EncodedRectangle, QueryComponent2D, SpatialQuery, SpatialQueryBase, SpatialVisitor, SpatialWeight,
 };
 use crate::core::geo::component2d::WithinRelation;
 use crate::core::geo::geo_encoding_utils::{GeoEncodingUtils, MAX_LON_ENCODED, MIN_LON_ENCODED};
-use crate::core::geo::geometry::Geometry;
-use crate::core::geo::lat_lon_geometry::{self, LatLonGeometryType};
+use crate::core::geo::lat_lon_geometry;
 use crate::core::geo::rectangle::Rectangle;
+use crate::core::index::index_reader::Identity;
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::point_values::Relation;
 use crate::core::search::index_searcher::IndexSearcher;
@@ -32,25 +32,21 @@ use crate::core::search::query::QueryBase;
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::similarities_impl::similarities::Similarity;
+use crate::core::util::HasIdentity;
 use crate::core::util::accountable::Accountable;
 use crate::core::util::array_util::{ByteArrayComparator, U32byteArrayComparator};
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::numeric_utils::NumericUtils;
 use crate::core::util::ram_usage_estimator::QUERY_DEFAULT_RAM_BYTES_USED;
-use std::hash::{Hash, Hasher};
-use std::sync::Arc;
 
 /// Finds all previously indexed geo shapes that intersect the specified bounding box.
 ///
 /// Each document must be indexed using the fields created by
 /// [`LatLonShape`](crate::core::document::lat_lon_shape::LatLonShape).
-pub type LatLonShapeBoundingBoxQuery = SpatialQuery<Rectangle, LatLonShapeBoundingBoxSpatial>;
-
-#[derive(Clone)]
-pub struct LatLonShapeBoundingBoxSpatial {
-  query_relation: QueryRelation,
-  _query_component2d: Arc<LatLonGeometryType<<Rectangle as Geometry>::Component2D>>,
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LatLonShapeBoundingBoxQuery {
+  base: SpatialQuery<Rectangle>,
   rectangle: Rectangle,
 }
 
@@ -60,26 +56,28 @@ impl LatLonShapeBoundingBoxQuery {
     query_relation: QueryRelation,
     rectangle: Rectangle,
   ) -> Result<Self> {
-    SpatialQuery::from_geometries(field, query_relation, [rectangle.clone()], |geometries| {
-      Ok(LatLonShapeBoundingBoxSpatial {
-        query_relation,
-        _query_component2d: Arc::new(Self::create_component2d(geometries)?),
-        rectangle,
-      })
-    })
+    let base = SpatialQuery::new(
+      field,
+      query_relation,
+      [rectangle.clone()],
+      Self::create_component2d,
+    )?;
+    Ok(Self { base, rectangle })
   }
 
-  fn create_component2d(
-    geometries: &[Rectangle],
-  ) -> Result<LatLonGeometryType<<Rectangle as Geometry>::Component2D>> {
+  fn create_component2d(geometries: &[Rectangle]) -> Result<QueryComponent2D<Rectangle>> {
     // TODO: this isn't actually used by the query so maybe we can just return null?
     lat_lon_geometry::create(std::slice::from_ref(&geometries[0]))
   }
 }
 
-impl SpatialQueryBase for LatLonShapeBoundingBoxSpatial {
-  const QUERY_NAME: &'static str = "LatLonShapeBoundingBoxQuery";
+impl SpatialQueryBase for LatLonShapeBoundingBoxQuery {
+  type Geometry = Rectangle;
   type SpatialVisitor = SpatialVisitorImpl;
+
+  fn spatial_query(&self) -> &SpatialQuery<Self::Geometry> {
+    &self.base
+  }
 
   fn get_spatial_visitor(&self) -> Result<Self::SpatialVisitor> {
     let encoded_rectangle = EncodedLatLonRectangle::new(
@@ -89,17 +87,9 @@ impl SpatialQueryBase for LatLonShapeBoundingBoxSpatial {
       self.rectangle.max_lon,
     )?;
     Ok(SpatialVisitorImpl {
-      query_relation: self.query_relation,
+      query_relation: self.get_query_relation(),
       encoded_rectangle,
     })
-  }
-
-  fn equals_to<G: Geometry>(query: &SpatialQuery<G, Self>, other: &SpatialQuery<G, Self>) -> bool {
-    query.sub.rectangle == other.sub.rectangle
-  }
-
-  fn hash_code<G: Geometry, H: Hasher>(query: &SpatialQuery<G, Self>, state: &mut H) {
-    query.sub.rectangle.hash(state);
   }
 }
 
@@ -232,29 +222,45 @@ impl SpatialVisitor for SpatialVisitorImpl {
   }
 }
 
+impl LatLonShapeBoundingBoxQuery {
+  pub fn get_field(&self) -> &str {
+    self.base.get_field()
+  }
+
+  pub fn get_query_relation(&self) -> QueryRelation {
+    self.base.get_query_relation()
+  }
+}
+
+impl HasIdentity for LatLonShapeBoundingBoxQuery {
+  fn identity(&self) -> &Identity {
+    self.base.identity()
+  }
+}
+
 impl QueryBase for LatLonShapeBoundingBoxQuery {
   type Weight<IRC, SIM>
-    = SpatialWeight<Rectangle, LatLonShapeBoundingBoxSpatial>
+    = SpatialWeight<Self>
   where
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
   fn to_string(&self, field: &str) -> Result<String> {
     let mut sb = String::new();
-    sb.push_str(LatLonShapeBoundingBoxSpatial::QUERY_NAME);
+    sb.push_str("LatLonShapeBoundingBoxQuery");
     sb.push(':');
-    if self.field != field {
+    if self.get_field() != field {
       sb.push_str(" field=");
-      sb.push_str(&self.field);
+      sb.push_str(self.get_field());
       sb.push(':');
     }
-    sb.push_str(&self.sub.rectangle.to_string());
+    sb.push_str(&self.rectangle.to_string());
     Ok(sb)
   }
 
   fn create_weight<IRC, SIM>(
     self,
-    searcher: &IndexSearcher<IRC, SIM>,
+    _searcher: &IndexSearcher<IRC, SIM>,
     score_mode: &ScoreMode,
     boost: f32,
   ) -> Result<Self::Weight<IRC, SIM>>
@@ -263,14 +269,14 @@ impl QueryBase for LatLonShapeBoundingBoxQuery {
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    self.inner_create_weight(searcher, score_mode, boost)
+    SpatialQuery::create_weight(self, score_mode, boost)
   }
 
   fn visit<QV>(&self, visitor: &mut QV) -> Result<()>
   where
     QV: QueryVisitor,
   {
-    SpatialQuery::visit(self, visitor, self.into())
+    self.base.visit(visitor, self.into())
   }
 }
 

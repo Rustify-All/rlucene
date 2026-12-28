@@ -15,7 +15,8 @@
  * limitations under the License.
  */
 use crate::core::document::shape_field::QueryRelation;
-use crate::core::geo::component2d::{WithinRelation, point_in_triangle};
+use crate::core::geo::component_tree::ComponentTree;
+use crate::core::geo::component2d::{Component2DEnum2, WithinRelation, point_in_triangle};
 use crate::core::geo::geo_encoding_utils::{MAX_LON_ENCODED, MIN_LON_ENCODED};
 use crate::core::geo::geo_utils::GeoUtils;
 use crate::core::geo::geometry::Geometry;
@@ -51,60 +52,50 @@ use std::fmt::{Debug, Formatter};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Base query data for spatial geometries.
-///
-/// Common immutable state and scorer/visitor machinery live here, while concrete shape queries
-/// provide their own [`SpatialVisitor`] implementation.
+/// A single geometry component or the tree built for multiple geometries.
+pub type QueryComponent2D<G> =
+  Component2DEnum2<<G as Geometry>::Component2D, ComponentTree<<G as Geometry>::Component2D>>;
+
+/// Shared state of a spatial query. Each concrete query owns its base and implements QueryBase.
 #[derive(Clone)]
-pub struct SpatialQuery<G, C> {
-  /// field name
-  pub(crate) field: String,
-  /// query relation
-  pub(crate) query_relation: QueryRelation,
+pub struct SpatialQuery<G: Geometry> {
+  field: String,
+  query_relation: QueryRelation,
   pub(crate) geometries: Arc<[G]>,
-  pub(crate) sub: C,
+  pub(crate) query_component2d: Arc<QueryComponent2D<G>>,
   id: Identity,
 }
 
-impl<G, C> SpatialQuery<G, C> {
-  pub(crate) fn from_geometries<FName, I, F>(
-    field: FName,
+impl<G: Geometry> SpatialQuery<G> {
+  pub(crate) fn new<I, F>(
+    field: String,
     query_relation: QueryRelation,
     geometries: I,
     create_component2d: F,
   ) -> Result<Self>
   where
-    FName: Into<String>,
     I: IntoIterator<Item = G>,
-    F: FnOnce(&[G]) -> Result<C>,
+    F: FnOnce(&[G]) -> Result<QueryComponent2D<G>>,
   {
-    let field = field.into();
     let geometries: Arc<[G]> = geometries.into_iter().collect();
-    let sub = create_component2d(&geometries)?;
+    let query_component2d = Arc::new(create_component2d(&geometries)?);
     Ok(Self {
       field,
       query_relation,
       geometries,
-      sub,
+      query_component2d,
       id: Identity::new(),
     })
   }
 }
 
-pub trait SpatialQueryBase: Sized {
-  const QUERY_NAME: &'static str;
+/// The concrete query supplies the visitor used by its weight.
+pub trait SpatialQueryBase {
+  type Geometry: Geometry;
   type SpatialVisitor: SpatialVisitor;
+
+  fn spatial_query(&self) -> &SpatialQuery<Self::Geometry>;
   fn get_spatial_visitor(&self) -> Result<Self::SpatialVisitor>;
-
-  // Overrides run after the shared fields, corresponding to super.equalsTo and super.hashCode.
-  fn equals_to<G: Geometry>(
-    _query: &SpatialQuery<G, Self>,
-    _other: &SpatialQuery<G, Self>,
-  ) -> bool {
-    true
-  }
-
-  fn hash_code<G: Geometry, H: Hasher>(_query: &SpatialQuery<G, Self>, _state: &mut H) {}
 }
 
 /// Visitor used for walking the BKD tree.
@@ -237,7 +228,7 @@ where
   }
 }
 
-impl<G, C> SpatialQuery<G, C> {
+impl<G: Geometry> SpatialQuery<G> {
   pub(crate) fn visit<QV>(&self, visitor: &mut QV, query: QueryRef<'_>) -> Result<()>
   where
     QV: QueryVisitor,
@@ -251,25 +242,18 @@ impl<G, C> SpatialQuery<G, C> {
   fn query_is_cacheable<R: LeafReader>(&self, _ctx: &LeafReaderContext<R>) -> Result<bool> {
     Ok(true)
   }
-}
 
-impl<G, C> SpatialQuery<G, C>
-where
-  C: SpatialQueryBase + 'static,
-  for<'a> QueryRef<'a>: From<&'a SpatialQuery<G, C>>,
-  G: Geometry + 'static,
-{
-  fn get_scorer_supplier<R, SS>(
+  fn get_scorer_supplier<R, V, SS>(
     &self,
     reader: &R,
-    spatial_visitor: &Arc<C::SpatialVisitor>,
+    spatial_visitor: &Arc<V>,
     score_mode: ScoreMode,
     score: f32,
   ) -> Result<Option<SS>>
   where
     R: LeafReader,
-    SS: From<ScorerSupplierImpl>
-      + From<Box<RelationScorerSupplier<R::PointValues, Arc<C::SpatialVisitor>>>>,
+    V: SpatialVisitor,
+    SS: From<ScorerSupplierImpl> + From<Box<RelationScorerSupplier<R::PointValues, Arc<V>>>>,
   {
     let field = self.field.as_str();
     let values = match reader.get_point_values(field)? {
@@ -334,39 +318,23 @@ where
     }
   }
 
-  pub(crate) fn inner_create_weight<IRC, SIM>(
-    self,
-    _searcher: &IndexSearcher<IRC, SIM>,
+  pub(crate) fn create_weight<Q>(
+    query: Q,
     score_mode: &ScoreMode,
     boost: f32,
-  ) -> Result<SpatialWeight<G, C>>
+  ) -> Result<SpatialWeight<Q>>
   where
-    SIM: Similarity,
-    IRC: IndexReaderContext + 'static,
-    Self: Sized,
-    C: Send + Sync,
-    G: Send + Sync,
-    C::SpatialVisitor: Send + Sync,
-    IndexSearcher<IRC, SIM>: Sync,
+    Q: SpatialQueryBase<Geometry = G>,
   {
-    let spatial_visitor = self.sub.get_spatial_visitor()?;
-    let spatial_weight = SpatialWeight::new(self, spatial_visitor, boost, *score_mode);
-    Ok(spatial_weight)
+    let spatial_visitor = query.get_spatial_visitor()?;
+    Ok(SpatialWeight {
+      parent_query: query,
+      base: ConstantScoreWeight::new(boost),
+      spatial_visitor: Arc::new(spatial_visitor),
+      score_mode: *score_mode,
+    })
   }
-}
 
-impl<G, C> Debug for SpatialQuery<G, C> {
-  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-    write!(f, "{}", std::any::type_name::<Self>())
-  }
-}
-
-impl<G, C> HasIdentity for SpatialQuery<G, C> {
-  fn identity(&self) -> &Identity {
-    &self.id
-  }
-}
-impl<G, C> SpatialQuery<G, C> {
   /// returns the field name
   pub fn get_field(&self) -> &str {
     &self.field
@@ -378,93 +346,64 @@ impl<G, C> SpatialQuery<G, C> {
   }
 }
 
-impl<G, C> Hash for SpatialQuery<G, C>
-where
-  G: Geometry,
-  C: SpatialQueryBase,
-{
+impl<G: Geometry> Debug for SpatialQuery<G> {
+  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+    write!(f, "{}", std::any::type_name::<Self>())
+  }
+}
+
+impl<G: Geometry> HasIdentity for SpatialQuery<G> {
+  fn identity(&self) -> &Identity {
+    &self.id
+  }
+}
+
+impl<G: Geometry> Hash for SpatialQuery<G> {
   fn hash<H: Hasher>(&self, state: &mut H) {
     self.field.hash(state);
     self.query_relation.hash(state);
     self.geometries.hash(state);
-    C::hash_code(self, state);
   }
 }
 
-impl<G, C> PartialEq for SpatialQuery<G, C>
-where
-  G: Geometry,
-  C: SpatialQueryBase,
-{
+impl<G: Geometry> PartialEq for SpatialQuery<G> {
   fn eq(&self, other: &Self) -> bool {
     self.field == other.field
       && self.query_relation == other.query_relation
       && self.geometries == other.geometries
-      && C::equals_to(self, other)
   }
 }
 
-impl<G, C> Eq for SpatialQuery<G, C>
-where
-  G: Geometry,
-  C: SpatialQueryBase,
-{
-}
-pub struct SpatialWeight<G, C>
-where
-  C: SpatialQueryBase,
-  G: Geometry,
-{
-  parent_query: SpatialQuery<G, C>,
+impl<G: Geometry> Eq for SpatialQuery<G> {}
+
+pub struct SpatialWeight<Q: SpatialQueryBase> {
+  parent_query: Q,
   base: ConstantScoreWeight,
-  spatial_visitor: Arc<C::SpatialVisitor>,
+  spatial_visitor: Arc<Q::SpatialVisitor>,
   score_mode: ScoreMode,
 }
-impl<G, C> SpatialWeight<G, C>
-where
-  C: SpatialQueryBase,
-  G: Geometry,
-{
-  pub fn new(
-    query: SpatialQuery<G, C>,
-    spatial_visitor: C::SpatialVisitor,
-    boost: f32,
-    score_mode: ScoreMode,
-  ) -> Self {
-    let parent_query = query;
-    let base = ConstantScoreWeight::new(boost);
-    Self {
-      parent_query,
-      base,
-      spatial_visitor: Arc::new(spatial_visitor),
-      score_mode,
-    }
-  }
-}
 
-impl<G, C, IRC> SegmentCacheable<IRC> for SpatialWeight<G, C>
+impl<Q, IRC> SegmentCacheable<IRC> for SpatialWeight<Q>
 where
-  C: SpatialQueryBase,
-  G: Geometry,
+  Q: SpatialQueryBase,
   IRC: IndexReaderContext + 'static,
 {
   fn is_cacheable(&self, ctx: &LeafReaderContext<IRCLeafReader<IRC>>) -> Result<bool> {
-    self.parent_query.query_is_cacheable(ctx)
+    self.parent_query.spatial_query().query_is_cacheable(ctx)
   }
 }
 
-impl<G, C, IRC, SIM> Weight<IRC, SIM> for SpatialWeight<G, C>
+impl<Q, IRC, SIM> Weight<IRC, SIM> for SpatialWeight<Q>
 where
   SIM: Similarity,
-  C: SpatialQueryBase + 'static,
-  for<'a> QueryRef<'a>: From<&'a SpatialQuery<G, C>>,
-  G: Geometry + 'static,
+  Q: SpatialQueryBase + 'static,
+  for<'a> QueryRef<'a>: From<&'a Q>,
   IRC: IndexReaderContext + 'static,
   QueryWeightSs<IRC, SIM>: From<
     Box<
       RelationScorerSupplier<
         <IRCLeafReader<IRC> as LeafReader>::PointValues,
-        Arc<C::SpatialVisitor>,
+        Arc<Q::SpatialVisitor>,
       >,
     >,
   >,
@@ -501,7 +440,7 @@ where
     IndexSearcher<IRC, SIM>: Sync,
   {
     let reader = context.reader();
-    self.parent_query.get_scorer_supplier(
+    self.parent_query.spatial_query().get_scorer_supplier(
       reader,
       &self.spatial_visitor,
       self.score_mode,
@@ -510,12 +449,7 @@ where
   }
 }
 
-impl<G, C> SpatialQuery<G, C> {
-  pub fn transpose_relation(r: Relation) -> Relation {
-    transpose_relation(r)
-  }
-}
-
+/// Transpose the relation, exchanging INSIDE and OUTSIDE while leaving CROSSES unchanged.
 pub fn transpose_relation(r: Relation) -> Relation {
   match r {
     Relation::CellInsideQuery => Relation::CellOutsideQuery,
@@ -1857,13 +1791,10 @@ impl EncodedRectangle {
   }
 }
 
-impl<G, C: SpatialQueryBase> SpatialQuery<G, C>
-where
-  G: Geometry,
-{
-  pub(crate) fn default_to_string(&self, field: &str) -> Result<String> {
+impl<G: Geometry> SpatialQuery<G> {
+  pub(crate) fn to_string(&self, query_name: &str, field: &str) -> Result<String> {
     let mut sb = String::new();
-    sb.push_str(C::QUERY_NAME);
+    sb.push_str(query_name);
     sb.push(':');
     if self.field != field {
       sb.push_str(" field=");

@@ -187,10 +187,10 @@ define_nodes! {
     ByteVector: VectorWeight<search::byte_vector_similarity_query::ByteVectorSimilarityQuery, IRC, SIM>,
     FloatVector: VectorWeight<search::float_vector_similarity_query::FloatVectorSimilarityQuery, IRC, SIM>,
     Caching: search::lru_query_cache::CachingWrapperWeight<IRC, SIM>,
-    LatLonPoint: document::spatial_query::SpatialWeight<crate::core::geo::lat_lon_geometry::LatLonGeometryEnum, document::lat_lon_point_query::LatLonPointSpatial>,
-    LatLonShapeBoundingBox: document::spatial_query::SpatialWeight<crate::core::geo::rectangle::Rectangle, document::lat_lon_shape_bounding_box_query::LatLonShapeBoundingBoxSpatial>,
-    LatLonShape: document::spatial_query::SpatialWeight<crate::core::geo::lat_lon_geometry::LatLonGeometryEnum, document::lat_lon_shape_query::LatLonShapeSpatial>,
-    XYShape: document::spatial_query::SpatialWeight<crate::core::geo::xy_geometry::XYGeometryEnum, document::xy_shape_query::XYShapeSpatial>,
+    LatLonPoint: document::spatial_query::SpatialWeight<document::lat_lon_point_query::LatLonPointQuery>,
+    LatLonShapeBoundingBox: document::spatial_query::SpatialWeight<document::lat_lon_shape_bounding_box_query::LatLonShapeBoundingBoxQuery>,
+    LatLonShape: document::spatial_query::SpatialWeight<document::lat_lon_shape_query::LatLonShapeQuery>,
+    XYShape: document::spatial_query::SpatialWeight<document::xy_shape_query::XYShapeQuery>,
   }
   native_inline {
     MatchNone: search::match_no_docs_query::MatchNoDocsWeight,
