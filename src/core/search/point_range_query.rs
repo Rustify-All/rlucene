@@ -460,6 +460,61 @@ where
       None => return Ok(None),
     };
 
+    match &self.comparator {
+      ByteArrayComparatorEnum::U64(c) => self.scorer_supplier_with_comparator(reader, values, c),
+      ByteArrayComparatorEnum::U32(c) => self.scorer_supplier_with_comparator(reader, values, c),
+      ByteArrayComparatorEnum::Byte(c) => self.scorer_supplier_with_comparator(reader, values, c),
+      c => self.scorer_supplier_with_comparator(reader, values, c),
+    }
+  }
+
+  fn count(
+    &self,
+    context: &LeafReaderContext<IRCLeafReader<IRC>>,
+    _searcher: &IndexSearcher<IRC, SIM>,
+  ) -> Result<i32>
+  where
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    let query = self.point_range_query()?;
+    let reader = context.reader();
+
+    let values = reader.get_point_values(query.points.field.as_str())?;
+
+    if !self.check_valid_point_values(values.as_ref())? {
+      return Ok(0);
+    }
+
+    if !reader.has_deletions()? {
+      let values =
+        values.ok_or_else(|| LuceneError::illegal_state("validated point values are missing"))?;
+      let count = match &self.comparator {
+        ByteArrayComparatorEnum::U64(c) => self.count_with_comparator(&values, c)?,
+        ByteArrayComparatorEnum::U32(c) => self.count_with_comparator(&values, c)?,
+        ByteArrayComparatorEnum::Byte(c) => self.count_with_comparator(&values, c)?,
+        c => self.count_with_comparator(&values, c)?,
+      };
+      if let Some(count) = count {
+        return Ok(count);
+      }
+    }
+    <Self as Weight<IRC, SIM>>::default_count(self, context)
+  }
+}
+
+impl PointRangeWeight {
+  // Keep the comparator concrete for segment bounds, cost estimation and both BKD visitors.
+  fn scorer_supplier_with_comparator<LR, C, SS>(
+    &self,
+    reader: &LR,
+    values: LR::PointValues,
+    comparator: &C,
+  ) -> Result<Option<SS>>
+  where
+    LR: LeafReader,
+    C: ByteArrayComparator + Clone,
+    SS: From<ScorerSupplierImpl> + From<ScorerSupplierImpl1<LR::PointValues, C>>,
+  {
     if values.get_doc_count()? == 0 {
       return Ok(None);
     } else {
@@ -477,14 +532,8 @@ where
       for i in 0..num_dims {
         let offset = i * bytes_per_dim;
 
-        if self
-          .comparator
-          .compare(&q.points.lower, offset, field_packed_upper.as_ref(), offset)
-          > 0
-          || self
-            .comparator
-            .compare(&q.points.upper, offset, field_packed_lower.as_ref(), offset)
-            < 0
+        if comparator.compare(&q.points.lower, offset, field_packed_upper.as_ref(), offset) > 0
+          || comparator.compare(&q.points.upper, offset, field_packed_lower.as_ref(), offset) < 0
         {
           // If this query is a required clause of a boolean query, then returning None here
           // This ensures that we do not call `ScorerSupplier::get` on other required clauses.
@@ -513,14 +562,8 @@ where
       for i in 0..num_dims {
         let offset = i * bytes_per_dim;
 
-        if self
-          .comparator
-          .compare(&q.points.lower, offset, field_packed_lower.as_ref(), offset)
-          > 0
-          || self
-            .comparator
-            .compare(&q.points.upper, offset, field_packed_upper.as_ref(), offset)
-            < 0
+        if comparator.compare(&q.points.lower, offset, field_packed_lower.as_ref(), offset) > 0
+          || comparator.compare(&q.points.upper, offset, field_packed_upper.as_ref(), offset) < 0
         {
           all_docs_match = false;
           break;
@@ -541,74 +584,52 @@ where
         self.point_range_query()?.points.field.as_ref(),
       )?;
       Ok(Some(
-        Box::new(ScorerSupplierImpl1::new(
+        ScorerSupplierImpl1::new(
           self.base.score(),
           self.score_mode,
           values,
           result,
           self.parent_query.clone(),
-          self.comparator.clone(),
-        ))
+          comparator.clone(),
+        )
         .into(),
       ))
     }
   }
 
-  fn count(
-    &self,
-    context: &LeafReaderContext<IRCLeafReader<IRC>>,
-    _searcher: &IndexSearcher<IRC, SIM>,
-  ) -> Result<i32>
+  fn count_with_comparator<PV, C>(&self, values: &PV, comparator: &C) -> Result<Option<i32>>
   where
-    IndexSearcher<IRC, SIM>: Sync,
+    PV: PointValues,
+    C: ByteArrayComparator,
   {
     let query = self.point_range_query()?;
-    let reader = context.reader();
+    let min_packed_value = values.get_min_packed_value()?.ok_or_else(|| {
+      LuceneError::illegal_state("non-empty point values have no minimum packed value")
+    })?;
+    let max_packed_value = values.get_max_packed_value()?.ok_or_else(|| {
+      LuceneError::illegal_state("non-empty point values have no maximum packed value")
+    })?;
 
-    let values = reader.get_point_values(query.points.field.as_str())?;
+    let relation = relate(
+      query,
+      comparator,
+      min_packed_value.as_ref(),
+      max_packed_value.as_ref(),
+    )?;
 
-    if !self.check_valid_point_values(values.as_ref())? {
-      return Ok(0);
+    if relation == Relation::CellInsideQuery {
+      return values.get_doc_count().map(Some);
     }
 
-    if !reader.has_deletions()? {
-      let values =
-        values.ok_or_else(|| LuceneError::illegal_state("validated point values are missing"))?;
-      let min_packed_value = values.get_min_packed_value()?.ok_or_else(|| {
-        LuceneError::illegal_state("non-empty point values have no minimum packed value")
-      })?;
-      let max_packed_value = values.get_max_packed_value()?.ok_or_else(|| {
-        LuceneError::illegal_state("non-empty point values have no maximum packed value")
-      })?;
-
-      let relation = relate(
-        query,
-        &self.comparator,
-        min_packed_value.as_ref(),
-        max_packed_value.as_ref(),
-      )?;
-
-      if relation == Relation::CellInsideQuery {
-        return values.get_doc_count();
-      }
-
-      // only 1D: we have the guarantee that it will actually run fast since there are at most 2
-      // crossing leaves.
-      // The document count equals the point count, so every document with a point has
-      // exactly one value. We can count matches by counting points in leaf nodes.
-      if query.num_dims == 1 && values.get_doc_count()? as usize == values.size()? {
-        let mut tree = values.get_point_tree()?;
-        // Keep the unsigned comparator concrete throughout the BKD walk.
-        let count = match &self.comparator {
-          ByteArrayComparatorEnum::U64(c) => self.point_count(&mut tree, c)?,
-          ByteArrayComparatorEnum::U32(c) => self.point_count(&mut tree, c)?,
-          ByteArrayComparatorEnum::Byte(c) => self.point_count(&mut tree, c)?,
-          comparator => self.point_count(&mut tree, comparator)?,
-        };
-        return Ok(count as i32);
-      }
+    // only 1D: we have the guarantee that it will actually run fast since there are at most 2
+    // crossing leaves.
+    // The document count equals the point count, so every document with a point has
+    // exactly one value. We can count matches by counting points in leaf nodes.
+    if query.num_dims == 1 && values.get_doc_count()? as usize == values.size()? {
+      let mut tree = values.get_point_tree()?;
+      return Ok(Some(self.point_count(&mut tree, comparator)? as i32));
     }
-    <Self as Weight<IRC, SIM>>::default_count(self, context)
+    Ok(None)
   }
 }
 #[inline(always)]
@@ -633,12 +654,12 @@ pub(crate) fn matches<C: ByteArrayComparator>(
   }
   Ok(true)
 }
-fn get_inverse_intersect_visitor<'a>(
+fn get_inverse_intersect_visitor<'a, C: ByteArrayComparator>(
   result: &'a mut FixedBitSet,
   cost: i64,
-  comparator: &'a ByteArrayComparatorEnum,
+  comparator: &'a C,
   query: &'a PointRangeQuery,
-) -> IntersectVisitorImpl<'a> {
+) -> IntersectVisitorImpl<'a, C> {
   IntersectVisitorImpl::new(result, cost, query, comparator)
 }
 pub(crate) fn relate<C: ByteArrayComparator>(
@@ -675,23 +696,23 @@ pub(crate) fn relate<C: ByteArrayComparator>(
     Ok(Relation::CellInsideQuery)
   }
 }
-pub struct ScorerSupplierImpl1<PV> {
+pub struct ScorerSupplierImpl1<PV, C = ByteArrayComparatorEnum> {
   score: f32,
   score_mode: ScoreMode,
   values: PV,
   result: DocIdSetBuilder,
   parent_query: Arc<PointRangeQuery>,
-  comparator: ByteArrayComparatorEnum,
+  comparator: C,
   cost: i64,
 }
-impl<PV> ScorerSupplierImpl1<PV> {
+impl<PV, C> ScorerSupplierImpl1<PV, C> {
   pub fn new(
     score: f32,
     score_mode: ScoreMode,
     values: PV,
     result: DocIdSetBuilder,
     parent_query: Arc<PointRangeQuery>,
-    comparator: ByteArrayComparatorEnum,
+    comparator: C,
   ) -> Self {
     Self {
       score,
@@ -704,9 +725,10 @@ impl<PV> ScorerSupplierImpl1<PV> {
     }
   }
 }
-impl<IRC, SIM> ScorerSupplier<IRC, SIM>
-  for ScorerSupplierImpl1<<IRCLeafReader<IRC> as LeafReader>::PointValues>
+impl<IRC, SIM, C> ScorerSupplier<IRC, SIM>
+  for ScorerSupplierImpl1<<IRCLeafReader<IRC> as LeafReader>::PointValues, C>
 where
+  C: ByteArrayComparator,
   SIM: Similarity,
   IRC: IndexReaderContext + 'static,
   IRCLeafReader<IRC>: LeafReader,
@@ -727,13 +749,10 @@ where
     IndexSearcher<IRC, SIM>: Sync,
   {
     let reader = context.reader();
-    let size = self.values.size()?;
-    let inverse = self.values.get_doc_count()? == reader.max_doc()?
-      && self.values.get_doc_count()? as usize == size
-      && self.cost(context, searcher)? > (reader.max_doc()? as i64 / 2);
-    let mut visitor =
-      IntersectVisitorImpl1::new(&mut self.result, &self.parent_query, &self.comparator)?;
-    if inverse {
+    if self.values.get_doc_count()? == reader.max_doc()?
+      && self.values.get_doc_count()? as usize == self.values.size()?
+      && self.cost(context, searcher)? > (reader.max_doc()? as i64 / 2)
+    {
       let max_doc = reader.max_doc()?;
       let max_doc_usize = max_doc as usize;
       // If all docs have exactly one value and the cost is greater
@@ -743,8 +762,8 @@ where
       let mut visitor = get_inverse_intersect_visitor(
         &mut result,
         max_doc as i64,
-        visitor.comparator,
-        visitor.query,
+        &self.comparator,
+        &self.parent_query,
       );
       self.values.intersect(&mut visitor)?;
       let cost = visitor.cost;
@@ -755,8 +774,11 @@ where
         iterator,
       )));
     }
+
+    let mut visitor =
+      IntersectVisitorImpl1::new(&mut self.result, &self.parent_query, &self.comparator)?;
     self.values.intersect(&mut visitor)?;
-    Ok(match visitor.result.build_iterator()? {
+    Ok(match self.result.build_iterator()? {
       DocIdSetBuilderIterator::BitSet(iterator) => ScorerEnum2::A(ConstantScoreScorer::from_disi(
         self.score,
         self.score_mode,
@@ -861,18 +883,18 @@ where
   }
 }
 
-struct IntersectVisitorImpl<'a> {
+struct IntersectVisitorImpl<'a, C> {
   result: &'a mut FixedBitSet,
   cost: i64,
   query: &'a PointRangeQuery,
-  comparator: &'a ByteArrayComparatorEnum,
+  comparator: &'a C,
 }
-impl<'a> IntersectVisitorImpl<'a> {
+impl<'a, C> IntersectVisitorImpl<'a, C> {
   fn new(
     result: &'a mut FixedBitSet,
     cost: i64,
     query: &'a PointRangeQuery,
-    comparator: &'a ByteArrayComparatorEnum,
+    comparator: &'a C,
   ) -> Self {
     Self {
       result,
@@ -882,7 +904,7 @@ impl<'a> IntersectVisitorImpl<'a> {
     }
   }
 }
-impl IntersectVisitor for IntersectVisitorImpl<'_> {
+impl<C: ByteArrayComparator> IntersectVisitor for IntersectVisitorImpl<'_, C> {
   fn visit(&mut self, doc_id: i32) -> Result<()> {
     self.result.clear_with_index(doc_id as usize)?;
     self.cost -= 1;
@@ -943,19 +965,18 @@ impl IntersectVisitor for IntersectVisitorImpl<'_> {
     })
   }
 }
-pub struct IntersectVisitorImpl1<'a> {
+pub struct IntersectVisitorImpl1<'a, C = ByteArrayComparatorEnum> {
   result: &'a mut DocIdSetBuilder,
   query: &'a PointRangeQuery,
-  comparator: &'a ByteArrayComparatorEnum,
+  comparator: &'a C,
 }
 
-impl<'a> IntersectVisitorImpl1<'a> {
+impl<'a, C> IntersectVisitorImpl1<'a, C> {
   pub fn new(
     result: &'a mut DocIdSetBuilder,
-    parent_query: &'a PointRangeQuery,
-    comparator: &'a ByteArrayComparatorEnum,
+    query: &'a PointRangeQuery,
+    comparator: &'a C,
   ) -> Result<Self> {
-    let query = parent_query;
     Ok(Self {
       result,
       query,
@@ -964,7 +985,7 @@ impl<'a> IntersectVisitorImpl1<'a> {
   }
 }
 
-impl IntersectVisitor for IntersectVisitorImpl1<'_> {
+impl<C: ByteArrayComparator> IntersectVisitor for IntersectVisitorImpl1<'_, C> {
   fn grow(&mut self, count: usize) -> Result<()> {
     self.result.grow(count)?;
     Ok(())
@@ -979,8 +1000,7 @@ impl IntersectVisitor for IntersectVisitorImpl1<'_> {
   where
     I: DocIdSetIterator,
   {
-    self.result.add_disi(iterator)?;
-    Ok(())
+    self.result.bulk_add_disi(iterator)
   }
 
   fn visit_with_ints_ref(&mut self, ints_ref: &IntsRef<Vec<i32>>) -> Result<()> {
@@ -1004,7 +1024,7 @@ impl IntersectVisitor for IntersectVisitorImpl1<'_> {
     I: DocIdSetIterator,
   {
     if matches(self.query, self.comparator, packed_value)? {
-      self.result.add_disi(iterator)?;
+      self.result.bulk_add_disi(iterator)?;
     }
     Ok(())
   }

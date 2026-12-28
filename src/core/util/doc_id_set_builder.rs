@@ -127,6 +127,20 @@ impl DocIdSetBuilder {
     }
     Ok(())
   }
+  /// Add an iterator to the current batch, whose size was already accounted for by
+  /// [`grow`](Self::grow).
+  pub(crate) fn bulk_add_disi<I: DocIdSetIterator>(&mut self, iter: &mut I) -> Result<()> {
+    if let Some(bit_set) = self.bit_set.as_mut() {
+      return BitSet::or(bit_set, iter);
+    }
+    let mut doc = iter.next_doc()?;
+    while doc != NO_MORE_DOCS {
+      self.buffer.push(doc);
+      doc = iter.next_doc()?;
+    }
+    Ok(())
+  }
+
   pub fn add_doc(&mut self, doc: i32) -> Result<()> {
     if let Some(bit_set) = self.bit_set.as_mut() {
       bit_set.set(doc as usize)?;

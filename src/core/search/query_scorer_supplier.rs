@@ -25,6 +25,9 @@ use crate::core::search::multi_term_query_constant_score_wrapper::StandardRewrit
 use crate::core::search::query::{QueryWeightSsBulkScorer, QueryWeightSsScorer};
 use crate::core::search::scorer_supplier::ScorerSupplier;
 use crate::core::search::similarities_impl::similarities::Similarity;
+use crate::core::util::array_util::{
+  ByteByteArrayComparator, U32byteArrayComparator, U64byteArrayComparator,
+};
 use crate::core::util::error::lucene_error::Result;
 use crate::core::{document, search};
 
@@ -88,6 +91,9 @@ define_nodes! {
     IndexOrDocValues: search::index_or_doc_values_query::IndexOrDocValuesQuerySs<IRC, SIM>,
     IndexSort: search::index_sort_sorted_numeric_doc_values_range_query::ScorerSupplierImpl<search::index_sort_sorted_numeric_doc_values_range_query::Disi<IRCLeafReader<IRC>>>,
     PointRange: search::point_range_query::ScorerSupplierImpl1<PointValues<IRC>>,
+    PointRangeU64: search::point_range_query::ScorerSupplierImpl1<PointValues<IRC>, U64byteArrayComparator>,
+    PointRangeU32: search::point_range_query::ScorerSupplierImpl1<PointValues<IRC>, U32byteArrayComparator>,
+    PointRangeBytes: search::point_range_query::ScorerSupplierImpl1<PointValues<IRC>, ByteByteArrayComparator>,
     MergePoint: search::point_in_set_query::MergePointScorerSupplier<PointValues<IRC>>,
     SinglePoint: search::point_in_set_query::SinglePointScorerSupplier<PointValues<IRC>>,
     Synonym: search::synonym_query::SynonymScorerSupplier<IRCLeafReader<IRC>, SIM>,

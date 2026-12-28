@@ -45,7 +45,9 @@ use crate::core::search::point_in_set_query::{
 };
 use crate::core::search::point_range_query::{PointRangeBase, PointRangeQuery};
 use crate::core::search::query::{Query, QueryBase};
+use crate::core::search::query_scorer_supplier::SupplierNode;
 use crate::core::search::score_mode::ScoreMode::CompleteNoScores;
+use crate::core::search::scorer_supplier::ScorerSupplier;
 use crate::core::util::CoreHelper;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::bits::Bits;
@@ -62,8 +64,8 @@ pub use crate::test_framework::core::search::point::{
 };
 use crate::test_framework::core::util::lucene_test_case::{
   at_least, at_least_usize, create_temp_dir_with_prefix, new_directory_shared, new_fs_directory,
-  new_index_writer_config, new_index_writer_config_with_analyzer, new_searcher_with_reader,
-  new_searcher_with_wrap, new_string_field, random, random_from_seed,
+  new_index_writer_config, new_index_writer_config_with_analyzer, new_searcher,
+  new_searcher_with_reader, new_searcher_with_wrap, new_string_field, random, random_from_seed,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use rand::Rng;
@@ -2955,22 +2957,26 @@ fn test_range_optimizes_if_all_points_match() -> Result<()> {
 
     let query = IntPoint::new_range_query_n("point", &lower, &upper)?;
     let weight = searcher.create_weight(query.clone(), CompleteNoScores, 1.0)?;
-    let _scorer = weight
-      .scorer(&searcher.get_leaf_contexts()?[0], &searcher)?
-      .unwrap();
+    let leaf = &searcher.get_leaf_contexts()?[0];
+    let mut supplier = weight.scorer_supplier(leaf, &searcher)?.unwrap();
+    let _scorer = supplier.get(i64::MAX, leaf, &searcher)?;
+    // PointAll constructs the AllDISI scorer.
+    assert!(matches!(supplier.inner, SupplierNode::PointAll(_)));
     query
   };
   // when not all docs have a value, optimization should not apply
   w.add_document(&mut random, Document::new())?;
   w.force_merge(&mut random, 1)?;
-  w.commit(&mut random)?;
 
   let reader = w.get_reader(&mut random)?;
   let mut searcher = index_searcher::from_reader(reader)?;
   searcher.set_query_cache(None);
 
   let weight = searcher.create_weight(query, CompleteNoScores, 1.0)?;
-  let _scorer = weight.scorer(&searcher.get_leaf_contexts()?[0], &searcher)?;
+  let leaf = &searcher.get_leaf_contexts()?[0];
+  let mut supplier = weight.scorer_supplier(leaf, &searcher)?.unwrap();
+  let _scorer = supplier.get(i64::MAX, leaf, &searcher)?;
+  assert!(!matches!(supplier.inner, SupplierNode::PointAll(_)));
 
   w.close(&mut random)?;
   Ok(())
@@ -3424,10 +3430,10 @@ fn test_range_query_skips_non_matching_segments() -> Result<()> {
   }
 
   let reader = directory_reader::open_from_writer(&w)?;
-  let searcher = new_searcher_with_wrap(&mut random, reader, false)?;
+  let searcher = new_searcher(&mut random, reader)?;
 
   let query = IntPoint::new_range_query("field", 0i32, 1i32)?;
-  let weight = searcher.create_weight(query, CompleteNoScores, 1.0)?;
+  let weight = searcher.create_weight(searcher.rewrite(query)?, CompleteNoScores, 1.0)?;
   assert!(
     weight
       .scorer_supplier(&searcher.get_leaf_contexts()?[0], &searcher)?
@@ -3435,7 +3441,7 @@ fn test_range_query_skips_non_matching_segments() -> Result<()> {
   );
 
   let query = IntPoint::new_range_query("field", 3i32, 4i32)?;
-  let weight = searcher.create_weight(query, CompleteNoScores, 1.0)?;
+  let weight = searcher.create_weight(searcher.rewrite(query)?, CompleteNoScores, 1.0)?;
   assert!(
     weight
       .scorer_supplier(&searcher.get_leaf_contexts()?[0], &searcher)?
@@ -3443,7 +3449,7 @@ fn test_range_query_skips_non_matching_segments() -> Result<()> {
   );
 
   let query = IntPoint::new_range_query_n("field2d", [0i32, 0i32], [2i32, 2i32])?;
-  let weight = searcher.create_weight(query, CompleteNoScores, 1.0)?;
+  let weight = searcher.create_weight(searcher.rewrite(query)?, CompleteNoScores, 1.0)?;
   assert!(
     weight
       .scorer_supplier(&searcher.get_leaf_contexts()?[0], &searcher)?
@@ -3451,7 +3457,7 @@ fn test_range_query_skips_non_matching_segments() -> Result<()> {
   );
 
   let query = IntPoint::new_range_query_n("field2d", [2i32, 2i32], [4i32, 4i32])?;
-  let weight = searcher.create_weight(query, CompleteNoScores, 1.0)?;
+  let weight = searcher.create_weight(searcher.rewrite(query)?, CompleteNoScores, 1.0)?;
   assert!(
     weight
       .scorer_supplier(&searcher.get_leaf_contexts()?[0], &searcher)?
