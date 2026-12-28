@@ -1725,13 +1725,13 @@ fn test_to_string() -> Result<()> {
     DoublePoint::new_range_query("field", 1.3f64, 2.5f64)?.to_string("")?
   );
   assert_eq!(
-    "field:[-2.9 TO 1]",
+    "field:[-2.9 TO 1.0]",
     DoublePoint::new_range_query("field", -2.9f64, 1.0f64)?.to_string("")?
   );
 
   // n-dimensional double
   assert_eq!(
-    "field:[1.3 TO 2.5],[-2.9 TO 1]",
+    "field:[1.3 TO 2.5],[-2.9 TO 1.0]",
     DoublePoint::new_range_query_n("field", [1.3f64, -2.9f64], [2.5f64, 1.0f64])?.to_string("")?
   );
 

@@ -33,7 +33,7 @@ use crate::core::util::CoreHelper;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::bytes_ref_iterator::BytesRefIterator;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-use crate::core::util::number::Number;
+use crate::core::util::number::{Number, format_java_float};
 use crate::core::util::numeric_utils::NumericUtils;
 use std::borrow::Cow;
 use std::fmt;
@@ -443,7 +443,7 @@ pub struct DoublePointRangeQuery;
 
 impl PointRangeBase for DoublePointRangeQuery {
   fn to_string(&self, _dimension: usize, value: &[u8]) -> Result<String> {
-    Ok(DoublePoint::decode_dimension(value, 0).to_string())
+    Ok(format_java_float(DoublePoint::decode_dimension(value, 0)))
   }
 }
 

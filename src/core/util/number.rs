@@ -16,6 +16,7 @@
  */
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::str::FromStr;
 
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::CoreHelper;
@@ -26,7 +27,7 @@ use num_traits::ToPrimitive;
 /// Uses the decimal and exponent conventions of Java's Float.toString and Double.toString.
 pub(crate) fn format_java_float<T>(value: T) -> String
 where
-  T: Copy + Into<f64> + fmt::Debug + fmt::Display + fmt::UpperExp,
+  T: Copy + Into<f64> + fmt::Debug + fmt::Display + fmt::UpperExp + FromStr + PartialEq,
 {
   // Keep the original precision when formatting the significand.
   let number = value.into();
@@ -40,24 +41,30 @@ where
   if number.is_nan() || number == 0.0 {
     return format!("{value:?}");
   }
-  // Use the shortest precision, then format at that precision to break ties
-  // toward an even last digit as Java does.
-  if (1e-3..1e7).contains(&number.abs()) {
+  // At the shortest precision, prefer the nearest decimal with ties to even.
+  let (shortest, nearest) = if (1e-3..1e7).contains(&number.abs()) {
     let decimal = format!("{value:?}");
     let precision = decimal
       .split_once('.')
       .map_or(1, |(_, fraction)| fraction.len());
-    return format!("{value:.precision$}");
-  }
+    (decimal, format!("{value:.precision$}"))
+  } else {
+    // Scientific notation retains at least one digit after the decimal point.
+    let scientific = format!("{value:E}");
+    let precision = scientific
+      .split_once('E')
+      .and_then(|(significand, _)| significand.split_once('.'))
+      .map_or(1, |(_, fraction)| fraction.len());
+    (scientific, format!("{value:.precision$E}"))
+  };
 
-  // Java uses scientific notation outside this range and retains at least
-  // one digit after the decimal point.
-  let scientific = format!("{value:E}");
-  let precision = scientific
-    .split_once('E')
-    .and_then(|(significand, _)| significand.split_once('.'))
-    .map_or(1, |(_, fraction)| fraction.len());
-  format!("{value:.precision$E}")
+  // At a power of two the spacing can be asymmetric. Only consider a
+  // different decimal if it rounds back to the original float.
+  if nearest == shortest || nearest.parse::<T>().is_ok_and(|n| n == value) {
+    nearest
+  } else {
+    shortest
+  }
 }
 
 #[derive(Debug, Clone)]
