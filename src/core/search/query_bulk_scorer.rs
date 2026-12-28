@@ -384,6 +384,7 @@ macro_rules! convert_bulk_enum {
     }
   };
 }
+convert_bulk_enum!(BulkScorerEnum3, A: A1, B: B1, C: C1);
 convert_bulk_enum!(BulkScorerEnum4, A: A1, B: B1, C: C1, D: D1);
 
 #[cfg(test)]

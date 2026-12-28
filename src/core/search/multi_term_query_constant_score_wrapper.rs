@@ -24,25 +24,22 @@ use crate::core::index::term_states::TermStates;
 use crate::core::index::terms::{Terms, TermsPosting};
 use crate::core::index::terms_enum::TermsEnum;
 use crate::core::search::abstract_multi_term_query_constant_score_wrapper::{
-  MultiTermRewritingWeight, RewritingWeight, RewritingWeightBase, TermAndState,
+  AbstractMultiTermQueryConstantScoreWrapper, RewritingWeight, RewritingWeightBase, TermAndState,
   WeightOrDocIdSetIterator, rewrite,
 };
-use crate::core::search::boolean_clause::Occur;
 use crate::core::search::constant_score_query::ConstantScoreQuery;
 use crate::core::search::index_searcher::IndexSearcher;
-use crate::core::search::multi_term_query::{
-  MultiTermQuery, MultiTermQuerySet, dispatch_multi_term_query,
-};
-use crate::core::search::query::QueryBase;
+use crate::core::search::multi_term_query::{MultiTermQuerySet, dispatch_multi_term_query};
+use crate::core::search::query::{QueryBase, QueryWeight};
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::term_query::TermQuery;
 use crate::core::util::HasIdentity;
+use crate::core::util::accountable::Accountable;
 use crate::core::util::doc_id_set_builder::{DocIdSetBuilder, OwnedDocIdSetBuilderIterator};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt::{Debug, Formatter};
-use std::hash::Hash;
 use std::sync::Arc;
 
 /// This struct implements the logic behind [`ConstantScoreRewrite`](crate::core::search::multi_term_query::ConstantScoreRewrite).
@@ -50,47 +47,60 @@ use std::sync::Arc;
 /// It attempts to rewrite per-segment into a boolean query that produces a
 /// constant score. If that is not possible, it falls back to accumulating
 /// matches into a bit set and building a [`Scorer`](crate::core::search::scorer::Scorer) on top of that bit set.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct MultiTermQueryConstantScoreWrapper {
-  q: MultiTermQuerySet,
-  id: Identity,
+  base: AbstractMultiTermQueryConstantScoreWrapper,
 }
+
 impl MultiTermQueryConstantScoreWrapper {
-  pub fn new<T>(q: T) -> Self
-  where
-    T: Into<MultiTermQuerySet>,
-  {
+  pub fn new<T: Into<MultiTermQuerySet>>(query: T) -> Self {
     Self {
-      q: q.into(),
-      id: Identity::new(),
+      base: AbstractMultiTermQueryConstantScoreWrapper::new(query.into()),
     }
+  }
+
+  /// Returns the encapsulated query.
+  pub fn get_query(&self) -> &MultiTermQuerySet {
+    self.base.get_query()
+  }
+
+  /// Returns the field name for this query.
+  pub fn get_field(&self) -> &str {
+    self.base.get_field()
   }
 }
 
 impl Debug for MultiTermQueryConstantScoreWrapper {
   fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-    match self.to_string("") {
-      Ok(s) => write!(f, "{}", s),
-      Err(_) => Err(std::fmt::Error),
-    }
+    self.base.fmt(f)
   }
 }
 
 impl HasIdentity for MultiTermQueryConstantScoreWrapper {
   fn identity(&self) -> &Identity {
-    &self.id
+    self.base.identity()
+  }
+}
+
+impl Accountable for MultiTermQueryConstantScoreWrapper {
+  fn ram_bytes_used(&self) -> Result<i64> {
+    self.base.ram_bytes_used()
   }
 }
 
 impl QueryBase for MultiTermQueryConstantScoreWrapper {
   type Weight<IRC, SIM>
-    = MultiTermRewritingWeight
+    = QueryWeight<IRC, SIM>
   where
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
   fn to_string(&self, field: &str) -> Result<String> {
-    self.q.to_string(field)
+    self.base.to_string(field)
+  }
+
+  fn visit<QV: QueryVisitor>(&self, visitor: &mut QV) -> Result<()> {
+    self.base.visit(visitor, self.into())
   }
 
   fn create_weight<IRC, SIM>(
@@ -103,84 +113,16 @@ impl QueryBase for MultiTermQueryConstantScoreWrapper {
     SIM: Similarity,
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
-    Self: Sized,
   {
-    let sub = StandardRewritingWeight;
-    match self.q {
-      MultiTermQuerySet::Prefix(q) => Ok(MultiTermRewritingWeight::Prefix(RewritingWeight::new(
-        boost,
-        *score_mode,
-        q,
-        sub.into(),
-      ))),
-      MultiTermQuerySet::TermRange(q) => Ok(MultiTermRewritingWeight::TermRange(
-        RewritingWeight::new(boost, *score_mode, q, sub.into()),
-      )),
-      MultiTermQuerySet::Automaton(q) => Ok(MultiTermRewritingWeight::Automaton(
-        RewritingWeight::new(boost, *score_mode, q, sub.into()),
-      )),
-      MultiTermQuerySet::Fuzzy(q) => Ok(MultiTermRewritingWeight::Fuzzy(RewritingWeight::new(
-        boost,
-        *score_mode,
-        q,
-        sub.into(),
-      ))),
-      MultiTermQuerySet::TermInSet(q) => Ok(MultiTermRewritingWeight::TermInSet(
-        RewritingWeight::new(boost, *score_mode, q, sub.into()),
-      )),
-      MultiTermQuerySet::Wildcard(q) => Ok(MultiTermRewritingWeight::Wildcard(
-        RewritingWeight::new(boost, *score_mode, q, sub.into()),
-      )),
-      MultiTermQuerySet::Regexp(q) => Ok(MultiTermRewritingWeight::Regexp(RewritingWeight::new(
-        boost,
-        *score_mode,
-        q,
-        sub.into(),
-      ))),
-      #[cfg(test)]
-      MultiTermQuerySet::BoostChecking(q) => Ok(MultiTermRewritingWeight::BoostChecking(
-        RewritingWeight::new(boost, *score_mode, q, sub.into()),
-      )),
-      #[cfg(test)]
-      MultiTermQuerySet::DumbPrefix(q) => Ok(MultiTermRewritingWeight::DumbPrefix(
-        RewritingWeight::new(boost, *score_mode, q, sub.into()),
-      )),
-      #[cfg(test)]
-      MultiTermQuerySet::DumbRegexp(q) => Ok(MultiTermRewritingWeight::DumbRegexp(
-        RewritingWeight::new(boost, *score_mode, q, sub.into()),
-      )),
-    }
+    Ok(dispatch_multi_term_query!(self.base.query, |query| {
+      RewritingWeight::new(query, boost, *score_mode, StandardRewritingWeight).into()
+    }))
   }
+}
 
-  fn visit<QV>(&self, visitor: &mut QV) -> Result<()>
-  where
-    QV: QueryVisitor,
-  {
-    let field = dispatch_multi_term_query!(&self.q, |query| query.get_field());
-    if visitor.accept_field(field) {
-      let query = self.into();
-      let mut visitor = visitor.get_sub_visitor(Occur::Filter, query);
-      self.q.visit(&mut visitor)?;
-    }
-    Ok(())
-  }
-}
-impl Hash for MultiTermQueryConstantScoreWrapper {
-  fn hash<H>(&self, state: &mut H)
-  where
-    H: std::hash::Hasher,
-  {
-    self.q.hash(state);
-  }
-}
-impl PartialEq for MultiTermQueryConstantScoreWrapper {
-  fn eq(&self, other: &Self) -> bool {
-    self.q == other.q
-  }
-}
-impl Eq for MultiTermQueryConstantScoreWrapper {}
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Copy)]
 pub struct StandardRewritingWeight;
+
 impl RewritingWeightBase for StandardRewritingWeight {
   type Iter<T>
     = OwnedDocIdSetBuilderIterator
@@ -190,11 +132,11 @@ impl RewritingWeightBase for StandardRewritingWeight {
 
   fn rewrite_inner<T, TE, IRC, SIM>(
     &self,
+    context: &LeafReaderContext<IRCLeafReader<IRC>>,
     field_doc_count: i32,
     terms: &mut T,
     terms_enum: &mut TE,
     collected_terms: &[TermAndState],
-    context: &LeafReaderContext<IRCLeafReader<IRC>>,
     searcher: &IndexSearcher<IRC, SIM>,
     field: &str,
     score_mode: &ScoreMode,
@@ -263,7 +205,7 @@ impl RewritingWeightBase for StandardRewritingWeight {
 
         let rewritten = searcher.rewrite(q)?;
         let weight = rewritten.create_weight(searcher, score_mode, score)?;
-        return Ok(WeightOrDocIdSetIterator::from_weight(weight));
+        return Ok(WeightOrDocIdSetIterator::Weight(weight));
       }
 
       builder.add_disi(
@@ -279,12 +221,6 @@ impl RewritingWeightBase for StandardRewritingWeight {
 
     let iterator = builder.build_iterator()?;
 
-    Ok(WeightOrDocIdSetIterator::from_iterator(iterator))
-  }
-}
-
-impl crate::core::util::accountable::Accountable for MultiTermQueryConstantScoreWrapper {
-  fn ram_bytes_used(&self) -> crate::core::util::error::lucene_error::Result<i64> {
-    Ok(crate::core::util::ram_usage_estimator::QUERY_DEFAULT_RAM_BYTES_USED)
+    Ok(WeightOrDocIdSetIterator::Iterator(iterator))
   }
 }

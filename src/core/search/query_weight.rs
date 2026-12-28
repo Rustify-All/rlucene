@@ -17,7 +17,10 @@
 //! Closed built-in weights; recursive children retain concrete enum types.
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
 use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight;
 use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::multi_term_query_constant_score_blended_wrapper::BlendedRewritingWeight;
+use crate::core::search::multi_term_query_constant_score_wrapper::StandardRewritingWeight;
 use crate::core::search::query::QueryRef;
 use crate::core::search::query::{QueryWeightSs, QueryWeightSsBulkScorer, QueryWeightSsScorer};
 use crate::core::search::segment_cacheable::SegmentCacheable;
@@ -141,13 +144,20 @@ define_nodes! {
     SpanWithin: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_within_query::SpanWithinWeight<SIM>, SIM>,
     IndexOrDocValues: search::index_or_doc_values_query::IndexOrDocValuesQueryWeight<IRC, SIM>,
     Synonym: search::synonym_query::SynonymWeight<SIM>,
-    RewritePrefix: search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight<search::prefix_query::PrefixQuery>,
-    RewriteFuzzy: search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight<search::fuzzy_query::FuzzyQuery>,
-    RewriteAutomaton: search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight<search::automaton_query::AutomatonQuery>,
-    RewriteRegexp: search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight<search::regexp_query::RegexpQuery>,
-    RewriteWildcard: search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight<search::wildcard_query::WildcardQuery>,
-    RewriteTermRange: search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight<search::term_range_query::TermRangeQuery>,
-    RewriteTermSet: search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight<search::term_in_set_query::TermInSetQuery>,
+    StandardRewritePrefix: RewritingWeight<search::prefix_query::PrefixQuery, StandardRewritingWeight>,
+    BlendedRewritePrefix: RewritingWeight<search::prefix_query::PrefixQuery, BlendedRewritingWeight>,
+    StandardRewriteFuzzy: RewritingWeight<search::fuzzy_query::FuzzyQuery, StandardRewritingWeight>,
+    BlendedRewriteFuzzy: RewritingWeight<search::fuzzy_query::FuzzyQuery, BlendedRewritingWeight>,
+    StandardRewriteAutomaton: RewritingWeight<search::automaton_query::AutomatonQuery, StandardRewritingWeight>,
+    BlendedRewriteAutomaton: RewritingWeight<search::automaton_query::AutomatonQuery, BlendedRewritingWeight>,
+    StandardRewriteRegexp: RewritingWeight<search::regexp_query::RegexpQuery, StandardRewritingWeight>,
+    BlendedRewriteRegexp: RewritingWeight<search::regexp_query::RegexpQuery, BlendedRewritingWeight>,
+    StandardRewriteWildcard: RewritingWeight<search::wildcard_query::WildcardQuery, StandardRewritingWeight>,
+    BlendedRewriteWildcard: RewritingWeight<search::wildcard_query::WildcardQuery, BlendedRewritingWeight>,
+    StandardRewriteTermRange: RewritingWeight<search::term_range_query::TermRangeQuery, StandardRewritingWeight>,
+    BlendedRewriteTermRange: RewritingWeight<search::term_range_query::TermRangeQuery, BlendedRewritingWeight>,
+    StandardRewriteTermSet: RewritingWeight<search::term_in_set_query::TermInSetQuery, StandardRewritingWeight>,
+    BlendedRewriteTermSet: RewritingWeight<search::term_in_set_query::TermInSetQuery, BlendedRewritingWeight>,
     DoubleRangeSlowRange: document::binary_range_field_range_query::BinaryRangeFieldRangeWeight<document::double_range_slow_range_query::DoubleRangeSlowRangeQuery>,
     FloatRangeSlowRange: document::binary_range_field_range_query::BinaryRangeFieldRangeWeight<document::float_range_slow_range_query::FloatRangeSlowRangeQuery>,
     IntRangeSlowRange: document::binary_range_field_range_query::BinaryRangeFieldRangeWeight<document::int_range_slow_range_query::IntRangeSlowRangeQuery>,
@@ -173,9 +183,12 @@ define_nodes! {
     #[cfg(test)] MaxScoreWrapperQueryWeight: crate::test_framework::core::search::query::MaxScoreWrapperQueryWeight<IRC, SIM>,
     #[cfg(test)] BlockScoreWeight: crate::test_framework::core::search::block_score_query_wrapper::BlockScoreWeight<IRC, SIM>,
     #[cfg(test)] RandomApproximationWeight: crate::test_framework::core::search::random_approximation_query::RandomApproximationWeight<IRC, SIM>,
-    #[cfg(test)] RewriteBoostCheckingQuery: search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight<crate::test_framework::core::search::multi_term::BoostCheckingQuery>,
-    #[cfg(test)] RewriteDumbPrefixQuery: search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight<crate::test_framework::core::search::multi_term::DumbPrefixQuery>,
-    #[cfg(test)] RewriteDumbRegexpQuery: search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight<crate::test_framework::core::search::multi_term::DumbRegexpQuery>,
+    #[cfg(test)] StandardRewriteBoostCheckingQuery: RewritingWeight<crate::test_framework::core::search::multi_term::BoostCheckingQuery, StandardRewritingWeight>,
+    #[cfg(test)] BlendedRewriteBoostCheckingQuery: RewritingWeight<crate::test_framework::core::search::multi_term::BoostCheckingQuery, BlendedRewritingWeight>,
+    #[cfg(test)] StandardRewriteDumbPrefixQuery: RewritingWeight<crate::test_framework::core::search::multi_term::DumbPrefixQuery, StandardRewritingWeight>,
+    #[cfg(test)] BlendedRewriteDumbPrefixQuery: RewritingWeight<crate::test_framework::core::search::multi_term::DumbPrefixQuery, BlendedRewritingWeight>,
+    #[cfg(test)] StandardRewriteDumbRegexpQuery: RewritingWeight<crate::test_framework::core::search::multi_term::DumbRegexpQuery, StandardRewritingWeight>,
+    #[cfg(test)] BlendedRewriteDumbRegexpQuery: RewritingWeight<crate::test_framework::core::search::multi_term::DumbRegexpQuery, BlendedRewritingWeight>,
   }
   unified {
     FunctionMatch: crate::queries::function::function_match_query::FunctionMatchWeight<IRC, SIM>,

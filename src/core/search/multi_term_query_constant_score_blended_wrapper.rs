@@ -24,10 +24,9 @@ use crate::core::index::term_states::TermStates;
 use crate::core::index::terms::{Terms, TermsPosting};
 use crate::core::index::terms_enum::TermsEnum;
 use crate::core::search::abstract_multi_term_query_constant_score_wrapper::{
-  MultiTermRewritingWeight, RewritingWeight, RewritingWeightBase, TermAndState,
+  AbstractMultiTermQueryConstantScoreWrapper, RewritingWeight, RewritingWeightBase, TermAndState,
   WeightOrDocIdSetIterator, rewrite,
 };
-use crate::core::search::boolean_clause::Occur;
 use crate::core::search::constant_score_query::ConstantScoreQuery;
 use crate::core::search::constant_score_scorer::ConstantScoreScorer;
 use crate::core::search::disi_priority_queue::DisiPriorityQueue;
@@ -35,67 +34,81 @@ use crate::core::search::disi_wrapper::DisiWrapper;
 use crate::core::search::disjunction_disi_approximation::DisjunctionDISIApproximation;
 use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, DocIdSetIteratorEnum2};
 use crate::core::search::index_searcher::IndexSearcher;
-use crate::core::search::multi_term_query::{
-  MultiTermQuery, MultiTermQuerySet, dispatch_multi_term_query,
-};
-use crate::core::search::query::QueryBase;
+use crate::core::search::multi_term_query::{MultiTermQuerySet, dispatch_multi_term_query};
+use crate::core::search::query::{QueryBase, QueryWeight};
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::term_query::TermQuery;
 use crate::core::util::HasIdentity;
+use crate::core::util::accountable::Accountable;
 use crate::core::util::doc_id_set_builder::{DocIdSetBuilder, OwnedDocIdSetBuilderIterator};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use std::fmt::{Debug, Formatter};
-use std::hash::Hash;
 use std::sync::Arc;
+
+// Postings lists at or below this threshold are always pre-processed into a bit set.
+const POSTINGS_PRE_PROCESS_THRESHOLD: i32 = 512;
 
 /// This struct implements the logic behind [`ConstantScoreBlendedRewrite`](crate::core::search::multi_term_query::ConstantScoreBlendedRewrite).
 ///
 /// It behaves similarly to a boolean-query-style rewrite for a limited number of the
 /// highest-cost terms, while rewriting the remaining lower-cost terms into a filter bitset.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct MultiTermQueryConstantScoreBlendedWrapper {
-  q: MultiTermQuerySet,
-  id: Identity,
+  base: AbstractMultiTermQueryConstantScoreWrapper,
 }
+
 impl MultiTermQueryConstantScoreBlendedWrapper {
-  pub fn new<T>(q: T) -> Self
-  where
-    T: Into<MultiTermQuerySet>,
-  {
+  pub fn new<T: Into<MultiTermQuerySet>>(query: T) -> Self {
     Self {
-      q: q.into(),
-      id: Identity::new(),
+      base: AbstractMultiTermQueryConstantScoreWrapper::new(query.into()),
     }
+  }
+
+  /// Returns the encapsulated query.
+  pub fn get_query(&self) -> &MultiTermQuerySet {
+    self.base.get_query()
+  }
+
+  /// Returns the field name for this query.
+  pub fn get_field(&self) -> &str {
+    self.base.get_field()
   }
 }
 
 impl Debug for MultiTermQueryConstantScoreBlendedWrapper {
   fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-    match self.to_string("") {
-      Ok(s) => write!(f, "{}", s),
-      Err(_) => Err(std::fmt::Error),
-    }
+    self.base.fmt(f)
   }
 }
 
 impl HasIdentity for MultiTermQueryConstantScoreBlendedWrapper {
   fn identity(&self) -> &Identity {
-    &self.id
+    self.base.identity()
+  }
+}
+
+impl Accountable for MultiTermQueryConstantScoreBlendedWrapper {
+  fn ram_bytes_used(&self) -> Result<i64> {
+    self.base.ram_bytes_used()
   }
 }
 
 impl QueryBase for MultiTermQueryConstantScoreBlendedWrapper {
   type Weight<IRC, SIM>
-    = MultiTermRewritingWeight
+    = QueryWeight<IRC, SIM>
   where
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
   fn to_string(&self, field: &str) -> Result<String> {
-    self.q.to_string(field)
+    self.base.to_string(field)
+  }
+
+  fn visit<QV: QueryVisitor>(&self, visitor: &mut QV) -> Result<()> {
+    self.base.visit(visitor, self.into())
   }
 
   fn create_weight<IRC, SIM>(
@@ -108,85 +121,16 @@ impl QueryBase for MultiTermQueryConstantScoreBlendedWrapper {
     SIM: Similarity,
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
-    Self: Sized,
   {
-    let sub = BlendedRewritingWeight;
-    match self.q {
-      MultiTermQuerySet::Prefix(q) => Ok(MultiTermRewritingWeight::Prefix(RewritingWeight::new(
-        boost,
-        *score_mode,
-        q,
-        sub.into(),
-      ))),
-      MultiTermQuerySet::TermRange(q) => Ok(MultiTermRewritingWeight::TermRange(
-        RewritingWeight::new(boost, *score_mode, q, sub.into()),
-      )),
-      MultiTermQuerySet::Automaton(q) => Ok(MultiTermRewritingWeight::Automaton(
-        RewritingWeight::new(boost, *score_mode, q, sub.into()),
-      )),
-      MultiTermQuerySet::Fuzzy(q) => Ok(MultiTermRewritingWeight::Fuzzy(RewritingWeight::new(
-        boost,
-        *score_mode,
-        q,
-        sub.into(),
-      ))),
-      MultiTermQuerySet::TermInSet(q) => Ok(MultiTermRewritingWeight::TermInSet(
-        RewritingWeight::new(boost, *score_mode, q, sub.into()),
-      )),
-      MultiTermQuerySet::Wildcard(q) => Ok(MultiTermRewritingWeight::Wildcard(
-        RewritingWeight::new(boost, *score_mode, q, sub.into()),
-      )),
-      MultiTermQuerySet::Regexp(q) => Ok(MultiTermRewritingWeight::Regexp(RewritingWeight::new(
-        boost,
-        *score_mode,
-        q,
-        sub.into(),
-      ))),
-      #[cfg(test)]
-      MultiTermQuerySet::BoostChecking(q) => Ok(MultiTermRewritingWeight::BoostChecking(
-        RewritingWeight::new(boost, *score_mode, q, sub.into()),
-      )),
-      #[cfg(test)]
-      MultiTermQuerySet::DumbPrefix(q) => Ok(MultiTermRewritingWeight::DumbPrefix(
-        RewritingWeight::new(boost, *score_mode, q, sub.into()),
-      )),
-      #[cfg(test)]
-      MultiTermQuerySet::DumbRegexp(q) => Ok(MultiTermRewritingWeight::DumbRegexp(
-        RewritingWeight::new(boost, *score_mode, q, sub.into()),
-      )),
-    }
+    Ok(dispatch_multi_term_query!(self.base.query, |query| {
+      RewritingWeight::new(query, boost, *score_mode, BlendedRewritingWeight).into()
+    }))
   }
+}
 
-  fn visit<QV>(&self, visitor: &mut QV) -> Result<()>
-  where
-    QV: QueryVisitor,
-  {
-    let field = dispatch_multi_term_query!(&self.q, |query| query.get_field());
-    if visitor.accept_field(field) {
-      let query = self.into();
-      let mut visitor = visitor.get_sub_visitor(Occur::Filter, query);
-      self.q.visit(&mut visitor)?;
-    }
-    Ok(())
-  }
-}
-impl Hash for MultiTermQueryConstantScoreBlendedWrapper {
-  fn hash<H>(&self, state: &mut H)
-  where
-    H: std::hash::Hasher,
-  {
-    self.q.hash(state);
-  }
-}
-impl PartialEq for MultiTermQueryConstantScoreBlendedWrapper {
-  fn eq(&self, other: &Self) -> bool {
-    self.q == other.q
-  }
-}
-impl Eq for MultiTermQueryConstantScoreBlendedWrapper {}
-
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Copy)]
 pub struct BlendedRewritingWeight;
+
 impl RewritingWeightBase for BlendedRewritingWeight {
   type Iter<T>
     = DisjunctionDISIApproximation<
@@ -202,11 +146,11 @@ impl RewritingWeightBase for BlendedRewritingWeight {
 
   fn rewrite_inner<T, TE, IRC, SIM>(
     &self,
+    context: &LeafReaderContext<IRCLeafReader<IRC>>,
     field_doc_count: i32,
     terms: &mut T,
     terms_enum: &mut TE,
     collected_terms: &[TermAndState],
-    context: &LeafReaderContext<IRCLeafReader<IRC>>,
     searcher: &IndexSearcher<IRC, SIM>,
     field: &str,
     score_mode: &ScoreMode,
@@ -222,8 +166,7 @@ impl RewritingWeightBase for BlendedRewritingWeight {
   {
     let max_doc = context.reader().max_doc()?;
     let mut other_terms = DocIdSetBuilder::from_terms(max_doc, terms)?;
-    let cmp = PostingsEnumCmp::new(vec![]);
-    let mut high_frequency_terms = PriorityQueue::new(collected_terms.len(), cmp)?;
+    let mut high_frequency_terms = PriorityQueue::new(collected_terms.len(), PostingsEnumCmp)?;
     // Handle the already-collected terms:
     let mut reuse = None;
     if !collected_terms.is_empty() {
@@ -245,12 +188,12 @@ impl RewritingWeightBase for BlendedRewritingWeight {
               .ok_or_else(|| LuceneError::illegal_state("missing postings cursor"))?,
           )?;
         } else {
-          high_frequency_terms
-            .compare
-            .postings_enum
-            .push(reuse.take());
-          let idx = high_frequency_terms.compare.postings_enum.len() - 1;
-          high_frequency_terms.add(idx)?;
+          // The queued postings have not been consumed, so they cannot be reused.
+          high_frequency_terms.add(
+            reuse
+              .take()
+              .ok_or_else(|| LuceneError::illegal_state("missing postings cursor"))?,
+          )?;
         }
       }
     }
@@ -264,6 +207,7 @@ impl RewritingWeightBase for BlendedRewritingWeight {
       if !reused {
         reuse = Some(terms_enum.postings_with_flags(reuse.take(), NONE as i32)?);
       }
+      // A term covering every document with a field value makes all other terms redundant.
       let doc_freq = terms_enum.doc_freq()?;
 
       if field_doc_count == doc_freq {
@@ -281,8 +225,7 @@ impl RewritingWeightBase for BlendedRewritingWeight {
 
         let rewritten = searcher.rewrite(q)?;
         let weight = rewritten.create_weight(searcher, score_mode, score)?;
-        let v = WeightOrDocIdSetIterator::from_weight(weight);
-        return Ok(v);
+        return Ok(WeightOrDocIdSetIterator::Weight(weight));
       }
 
       if doc_freq <= POSTINGS_PRE_PROCESS_THRESHOLD {
@@ -292,27 +235,15 @@ impl RewritingWeightBase for BlendedRewritingWeight {
             .ok_or_else(|| LuceneError::illegal_state("missing postings cursor"))?,
         )?;
       } else {
-        high_frequency_terms
-          .compare
-          .postings_enum
-          .push(reuse.take());
-        let idx = high_frequency_terms.compare.postings_enum.len() - 1;
-        let dropped = high_frequency_terms.insert_with_overflow(idx)?;
-
-        if let Some(dropped_idx) = dropped {
-          // The just-added posting is no longer referenced by the queue when rejected.
-          let mut dropped_pe = if dropped_idx == idx {
-            high_frequency_terms.compare.postings_enum.pop().flatten()
-          } else {
-            high_frequency_terms.compare.postings_enum[dropped_idx].take()
-          }
-          .ok_or_else(|| LuceneError::illegal_state("posting enum is None"))?;
-          other_terms.add_disi(&mut dropped_pe)?;
-          // Reuse the postings that drop out of the PQ. Note that `dropped` will be None here
-          // if nothing is evicted, meaning we will _not_ reuse any postings (which is intentional
-          // since we can't reuse postings that are in the PQ).
-          reuse = Some(dropped_pe);
+        let postings = reuse
+          .take()
+          .ok_or_else(|| LuceneError::illegal_state("missing postings cursor"))?;
+        let mut dropped = high_frequency_terms.insert_with_overflow(postings)?;
+        if let Some(postings) = &mut dropped {
+          other_terms.add_disi(postings)?;
         }
+        // Only postings evicted from the queue can be reused on the next iteration.
+        reuse = dropped;
       }
 
       if terms_enum.next()?.is_none() {
@@ -323,13 +254,7 @@ impl RewritingWeightBase for BlendedRewritingWeight {
     let mut subs = DisiPriorityQueue::new(size);
 
     let mut all_scorers = Vec::with_capacity(size);
-    for (idx, pe) in high_frequency_terms
-      .compare
-      .postings_enum
-      .into_iter()
-      .flatten()
-      .enumerate()
-    {
+    for (idx, pe) in high_frequency_terms.iter().enumerate() {
       let scorer = wrap_with_dummy_scorer(DocIdSetIteratorEnum2::B(pe));
       all_scorers.push(DisiWrapper::new(scorer)?);
       subs.add(idx, all_scorers.as_slice());
@@ -338,13 +263,12 @@ impl RewritingWeightBase for BlendedRewritingWeight {
     all_scorers.push(DisiWrapper::new(scorer)?);
     let len = all_scorers.len() - 1;
     subs.add(len, all_scorers.as_slice());
-    let v = WeightOrDocIdSetIterator::from_iterator(DisjunctionDISIApproximation::new(
-      subs,
-      all_scorers,
-    )?);
+    let v =
+      WeightOrDocIdSetIterator::Iterator(DisjunctionDISIApproximation::new(subs, all_scorers)?);
     Ok(v)
   }
 }
+
 /// Wrap a DISI with a "dummy" scorer so we can directly reuse [`DisiWrapper`] and
 /// [`DisjunctionDISIApproximation`] without modification.
 ///
@@ -361,33 +285,11 @@ where
 {
   ConstantScoreScorer::from_plain_disi(1.0f32, disi)
 }
-const POSTINGS_PRE_PROCESS_THRESHOLD: i32 = 16;
-struct PostingsEnumCmp<PE> {
-  // for easy taken
-  postings_enum: Vec<Option<PE>>,
-}
-impl<PE> PostingsEnumCmp<PE> {
-  fn new(postings_enum: Vec<Option<PE>>) -> Self {
-    Self { postings_enum }
-  }
-}
-impl<PE> Compare<usize> for PostingsEnumCmp<PE>
-where
-  PE: PostingsEnum,
-{
-  fn less_than(&self, a: &usize, b: &usize) -> Result<bool> {
-    let l = self.postings_enum[*a]
-      .as_ref()
-      .ok_or_else(|| LuceneError::illegal_state("posting enum is None"))?;
-    let r = self.postings_enum[*b]
-      .as_ref()
-      .ok_or_else(|| LuceneError::illegal_state("posting enum is None"))?;
-    Ok(l.cost()? < r.cost()?)
-  }
-}
 
-impl crate::core::util::accountable::Accountable for MultiTermQueryConstantScoreBlendedWrapper {
-  fn ram_bytes_used(&self) -> crate::core::util::error::lucene_error::Result<i64> {
-    Ok(crate::core::util::ram_usage_estimator::QUERY_DEFAULT_RAM_BYTES_USED)
+struct PostingsEnumCmp;
+
+impl<PE: PostingsEnum> Compare<PE> for PostingsEnumCmp {
+  fn less_than(&self, a: &PE, b: &PE) -> Result<bool> {
+    Ok(a.cost()? < b.cost()?)
   }
 }

@@ -37,7 +37,7 @@ use crate::core::util::automation::operations::Operations;
 use crate::core::util::error::lucene_error::Result;
 use crate::test::core::search::test_base_range_filter;
 use crate::test::core::search::test_base_range_filter::pad;
-use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
+use crate::test_framework::core::analysis::mock_analyzer::{MockAnalyzer, WHITESPACE};
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::query_utils::QueryUtils;
 use crate::test_framework::core::util::DefaultIndexSearchCR;
@@ -121,7 +121,7 @@ where
   ];
 
   let small = new_directory_shared(random)?;
-  let analyzer = MockAnalyzer::new(random);
+  let analyzer = MockAnalyzer::with_automaton(random, WHITESPACE.clone(), false);
   let mut config = new_index_writer_config_with_analyzer(random, analyzer)?;
   config.set_merge_policy(new_log_merge_policy(random)?);
   let writer = RandomIndexWriter::with_config(random, small.clone(), config);

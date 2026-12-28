@@ -19,6 +19,8 @@ use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::multi_term_query_constant_score_blended_wrapper::BlendedRewritingWeight;
+use crate::core::search::multi_term_query_constant_score_wrapper::StandardRewritingWeight;
 use crate::core::search::query::{QueryWeightSsBulkScorer, QueryWeightSsScorer};
 use crate::core::search::scorer_supplier::ScorerSupplier;
 use crate::core::search::similarities_impl::similarities::Similarity;
@@ -27,13 +29,14 @@ use crate::core::{document, search};
 
 type PointValues<IRC> = <IRCLeafReader<IRC> as LeafReader>::PointValues;
 #[cfg(not(test))]
-type RewriteSupplier<IRC, Q> =
+type RewriteSupplier<IRC, Q, R> =
   search::abstract_multi_term_query_constant_score_wrapper::ScorerSupplierImpl<
     std::rc::Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>,
     <Q as search::multi_term_query::MultiTermQuery>::TermsEnum<
       std::rc::Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>,
     >,
     Q,
+    R,
   >;
 type FilteredVectorSupplier<IRC, SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity> = search::abstract_vector_similarity_query::VectorSimilarityScorerSupplier<
   search::abstract_vector_similarity_query::FilteredDocIdSetIteratorImpl1<
@@ -96,14 +99,22 @@ define_nodes! {
     MergePoint: search::point_in_set_query::MergePointScorerSupplier<PointValues<IRC>>,
     SinglePoint: search::point_in_set_query::SinglePointScorerSupplier<PointValues<IRC>>,
     Synonym: search::synonym_query::SynonymScorerSupplier<IRCLeafReader<IRC>, SIM>,
-    #[cfg(test)] Rewrite: crate::test_framework::core::search::multi_term::RewriteSupplier<std::rc::Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>>,
-    #[cfg(not(test))] RewritePrefix: RewriteSupplier<IRC, search::prefix_query::PrefixQuery>,
-    #[cfg(not(test))] RewriteFuzzy: RewriteSupplier<IRC, search::fuzzy_query::FuzzyQuery>,
-    #[cfg(not(test))] RewriteAutomaton: RewriteSupplier<IRC, search::automaton_query::AutomatonQuery>,
-    #[cfg(not(test))] RewriteRegexp: RewriteSupplier<IRC, search::regexp_query::RegexpQuery>,
-    #[cfg(not(test))] RewriteWildcard: RewriteSupplier<IRC, search::wildcard_query::WildcardQuery>,
-    #[cfg(not(test))] RewriteTermRange: RewriteSupplier<IRC, search::term_range_query::TermRangeQuery>,
-    #[cfg(not(test))] RewriteTermSet: RewriteSupplier<IRC, search::term_in_set_query::TermInSetQuery>,
+    #[cfg(test)] StandardRewrite: crate::test_framework::core::search::multi_term::RewriteSupplier<std::rc::Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>, StandardRewritingWeight>,
+    #[cfg(test)] BlendedRewrite: crate::test_framework::core::search::multi_term::RewriteSupplier<std::rc::Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>, BlendedRewritingWeight>,
+    #[cfg(not(test))] StandardRewritePrefix: RewriteSupplier<IRC, search::prefix_query::PrefixQuery, StandardRewritingWeight>,
+    #[cfg(not(test))] BlendedRewritePrefix: RewriteSupplier<IRC, search::prefix_query::PrefixQuery, BlendedRewritingWeight>,
+    #[cfg(not(test))] StandardRewriteFuzzy: RewriteSupplier<IRC, search::fuzzy_query::FuzzyQuery, StandardRewritingWeight>,
+    #[cfg(not(test))] BlendedRewriteFuzzy: RewriteSupplier<IRC, search::fuzzy_query::FuzzyQuery, BlendedRewritingWeight>,
+    #[cfg(not(test))] StandardRewriteAutomaton: RewriteSupplier<IRC, search::automaton_query::AutomatonQuery, StandardRewritingWeight>,
+    #[cfg(not(test))] BlendedRewriteAutomaton: RewriteSupplier<IRC, search::automaton_query::AutomatonQuery, BlendedRewritingWeight>,
+    #[cfg(not(test))] StandardRewriteRegexp: RewriteSupplier<IRC, search::regexp_query::RegexpQuery, StandardRewritingWeight>,
+    #[cfg(not(test))] BlendedRewriteRegexp: RewriteSupplier<IRC, search::regexp_query::RegexpQuery, BlendedRewritingWeight>,
+    #[cfg(not(test))] StandardRewriteWildcard: RewriteSupplier<IRC, search::wildcard_query::WildcardQuery, StandardRewritingWeight>,
+    #[cfg(not(test))] BlendedRewriteWildcard: RewriteSupplier<IRC, search::wildcard_query::WildcardQuery, BlendedRewritingWeight>,
+    #[cfg(not(test))] StandardRewriteTermRange: RewriteSupplier<IRC, search::term_range_query::TermRangeQuery, StandardRewritingWeight>,
+    #[cfg(not(test))] BlendedRewriteTermRange: RewriteSupplier<IRC, search::term_range_query::TermRangeQuery, BlendedRewritingWeight>,
+    #[cfg(not(test))] StandardRewriteTermSet: RewriteSupplier<IRC, search::term_in_set_query::TermInSetQuery, StandardRewritingWeight>,
+    #[cfg(not(test))] BlendedRewriteTermSet: RewriteSupplier<IRC, search::term_in_set_query::TermInSetQuery, BlendedRewritingWeight>,
     VectorScores: search::abstract_vector_similarity_query::VectorSimilarityScorerSupplier<search::abstract_vector_similarity_query::DocsIteratorImpl>,
     VectorFiltered: FilteredVectorSupplier<IRC, SIM>,
     CacheMiss: search::lru_query_cache::ScorerSupplierImpl1<<IRCLeafReader<IRC> as LeafReader>::CacheHelper, IRC, SIM>,

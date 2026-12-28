@@ -25,7 +25,7 @@ use crate::core::index::base_composite_reader::{
   BCRStoredFieldsImpl, BCRTermVectorsImpl, BaseCompositeReader, BaseCompositeReaderBase,
 };
 use crate::core::index::composite_reader::CompositeReader;
-use crate::core::index::directory_reader::{DirectoryReader, DirectoryReaderBase};
+use crate::core::index::directory_reader::{self, DirectoryReader, DirectoryReaderBase};
 use crate::core::index::filter_directory_reader::{FilterDirectoryReader, SubReaderWrapper};
 use crate::core::index::filtered_terms_enum::FilteredTermsEnum;
 use crate::core::index::index_reader::{
@@ -33,6 +33,7 @@ use crate::core::index::index_reader::{
 };
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::index_writer::IndexWriter;
+use crate::core::index::index_writer_config::IndexWriterConfig;
 use crate::core::index::leaf_metadata::LeafMetaData;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::term::Term;
@@ -80,6 +81,7 @@ use rand::seq::SliceRandom;
 use std::borrow::Borrow;
 use std::collections::HashSet;
 use std::fmt::{Display, Formatter};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -93,17 +95,18 @@ fn test_all_docs_in_field_term() -> Result<()> {
   let writer = RandomIndexWriter::new(&mut random, dir.clone())?;
   let field = "f";
 
-  let dense_term_string = TestUtil::random_analysis_string(&mut random, 10, true);
-  let dense_term = new_bytes_ref_from_string(&mut random, &dense_term_string)?;
+  let dense_term =
+    BytesRef::<Vec<u8>>::from_string(&TestUtil::random_analysis_string(&mut random, 10, true));
 
   let mut random_terms = HashSet::new();
   while random_terms.len() < BOOLEAN_REWRITE_TERM_COUNT_THRESHOLD {
     let term_string = TestUtil::random_analysis_string(&mut random, 10, true);
-    random_terms.insert(new_bytes_ref_from_string(&mut random, &term_string)?);
+    random_terms.insert(BytesRef::<Vec<u8>>::from_string(&term_string));
   }
   assert_eq!(BOOLEAN_REWRITE_TERM_COUNT_THRESHOLD, random_terms.len());
   let other_terms: Vec<_> = random_terms.into_iter().collect();
 
+  // Every doc with a value for `field` will contain `denseTerm`:
   let num_docs = 10 * other_terms.len();
   for i in 0..num_docs {
     let mut doc = Document::new();
@@ -117,6 +120,7 @@ fn test_all_docs_in_field_term() -> Result<()> {
     writer.add_document(&mut random, doc)?;
   }
 
+  // Make sure there are some docs in the index that don't contain a value for the field at all:
   for _ in 0..100 {
     let mut doc = Document::new();
     doc.add(StringField::from_string("foo", "bar", Store::No)?);
@@ -124,6 +128,7 @@ fn test_all_docs_in_field_term() -> Result<()> {
 
   let reader = writer.get_reader(&mut random)?;
   let searcher = new_searcher(&mut random, reader)?;
+  writer.close(&mut random)?;
 
   let mut query_terms = other_terms;
   query_terms.push(dense_term);
@@ -132,8 +137,8 @@ fn test_all_docs_in_field_term() -> Result<()> {
   let top_docs = searcher.search(query, num_docs)?;
   assert_eq!(num_docs, top_docs.total_hits().value());
 
-  writer.close(&mut random)?;
-  Ok(())
+  searcher.get_index_reader().close()?;
+  dir.close()
 }
 
 #[test]
@@ -221,76 +226,99 @@ fn test_duel() -> Result<()> {
 fn test_returns_null_score_supplier() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
-  let writer = RandomIndexWriter::new(&mut random, dir)?;
-  for ch in 'a'..='z' {
-    let mut doc = Document::new();
-    let value = ch.to_string();
-    doc.add(KeywordField::from_string("id", value.clone(), Store::Yes)?);
-    doc.add(KeywordField::from_string("content", value, Store::Yes)?);
-    writer.add_document(&mut random, doc)?;
-  }
-  let reader = writer.get_reader(&mut random)?;
-  let searcher = new_searcher_with_reader(reader)?;
-  writer.close(&mut random)?;
+  let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
+    {
+      let writer = IndexWriter::new(dir.clone(), IndexWriterConfig::new()?)?;
+      let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
+        for ch in 'a'..='z' {
+          let mut doc = Document::new();
+          let value = ch.to_string();
+          doc.add(KeywordField::from_string("id", value.clone(), Store::Yes)?);
+          doc.add(KeywordField::from_string("content", value, Store::Yes)?);
+          writer.add_document(doc)?;
+        }
+        Ok(())
+      }));
+      IOUtils::use_or_suppress_caught_result(
+        result,
+        catch_unwind(AssertUnwindSafe(|| writer.close())),
+      )?;
+    }
 
-  let mut terms = Vec::with_capacity(26);
-  for ch in 'a'..='z' {
-    terms.push(new_bytes_ref_from_string(&mut random, &ch.to_string())?);
-  }
-  let query2: Query = TermInSetQuery::new("content", terms)?.into_query();
+    let reader = Arc::new(directory_reader::open(dir.clone())?);
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
+      let mut terms = Vec::with_capacity(26);
+      for ch in 'a'..='z' {
+        terms.push(new_bytes_ref_from_string(&mut random, &ch.to_string())?);
+      }
+      let query2: Query = TermInSetQuery::new("content", terms)?.into_query();
 
-  {
-    let query1: Query = TermInSetQuery::new(
-      "id",
-      vec![
-        new_bytes_ref_from_string(&mut random, "aaa")?,
-        new_bytes_ref_from_string(&mut random, "bbb")?,
-      ],
-    )?
-    .into_query();
-    let mut query_builder = BooleanQueryBuilder::new();
-    query_builder.add(query1.clone(), Occur::Filter)?;
-    query_builder.add(query2.clone(), Occur::Filter)?;
-    let bool_query: Query = query_builder.build().into();
+      {
+        // query1 doesn't match any documents
+        let query1: Query = TermInSetQuery::new(
+          "id",
+          vec![
+            new_bytes_ref_from_string(&mut random, "aaa")?,
+            new_bytes_ref_from_string(&mut random, "bbb")?,
+          ],
+        )?
+        .into_query();
+        let mut query_builder = BooleanQueryBuilder::new();
+        query_builder.add(query1.clone(), Occur::Filter)?;
+        query_builder.add(query2.clone(), Occur::Filter)?;
+        let bool_query: Query = query_builder.build().into();
 
-    let ctx = &searcher.get_leaf_contexts()?[0];
-    let rewritten_query1 = searcher.rewrite(query1)?;
-    let weight1 = searcher.create_weight(rewritten_query1, ScoreMode::Complete, 1.0)?;
-    let scorer_supplier1 = weight1.scorer_supplier(ctx, &searcher)?;
-    assert!(scorer_supplier1.is_none());
-    let rewritten_bool_query = searcher.rewrite(bool_query)?;
-    let weight = searcher.create_weight(rewritten_bool_query, ScoreMode::Complete, 1.0)?;
-    let scorer_supplier = weight.scorer_supplier(ctx, &searcher)?;
-    assert!(scorer_supplier.is_none());
-  }
+        let searcher = IndexSearcher::new(reader.clone().get_context()?)?;
+        let ctx = &searcher.get_leaf_contexts()?[0];
+        let rewritten_query1 = searcher.rewrite(query1)?;
+        let weight1 = searcher.create_weight(rewritten_query1, ScoreMode::Complete, 1.0)?;
+        let scorer_supplier1 = weight1.scorer_supplier(ctx, &searcher)?;
+        // As query1 doesn't match any documents, its scorerSupplier must be null.
+        assert!(scorer_supplier1.is_none());
+        let rewritten_bool_query = searcher.rewrite(bool_query)?;
+        let weight = searcher.create_weight(rewritten_bool_query, ScoreMode::Complete, 1.0)?;
+        let scorer_supplier = weight.scorer_supplier(ctx, &searcher)?;
+        // The scorerSupplier of a bool query where query1 is mandatory must be null.
+        assert!(scorer_supplier.is_none());
+      }
 
-  {
-    let query1: Query = TermInSetQuery::new(
-      "id",
-      vec![
-        new_bytes_ref_from_string(&mut random, "aaa")?,
-        new_bytes_ref_from_string(&mut random, "bbb")?,
-        new_bytes_ref_from_string(&mut random, "b")?,
-      ],
-    )?
-    .into_query();
-    let mut query_builder = BooleanQueryBuilder::new();
-    query_builder.add(query1.clone(), Occur::Filter)?;
-    query_builder.add(query2, Occur::Filter)?;
-    let bool_query: Query = query_builder.build().into();
+      {
+        // query1 matches some documents
+        let query1: Query = TermInSetQuery::new(
+          "id",
+          vec![
+            new_bytes_ref_from_string(&mut random, "aaa")?,
+            new_bytes_ref_from_string(&mut random, "bbb")?,
+            new_bytes_ref_from_string(&mut random, "b")?,
+          ],
+        )?
+        .into_query();
+        let mut query_builder = BooleanQueryBuilder::new();
+        query_builder.add(query1.clone(), Occur::Filter)?;
+        query_builder.add(query2, Occur::Filter)?;
+        let bool_query: Query = query_builder.build().into();
 
-    let ctx = &searcher.get_leaf_contexts()?[0];
-    let rewritten_query1 = searcher.rewrite(query1)?;
-    let weight1 = searcher.create_weight(rewritten_query1, ScoreMode::Complete, 1.0)?;
-    let scorer_supplier1 = weight1.scorer_supplier(ctx, &searcher)?;
-    assert!(scorer_supplier1.is_some());
-    let rewritten_bool_query = searcher.rewrite(bool_query)?;
-    let weight = searcher.create_weight(rewritten_bool_query, ScoreMode::Complete, 1.0)?;
-    let scorer_supplier = weight.scorer_supplier(ctx, &searcher)?;
-    assert!(scorer_supplier.is_some());
-  }
-
-  Ok(())
+        let searcher = IndexSearcher::new(reader.clone().get_context()?)?;
+        let ctx = &searcher.get_leaf_contexts()?[0];
+        let rewritten_query1 = searcher.rewrite(query1)?;
+        let weight1 = searcher.create_weight(rewritten_query1, ScoreMode::Complete, 1.0)?;
+        let scorer_supplier1 = weight1.scorer_supplier(ctx, &searcher)?;
+        // As query1 matches some documents, its scorerSupplier must not be null.
+        assert!(scorer_supplier1.is_some());
+        let rewritten_bool_query = searcher.rewrite(bool_query)?;
+        let weight = searcher.create_weight(rewritten_bool_query, ScoreMode::Complete, 1.0)?;
+        let scorer_supplier = weight.scorer_supplier(ctx, &searcher)?;
+        // The scorerSupplier of a bool query where query1 is mandatory must not be null.
+        assert!(scorer_supplier.is_some());
+      }
+      Ok(())
+    }));
+    IOUtils::use_or_suppress_caught_result(
+      result,
+      catch_unwind(AssertUnwindSafe(|| reader.close())),
+    )
+  }));
+  IOUtils::use_or_suppress_caught_result(result, catch_unwind(AssertUnwindSafe(|| dir.close())))
 }
 
 #[test]

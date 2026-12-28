@@ -582,11 +582,12 @@ pub mod rewrite {
     }
   }
 
-  pub type RewriteSupplier<T> =
+  pub type RewriteSupplier<T, R> =
     crate::core::search::abstract_multi_term_query_constant_score_wrapper::ScorerSupplierImpl<
       T,
       Box<dyn TermsEnum<PostingsEnum = TermsPosting<T>>>,
       (),
+      R,
     >;
 
   impl<P: PostingsEnum> TermsEnum for Box<dyn TermsEnum<PostingsEnum = P>> {

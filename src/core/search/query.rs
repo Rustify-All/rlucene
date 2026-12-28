@@ -560,11 +560,9 @@ impl QueryBase for Query {
         q.create_weight(searcher, score_mode, boost).map(Into::into)
       },
       Self::MultiTermQueryConstantScoreBlendedWrapper(q) => {
-        q.create_weight(searcher, score_mode, boost).map(Into::into)
+        q.create_weight(searcher, score_mode, boost)
       },
-      Self::MultiTermQueryConstantScoreWrapper(q) => {
-        q.create_weight(searcher, score_mode, boost).map(Into::into)
-      },
+      Self::MultiTermQueryConstantScoreWrapper(q) => q.create_weight(searcher, score_mode, boost),
       Self::NGramPhrase(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::Phrase(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::PhraseWildcard(q) => q.create_weight(searcher, score_mode, boost),
