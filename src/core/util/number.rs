@@ -209,3 +209,119 @@ impl_from_for_enum!(
     f64 => F64,
     BigInt => BigInt,
 );
+
+// Double.parseDouble accepts type suffixes and hexadecimal literals. Its named non-finite
+// values are case-sensitive.
+pub(crate) fn parse_java_double(word: &str) -> Option<f64> {
+  match word {
+    "NaN" | "+NaN" | "-NaN" => return Some(f64::NAN),
+    "Infinity" | "+Infinity" => return Some(f64::INFINITY),
+    "-Infinity" => return Some(f64::NEG_INFINITY),
+    _ => {},
+  }
+  let value = word.strip_suffix(['f', 'F', 'd', 'D']).unwrap_or(word);
+  let unsigned = value.strip_prefix(['-', '+']).unwrap_or(value);
+  if let Some(hex) = unsigned
+    .strip_prefix("0x")
+    .or_else(|| unsigned.strip_prefix("0X"))
+  {
+    let number = parse_hex_double(hex)?;
+    return Some(if value.starts_with('-') {
+      -number
+    } else {
+      number
+    });
+  }
+  if !unsigned.starts_with(|ch: char| ch.is_ascii_digit() || ch == '.') {
+    return None;
+  }
+  let number = value.parse().ok()?;
+  // Rust stops accumulating exponent digits at 0x10000. A long significand
+  // can cancel that exponent, even down to the subnormal range (1e-324).
+  // Combine the decimal point and exponent before rounding in that case.
+  if value.len() >= 0x10000 - 324
+    && let Some((significand, exponent)) = unsigned.split_once(['e', 'E'])
+  {
+    let scale = parse_exponent(exponent)?;
+    let point = significand.find('.').unwrap_or(significand.len());
+    let digits = significand.replace('.', "");
+    let significant = digits.trim_start_matches('0');
+    if !significant.is_empty() {
+      let leading_zeros = digits.len() - significant.len();
+      let scale = scale.saturating_add(point as i64 - leading_zeros as i64);
+      let sign = if value.starts_with('-') { "-" } else { "" };
+      let significant = significant.trim_end_matches('0');
+      return format!("{sign}0.{significant}e{scale}").parse().ok();
+    }
+  }
+  Some(number)
+}
+
+fn parse_exponent(exponent: &str) -> Option<i64> {
+  let digits = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+  if digits.is_empty() || !digits.bytes().all(|ch| ch.is_ascii_digit()) {
+    return None;
+  }
+  Some(exponent.parse::<i64>().unwrap_or_else(|_| {
+    if exponent.starts_with('-') {
+      i64::MIN
+    } else {
+      i64::MAX
+    }
+  }))
+}
+
+fn parse_hex_double(hex: &str) -> Option<f64> {
+  let (significand, exponent) = hex.split_once(['p', 'P'])?;
+  let mut scale = parse_exponent(exponent)?;
+  let mut bits = 0u64;
+  let mut has_digit = false;
+  let mut fraction = false;
+  let mut sticky = false;
+  for ch in significand.chars() {
+    if ch == '.' && !fraction {
+      fraction = true;
+      continue;
+    }
+    let digit = u64::from(ch.to_digit(16)?);
+    has_digit = true;
+    if fraction {
+      scale = scale.saturating_sub(4);
+    }
+    // Keep at least one guard bit beyond the 53 significant bits of a double.
+    if bits < 1 << 56 {
+      bits = (bits << 4) | digit;
+    } else {
+      sticky |= digit != 0;
+      scale = scale.saturating_add(4);
+    }
+  }
+  if !has_digit {
+    return None;
+  }
+  if bits == 0 {
+    return Some(0.0);
+  }
+  let top_bit = 63 - i64::from(bits.leading_zeros());
+  let exponent = scale.saturating_add(top_bit);
+  if exponent > 1023 {
+    return Some(f64::INFINITY);
+  }
+  if exponent < -1075 {
+    return Some(0.0);
+  }
+
+  // Round once to nearest, ties to even, including subnormals at the 2^-1074 quantum.
+  let shift = (top_bit - 52).max(-1074 - scale);
+  let mantissa = if shift > 0 {
+    let half = 1u64 << (shift - 1);
+    let tail = bits & ((1u64 << shift) - 1);
+    let kept = bits >> shift;
+    kept + u64::from(tail > half || (tail == half && (sticky || kept & 1 != 0)))
+  } else {
+    bits << -shift
+  };
+  // The leading bit of a normal significand supplies one unit of the biased exponent.
+  let base = ((exponent.max(-1022) + 1022) as u64) << 52;
+  Some(f64::from_bits(base + mantissa))
+}

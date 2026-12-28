@@ -29,7 +29,7 @@ use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
 
 /// Represents a lat/lon rectangle.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Rectangle {
   /// minimum latitude value (in degrees)
   pub min_lat: f64,

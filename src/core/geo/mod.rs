@@ -32,6 +32,7 @@ pub(crate) mod polygon2d;
 pub mod rectangle;
 pub(crate) mod rectangle2d;
 pub(crate) mod simple_geo_json_polygon_parser;
+pub mod simple_wkt_shape_parser;
 pub mod tessellator;
 pub mod xy_circle;
 pub mod xy_encoding_utils;
