@@ -127,10 +127,9 @@ impl PointInSetQuery {
         match prev.as_bytes().cmp(current.as_bytes()) {
           std::cmp::Ordering::Equal => continue,
           std::cmp::Ordering::Greater => {
-            return Err(LuceneError::illegal_argument(format!(
-              "values are out of order: saw {:?} before {:?}",
-              prev, current
-            )));
+            // Lucene 10.1 formats the previous BytesRefBuilder in the out-of-order
+            // error. Its hashCode() throws before IllegalArgumentException is built.
+            return Err(LuceneError::unsupported_operation(""));
           },
           std::cmp::Ordering::Less => {},
         }
@@ -368,43 +367,58 @@ where
       )));
     }
 
-    let max_doc = reader.max_doc()?;
     if query.num_dims == 1 {
+      // Merge the sorted indexed values with the queried set.
       Ok(Some(
-        Box::new(MergePointScorerSupplier::new(
-          self.base.score(),
-          self.score_mode,
+        MergePointScorerSupplier {
+          score: self.base.score(),
+          score_mode: self.score_mode,
           values,
-          max_doc,
-          query.field.clone(),
-          query.sorted_packed_points.clone(),
-          query.bytes_per_dim,
-        ))
+          max_doc: None,
+          field: query.field.clone(),
+          sorted_packed_points: query.sorted_packed_points.clone(),
+          bytes_per_dim: query.bytes_per_dim,
+          cost: -1,
+        }
         .into(),
       ))
     } else {
+      // For more than one dimension, re-walk the KD tree for each query point.
       Ok(Some(
-        Box::new(SinglePointScorerSupplier::new(
-          self.base.score(),
-          self.score_mode,
+        SinglePointScorerSupplier {
+          score: self.base.score(),
+          score_mode: self.score_mode,
           values,
-          max_doc,
-          query.field.clone(),
-          query.sorted_packed_points.clone(),
-          query.num_dims,
-          query.bytes_per_dim,
-        ))
+          max_doc: None,
+          field: query.field.clone(),
+          sorted_packed_points: query.sorted_packed_points.clone(),
+          num_dims: query.num_dims,
+          bytes_per_dim: query.bytes_per_dim,
+          cost: -1,
+        }
         .into(),
       ))
     }
   }
 }
 
+// Select the concrete comparator when constructing a visitor, before the BKD walk.
+macro_rules! with_unsigned_comparator {
+  ($bytes_per_dim:expr, |$comparator:ident| $body:block) => {
+    match ArrayUtil::get_unsigned_comparator($bytes_per_dim) {
+      ByteArrayComparatorEnum::U64($comparator) => $body,
+      ByteArrayComparatorEnum::U32($comparator) => $body,
+      ByteArrayComparatorEnum::Byte($comparator) => $body,
+      _ => unreachable!("get_unsigned_comparator cannot return a common-prefix comparator"),
+    }
+  };
+}
+
 pub struct MergePointScorerSupplier<PV> {
   score: f32,
   score_mode: ScoreMode,
   values: PV,
-  max_doc: i32,
+  max_doc: Option<i32>,
   field: Arc<str>,
   sorted_packed_points: Arc<PrefixCodedTerms>,
   bytes_per_dim: usize,
@@ -429,7 +443,7 @@ impl<PV> MergePointScorerSupplier<PV> {
       score,
       score_mode,
       values,
-      max_doc,
+      max_doc: Some(max_doc),
       field,
       sorted_packed_points,
       bytes_per_dim,
@@ -452,19 +466,22 @@ where
   fn get(
     &mut self,
     _lead_cost: i64,
-    _context: &LeafReaderContext<IRCLeafReader<IRC>>,
+    context: &LeafReaderContext<IRCLeafReader<IRC>>,
     _searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<Self::Scorer>
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let mut visitor = MergePointVisitor::new(
-      &self.sorted_packed_points,
-      DocIdSetBuilder::from_point_values(self.max_doc, &self.values, &self.field)?,
-      self.bytes_per_dim,
-    )?;
-    self.values.intersect(&mut visitor)?;
-    let iterator = visitor.result.build_iterator()?;
+    let max_doc = self
+      .max_doc
+      .map_or_else(|| context.reader().max_doc(), Ok)?;
+    let result = DocIdSetBuilder::from_point_values(max_doc, &self.values, &self.field)?;
+    let iterator = with_unsigned_comparator!(self.bytes_per_dim, |comparator| {
+      let mut visitor =
+        MergePointVisitor::with_comparator(&self.sorted_packed_points, result, comparator)?;
+      self.values.intersect(&mut visitor)?;
+      visitor.result.build_iterator()?
+    });
     Ok(ConstantScoreScorer::from_disi(
       self.score,
       self.score_mode,
@@ -485,19 +502,23 @@ where
 
   fn cost(
     &mut self,
-    _context: &LeafReaderContext<IRCLeafReader<IRC>>,
+    context: &LeafReaderContext<IRCLeafReader<IRC>>,
     _searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<i64>
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
     if self.cost == -1 {
-      let visitor = MergePointVisitor::new(
-        &self.sorted_packed_points,
-        DocIdSetBuilder::from_point_values(self.max_doc, &self.values, &self.field)?,
-        self.bytes_per_dim,
-      )?;
-      self.cost = self.values.estimate_doc_count(&visitor)?;
+      // Computing the cost may be expensive, so only do it if necessary.
+      let max_doc = self
+        .max_doc
+        .map_or_else(|| context.reader().max_doc(), Ok)?;
+      let result = DocIdSetBuilder::from_point_values(max_doc, &self.values, &self.field)?;
+      self.cost = with_unsigned_comparator!(self.bytes_per_dim, |comparator| {
+        let visitor =
+          MergePointVisitor::with_comparator(&self.sorted_packed_points, result, comparator)?;
+        self.values.estimate_doc_count(&visitor)?
+      });
       debug_assert!(self.cost >= 0);
     }
     Ok(self.cost)
@@ -508,7 +529,7 @@ pub struct SinglePointScorerSupplier<PV> {
   score: f32,
   score_mode: ScoreMode,
   values: PV,
-  max_doc: i32,
+  max_doc: Option<i32>,
   field: Arc<str>,
   sorted_packed_points: Arc<PrefixCodedTerms>,
   num_dims: usize,
@@ -536,7 +557,7 @@ impl<PV> SinglePointScorerSupplier<PV> {
       score,
       score_mode,
       values,
-      max_doc,
+      max_doc: Some(max_doc),
       field,
       sorted_packed_points,
       num_dims,
@@ -560,20 +581,26 @@ where
   fn get(
     &mut self,
     _lead_cost: i64,
-    _context: &LeafReaderContext<IRCLeafReader<IRC>>,
+    context: &LeafReaderContext<IRCLeafReader<IRC>>,
     _searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<Self::Scorer>
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let result = DocIdSetBuilder::from_point_values(self.max_doc, &self.values, &self.field)?;
-    let mut visitor = SinglePointVisitor::new(result, self.num_dims, self.bytes_per_dim);
-    let mut iterator = self.sorted_packed_points.iterator()?;
-    while let Some(point) = iterator.next()? {
-      visitor.set_point(&point.bytes[point.offset..point.offset + point.length]);
-      self.values.intersect(&mut visitor)?;
-    }
-    let iterator = visitor.result.build_iterator()?;
+    let max_doc = self
+      .max_doc
+      .map_or_else(|| context.reader().max_doc(), Ok)?;
+    let result = DocIdSetBuilder::from_point_values(max_doc, &self.values, &self.field)?;
+    let iterator = with_unsigned_comparator!(self.bytes_per_dim, |comparator| {
+      let mut visitor =
+        SinglePointVisitor::with_comparator(result, self.num_dims, self.bytes_per_dim, comparator);
+      let mut iterator = self.sorted_packed_points.iterator()?;
+      while let Some(point) = iterator.next()? {
+        visitor.set_point(point.as_bytes());
+        self.values.intersect(&mut visitor)?;
+      }
+      visitor.result.build_iterator()?
+    });
     Ok(ConstantScoreScorer::from_disi(
       self.score,
       self.score_mode,
@@ -594,22 +621,31 @@ where
 
   fn cost(
     &mut self,
-    _context: &LeafReaderContext<IRCLeafReader<IRC>>,
+    context: &LeafReaderContext<IRCLeafReader<IRC>>,
     _searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<i64>
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
     if self.cost == -1 {
-      let result = DocIdSetBuilder::from_point_values(self.max_doc, &self.values, &self.field)?;
-      let mut visitor = SinglePointVisitor::new(result, self.num_dims, self.bytes_per_dim);
-      let mut cost = 0;
-      let mut iterator = self.sorted_packed_points.iterator()?;
-      while let Some(point) = iterator.next()? {
-        visitor.set_point(&point.bytes[point.offset..point.offset + point.length]);
-        cost += self.values.estimate_doc_count(&visitor)?;
-      }
-      self.cost = cost;
+      let max_doc = self
+        .max_doc
+        .map_or_else(|| context.reader().max_doc(), Ok)?;
+      let result = DocIdSetBuilder::from_point_values(max_doc, &self.values, &self.field)?;
+      with_unsigned_comparator!(self.bytes_per_dim, |comparator| {
+        let mut visitor = SinglePointVisitor::with_comparator(
+          result,
+          self.num_dims,
+          self.bytes_per_dim,
+          comparator,
+        );
+        let mut iterator = self.sorted_packed_points.iterator()?;
+        self.cost = 0;
+        while let Some(point) = iterator.next()? {
+          visitor.set_point(point.as_bytes());
+          self.cost += self.values.estimate_doc_count(&visitor)?;
+        }
+      });
       debug_assert!(self.cost >= 0);
     }
     Ok(self.cost)
@@ -618,11 +654,11 @@ where
 
 /// Essentially does a merge sort, collecting hits when the indexed point and
 /// query point are the same. This is an optimization for the 1D case.
-pub struct MergePointVisitor<'a> {
+pub struct MergePointVisitor<'a, C = ByteArrayComparatorEnum> {
   result: DocIdSetBuilder,
   iterator: RefCell<TermIteratorRef<'a>>,
   next_query_point: RefCell<Option<smallvec::SmallVec<u8, 16>>>,
-  comparator: ByteArrayComparatorEnum,
+  comparator: C,
 }
 
 impl<'a> MergePointVisitor<'a> {
@@ -630,6 +666,20 @@ impl<'a> MergePointVisitor<'a> {
     sorted_packed_points: &'a PrefixCodedTerms,
     result: DocIdSetBuilder,
     bytes_per_dim: usize,
+  ) -> Result<Self> {
+    Self::with_comparator(
+      sorted_packed_points,
+      result,
+      ArrayUtil::get_unsigned_comparator(bytes_per_dim),
+    )
+  }
+}
+
+impl<'a, C: ByteArrayComparator> MergePointVisitor<'a, C> {
+  fn with_comparator(
+    sorted_packed_points: &'a PrefixCodedTerms,
+    result: DocIdSetBuilder,
+    comparator: C,
   ) -> Result<Self> {
     let mut iterator = sorted_packed_points.iterator()?;
     let next_query_point = iterator
@@ -639,7 +689,7 @@ impl<'a> MergePointVisitor<'a> {
       result,
       iterator: RefCell::new(iterator),
       next_query_point: RefCell::new(next_query_point),
-      comparator: ArrayUtil::get_unsigned_comparator(bytes_per_dim),
+      comparator,
     })
   }
 
@@ -669,8 +719,10 @@ impl<'a> MergePointVisitor<'a> {
       if cmp == 0 {
         return Ok(true);
       } else if cmp < 0 {
+        // The query point is before the index point, so advance the query.
         self.next_query_point()?;
       } else {
+        // The query point is after the index point, so don't collect.
         break;
       }
     }
@@ -678,7 +730,7 @@ impl<'a> MergePointVisitor<'a> {
   }
 }
 
-impl IntersectVisitor for MergePointVisitor<'_> {
+impl<C: ByteArrayComparator> IntersectVisitor for MergePointVisitor<'_, C> {
   fn grow(&mut self, count: usize) -> Result<()> {
     self.result.grow(count)?;
     Ok(())
@@ -693,8 +745,7 @@ impl IntersectVisitor for MergePointVisitor<'_> {
   where
     I: DocIdSetIterator,
   {
-    self.result.add_disi(iterator)?;
-    Ok(())
+    self.result.bulk_add_disi(iterator)
   }
 
   fn visit_with_packed_value(&mut self, doc_id: i32, packed_value: &[u8]) -> Result<()> {
@@ -713,7 +764,7 @@ impl IntersectVisitor for MergePointVisitor<'_> {
     I: DocIdSetIterator,
   {
     if self.matches(packed_value)? {
-      self.result.add_disi(iterator)?;
+      self.result.bulk_add_disi(iterator)?;
     }
     Ok(())
   }
@@ -728,6 +779,7 @@ impl IntersectVisitor for MergePointVisitor<'_> {
         .comparator
         .compare(next_query_point, 0, min_packed_value, 0);
       if cmp_min < 0 {
+        // The query point is before the start of this cell.
         drop(next_query_point_ref);
         self.next_query_point()?;
         continue;
@@ -736,10 +788,12 @@ impl IntersectVisitor for MergePointVisitor<'_> {
         .comparator
         .compare(next_query_point, 0, max_packed_value, 0);
       if cmp_max > 0 {
+        // The query point is after the end of this cell.
         return Ok(Relation::CellOutsideQuery);
       }
 
       if cmp_min == 0 && cmp_max == 0 {
+        // All points in this cell equal the query point, e.g. many docs share one value.
         return Ok(Relation::CellInsideQuery);
       } else {
         return Ok(Relation::CellCrossesQuery);
@@ -749,9 +803,9 @@ impl IntersectVisitor for MergePointVisitor<'_> {
 }
 
 /// IntersectVisitor that queries against a single point, used in the > 1D case.
-pub struct SinglePointVisitor {
+pub struct SinglePointVisitor<C = ByteArrayComparatorEnum> {
   result: DocIdSetBuilder,
-  comparator: ByteArrayComparatorEnum,
+  comparator: C,
   num_dims: usize,
   bytes_per_dim: usize,
   point_bytes: Vec<u8>,
@@ -759,9 +813,25 @@ pub struct SinglePointVisitor {
 
 impl SinglePointVisitor {
   pub fn new(result: DocIdSetBuilder, num_dims: usize, bytes_per_dim: usize) -> Self {
+    Self::with_comparator(
+      result,
+      num_dims,
+      bytes_per_dim,
+      ArrayUtil::get_unsigned_comparator(bytes_per_dim),
+    )
+  }
+}
+
+impl<C: ByteArrayComparator> SinglePointVisitor<C> {
+  fn with_comparator(
+    result: DocIdSetBuilder,
+    num_dims: usize,
+    bytes_per_dim: usize,
+    comparator: C,
+  ) -> Self {
     Self {
       result,
-      comparator: ArrayUtil::get_unsigned_comparator(bytes_per_dim),
+      comparator,
       num_dims,
       bytes_per_dim,
       point_bytes: vec![0u8; bytes_per_dim * num_dims],
@@ -774,7 +844,7 @@ impl SinglePointVisitor {
   }
 }
 
-impl IntersectVisitor for SinglePointVisitor {
+impl<C: ByteArrayComparator> IntersectVisitor for SinglePointVisitor<C> {
   fn grow(&mut self, count: usize) -> Result<()> {
     self.result.grow(count)?;
     Ok(())
@@ -789,8 +859,7 @@ impl IntersectVisitor for SinglePointVisitor {
   where
     I: DocIdSetIterator,
   {
-    self.result.add_disi(iterator)?;
-    Ok(())
+    self.result.bulk_add_disi(iterator)
   }
 
   fn visit_with_packed_value(&mut self, doc_id: i32, packed_value: &[u8]) -> Result<()> {
@@ -811,7 +880,7 @@ impl IntersectVisitor for SinglePointVisitor {
   {
     debug_assert!(packed_value.len() == self.point_bytes.len());
     if packed_value == self.point_bytes {
-      self.result.add_disi(iterator)?;
+      self.result.bulk_add_disi(iterator)?;
     }
     Ok(())
   }
@@ -844,6 +913,7 @@ impl IntersectVisitor for SinglePointVisitor {
     if crosses {
       Ok(Relation::CellCrossesQuery)
     } else {
+      // All dimensions have identical minima and maxima equal to the query point.
       Ok(Relation::CellInsideQuery)
     }
   }

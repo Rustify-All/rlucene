@@ -453,6 +453,6 @@ pub struct DoublePointInSetQuery;
 impl PointInSetBase for DoublePointInSetQuery {
   fn to_string(&self, value: &[u8]) -> Result<String> {
     debug_assert!(value.len() == BitUtil::DOUBLE_BYTES);
-    Ok(DoublePoint::decode_dimension(value, 0).to_string())
+    Ok(format_java_float(DoublePoint::decode_dimension(value, 0)))
   }
 }

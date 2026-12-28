@@ -33,7 +33,7 @@ use crate::core::util::CoreHelper;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::bytes_ref_iterator::BytesRefIterator;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-use crate::core::util::number::Number;
+use crate::core::util::number::{Number, format_java_float};
 use crate::core::util::numeric_utils::NumericUtils;
 use std::borrow::Cow;
 use std::fmt;
@@ -458,6 +458,6 @@ pub struct FloatPointInSetQuery;
 impl PointInSetBase for FloatPointInSetQuery {
   fn to_string(&self, value: &[u8]) -> Result<String> {
     debug_assert!(value.len() == BitUtil::FLOAT_BYTES);
-    Ok(FloatPoint::decode_dimension(value, 0).to_string())
+    Ok(format_java_float(FloatPoint::decode_dimension(value, 0)))
   }
 }

@@ -69,8 +69,11 @@ impl DocIdSetBuilder {
   where
     PV: PointValues,
   {
-    let v: i64 = values.size()?.try_convert()?;
-    Ok(Self::with_count(max_doc, values.get_doc_count()?, v))
+    Ok(Self::with_count(
+      max_doc,
+      values.get_doc_count()?,
+      values.size()?.try_convert()?,
+    ))
   }
 
   pub fn with_count(max_doc: i32, doc_count: i32, value_count: i64) -> DocIdSetBuilder {

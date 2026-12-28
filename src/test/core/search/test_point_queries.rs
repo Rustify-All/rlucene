@@ -1846,10 +1846,10 @@ fn test_random_point_in_set_query() -> Result<()> {
             .filter(|value| values_to_query.contains(value))
             .count() as i32;
 
-          assert_eq!(
-            expected_count,
-            searcher.count(IntPoint::new_set_query("int", to_array(&values_to_query))?)?
-          );
+          let actual_count = IntPoint::new_set_query("int", to_array(&values_to_query))
+            .and_then(|query| searcher.count(query))
+            .inspect_err(|_| failed.store(true, Ordering::SeqCst))?;
+          assert_eq!(expected_count, actual_count);
         }
 
         Ok(())
@@ -2030,6 +2030,10 @@ fn test_many_equal_values_multi_dim_point_in_set_query() -> Result<()> {
 #[test]
 fn test_invalid_multi_dim_point_in_set_query() -> Result<()> {
   let expected = new_multi_dim_int_set_query("int", 2, &[3, 4, 5]).unwrap_err();
+  assert!(matches!(
+    expected.kind(),
+    LuceneErrorKind::IllegalArgument(_)
+  ));
   assert_eq!(
     "incongruent number of values: valuesIn.length=3 but numDims=2",
     expected.to_string()
@@ -2863,7 +2867,7 @@ fn test_invalid_point_in_set_binary_query() -> Result<()> {
   assert!(matches!(err.kind(), LuceneErrorKind::IllegalArgument(_)));
   if let LuceneErrorKind::IllegalArgument(msg) = err.kind() {
     assert_eq!(
-      "all byte slices must be the same length, but saw 1 and 0",
+      "all byte[] must be the same length, but saw 1 and 0",
       msg.message
     );
   }
@@ -2884,12 +2888,12 @@ fn test_point_in_set_query_to_string() -> Result<()> {
   );
   // float
   assert_eq!(
-    "float:{-42 18}",
+    "float:{-42.0 18.0}",
     FloatPoint::new_set_query("float", [-42.0f32, 18.0f32])?.to_string("")?
   );
   // double
   assert_eq!(
-    "double:{-42 18}",
+    "double:{-42.0 18.0}",
     DoublePoint::new_set_query("double", [-42.0f64, 18.0f64])?.to_string("")?
   );
   // binary
@@ -2916,10 +2920,12 @@ fn test_point_in_set_query_get_packed_points() -> Result<()> {
   let packed_points = query.get_packed_points()?;
   assert_eq!(num_values, packed_points.len());
 
-  values.sort();
-  for (expected, actual) in values.iter().zip(packed_points.iter()) {
-    assert_eq!(*expected, *actual);
+  let mut iterator = packed_points.iter();
+  for expected in &values {
+    assert_eq!(Some(expected), iterator.next());
   }
+  assert_eq!(None, iterator.next());
+  assert_eq!(0, iterator.len());
   Ok(())
 }
 #[test]

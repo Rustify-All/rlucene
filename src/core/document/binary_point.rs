@@ -309,7 +309,7 @@ impl BinaryPoint {
         None => bytes_per_dim = Some(value.len()),
         Some(bytes_per_dim) if value.len() != bytes_per_dim => {
           return Err(LuceneError::illegal_argument(format!(
-            "all byte slices must be the same length, but saw {} and {}",
+            "all byte[] must be the same length, but saw {} and {}",
             bytes_per_dim,
             value.len()
           )));
