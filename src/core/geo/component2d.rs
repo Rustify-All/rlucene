@@ -242,9 +242,10 @@ pub enum WithinRelation {
   /// The query shape is disjoint with the triangle.
   Disjoint,
 }
-/// Compute whether the bounding boxes are disjoint
+
+/// Computes whether the bounding boxes are disjoint.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn disjoint(
+pub fn disjoint(
   min_x1: f64,
   max_x1: f64,
   min_y1: f64,
@@ -257,9 +258,9 @@ pub(crate) fn disjoint(
   max_y1 < min_y2 || min_y1 > max_y2 || max_x1 < min_x2 || min_x1 > max_x2
 }
 
-/// Compute whether the first bounding box 1 is within the second bounding box
+/// Computes whether the first bounding box is within the second bounding box.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn within(
+pub fn within(
   min_x1: f64,
   max_x1: f64,
   min_y1: f64,
@@ -273,20 +274,13 @@ pub(crate) fn within(
 }
 
 /// Returns `true` if the point (`x`, `y`) lies within the given bounds.
-pub(crate) fn contains_point(
-  x: f64,
-  y: f64,
-  min_x: f64,
-  max_x: f64,
-  min_y: f64,
-  max_y: f64,
-) -> bool {
+pub fn contains_point(x: f64, y: f64, min_x: f64, max_x: f64, min_y: f64, max_y: f64) -> bool {
   x >= min_x && x <= max_x && y >= min_y && y <= max_y
 }
 
-/// Compute whether the given x, y point is in a triangle; uses the winding order method
+/// Computes whether the point (`x`, `y`) is in the triangle using the winding order method.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn point_in_triangle(
+pub fn point_in_triangle(
   min_x: f64,
   max_x: f64,
   min_y: f64,

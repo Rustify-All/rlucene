@@ -46,9 +46,7 @@ use std::fmt::{Debug, Formatter, Write};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// XYGeometry query for XY doc values.
-///
-/// The field must be indexed using XY doc values encoded as `x << 32 | y`.
+/// XYGeometry query for [`XYDocValuesField`](super::xy_doc_values_field::XYDocValuesField).
 #[derive(Clone)]
 pub struct XYDocValuesPointInGeometryQuery {
   id: Identity,

@@ -65,7 +65,7 @@ use std::sync::LazyLock;
 /// Type for an indexed [`LatLonPoint`].
 ///
 /// Each point stores two dimensions with 4 bytes per dimension.
-pub(crate) static TYPE_: LazyLock<FieldType> = LazyLock::new(|| {
+pub static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
   let mut ft = FieldType::new();
   expect_invariant!(
     ft.set_dimensions(2, BitUtil::INT_BYTES),
@@ -110,7 +110,7 @@ impl LatLonPoint {
   /// * `longitude` - longitude value: must be within standard +/-180 coordinate bounds.
   pub fn new(name: &str, latitude: f64, longitude: f64) -> Result<Self> {
     let mut point = Self {
-      parent_field: Field::new(name.to_owned(), Dummy(()), TYPE_.clone()),
+      parent_field: Field::new(name.to_owned(), Dummy(()), TYPE.clone()),
     };
     point.set_location_value(latitude, longitude)?;
     Ok(point)
@@ -177,24 +177,24 @@ impl LatLonPoint {
   pub(crate) fn check_compatible(field_info: &FieldInfo) -> Result<()> {
     // A segment containing only a stored field with this name may have no point dimensions.
     if field_info.get_point_dimension_count() != 0
-      && field_info.get_point_dimension_count() != TYPE_.point_dimension_count()
+      && field_info.get_point_dimension_count() != TYPE.point_dimension_count()
     {
       return Err(LuceneError::illegal_argument(format!(
         "field=\"{}\" was indexed with numDims={} but this point type has numDims={}, is the field really a LatLonPoint?",
         field_info.name,
         field_info.get_point_dimension_count(),
-        TYPE_.point_dimension_count()
+        TYPE.point_dimension_count()
       )));
     }
 
     if field_info.get_point_num_bytes() != 0
-      && field_info.get_point_num_bytes() != TYPE_.point_num_bytes()
+      && field_info.get_point_num_bytes() != TYPE.point_num_bytes()
     {
       return Err(LuceneError::illegal_argument(format!(
         "field=\"{}\" was indexed with bytesPerDim={} but this point type has bytesPerDim={}, is the field really a LatLonPoint?",
         field_info.name,
         field_info.get_point_num_bytes(),
-        TYPE_.point_num_bytes()
+        TYPE.point_num_bytes()
       )));
     }
 

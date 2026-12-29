@@ -44,10 +44,10 @@ use std::sync::LazyLock;
 /// XYPoint is encoded as integer values so number of bytes is 4
 pub const BYTES: usize = BitUtil::INT_BYTES;
 
-/// Type for an indexed XYPoint
+/// Type for an indexed XY point.
 ///
 /// Each point stores two dimensions with 4 bytes per dimension.
-pub(crate) static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
+pub static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
   let mut ft = FieldType::new();
   expect_invariant!(
     ft.set_dimensions(2, BitUtil::INT_BYTES),

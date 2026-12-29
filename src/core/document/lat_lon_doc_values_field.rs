@@ -52,7 +52,7 @@ use std::sync::LazyLock;
 ///
 /// - [`GeoEncodingUtils::decode_latitude`]
 /// - [`GeoEncodingUtils::decode_longitude`]
-pub(crate) static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
+pub static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
   let mut ft = FieldType::new();
   expect_invariant!(
     ft.set_doc_values_type(DocValuesType::SortedNumeric),

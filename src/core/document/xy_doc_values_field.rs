@@ -41,13 +41,13 @@ use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 use std::sync::LazyLock;
 
-/// Type for a XYDocValuesField
+/// Type for an [`XYDocValuesField`].
 ///
 /// Each value stores an `i64` where the upper 32 bits are the encoded x value, and the
 /// lower 32 bits are the encoded y value.
 ///
 /// See [`XYEncodingUtils::decode`].
-pub(crate) static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
+pub static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
   let mut ft = FieldType::new();
   expect_invariant!(
     ft.set_doc_values_type(DocValuesType::SortedNumeric),

@@ -80,6 +80,26 @@ impl LatLonPointDistanceQuery {
       radius_meters,
     })
   }
+
+  /// Returns the field searched by this distance query.
+  pub fn get_field(&self) -> &str {
+    &self.field
+  }
+
+  /// Returns the latitude of the center in degrees.
+  pub fn get_latitude(&self) -> f64 {
+    self.latitude
+  }
+
+  /// Returns the longitude of the center in degrees.
+  pub fn get_longitude(&self) -> f64 {
+    self.longitude
+  }
+
+  /// Returns the search radius in meters.
+  pub fn get_radius_meters(&self) -> f64 {
+    self.radius_meters
+  }
 }
 
 impl PartialEq for LatLonPointDistanceQuery {
