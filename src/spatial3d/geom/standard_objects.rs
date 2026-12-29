@@ -35,6 +35,7 @@ use super::geo_distance::GeoDistance;
 use super::geo_distance_shape::GeoDistanceShape;
 use super::geo_membership_shape::GeoMembershipShape;
 use super::geo_outside_distance::GeoOutsideDistance;
+use super::geo_path::GeoPath;
 use super::geo_point::GeoPoint;
 use super::geo_polygon::GeoPolygon;
 use super::geo_shape::GeoShape;
@@ -393,6 +394,10 @@ macro_rules! shape_classes {
         geo_standard_circle::GeoStandardCircle,
         geo_exact_circle::GeoExactCircle,
       }
+      paths {
+        geo_standard_path::GeoStandardPath,
+        geo_degenerate_path::GeoDegeneratePath,
+      }
       polygons {
         geo_s2_shape::GeoS2Shape,
       }
@@ -411,28 +416,11 @@ macro_rules! shape_classes {
 }
 pub(super) use shape_classes;
 
-// Factory results borrow the original center, including when a degenerate
-// point is its own center. Moving a result into a composite selects the
-// concrete member once and keeps subsequent dispatch flat.
-macro_rules! sizeable_members {
+// Move factory results into a composite without nesting the factory enum
+// inside each member. Subsequent calls dispatch directly to the concrete shape.
+macro_rules! factory_members {
   ($(#[$doc:meta])* $members:ident : $interface:ident { $($shape:ident),+ $(,)? }) => {
     area_members! { $(#[$doc])* $members: $interface { $($shape),+ } }
-
-    impl GeoSizeable for $members {
-      type Center = GeoPoint;
-
-      fn get_radius(&self) -> f64 {
-        match self {
-          $(Self::$shape(shape) => shape.get_radius(),)+
-        }
-      }
-
-      fn get_center(&self) -> &Self::Center {
-        match self {
-          $(Self::$shape(shape) => shape.get_center().as_ref(),)+
-        }
-      }
-    }
 
     impl From<$members> for GeoAreaShapeEnum {
       fn from(shape: $members) -> Self {
@@ -452,17 +440,37 @@ macro_rules! sizeable_members {
   };
 }
 
-macro_rules! circle_members {
-  ($($circle:ident),+ $(,)?) => {
-    sizeable_members! {
-      /// A standard circle, a circle with a specified accuracy, or a single point.
-      GeoCircleEnum: GeoCircle { $($circle,)+ }
-    }
+// A degenerate point is its own center. Borrow it through the same
+// interface as the center of a box or circle.
+macro_rules! sizeable_members {
+  ($(#[$doc:meta])* $members:ident : $interface:ident { $($shape:ident),+ $(,)? }) => {
+    factory_members! { $(#[$doc])* $members: $interface { $($shape),+ } }
 
-    impl GeoDistance for GeoCircleEnum {
+    impl GeoSizeable for $members {
+      type Center = GeoPoint;
+
+      fn get_radius(&self) -> f64 {
+        match self {
+          $(Self::$shape(shape) => shape.get_radius(),)+
+        }
+      }
+
+      fn get_center(&self) -> &Self::Center {
+        match self {
+          $(Self::$shape(shape) => shape.get_center().as_ref(),)+
+        }
+      }
+    }
+  };
+}
+
+// Circles and paths both measure distances inside the shape.
+macro_rules! impl_geo_distance_shape {
+  ($members:ident, $($shape:ident),+) => {
+    impl GeoDistance for $members {
       fn compute_distance<D: DistanceStyle>(&self, style: &D, point: &GeoPoint) -> Result<f64> {
         match self {
-          $(Self::$circle(shape) => shape.compute_distance(style, point),)+
+          $(Self::$shape(shape) => shape.compute_distance(style, point),)+
         }
       }
 
@@ -470,13 +478,13 @@ macro_rules! circle_members {
         &self, style: &D, x: f64, y: f64, z: f64,
       ) -> Result<f64> {
         match self {
-          $(Self::$circle(shape) => shape.compute_distance_xyz(style, x, y, z),)+
+          $(Self::$shape(shape) => shape.compute_distance_xyz(style, x, y, z),)+
         }
       }
 
       fn compute_delta_distance<D: DistanceStyle>(&self, style: &D, point: &GeoPoint) -> Result<f64> {
         match self {
-          $(Self::$circle(shape) => shape.compute_delta_distance(style, point),)+
+          $(Self::$shape(shape) => shape.compute_delta_distance(style, point),)+
         }
       }
 
@@ -484,21 +492,31 @@ macro_rules! circle_members {
         &self, style: &D, x: f64, y: f64, z: f64,
       ) -> Result<f64> {
         match self {
-          $(Self::$circle(shape) => shape.compute_delta_distance_xyz(style, x, y, z),)+
+          $(Self::$shape(shape) => shape.compute_delta_distance_xyz(style, x, y, z),)+
         }
       }
     }
 
-    impl GeoDistanceShape for GeoCircleEnum {
+    impl GeoDistanceShape for $members {
       fn get_distance_bounds<B: Bounds, D: DistanceStyle>(
         &self, bounds: &mut B, style: &D, distance_value: f64,
       ) -> Result<()> {
         match self {
-          $(Self::$circle(shape) => shape.get_distance_bounds(bounds, style, distance_value),)+
+          $(Self::$shape(shape) => shape.get_distance_bounds(bounds, style, distance_value),)+
         }
       }
     }
+  };
+}
 
+macro_rules! circle_members {
+  ($($circle:ident),+ $(,)?) => {
+    sizeable_members! {
+      /// A standard circle, a circle with a specified accuracy, or a single point.
+      GeoCircleEnum: GeoCircle { $($circle,)+ }
+    }
+
+    impl_geo_distance_shape!(GeoCircleEnum, $($circle),+);
     impl GeoCircle for GeoCircleEnum {}
   };
 }
@@ -507,11 +525,13 @@ macro_rules! register_shapes {
   (
     boxes { $($box_mod:ident::$bbox:ident),+ $(,)? }
     circles { $($circle_mod:ident::$circle:ident),+ $(,)? }
+    paths { $($path_mod:ident::$path:ident),+ $(,)? }
     polygons { $($polygon_mod:ident::$polygon:ident),+ $(,)? }
     solids { $($solid_mod:ident::$solid:ident),+ $(,)? }
   ) => {
     $(use super::$box_mod::$bbox;)+
     $(use super::$circle_mod::$circle;)+
+    $(use super::$path_mod::$path;)+
     $(use super::$polygon_mod::$polygon;)+
     $(use super::$solid_mod::$solid;)+
 
@@ -522,6 +542,7 @@ macro_rules! register_shapes {
       GeoCompositeAreaShape(GeoCompositeAreaShape),
       $($bbox($bbox),)+
       $($circle($circle),)+
+      $($path($path),)+
       $($polygon($polygon),)+
       $($solid($solid),)+
       PlanetModel(Arc<PlanetModel>),
@@ -532,7 +553,7 @@ macro_rules! register_shapes {
       #[allow(non_camel_case_types)] // Preserve the registered solid type names.
       PlanetObjectEnum: PlanetObject {
         GeoCompositePolygon, GeoCompositeMembershipShape, GeoCompositeAreaShape,
-        $($bbox,)+ $($circle,)+ $($polygon,)+ $($solid,)+
+        $($bbox,)+ $($circle,)+ $($path,)+ $($polygon,)+ $($solid,)+
       }
     }
 
@@ -550,7 +571,7 @@ macro_rules! register_shapes {
       /// The member types accepted by [`GeoCompositeMembershipShape`].
       GeoMembershipShapeEnum: GeoMembershipShape {
         GeoCompositePolygon, GeoCompositeMembershipShape, GeoCompositeAreaShape,
-        $($bbox,)+ $($circle,)+ $($polygon,)+
+        $($bbox,)+ $($circle,)+ $($path,)+ $($polygon,)+
       }
     }
 
@@ -558,7 +579,7 @@ macro_rules! register_shapes {
       /// The member types accepted by [`GeoCompositeAreaShape`].
       GeoAreaShapeEnum: GeoAreaShape {
         GeoCompositePolygon, GeoCompositeAreaShape,
-        $($bbox,)+ $($circle,)+ $($polygon,)+
+        $($bbox,)+ $($circle,)+ $($path,)+ $($polygon,)+
       }
     }
 
@@ -578,6 +599,30 @@ macro_rules! register_shapes {
     }
 
     circle_members!(GeoDegeneratePoint, $($circle,)+);
+
+    factory_members! {
+      /// A path of finite width or a path along its center line alone.
+      GeoPathEnum: GeoPath { $($path,)+ }
+    }
+    impl_geo_distance_shape!(GeoPathEnum, $($path),+);
+
+    impl GeoPath for GeoPathEnum {
+      fn compute_nearest_distance_xyz<D: DistanceStyle>(
+        &self, style: &D, x: f64, y: f64, z: f64,
+      ) -> Result<f64> {
+        match self {
+          $(Self::$path(shape) => shape.compute_nearest_distance_xyz(style, x, y, z),)+
+        }
+      }
+
+      fn compute_path_center_distance_xyz<D: DistanceStyle>(
+        &self, style: &D, x: f64, y: f64, z: f64,
+      ) -> Result<f64> {
+        match self {
+          $(Self::$path(shape) => shape.compute_path_center_distance_xyz(style, x, y, z),)+
+        }
+      }
+    }
 
     area_members! {
       /// The member types accepted by [`GeoCompositePolygon`].

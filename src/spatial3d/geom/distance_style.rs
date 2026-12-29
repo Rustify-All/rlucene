@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::Result;
 use crate::spatial3d::geom::arc_distance::ArcDistance;
 use crate::spatial3d::geom::geo_point::GeoPoint;
@@ -51,8 +52,12 @@ pub const NORMAL_SQUARED: NormalSquaredDistance = NormalSquaredDistance::INSTANC
 ///
 /// Of the built-in styles, only [`ARC`] maps distances back to points and angular bounds.
 ///
+/// Path segments use the identity of the style to cache distances. Each built-in
+/// style is stateless and shares one identity across all its instances. Custom
+/// styles should keep a stable identity and use a new one when their metric changes.
+///
 /// This API is experimental.
-pub trait DistanceStyle {
+pub trait DistanceStyle: HasIdentity {
   /// Measures the distance from `point1` to `point2`.
   ///
   /// The default uses the Cartesian coordinates of `point2`. A style can override

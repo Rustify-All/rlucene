@@ -18,6 +18,8 @@ use crate::core::util::error::lucene_error::Result;
 use crate::spatial3d::geom::distance_style::DistanceStyle;
 use crate::spatial3d::geom::geo_distance_shape::GeoDistanceShape;
 use crate::spatial3d::geom::geo_point::GeoPoint;
+pub use crate::spatial3d::geom::standard_objects::GeoPathEnum;
+use std::ops::Deref;
 
 /// A path on a planet's surface. Distances along the path and distances
 /// from its center line can be measured even for points outside the path.
@@ -70,4 +72,30 @@ pub trait GeoPath: GeoDistanceShape {
     y: f64,
     z: f64,
   ) -> Result<f64>;
+}
+
+/// Borrows a component together with the vertices of its path. Adjacent
+/// segments and their common endpoint see the same point and cached angles.
+pub(super) struct PathComponentRef<'a, T> {
+  pub(super) component: &'a T,
+  pub(super) points: &'a [GeoPoint],
+}
+
+impl<'a, T> PathComponentRef<'a, T> {
+  pub(super) fn new(component: &'a T, points: &'a [GeoPoint]) -> Self {
+    Self { component, points }
+  }
+
+  /// Follow a child or predecessor within the same path.
+  pub(super) fn with_component<'b, U>(&'b self, component: &'b U) -> PathComponentRef<'b, U> {
+    PathComponentRef::new(component, self.points)
+  }
+}
+
+impl<T> Deref for PathComponentRef<'_, T> {
+  type Target = T;
+
+  fn deref(&self) -> &Self::Target {
+    self.component
+  }
 }

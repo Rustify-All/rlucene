@@ -19,6 +19,7 @@ use crate::spatial3d::geom::geo_point::GeoPoint;
 use crate::spatial3d::geom::membership::Membership;
 use crate::spatial3d::geom::plane::Plane;
 use crate::spatial3d::geom::planet_model::PlanetModel;
+use crate::spatial3d::geom::xyz_bounds::XYZBounds;
 
 /// Accumulates the bounds of a shape from points and arcs on the planet's surface.
 ///
@@ -33,6 +34,12 @@ use crate::spatial3d::geom::planet_model::PlanetModel;
 ///
 /// This API is experimental.
 pub trait Bounds {
+  /// Returns the Cartesian accumulator when a path node can contribute its
+  /// cached box directly. Other accumulators need the individual components.
+  fn as_xyz_bounds_mut(&mut self) -> Option<&mut XYZBounds> {
+    None
+  }
+
   /// Adds the arc where `plane` cuts the surface of `planet_model`.
   ///
   /// The membership tests in `bounds` select the part of the curve that belongs

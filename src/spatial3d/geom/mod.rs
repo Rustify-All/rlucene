@@ -45,6 +45,10 @@
 //! The [solid factory](xyz_solid_factory::XYZSolidFactory) clips the planet
 //! to three Cartesian intervals. A solid can degenerate to a plane, a line
 //! or a point. It supports area relationships but has no shape boundary API.
+//!
+//! The [path factory](geo_path_factory::GeoPathFactory) joins successive points
+//! with arcs. Paths narrower than the angular resolution consist only of their
+//! center line.
 pub mod arc_distance;
 pub mod base_planet_object;
 pub mod base_xyz_solid;
@@ -81,6 +85,7 @@ pub mod geo_composite_polygon;
 pub mod geo_degenerate_horizontal_line;
 pub mod geo_degenerate_latitude_zone;
 pub mod geo_degenerate_longitude_slice;
+pub mod geo_degenerate_path;
 pub mod geo_degenerate_point;
 pub mod geo_degenerate_vertical_line;
 pub mod geo_distance;
@@ -93,6 +98,7 @@ pub mod geo_north_latitude_zone;
 pub mod geo_north_rectangle;
 pub mod geo_outside_distance;
 pub mod geo_path;
+pub mod geo_path_factory;
 pub mod geo_point;
 pub mod geo_point_shape;
 pub mod geo_point_shape_factory;
@@ -105,6 +111,7 @@ pub mod geo_sizeable;
 pub mod geo_south_latitude_zone;
 pub mod geo_south_rectangle;
 pub mod geo_standard_circle;
+pub mod geo_standard_path;
 pub mod geo_wide_degenerate_horizontal_line;
 pub mod geo_wide_longitude_slice;
 pub mod geo_wide_north_rectangle;

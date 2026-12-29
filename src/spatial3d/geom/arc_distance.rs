@@ -14,12 +14,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::core::index::index_reader::Identity;
+use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::Result;
 use crate::spatial3d::geom::distance_style::DistanceStyle;
 use crate::spatial3d::geom::geo_point::GeoPoint;
 use crate::spatial3d::geom::membership::Membership;
 use crate::spatial3d::geom::plane::Plane;
 use crate::spatial3d::geom::planet_model::PlanetModel;
+use std::sync::LazyLock;
 
 /// Measures the angle in radians between two position vectors.
 ///
@@ -39,6 +42,13 @@ impl ArcDistance {
   /// Creates a stateless calculator for angular distance.
   pub const fn new() -> Self {
     Self
+  }
+}
+
+impl HasIdentity for ArcDistance {
+  fn identity(&self) -> &Identity {
+    static IDENTITY: LazyLock<Identity> = LazyLock::new(Identity::new);
+    &IDENTITY
   }
 }
 

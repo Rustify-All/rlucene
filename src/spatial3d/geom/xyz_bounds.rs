@@ -304,6 +304,11 @@ impl XYZBounds {
 }
 
 impl Bounds for XYZBounds {
+  /// Allows a path node to merge its precomputed Cartesian limits.
+  fn as_xyz_bounds_mut(&mut self) -> Option<&mut XYZBounds> {
+    Some(self)
+  }
+
   /// Records Cartesian extrema where `plane` cuts the planet's surface, subject to
   /// `bounds`. The plane can skip an axis once its limits span the planet.
   ///

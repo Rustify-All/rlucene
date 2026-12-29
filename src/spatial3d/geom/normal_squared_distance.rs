@@ -14,12 +14,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::core::index::index_reader::Identity;
+use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::spatial3d::geom::distance_style::DistanceStyle;
 use crate::spatial3d::geom::geo_point::GeoPoint;
 use crate::spatial3d::geom::membership::Membership;
 use crate::spatial3d::geom::plane::Plane;
 use crate::spatial3d::geom::planet_model::PlanetModel;
+use std::sync::LazyLock;
 
 /// Measures squared distance by perpendicular projection.
 ///
@@ -39,6 +42,13 @@ impl NormalSquaredDistance {
   /// Creates a stateless calculator for squared normal distance.
   pub const fn new() -> Self {
     Self
+  }
+}
+
+impl HasIdentity for NormalSquaredDistance {
+  fn identity(&self) -> &Identity {
+    static IDENTITY: LazyLock<Identity> = LazyLock::new(Identity::new);
+    &IDENTITY
   }
 }
 
