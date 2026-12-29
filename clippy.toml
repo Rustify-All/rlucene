@@ -1,4 +1,13 @@
-# TermStates equality and hashing depend only on its private, immutable identity.
-# Publishing lazy leaf caches does not change its identity or any enclosing query key.
-# Keep the default bytes::Bytes exception and audit this entry if Eq/Hash changes.
-ignore-interior-mutability = ["bytes::Bytes", "rlucene::core::index::term_states::TermStates"]
+# Keep the default bytes::Bytes exception. Audit these types if their Eq/Hash changes.
+ignore-interior-mutability = [
+    "bytes::Bytes",
+    # Publishing a leaf cache leaves the private identity unchanged.
+    "rlucene::core::index::term_states::TermStates",
+    # Geometry keys use coordinates and path vertices. Derived angles, lengths,
+    # bounding boxes and centers are filled lazily and never participate in identity.
+    "rlucene::spatial3d::geom::geo_point::GeoPoint",
+    # Only segment distance caches use interior mutability. The path hashes
+    # and compares its original vertices independently of the cached distances.
+    "rlucene::spatial3d::geom::geo_standard_path::PathSegment",
+    "rlucene::spatial3d::geom::geo_degenerate_path::PathSegment",
+]

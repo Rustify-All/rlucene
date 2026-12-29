@@ -617,6 +617,37 @@ macro_rules! register_shapes {
 
     circle_members!(GeoDegeneratePoint, $($circle,)+);
 
+    // Select the concrete shape before visiting a point tree or scanning a
+    // document's sorted values. Use the same variants as the stream registry.
+    macro_rules! with_geo_membership_shape {
+      ($shape:expr, |$value:ident| $visit:expr) => {{
+        use $crate::spatial3d::geom::standard_objects::GeoMembershipShapeEnum as Shape;
+        match $shape {
+          Shape::GeoCompositePolygon($value) => $visit,
+          Shape::GeoCompositeMembershipShape($value) => $visit,
+          Shape::GeoCompositeAreaShape($value) => $visit,
+          $(Shape::$bbox($value) => $visit,)+
+          $(Shape::$circle($value) => $visit,)+
+          $(Shape::$path($value) => $visit,)+
+          $(Shape::$polygon($value) => $visit,)+
+        }
+      }};
+    }
+    pub(crate) use with_geo_membership_shape;
+
+    impl From<GeoAreaShapeEnum> for GeoMembershipShapeEnum {
+      fn from(area: GeoAreaShapeEnum) -> Self {
+        match area {
+          GeoAreaShapeEnum::GeoCompositePolygon(shape) => Self::GeoCompositePolygon(shape),
+          GeoAreaShapeEnum::GeoCompositeAreaShape(shape) => Self::GeoCompositeAreaShape(shape),
+          $(GeoAreaShapeEnum::$bbox(shape) => Self::$bbox(shape),)+
+          $(GeoAreaShapeEnum::$circle(shape) => Self::$circle(shape),)+
+          $(GeoAreaShapeEnum::$path(shape) => Self::$path(shape),)+
+          $(GeoAreaShapeEnum::$polygon(shape) => Self::$polygon(shape),)+
+        }
+      }
+    }
+
     factory_members! {
       /// A path of finite width or a path along its center line alone.
       GeoPathEnum: GeoPath { $($path,)+ }

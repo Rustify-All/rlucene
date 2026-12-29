@@ -18,7 +18,9 @@ use super::geo_3d_util::Geo3DUtil;
 use crate::core::util::error::lucene_error::Result;
 use crate::spatial3d::geom::geo_area::{CONTAINS, DISJOINT, GeoArea, OVERLAPS, WITHIN};
 use crate::spatial3d::geom::geo_area_shape::GeoAreaShape;
+use crate::spatial3d::geom::geo_complex_polygon::GeoComplexPolygon;
 use crate::spatial3d::geom::geo_composite_membership_shape::GeoCompositeMembershipShape;
+use crate::spatial3d::geom::geo_concave_polygon::GeoConcavePolygon;
 use crate::spatial3d::geom::geo_point::GeoPoint;
 use crate::spatial3d::geom::geo_polygon_factory::{GeoPolygonFactory, PolygonDescription};
 use crate::spatial3d::geom::planet_model::SPHERE;
@@ -712,7 +714,7 @@ fn build_concave_geo_polygon(
   lat3: f64,
   lon4: f64,
   lat4: f64,
-) -> Result<GeoPolygonEnum> {
+) -> Result<GeoConcavePolygon> {
   let point1 = GeoPoint::new(
     &SPHERE,
     Geo3DUtil::from_degrees(lat1),
@@ -790,7 +792,7 @@ fn get_composite_polygon() -> Result<GeoPolygonEnum> {
 }
 
 /// Build the same polar ring with the large polygon factory.
-fn get_complex_polygon() -> Result<GeoPolygonEnum> {
+fn get_complex_polygon() -> Result<GeoComplexPolygon> {
   // POLYGON((0 80, 45 85 ,90 80,135 85,180 80, -135 85, -90 80, -45 85,0 80))
   let point1 = GeoPoint::new(
     &SPHERE,
@@ -840,7 +842,7 @@ fn get_complex_polygon() -> Result<GeoPolygonEnum> {
 }
 
 /// Build one large polygon from two disjoint rings.
-fn get_multi_polygon() -> Result<GeoPolygonEnum> {
+fn get_multi_polygon() -> Result<GeoComplexPolygon> {
   // MULTIPOLYGON(((-145.790967486 -5.17543698881, -145.790854979 -5.11348060995, -145.853073512
   // -5.11339421216, -145.853192037 -5.17535061936, -145.790967486 -5.17543698881)),
   // ((-145.8563923 -5.17527125408, -145.856222168 -5.11332154814, -145.918433943 -5.11317773171,

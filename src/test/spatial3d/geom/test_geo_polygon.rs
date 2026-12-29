@@ -957,6 +957,9 @@ fn test_concave_polygon() -> Result<()> {
   };
   let polygon = composite.get_shape(0)?;
   let polygon_concave = GeoPolygonFactory::make_geo_concave_polygon(Arc::clone(&SPHERE), points)?;
+  let GeoPolygonEnum::GeoConcavePolygon(polygon) = polygon else {
+    panic!("expected a concave component")
+  };
   assert_eq!(polygon, &polygon_concave);
   Ok(())
 }
@@ -1041,6 +1044,9 @@ fn test_convex_polygon() -> Result<()> {
   };
   let polygon = composite.get_shape(0)?;
   let polygon2 = GeoPolygonFactory::make_geo_convex_polygon(Arc::clone(&SPHERE), points)?;
+  let GeoPolygonEnum::GeoConvexPolygon(polygon) = polygon else {
+    panic!("expected a convex component")
+  };
   assert_eq!(polygon, &polygon2);
   Ok(())
 }
@@ -1076,6 +1082,9 @@ fn test_convex_polygon_with_hole() -> Result<()> {
     points,
     Some(vec![hole]),
   )?;
+  let GeoPolygonEnum::GeoConvexPolygon(polygon) = polygon else {
+    panic!("expected a convex component")
+  };
   assert_eq!(polygon, &polygon2);
   Ok(())
 }

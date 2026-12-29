@@ -18,6 +18,8 @@ use super::geo_3d_util::Geo3DUtil;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::numeric_utils::NumericUtils;
 use crate::spatial3d::geom::distance_style::ARC;
+use crate::spatial3d::geom::geo_complex_polygon::GeoComplexPolygon;
+use crate::spatial3d::geom::geo_composite_polygon::GeoCompositePolygon;
 use crate::spatial3d::geom::geo_outside_distance::GeoOutsideDistance;
 use crate::spatial3d::geom::geo_point::GeoPoint;
 use crate::spatial3d::geom::geo_polygon_factory::{GeoPolygonFactory, PolygonDescription};
@@ -195,8 +197,8 @@ fn test_compare_polygons(limit_distance: f64) -> Result<()> {
         get_wkt(&polygon_description.points)
       )
     });
-    // The large polygon factory always returns a polygon on success.
-    if std::mem::discriminant(&polygon) != std::mem::discriminant(&large_polygon) {
+    // Retry if the regular factory fell back to the same complex representation.
+    if let GeoPolygonEnum::GeoCompositePolygon(polygon) = polygon {
       break (polygon_description.points, polygon, large_polygon);
     }
   };
@@ -213,8 +215,8 @@ fn test_compare_polygons(limit_distance: f64) -> Result<()> {
 }
 
 fn check_point(
-  polygon: &GeoPolygonEnum,
-  large_polygon: &GeoPolygonEnum,
+  polygon: &GeoCompositePolygon,
+  large_polygon: &GeoComplexPolygon,
   point: &GeoPoint,
   ordered_points: &[GeoPoint],
 ) -> Result<()> {

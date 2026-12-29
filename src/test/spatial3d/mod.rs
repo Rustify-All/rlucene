@@ -19,3 +19,4 @@
 
 pub(crate) mod geom;
 pub(super) mod random_geo_3d_shape_generator;
+mod test_geo_3d_point;

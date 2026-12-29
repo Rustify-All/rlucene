@@ -106,6 +106,7 @@ use crate::queries::span::span_term_query::SpanTermQuery;
 use crate::queries::span::span_within_query::SpanWithinQuery;
 use crate::sandbox::search::phrase_wildcard_query::PhraseWildcardQuery;
 use crate::sandbox::search::term_automaton_query::TermAutomatonQuery;
+use crate::spatial3d::point_in_geo_3d_shape_query::PointInGeo3DShapeQuery;
 #[cfg(test)]
 use crate::test::highlighter::search::highlight::custom::test_highlight_custom_query::HighlightCustomQuery;
 #[cfg(test)]
@@ -220,6 +221,7 @@ impl_into_box_query!(
   PhraseQuery,
   PhraseWildcardQuery,
   PointInSetQuery,
+  PointInGeo3DShapeQuery,
   PointRangeQuery,
   RangeFieldQuery,
   SortedNumericDocValuesRangeQuery,
@@ -417,6 +419,7 @@ define_queries! {
     Phrase => PhraseQuery,
     PhraseWildcard => PhraseWildcardQuery,
     PointInSet => PointInSetQuery,
+    PointInGeo3DShape => PointInGeo3DShapeQuery,
     PointRange => PointRangeQuery,
     RangeField => RangeFieldQuery,
     SortedNumericDocValuesRange => SortedNumericDocValuesRangeQuery,
@@ -597,6 +600,7 @@ impl QueryBase for Query {
       Self::Phrase(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::PhraseWildcard(q) => q.create_weight(searcher, score_mode, boost),
       Self::PointInSet(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::PointInGeo3DShape(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::PointRange(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::RangeField(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::SortedNumericDocValuesRange(q) => {

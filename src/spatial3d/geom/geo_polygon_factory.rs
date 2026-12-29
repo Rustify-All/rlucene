@@ -40,35 +40,44 @@ const SMALL_POLYGON_CUTOFF_EDGES: usize = 100;
 type Holes = Option<Arc<[GeoPolygonEnum]>>;
 
 impl GeoPolygonFactory {
-  /// Constructs an already concave ring without decomposing it.
+  /// Constructs a known concave polygon whose maximum extent exceeds π.
+  /// Each edge uses an adjacent vertex to identify its exterior side.
+  /// If the ring's sidedness is unknown, use [`Self::make_geo_polygon`].
   pub fn make_geo_concave_polygon(
     planet_model: Arc<PlanetModel>,
     point_list: Vec<GeoPoint>,
-  ) -> Result<GeoPolygonEnum> {
-    Ok(GeoConcavePolygon::new(planet_model, point_list)?.into())
+  ) -> Result<GeoConcavePolygon> {
+    GeoConcavePolygon::new(planet_model, point_list)
   }
-  /// Constructs an already convex ring without decomposing it.
+
+  /// Constructs a known convex polygon whose maximum extent is at most π.
+  /// Each edge uses an adjacent vertex to identify its interior side.
+  /// If the ring's sidedness is unknown, use [`Self::make_geo_polygon`].
   pub fn make_geo_convex_polygon(
     planet_model: Arc<PlanetModel>,
     point_list: Vec<GeoPoint>,
-  ) -> Result<GeoPolygonEnum> {
-    Ok(GeoConvexPolygon::new(planet_model, point_list)?.into())
+  ) -> Result<GeoConvexPolygon> {
+    GeoConvexPolygon::new(planet_model, point_list)
   }
-  /// Constructs a concave ring, excluding the supplied holes.
+
+  /// Constructs a known concave ring as in [`Self::make_geo_concave_polygon`].
+  /// Each hole includes the region outside its boundary. Pass `None` for no holes.
   pub fn make_geo_concave_polygon_with_holes(
     planet_model: Arc<PlanetModel>,
     point_list: Vec<GeoPoint>,
     holes: Option<Vec<GeoPolygonEnum>>,
-  ) -> Result<GeoPolygonEnum> {
-    Ok(GeoConcavePolygon::with_holes(planet_model, point_list, holes)?.into())
+  ) -> Result<GeoConcavePolygon> {
+    GeoConcavePolygon::with_holes(planet_model, point_list, holes)
   }
-  /// Constructs a convex ring, excluding the supplied holes.
+
+  /// Constructs a known convex ring as in [`Self::make_geo_convex_polygon`].
+  /// Each hole includes the region outside its boundary. Pass `None` for no holes.
   pub fn make_geo_convex_polygon_with_holes(
     planet_model: Arc<PlanetModel>,
     point_list: Vec<GeoPoint>,
     holes: Option<Vec<GeoPolygonEnum>>,
-  ) -> Result<GeoPolygonEnum> {
-    Ok(GeoConvexPolygon::with_holes(planet_model, point_list, holes)?.into())
+  ) -> Result<GeoConvexPolygon> {
+    GeoConvexPolygon::with_holes(planet_model, point_list, holes)
   }
 }
 
@@ -135,7 +144,7 @@ impl GeoPolygonFactory {
         return Ok(None);
       };
       // Small rings use the center of mass first. A test pole on an edge is ambiguous.
-      let attempt = (|| -> TileResult<GeoPolygonEnum> {
+      let attempt = (|| -> TileResult<GeoCompositePolygon> {
         let center_of_mass = Self::get_center_of_mass(&planet_model, &filtered_point_list);
         if let Some(inside) = Self::is_inside_polygon(&center_of_mass, &filtered_point_list) {
           return Self::generate_geo_polygon(
@@ -168,12 +177,13 @@ impl GeoPolygonFactory {
         )
       })();
       match attempt {
-        Ok(polygon) => return Ok(Some(polygon)),
+        Ok(polygon) => return Ok(Some(polygon.into())),
         Err(TileError::Failure(error)) => return Err(error),
         Err(TileError::TileException(_)) => {},
       }
     }
-    Self::make_large_geo_polygon(planet_model, std::slice::from_ref(description)).map(Some)
+    let polygon = Self::make_large_geo_polygon(planet_model, std::slice::from_ref(description))?;
+    Ok(Some(polygon.into()))
   }
 
   /// Tiles the ring defined by these vertices. The closing edge is implicit.
@@ -211,7 +221,7 @@ impl GeoPolygonFactory {
     else {
       return Ok(None);
     };
-    let attempt = (|| -> TileResult<GeoPolygonEnum> {
+    let attempt = (|| -> TileResult<GeoCompositePolygon> {
       let center_of_mass = Self::get_center_of_mass(&planet_model, &filtered_point_list);
       if let Some(inside) = Self::is_inside_polygon(&center_of_mass, &filtered_point_list) {
         return Self::generate_geo_polygon(
@@ -244,13 +254,15 @@ impl GeoPolygonFactory {
       )
     })();
     match attempt {
-      Ok(polygon) => Ok(Some(polygon)),
+      Ok(polygon) => Ok(Some(polygon.into())),
       Err(TileError::Failure(error)) => Err(error),
       Err(TileError::TileException(message)) => {
         if holes.as_ref().is_some_and(|holes| !holes.is_empty()) {
           return Err(LuceneError::illegal_argument(message));
         }
-        Self::make_large_geo_polygon(planet_model, &[PolygonDescription::new(point_list)]).map(Some)
+        let polygon =
+          Self::make_large_geo_polygon(planet_model, &[PolygonDescription::new(point_list)])?;
+        Ok(Some(polygon.into()))
       },
     }
   }
@@ -266,11 +278,17 @@ impl GeoPolygonFactory {
     planet_model.create_surface_point_xyz(x, y, z)
   }
 
-  /// Constructs one polygon from a list of rings of arbitrary size.
+  /// Constructs a complex polygon from rings with many edges.
+  ///
+  /// This factory does little validation. Rings may be disjoint or nested, but
+  /// their edges must not intersect. Describe each nested ring as a child of
+  /// its enclosing ring. Holes may be nested to any depth.
+  ///
+  /// Clockwise rings include their interior. Counterclockwise rings exclude it.
   pub fn make_large_geo_polygon(
     planet_model: Arc<PlanetModel>,
     shapes_list: &[PolygonDescription],
-  ) -> Result<GeoPolygonEnum> {
+  ) -> Result<GeoComplexPolygon> {
     let mut points_list = Vec::new();
     let mut test_point_shape = None;
     for shape in shapes_list {
@@ -354,7 +372,7 @@ impl BestShape {
     planet_model: &Arc<PlanetModel>,
     points_list: &mut Vec<Vec<GeoPoint>>,
     test_point: GeoPoint,
-  ) -> Result<Option<GeoPolygonEnum>> {
+  ) -> Result<Option<GeoComplexPolygon>> {
     if let Some(is_test_point_inside) =
       GeoPolygonFactory::is_inside_polygon(&test_point, &points_list[self.points])
     {
@@ -374,7 +392,7 @@ impl BestShape {
         )
       };
       return match polygon {
-        Ok(polygon) => Ok(Some(polygon.into())),
+        Ok(polygon) => Ok(Some(polygon)),
         Err(e) if matches!(e.kind(), LuceneErrorKind::IllegalArgument(_)) => Ok(None),
         Err(e) => Err(e),
       };
@@ -393,7 +411,7 @@ impl GeoPolygonFactory {
     holes: &Holes,
     test_point: &GeoPoint,
     test_point_inside: bool,
-  ) -> TileResult<GeoPolygonEnum> {
+  ) -> TileResult<GeoCompositePolygon> {
     let initial_plane =
       SidedPlane::new(test_point, &filtered_point_list[0], &filtered_point_list[1])?;
     let mut rval = GeoCompositePolygon::new(planet_model.clone());
@@ -426,7 +444,7 @@ impl GeoPolygonFactory {
           holes,
           None,
         )?;
-        return Ok(rval.into());
+        return Ok(rval);
       }
       rval = GeoCompositePolygon::new(planet_model.clone());
       seen_concave = false;
@@ -442,10 +460,10 @@ impl GeoPolygonFactory {
         holes,
         None,
       )?;
-      return Ok(rval.into());
+      return Ok(rval);
     }
     if !test_point_inside {
-      return Ok(rval.into());
+      return Ok(rval);
     }
     rval = GeoCompositePolygon::new(planet_model.clone());
     seen_concave = false;
@@ -461,7 +479,7 @@ impl GeoPolygonFactory {
       holes,
       None,
     )?;
-    Ok(rval.into())
+    Ok(rval)
   }
 
   /// Removes adjacent numerically identical points, including across the closing edge.

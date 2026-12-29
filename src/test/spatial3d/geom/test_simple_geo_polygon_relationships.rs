@@ -19,7 +19,9 @@ use crate::core::util::error::lucene_error::Result;
 use crate::spatial3d::geom::geo_area::{CONTAINS, DISJOINT, GeoArea, OVERLAPS, WITHIN};
 use crate::spatial3d::geom::geo_bbox_factory::GeoBBoxFactory;
 use crate::spatial3d::geom::geo_circle_factory::GeoCircleFactory;
+use crate::spatial3d::geom::geo_complex_polygon::GeoComplexPolygon;
 use crate::spatial3d::geom::geo_composite_membership_shape::GeoCompositeMembershipShape;
+use crate::spatial3d::geom::geo_concave_polygon::GeoConcavePolygon;
 use crate::spatial3d::geom::geo_path_factory::GeoPathFactory;
 use crate::spatial3d::geom::geo_point::GeoPoint;
 use crate::spatial3d::geom::geo_polygon_factory::{GeoPolygonFactory, PolygonDescription};
@@ -758,7 +760,7 @@ fn build_concave_geo_polygon(
   lat3: f64,
   lon4: f64,
   lat4: f64,
-) -> Result<GeoPolygonEnum> {
+) -> Result<GeoConcavePolygon> {
   let point1 = GeoPoint::new(
     &SPHERE,
     Geo3DUtil::from_degrees(lat1),
@@ -794,7 +796,7 @@ fn build_complex_geo_polygon(
   lat3: f64,
   lon4: f64,
   lat4: f64,
-) -> Result<GeoPolygonEnum> {
+) -> Result<GeoComplexPolygon> {
   let point1 = GeoPoint::new(
     &SPHERE,
     Geo3DUtil::from_degrees(lat1),
@@ -831,7 +833,7 @@ fn build_convex_geo_polygon_with_hole(
   lat3: f64,
   lon4: f64,
   lat4: f64,
-  hole: GeoPolygonEnum,
+  hole: GeoConcavePolygon,
 ) -> Result<GeoPolygonEnum> {
   let point1 = GeoPoint::new(
     &SPHERE,
@@ -855,8 +857,12 @@ fn build_convex_geo_polygon_with_hole(
   )?;
   let points = vec![point1, point2, point3, point4];
   Ok(
-    GeoPolygonFactory::make_geo_polygon_with_holes(Arc::clone(&SPHERE), points, Some(vec![hole]))?
-      .expect("The polygon must not degenerate"),
+    GeoPolygonFactory::make_geo_polygon_with_holes(
+      Arc::clone(&SPHERE),
+      points,
+      Some(vec![hole.into()]),
+    )?
+    .expect("The polygon must not degenerate"),
   )
 }
 
@@ -872,7 +878,7 @@ fn build_concave_geo_polygon_with_hole(
   lon4: f64,
   lat4: f64,
   hole: GeoPolygonEnum,
-) -> Result<GeoPolygonEnum> {
+) -> Result<GeoConcavePolygon> {
   let point1 = GeoPoint::new(
     &SPHERE,
     Geo3DUtil::from_degrees(lat1),

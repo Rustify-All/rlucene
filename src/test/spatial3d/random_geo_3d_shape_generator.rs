@@ -20,11 +20,15 @@ use crate::spatial3d::geom::geo_area::{CONTAINS, DISJOINT, GeoArea, OVERLAPS, WI
 use crate::spatial3d::geom::geo_bbox_factory::GeoBBoxFactory;
 use crate::spatial3d::geom::geo_circle::GeoCircleEnum;
 use crate::spatial3d::geom::geo_circle_factory::GeoCircleFactory;
+use crate::spatial3d::geom::geo_complex_polygon::GeoComplexPolygon;
 use crate::spatial3d::geom::geo_composite_area_shape::GeoCompositeAreaShape;
+use crate::spatial3d::geom::geo_concave_polygon::GeoConcavePolygon;
+use crate::spatial3d::geom::geo_convex_polygon::GeoConvexPolygon;
 use crate::spatial3d::geom::geo_degenerate_point::GeoDegeneratePoint;
 use crate::spatial3d::geom::geo_path_factory::GeoPathFactory;
 use crate::spatial3d::geom::geo_point::GeoPoint;
 use crate::spatial3d::geom::geo_point_shape_factory::GeoPointShapeFactory;
+use crate::spatial3d::geom::geo_polygon::GeoPolygon;
 use crate::spatial3d::geom::geo_polygon_factory::{GeoPolygonFactory, PolygonDescription};
 use crate::spatial3d::geom::geo_shape::GeoShape;
 use crate::spatial3d::geom::membership::Membership;
@@ -724,7 +728,7 @@ fn complex_polygon<R: Rng + ?Sized>(
   context: &mut R,
   planet_model: &Arc<PlanetModel>,
   constraints: &Constraints,
-) -> Result<Option<GeoPolygonEnum>> {
+) -> Result<Option<GeoComplexPolygon>> {
   let polygons_count = random(context).random_range(0..2) + 1;
   for _ in 0..MAX_SHAPE_ITERATIONS {
     let mut pol_description = Vec::new();
@@ -760,7 +764,7 @@ fn simple_convex_polygon<R: Rng + ?Sized>(
   context: &mut R,
   planet_model: &Arc<PlanetModel>,
   constraints: &Constraints,
-) -> Result<Option<GeoPolygonEnum>> {
+) -> Result<Option<GeoConvexPolygon>> {
   for _ in 0..MAX_SHAPE_ITERATIONS {
     let points = points(context, 3, planet_model, constraints)?;
     if points.len() < 3 {
@@ -789,7 +793,7 @@ fn concave_simple_polygon<R: Rng + ?Sized>(
   context: &mut R,
   planet_model: &Arc<PlanetModel>,
   constraints: &Constraints,
-) -> Result<Option<GeoPolygonEnum>> {
+) -> Result<Option<GeoConcavePolygon>> {
   for _ in 0..MAX_SHAPE_ITERATIONS {
     let points = points(context, 3, planet_model, constraints)?;
     if points.len() < 3 {
@@ -830,7 +834,7 @@ fn points<R: Rng + ?Sized>(
 }
 
 /// Checks for antipodal poles on the Z, X and Y axes in that order.
-fn is_polygon_concave(planet_model: &PlanetModel, shape: &GeoPolygonEnum) -> Result<bool> {
+fn is_polygon_concave<P: GeoPolygon>(planet_model: &PlanetModel, shape: &P) -> Result<bool> {
   Ok(
     (shape.is_within_vector(&planet_model.north_pole)?
       && shape.is_within_vector(&planet_model.south_pole)?)
@@ -842,7 +846,7 @@ fn is_polygon_concave(planet_model: &PlanetModel, shape: &GeoPolygonEnum) -> Res
 }
 
 /// A convex polygon contains no antipodal pair of poles.
-fn is_polygon_convex(planet_model: &PlanetModel, shape: &GeoPolygonEnum) -> Result<bool> {
+fn is_polygon_convex<P: GeoPolygon>(planet_model: &PlanetModel, shape: &P) -> Result<bool> {
   Ok(!is_polygon_concave(planet_model, shape)?)
 }
 /// Sample a cutoff angle in radians from zero up to π.
