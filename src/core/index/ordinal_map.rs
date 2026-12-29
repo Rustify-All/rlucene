@@ -32,16 +32,16 @@ use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use crate::core::util::ram_usage_estimator::{size_of_slice, size_of_vec};
 use crate::core::util::{Sorter, ToInt};
 use std::mem;
-use std::rc::Rc;
+use std::sync::Arc;
 
 type NonIdentitySegmentToGlobalOrds = LongValuesEnum2<LongValuesImpl, LongValuesImpl1>;
 
 // None is the stateless identity mapping. The data-bearing mappings retain
 // their independent shared owner, while each directory entry remains one handle.
 #[derive(Clone)]
-pub(crate) struct SegmentToGlobalOrds(Option<Rc<NonIdentitySegmentToGlobalOrds>>);
+pub(crate) struct SegmentToGlobalOrds(Option<Arc<NonIdentitySegmentToGlobalOrds>>);
 
-const _: [(); mem::size_of::<Rc<NonIdentitySegmentToGlobalOrds>>()] =
+const _: [(); mem::size_of::<Arc<NonIdentitySegmentToGlobalOrds>>()] =
   [(); mem::size_of::<SegmentToGlobalOrds>()];
 
 impl LongValues for SegmentToGlobalOrds {
@@ -416,13 +416,13 @@ impl OrdinalMap {
           }
           debug_assert!(!it.has_next());
           let new_deltas_ram_bytes_used = new_deltas.ram_bytes_used()?;
-          let global_ords = Rc::new(LongValuesEnum2::A(LongValuesImpl::new(new_deltas)));
+          let global_ords = Arc::new(LongValuesEnum2::A(LongValuesImpl::new(new_deltas)));
           ram_bytes_used += new_deltas_ram_bytes_used;
           ram_bytes_used += mem::size_of_val(global_ords.as_ref()) as i64;
           segment_to_global_ords.push(SegmentToGlobalOrds(Some(global_ords)));
         } else {
           let deltas_ram_bytes_used = deltas.ram_bytes_used()?;
-          let global_ords = Rc::new(LongValuesEnum2::B(LongValuesImpl1::new(deltas)));
+          let global_ords = Arc::new(LongValuesEnum2::B(LongValuesImpl1::new(deltas)));
           ram_bytes_used += deltas_ram_bytes_used;
           ram_bytes_used += mem::size_of_val(global_ords.as_ref()) as i64;
           segment_to_global_ords.push(SegmentToGlobalOrds(Some(global_ords)));

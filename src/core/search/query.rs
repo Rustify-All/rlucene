@@ -85,6 +85,8 @@ use crate::core::search::wildcard_query::WildcardQuery;
 use crate::core::util::accountable::Accountable;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::join::global_ordinals_query::GlobalOrdinalsQuery;
+use crate::join::global_ordinals_with_score_query::GlobalOrdinalsWithScoreQuery;
 use crate::join::point_in_set_including_score_query::PointInSetIncludingScoreQuery;
 use crate::join::terms_including_score_query::TermsIncludingScoreQuery;
 use crate::join::terms_query::TermsQuery;
@@ -204,6 +206,8 @@ impl_into_box_query!(
   FunctionQuery,
   FunctionRangeQuery,
   FunctionScoreQuery,
+  GlobalOrdinalsQuery,
+  GlobalOrdinalsWithScoreQuery,
   IndexOrDocValuesQuery,
   IndexSortSortedNumericDocValuesRangeQuery,
   IntervalQuery,
@@ -405,6 +409,8 @@ define_queries! {
     Function => FunctionQuery,
     FunctionRange => FunctionRangeQuery,
     FunctionScore => FunctionScoreQuery,
+    GlobalOrdinals => GlobalOrdinalsQuery,
+    GlobalOrdinalsWithScore => GlobalOrdinalsWithScoreQuery,
     IndexOrDocValues => IndexOrDocValuesQuery,
     IndexSortSortedNumericDocValuesRange => IndexSortSortedNumericDocValuesRangeQuery,
     KnnByteVector => KnnByteVectorQuery,
@@ -584,6 +590,8 @@ impl QueryBase for Query {
       Self::Function(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::FunctionRange(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::FunctionScore(q) => q.create_weight(searcher, score_mode, boost),
+      Self::GlobalOrdinals(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::GlobalOrdinalsWithScore(q) => q.create_weight(searcher, score_mode, boost),
       Self::IndexOrDocValues(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::IndexSortSortedNumericDocValuesRange(q) => {
         q.create_weight(searcher, score_mode, boost).map(Into::into)

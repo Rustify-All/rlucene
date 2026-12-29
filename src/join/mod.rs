@@ -16,11 +16,16 @@
  */
 //! Block joins between parent and child documents and joins based on shared field values.
 
+pub(crate) mod base_global_ordinal_scorer;
 pub mod bit_set_producer;
 pub mod block_join_selector;
 pub mod check_join_index;
 mod doc_values_terms_collector;
 mod generic_terms_collector;
+mod global_ordinals_collector;
+pub mod global_ordinals_query;
+mod global_ordinals_with_score_collector;
+pub mod global_ordinals_with_score_query;
 pub mod join_util;
 pub mod parent_children_block_join_query;
 pub mod point_in_set_including_score_query;

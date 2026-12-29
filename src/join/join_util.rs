@@ -21,13 +21,17 @@ use crate::core::document::long_point::LongPoint;
 use crate::core::index::BytesRef;
 use crate::core::index::doc_values::{DocValues, Numeric, SortedNumeric};
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
+use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::numeric_doc_values::NumericDocValues;
+use crate::core::index::ordinal_map::OrdinalMap;
+use crate::core::index::sorted_doc_values::SortedDocValues;
 use crate::core::index::sorted_numeric_doc_values::SortedNumericDocValues;
 use crate::core::search::collector::Collector;
 use crate::core::search::doc_id_set_iterator::EmptyDISI;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::leaf_collector::LeafCollector;
+use crate::core::search::match_no_docs_query::MatchNoDocsQuery;
 use crate::core::search::point_in_set_query::PointInSetQuery;
 use crate::core::search::query::{IntoQuery, Query};
 use crate::core::search::scorable::Scorable;
@@ -40,11 +44,16 @@ use crate::core::util::bytes_ref_iterator::BytesRefIterator;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
+use crate::core::util::long_values::Identity;
 use crate::join::ScoreMode;
 use crate::join::doc_values_terms_collector::DocValuesTermsCollector;
 use crate::join::generic_terms_collector::{
   CollectorVisitor, GenericTermsCollector, create_collector_mv, create_collector_sv,
 };
+use crate::join::global_ordinals_collector::GlobalOrdinalsCollector;
+use crate::join::global_ordinals_query::GlobalOrdinalsQuery;
+use crate::join::global_ordinals_with_score_collector::{Avg, Max, Min, NoScore, Sum};
+use crate::join::global_ordinals_with_score_query::GlobalOrdinalsWithScoreQuery;
 use crate::join::point_in_set_including_score_query::{
   NumericPointInSetQuery, PointInSetIncludingScoreQuery, ScoredPoint, Stream,
 };
@@ -224,6 +233,153 @@ impl JoinUtil {
         )
       },
     }
+  }
+
+  /// Joins on global ordinals, without filtering the number of matching source documents.
+  pub fn create_join_query_global_ordinals<F, T, IRC, SIM>(
+    join_field: &str,
+    from_query: F,
+    to_query: T,
+    searcher: &IndexSearcher<IRC, SIM>,
+    score_mode: ScoreMode,
+    ordinal_map: Option<Arc<OrdinalMap>>,
+  ) -> Result<Query>
+  where
+    F: IntoQuery,
+    T: IntoQuery,
+    IRC: IndexReaderContext + 'static,
+    SIM: Similarity,
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    Self::create_join_query_global_ordinals_with_min_max(
+      join_field,
+      from_query,
+      to_query,
+      searcher,
+      score_mode,
+      ordinal_map,
+      0,
+      i32::MAX,
+    )
+  }
+
+  /// A query time join using global ordinals over a dedicated join field.
+  ///
+  /// Each document can refer to one other document, but many documents can refer
+  /// to it. The queries must distinguish the two sides. Both sides must use the
+  /// same single-valued sorted doc values field with UTF-8 join values. Provide
+  /// the field's ordinal map when the index contains more than one segment.
+  ///
+  /// The inclusive bounds count matching source documents per join value. Use
+  /// zero and `i32::MAX` to disable filtering. Filtering and averaging scores
+  /// both require keeping occurrence counts, increasing time and memory costs.
+  #[allow(clippy::too_many_arguments)]
+  pub fn create_join_query_global_ordinals_with_min_max<F, T, IRC, SIM>(
+    join_field: &str,
+    from_query: F,
+    to_query: T,
+    searcher: &IndexSearcher<IRC, SIM>,
+    score_mode: ScoreMode,
+    mut ordinal_map: Option<Arc<OrdinalMap>>,
+    min: i32,
+    max: i32,
+  ) -> Result<Query>
+  where
+    F: IntoQuery,
+    T: IntoQuery,
+    IRC: IndexReaderContext + 'static,
+    SIM: Similarity,
+    IndexSearcher<IRC, SIM>: Sync,
+  {
+    let num_segments = searcher.get_leaf_contexts()?.len();
+    let value_count = if num_segments == 0 {
+      return Ok(
+        MatchNoDocsQuery::with_reason("JoinUtil.createJoinQuery with no segments").into_query(),
+      );
+    } else if num_segments == 1 {
+      // No need to use the ordinal map, because there is just one segment.
+      ordinal_map = None;
+      let leaf_reader = searcher.get_leaf_contexts()?[0].reader();
+      let join_sorted_doc_values = leaf_reader.get_sorted_doc_values(join_field)?;
+      if let Some(values) = join_sorted_doc_values {
+        i64::from(values.get_value_count()?)
+      } else {
+        return Ok(
+          MatchNoDocsQuery::with_reason("JoinUtil.createJoinQuery: no join values").into_query(),
+        );
+      }
+    } else {
+      let Some(map) = &ordinal_map else {
+        return Err(LuceneError::illegal_argument(
+          "OrdinalMap is required, because there is more than 1 segment",
+        ));
+      };
+      map.get_value_count()
+    };
+
+    let rewritten_from_query = searcher.rewrite(from_query)?;
+    let rewritten_to_query = searcher.rewrite(to_query)?;
+    // Bind the mapping type before passing the concrete collector to the searcher.
+    macro_rules! collect {
+      ($name:ident) => {
+        collect!(|map| {
+          let mut collector = $name::new(join_field, map, value_count, min, max)?;
+          searcher.search_with_collector(rewritten_from_query.clone(), &mut collector)?;
+          collector.base.into_collected_ords()
+        })
+      };
+      (|$map:ident| $body:block) => {
+        if let Some($map) = ordinal_map.as_deref() {
+          $body
+        } else {
+          let $map = Identity;
+          $body
+        }
+      };
+    }
+
+    let collector = match score_mode {
+      ScoreMode::Total => collect!(Sum),
+      ScoreMode::Min => collect!(Min),
+      ScoreMode::Max => collect!(Max),
+      ScoreMode::Avg => collect!(Avg),
+      ScoreMode::None => {
+        if min <= 1 && max == i32::MAX {
+          let found_ords = collect!(|map| {
+            let mut collector = GlobalOrdinalsCollector::new(join_field, map, value_count)?;
+            searcher.search_with_collector(rewritten_from_query.clone(), &mut collector)?;
+            collector.get_collector_ordinals()
+          });
+          return Ok(
+            GlobalOrdinalsQuery::new(
+              Arc::new(found_ords),
+              join_field,
+              ordinal_map,
+              rewritten_to_query,
+              rewritten_from_query,
+              searcher.get_top_reader_context().base().id().clone(),
+            )?
+            .into_query(),
+          );
+        } else {
+          collect!(NoScore)
+        }
+      },
+    };
+    Ok(
+      GlobalOrdinalsWithScoreQuery::new(
+        Arc::new(collector),
+        score_mode,
+        join_field,
+        ordinal_map,
+        rewritten_to_query,
+        rewritten_from_query,
+        min,
+        max,
+        searcher.get_top_reader_context().base().id().clone(),
+      )?
+      .into_query(),
+    )
   }
 }
 

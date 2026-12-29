@@ -27,15 +27,18 @@ use crate::core::document::numeric_doc_values_field::NumericDocValuesField;
 use crate::core::document::sorted_doc_values_field::SortedDocValuesField;
 use crate::core::document::sorted_numeric_doc_values_field::SortedNumericDocValuesField;
 use crate::core::document::sorted_set_doc_values_field::SortedSetDocValuesField;
+use crate::core::document::string_field::StringField;
 use crate::core::document::text_field::TextField;
 use crate::core::index::directory_reader;
-use crate::core::index::doc_values::{DocValues, Sorted, SortedSet};
+use crate::core::index::doc_values::{DocValues, EmptySorted, Sorted, SortedSet};
 use crate::core::index::doc_values_iterator::DocValuesIterator;
 use crate::core::index::index_reader::{Identity, IndexReader};
 use crate::core::index::index_reader_context::{IRCLeafReader, IRCNDV, IndexReaderContext};
+use crate::core::index::index_writer::IndexWriter;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::multi_terms::{get_term_postings_enum_with_flag, get_terms};
+use crate::core::index::no_merge_policy::NoMergePolicy;
 use crate::core::index::numeric_doc_values::NumericDocValues;
 use crate::core::index::ordinal_map::OrdinalMap;
 use crate::core::index::postings_enum::NONE;
@@ -61,6 +64,7 @@ use crate::core::search::field_exists_query::{FieldExistsQuery, FieldExistsWeigh
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::leaf_collector::{LeafCollector, LeafCollectorEnum2};
 use crate::core::search::match_all_docs_query::MatchAllDocsQuery;
+use crate::core::search::match_no_docs_query::MatchNoDocsQuery;
 use crate::core::search::multi_collector;
 use crate::core::search::query::{Query, QueryBase, QueryRef, QueryWeightSsScorer};
 use crate::core::search::query_visitor::QueryVisitor;
@@ -98,9 +102,9 @@ use crate::test_framework::core::analysis::mock_tokenizer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::query_utils::QueryUtils;
 use crate::test_framework::core::util::lucene_test_case::{
-  at_least, new_directory_shared, new_index_writer_config_with_analyzer, new_log_merge_policy,
-  new_merge_policy_with_mock_mp, new_searcher, new_searcher_with_reader, new_string_field,
-  new_text_field, random,
+  at_least, new_directory_shared, new_index_writer_config, new_index_writer_config_with_analyzer,
+  new_log_merge_policy, new_merge_policy_with_mock_mp, new_searcher, new_searcher_with_reader,
+  new_string_field, new_text_field, random,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use crate::test_framework::core::util::{DefaultCRReader, DefaultIndexSearchCR};
@@ -267,20 +271,496 @@ fn test_simple() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires JoinUtil.createJoinQuery with an OrdinalMap"]
-fn test_simple_ordinals_join() {}
+fn test_simple_ordinals_join() -> Result<()> {
+  let mut random = random();
+  let id_field = "id";
+  let product_id_field = "productId";
+  // A field indicating to what type a document belongs, which is then used to distinguish between
+  // documents during joining.
+  let type_field = "type";
+  // A single sorted doc values field that holds the join values for all document types.
+  // Typically during indexing a schema will automatically create this field with the values
+  let join_field = format!("{id_field}{product_id_field}");
+
+  let dir = new_directory_shared(&mut random)?;
+  let analyzer = MockAnalyzer::new(&mut random);
+  let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
+  iwc.set_merge_policy(NoMergePolicy::default());
+  let w = RandomIndexWriter::with_config(&mut random, dir.clone(), iwc);
+
+  // 0
+  let mut doc = Document::new();
+  doc.add(TextField::from_string(id_field, "1", Store::No)?);
+  doc.add(TextField::from_string(type_field, "product", Store::No)?);
+  doc.add(TextField::from_string(
+    "description",
+    "random text",
+    Store::No,
+  )?);
+  doc.add(TextField::from_string("name", "name1", Store::No)?);
+  doc.add(SortedDocValuesField::new(
+    join_field.clone(),
+    BytesRef::from_string("1"),
+  ));
+  w.add_document(&mut random, doc)?;
+
+  // 1
+  let mut doc = Document::new();
+  doc.add(TextField::from_string(product_id_field, "1", Store::No)?);
+  doc.add(TextField::from_string(type_field, "price", Store::No)?);
+  doc.add(TextField::from_string("price", "10.0", Store::No)?);
+  doc.add(SortedDocValuesField::new(
+    join_field.clone(),
+    BytesRef::from_string("1"),
+  ));
+  w.add_document(&mut random, doc)?;
+
+  // 2
+  let mut doc = Document::new();
+  doc.add(TextField::from_string(product_id_field, "1", Store::No)?);
+  doc.add(TextField::from_string(type_field, "price", Store::No)?);
+  doc.add(TextField::from_string("price", "20.0", Store::No)?);
+  doc.add(SortedDocValuesField::new(
+    join_field.clone(),
+    BytesRef::from_string("1"),
+  ));
+  w.add_document(&mut random, doc)?;
+
+  // 3
+  let mut doc = Document::new();
+  doc.add(TextField::from_string(id_field, "2", Store::No)?);
+  doc.add(TextField::from_string(type_field, "product", Store::No)?);
+  doc.add(TextField::from_string(
+    "description",
+    "more random text",
+    Store::No,
+  )?);
+  doc.add(TextField::from_string("name", "name2", Store::No)?);
+  doc.add(SortedDocValuesField::new(
+    join_field.clone(),
+    BytesRef::from_string("2"),
+  ));
+  w.add_document(&mut random, doc)?;
+  w.commit(&mut random)?;
+
+  // 4
+  let mut doc = Document::new();
+  doc.add(TextField::from_string(product_id_field, "2", Store::No)?);
+  doc.add(TextField::from_string(type_field, "price", Store::No)?);
+  doc.add(TextField::from_string("price", "10.0", Store::No)?);
+  doc.add(SortedDocValuesField::new(
+    join_field.clone(),
+    BytesRef::from_string("2"),
+  ));
+  w.add_document(&mut random, doc)?;
+
+  // 5
+  let mut doc = Document::new();
+  doc.add(TextField::from_string(product_id_field, "2", Store::No)?);
+  doc.add(TextField::from_string(type_field, "price", Store::No)?);
+  doc.add(TextField::from_string("price", "20.0", Store::No)?);
+  doc.add(SortedDocValuesField::new(
+    join_field.clone(),
+    BytesRef::from_string("2"),
+  ));
+  w.add_document(&mut random, doc)?;
+
+  let index_searcher = new_searcher_with_reader(w.get_reader(&mut random)?)?;
+  w.close(&mut random)?;
+
+  let mut values = Vec::with_capacity(index_searcher.get_leaf_contexts()?.len());
+  for leaf in index_searcher.get_leaf_contexts()? {
+    let leaf_reader = leaf.reader();
+    values.push(DocValues::get_sorted(leaf_reader, &join_field)?);
+  }
+  let ordinal_map = Arc::new(OrdinalMap::build_from_sorted(
+    None,
+    &mut values,
+    PackedInts::DEFAULT,
+  )?);
+
+  let to_query = TermQuery::new(Term::from_text(type_field, "price"));
+  let from_query = TermQuery::new(Term::from_text("name", "name2"));
+  // Search for product and return prices
+  let join_query = JoinUtil::create_join_query_global_ordinals(
+    &join_field,
+    from_query,
+    to_query.clone(),
+    &index_searcher,
+    JoinScoreMode::None,
+    Some(ordinal_map.clone()),
+  )?;
+  let result = index_searcher.search(join_query, 10)?;
+  assert_eq!(2, result.total_hits.value());
+  assert_eq!(4, result.score_docs[0].doc);
+  assert_eq!(5, result.score_docs[1].doc);
+
+  let from_query = TermQuery::new(Term::from_text("name", "name1"));
+  let join_query = JoinUtil::create_join_query_global_ordinals(
+    &join_field,
+    from_query,
+    to_query,
+    &index_searcher,
+    JoinScoreMode::None,
+    Some(ordinal_map.clone()),
+  )?;
+  let result = index_searcher.search(join_query, 10)?;
+  assert_eq!(2, result.total_hits.value());
+  assert_eq!(1, result.score_docs[0].doc);
+  assert_eq!(2, result.score_docs[1].doc);
+
+  // Search for prices and return products
+  let from_query = TermQuery::new(Term::from_text("price", "20.0"));
+  let to_query = TermQuery::new(Term::from_text(type_field, "product"));
+  let join_query = JoinUtil::create_join_query_global_ordinals(
+    &join_field,
+    from_query,
+    to_query,
+    &index_searcher,
+    JoinScoreMode::None,
+    Some(ordinal_map),
+  )?;
+  let result = index_searcher.search(join_query, 10)?;
+  assert_eq!(2, result.total_hits.value());
+  assert_eq!(0, result.score_docs[0].doc);
+  assert_eq!(3, result.score_docs[1].doc);
+
+  index_searcher.get_index_reader().close()?;
+  dir.close()
+}
 
 #[test]
-#[ignore = "requires JoinUtil.createJoinQuery with an OrdinalMap"]
-fn test_ordinals_join_explain_no_matches() {}
+fn test_ordinals_join_explain_no_matches() -> Result<()> {
+  let mut random = random();
+  let id_field = "id";
+  let product_id_field = "productId";
+  // A field indicating to what type a document belongs, which is then used to distinguish between
+  // documents during joining.
+  let type_field = "type";
+  // A single sorted doc values field that holds the join values for all document types.
+  // Typically during indexing a schema will automatically create this field with the values
+  let join_field = format!("{id_field}{product_id_field}");
+
+  let dir = new_directory_shared(&mut random)?;
+  let analyzer = MockAnalyzer::new(&mut random);
+  let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
+  iwc.set_merge_policy(NoMergePolicy::default());
+  let w = IndexWriter::new(dir.clone(), iwc)?;
+
+  // 0
+  let mut doc = Document::new();
+  doc.add(TextField::from_string(id_field, "1", Store::No)?);
+  doc.add(TextField::from_string(type_field, "product", Store::No)?);
+  doc.add(TextField::from_string(
+    "description",
+    "random text",
+    Store::No,
+  )?);
+  doc.add(TextField::from_string("name", "name1", Store::No)?);
+  doc.add(SortedDocValuesField::new(
+    join_field.clone(),
+    BytesRef::from_string("1"),
+  ));
+  w.add_document(doc)?;
+
+  // 1
+  let mut doc = Document::new();
+  doc.add(TextField::from_string(id_field, "2", Store::No)?);
+  doc.add(TextField::from_string(type_field, "product", Store::No)?);
+  doc.add(TextField::from_string(
+    "description",
+    "random text",
+    Store::No,
+  )?);
+  doc.add(TextField::from_string("name", "name2", Store::No)?);
+  doc.add(SortedDocValuesField::new(
+    join_field.clone(),
+    BytesRef::from_string("2"),
+  ));
+  w.add_document(doc)?;
+
+  // 2
+  let mut doc = Document::new();
+  doc.add(TextField::from_string(product_id_field, "1", Store::No)?);
+  doc.add(TextField::from_string(type_field, "price", Store::No)?);
+  doc.add(TextField::from_string("price", "10.0", Store::No)?);
+  doc.add(SortedDocValuesField::new(
+    join_field.clone(),
+    BytesRef::from_string("1"),
+  ));
+  w.add_document(doc)?;
+
+  // 3
+  let mut doc = Document::new();
+  doc.add(TextField::from_string(product_id_field, "2", Store::No)?);
+  doc.add(TextField::from_string(type_field, "price", Store::No)?);
+  doc.add(TextField::from_string("price", "20.0", Store::No)?);
+  doc.add(SortedDocValuesField::new(
+    join_field.clone(),
+    BytesRef::from_string("1"),
+  ));
+  w.add_document(doc)?;
+
+  if random.random() {
+    w.flush()?;
+  }
+
+  // 4
+  let mut doc = Document::new();
+  doc.add(TextField::from_string(product_id_field, "3", Store::No)?);
+  doc.add(TextField::from_string(type_field, "price", Store::No)?);
+  doc.add(TextField::from_string("price", "5.0", Store::No)?);
+  doc.add(SortedDocValuesField::new(
+    join_field.clone(),
+    BytesRef::from_string("2"),
+  ));
+  w.add_document(doc)?;
+
+  // 5
+  let mut doc = Document::new();
+  doc.add(TextField::from_string("field", "value", Store::No)?);
+  w.add_document(doc)?;
+
+  let r = directory_reader::open_from_writer(&w)?;
+  let index_searcher = new_searcher_with_reader(r)?;
+  let mut values = Vec::with_capacity(index_searcher.get_leaf_contexts()?.len());
+  for leaf in index_searcher.get_leaf_contexts()? {
+    let leaf_reader = leaf.reader();
+    values.push(DocValues::get_sorted(leaf_reader, &join_field)?);
+  }
+  let ordinal_map = Arc::new(OrdinalMap::build_from_sorted(
+    None,
+    &mut values,
+    PackedInts::DEFAULT,
+  )?);
+
+  let to_query = TermQuery::new(Term::from_text("price", "5.0"));
+  let from_query = TermQuery::new(Term::from_text("name", "name2"));
+
+  for &score_mode in JoinScoreMode::values() {
+    let join_query = JoinUtil::create_join_query_global_ordinals(
+      &join_field,
+      from_query.clone(),
+      to_query.clone(),
+      &index_searcher,
+      score_mode,
+      Some(ordinal_map.clone()),
+    )?;
+    let result = index_searcher.search(join_query.clone(), 10)?;
+    assert_eq!(1, result.total_hits.value());
+    assert_eq!(4, result.score_docs[0].doc); // doc with price: 5.0
+    let explanation = index_searcher.explain(join_query.clone(), 4)?;
+    assert!(explanation.is_match());
+    assert_eq!(explanation.get_description(), "A match, join value 2");
+
+    let explanation = index_searcher.explain(join_query.clone(), 3)?;
+    assert!(!explanation.is_match());
+    assert_eq!(explanation.get_description(), "Not a match, join value 1");
+
+    let explanation = index_searcher.explain(join_query, 5)?;
+    assert!(!explanation.is_match());
+    assert_eq!(explanation.get_description(), "Not a match");
+  }
+
+  w.close()?;
+  index_searcher.get_index_reader().close()?;
+  dir.close()
+}
 
 #[test]
-#[ignore = "requires JoinUtil.createJoinQuery with an OrdinalMap"]
-fn test_random_ordinals_join() {}
+fn test_random_ordinals_join() -> Result<()> {
+  let mut random = random();
+  let mut field_types = HashMap::new();
+  let context = create_context(&mut random, 128, false, true, &mut field_types)?;
+  let search_iters = at_least(&mut random, 1);
+  let index_searcher = &context.searcher;
+  let verbose = cfg!(feature = "test_log_verbose");
+  for i in 0..search_iters {
+    if verbose {
+      println!("search iter={i}");
+    }
+    let r = random.random_range(0..context.random_unique_values.len());
+    let from = context.random_from[r];
+    let random_value = &context.random_unique_values[r];
+    let expected_result = create_expected_result(
+      random_value,
+      from,
+      index_searcher.get_index_reader(),
+      &context,
+    )?;
+
+    let actual_query = TermQuery::new(Term::from_text("value", random_value));
+    if verbose {
+      println!("actualQuery={}", actual_query.to_string("")?);
+    }
+    let score_mode = JoinScoreMode::values()[random.random_range(0..JoinScoreMode::values().len())];
+    if verbose {
+      println!("scoreMode={score_mode:?}");
+    }
+
+    let join_query = if from {
+      let mut from_query = Builder::new();
+      from_query.add(
+        TermQuery::new(Term::from_text("type", "from")),
+        Occur::Filter,
+      )?;
+      from_query.add(actual_query, Occur::Must)?;
+      let to_query = TermQuery::new(Term::from_text("type", "to"));
+      JoinUtil::create_join_query_global_ordinals(
+        "join_field",
+        from_query.build(),
+        to_query,
+        index_searcher,
+        score_mode,
+        context.ordinal_map.clone(),
+      )?
+    } else {
+      let mut from_query = Builder::new();
+      from_query.add(TermQuery::new(Term::from_text("type", "to")), Occur::Filter)?;
+      from_query.add(actual_query, Occur::Must)?;
+      let to_query = TermQuery::new(Term::from_text("type", "from"));
+      JoinUtil::create_join_query_global_ordinals(
+        "join_field",
+        from_query.build(),
+        to_query,
+        index_searcher,
+        score_mode,
+        context.ordinal_map.clone(),
+      )?
+    };
+    if verbose {
+      println!("joinQuery={}", join_query.to_string("")?);
+    }
+
+    let mut actual_result = FixedBitSet::new(index_searcher.get_index_reader().max_doc()? as usize);
+    let mut top_score_doc_collector =
+      TopScoreDocCollectorManager::new(10, i32::MAX as usize)?.new_collector()?;
+    let mut bit_set_collector = BitSetCollector::new(&mut actual_result);
+    index_searcher.search_with_collector(
+      join_query.clone(),
+      &mut multi_collector::wrap([
+        Some(JoinCollector::BitSet(&mut bit_set_collector)),
+        Some(JoinCollector::TopScore(&mut top_score_doc_collector)),
+      ])?,
+    )?;
+
+    assert_bit_set(&expected_result, &actual_result, index_searcher)?;
+
+    let expected_top_docs = create_expected_top_docs(random_value, from, score_mode, &context);
+    let actual_top_docs = top_score_doc_collector.top_docs()?;
+    assert_top_docs(
+      &expected_top_docs,
+      &actual_top_docs,
+      score_mode,
+      index_searcher,
+      &join_query,
+    )?;
+  }
+  context.close()
+}
 
 #[test]
-#[ignore = "requires JoinUtil.createJoinQuery with an OrdinalMap"]
-fn test_min_max_score() {}
+fn test_min_max_score() -> Result<()> {
+  let mut random = random();
+  let price_field = "price";
+  let price_query = numeric_doc_values_score_query(price_field);
+
+  let dir = new_directory_shared(&mut random)?;
+  let analyzer = MockAnalyzer::with_automaton(&mut random, mock_tokenizer::KEYWORD.clone(), false);
+  let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
+  iwc.set_merge_policy(new_merge_policy_with_mock_mp(&mut random, false)?);
+  let iw = RandomIndexWriter::with_config(&mut random, dir.clone(), iwc);
+
+  let mut lowest_scores_per_parent = HashMap::new();
+  let mut highest_scores_per_parent = HashMap::new();
+  let num_parents = random.random_range(16..=64);
+  for p in 0..num_parents {
+    let parent_id = p.to_string();
+    let mut parent_doc = Document::new();
+    parent_doc.add(StringField::from_string(
+      "id",
+      parent_id.as_str(),
+      Store::Yes,
+    )?);
+    parent_doc.add(StringField::from_string("type", "to", Store::No)?);
+    parent_doc.add(SortedDocValuesField::new(
+      "join_field",
+      BytesRef::from_string(&parent_id),
+    ));
+    iw.add_document(&mut random, parent_doc)?;
+    let num_children = random.random_range(2..=16);
+    let mut lowest = i32::MAX;
+    let mut highest = i32::MIN;
+    for c in 0..num_children {
+      let child_id = (p + c).to_string();
+      let mut child_doc = Document::new();
+      child_doc.add(StringField::from_string("id", child_id, Store::Yes)?);
+      child_doc.add(StringField::from_string("type", "from", Store::No)?);
+      child_doc.add(SortedDocValuesField::new(
+        "join_field",
+        BytesRef::from_string(&parent_id),
+      ));
+      let price = random.random_range(0..1000);
+      child_doc.add(NumericDocValuesField::new(price_field, i64::from(price)));
+      iw.add_document(&mut random, child_doc)?;
+      lowest = lowest.min(price);
+      highest = highest.max(price);
+    }
+    lowest_scores_per_parent.insert(parent_id.clone(), lowest as f32);
+    highest_scores_per_parent.insert(parent_id, highest as f32);
+  }
+  iw.close(&mut random)?;
+
+  let searcher = new_searcher_with_reader(directory_reader::open(dir.clone())?)?;
+  let mut values = Vec::with_capacity(searcher.get_leaf_contexts()?.len());
+  for leaf_context in searcher.get_leaf_contexts()? {
+    values.push(DocValues::get_sorted(leaf_context.reader(), "join_field")?);
+  }
+  let ordinal_map = Arc::new(OrdinalMap::build_from_sorted(
+    None,
+    &mut values,
+    PackedInts::DEFAULT,
+  )?);
+  let mut from_query = Builder::new();
+  from_query.add(price_query, Occur::Must)?;
+  let to_query = TermQuery::new(Term::from_text("type", "to"));
+  let join_query = JoinUtil::create_join_query_global_ordinals(
+    "join_field",
+    from_query.clone().build(),
+    to_query.clone(),
+    &searcher,
+    JoinScoreMode::Min,
+    Some(ordinal_map.clone()),
+  )?;
+  let top_docs = searcher.search(join_query.clone(), num_parents)?;
+  assert_eq!(num_parents, top_docs.total_hits.value());
+  for score_doc in &top_docs.score_docs {
+    let document = searcher.stored_fields()?.document(score_doc.doc)?;
+    let id = document.get("id")?.unwrap();
+    assert_eq!(lowest_scores_per_parent[id.as_ref()], score_doc.score);
+  }
+  check_boost(join_query, &searcher)?;
+
+  let join_query = JoinUtil::create_join_query_global_ordinals(
+    "join_field",
+    from_query.build(),
+    to_query,
+    &searcher,
+    JoinScoreMode::Max,
+    Some(ordinal_map),
+  )?;
+  let top_docs = searcher.search(join_query.clone(), num_parents)?;
+  assert_eq!(num_parents, top_docs.total_hits.value());
+  for score_doc in &top_docs.score_docs {
+    let document = searcher.stored_fields()?.document(score_doc.doc)?;
+    let id = document.get("id")?.unwrap();
+    assert_eq!(highest_scores_per_parent[id.as_ref()], score_doc.score);
+  }
+  check_boost(join_query, &searcher)?;
+
+  searcher.get_index_reader().close()?;
+  dir.close()
+}
 
 // FunctionQuery would be helpful, but join module doesn't depend on queries module.
 pub(crate) fn numeric_doc_values_score_query(field: &str) -> Query {
@@ -560,12 +1040,155 @@ impl<S: TwoPhaseIterator, N> TwoPhaseIterator for NumericDocValuesScoreScorer<S,
 }
 
 #[test]
-#[ignore = "requires JoinUtil.createJoinQuery with an OrdinalMap and min/max bounds"]
-fn test_min_max_docs() {}
+fn test_min_max_docs() -> Result<()> {
+  let mut random = random();
+  let dir = new_directory_shared(&mut random)?;
+  let analyzer = MockAnalyzer::with_automaton(&mut random, mock_tokenizer::KEYWORD.clone(), false);
+  let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
+  iwc.set_merge_policy(new_merge_policy_with_mock_mp(&mut random, false)?);
+  let iw = RandomIndexWriter::with_config(&mut random, dir.clone(), iwc);
+
+  let min_child_docs_per_parent = 2;
+  let max_child_docs_per_parent = 16;
+  let num_parents = random.random_range(16..=64);
+  let mut child_docs_per_parent = vec![0; num_parents];
+  for (p, child_count) in child_docs_per_parent.iter_mut().enumerate() {
+    let parent_id = p.to_string();
+    let mut parent_doc = Document::new();
+    parent_doc.add(StringField::from_string(
+      "id",
+      parent_id.as_str(),
+      Store::Yes,
+    )?);
+    parent_doc.add(StringField::from_string("type", "to", Store::No)?);
+    parent_doc.add(SortedDocValuesField::new(
+      "join_field",
+      BytesRef::from_string(&parent_id),
+    ));
+    iw.add_document(&mut random, parent_doc)?;
+    let num_children = random.random_range(min_child_docs_per_parent..=max_child_docs_per_parent);
+    *child_count = num_children;
+    for c in 0..num_children {
+      let child_id = (p as i32 + c).to_string();
+      let mut child_doc = Document::new();
+      child_doc.add(StringField::from_string("id", child_id, Store::Yes)?);
+      child_doc.add(StringField::from_string("type", "from", Store::No)?);
+      child_doc.add(SortedDocValuesField::new(
+        "join_field",
+        BytesRef::from_string(&parent_id),
+      ));
+      iw.add_document(&mut random, child_doc)?;
+    }
+  }
+  iw.close(&mut random)?;
+
+  let searcher = new_searcher_with_reader(directory_reader::open(dir.clone())?)?;
+  let mut values = Vec::with_capacity(searcher.get_leaf_contexts()?.len());
+  for leaf_context in searcher.get_leaf_contexts()? {
+    values.push(DocValues::get_sorted(leaf_context.reader(), "join_field")?);
+  }
+  let ordinal_map = Arc::new(OrdinalMap::build_from_sorted(
+    None,
+    &mut values,
+    PackedInts::DEFAULT,
+  )?);
+  let from_query = TermQuery::new(Term::from_text("type", "from"));
+  let to_query = TermQuery::new(Term::from_text("type", "to"));
+
+  let iters = random.random_range(3..=9);
+  for i in 1..=iters {
+    let score_mode = JoinScoreMode::values()[random.random_range(0..JoinScoreMode::values().len())];
+    let min = random.random_range(min_child_docs_per_parent..max_child_docs_per_parent);
+    let max = random.random_range(min..=max_child_docs_per_parent);
+    if cfg!(feature = "test_log_verbose") {
+      println!("iter={i}");
+      println!("scoreMode={score_mode:?}");
+      println!("min={min}");
+      println!("max={max}");
+    }
+    let join_query = JoinUtil::create_join_query_global_ordinals_with_min_max(
+      "join_field",
+      from_query.clone(),
+      to_query.clone(),
+      &searcher,
+      score_mode,
+      Some(ordinal_map.clone()),
+      min,
+      max,
+    )?;
+    let total_hits = searcher.count(join_query.clone())?;
+    let mut expected_count = 0;
+    for &num_child_docs in &child_docs_per_parent {
+      if num_child_docs >= min && num_child_docs <= max {
+        expected_count += 1;
+      }
+    }
+    assert_eq!(expected_count, total_hits);
+    check_boost(join_query, &searcher)?;
+  }
+  searcher.get_index_reader().close()?;
+  dir.close()
+}
 
 #[test]
-#[ignore = "requires GlobalOrdinalsQuery and JoinUtil.createJoinQuery with an OrdinalMap"]
-fn test_rewrite() {}
+fn test_rewrite() -> Result<()> {
+  let mut random = random();
+  let dir = new_directory_shared(&mut random)?;
+  let mut iwc = new_index_writer_config(&mut random)?;
+  iwc.set_merge_policy(new_merge_policy_with_mock_mp(&mut random, false)?);
+  let w = RandomIndexWriter::with_config(&mut random, dir.clone(), iwc);
+  let mut doc = Document::new();
+  doc.add(SortedDocValuesField::new(
+    "join_field",
+    BytesRef::from_string("abc"),
+  ));
+  w.add_document(&mut random, doc)?;
+  let mut doc = Document::new();
+  doc.add(SortedDocValuesField::new(
+    "join_field",
+    BytesRef::from_string("abd"),
+  ));
+  w.add_document(&mut random, doc)?;
+  let reader = w.get_reader(&mut random)?;
+  let searcher = new_searcher(&mut random, reader)?;
+  let ord_map = Arc::new(OrdinalMap::build_from_sorted::<EmptySorted>(
+    None,
+    &mut [],
+    0.0,
+  )?);
+  {
+    let join_query = JoinUtil::create_join_query_global_ordinals_with_min_max(
+      "join_field",
+      MatchNoDocsQuery::new(),
+      MatchNoDocsQuery::new(),
+      &searcher,
+      *JoinScoreMode::values().choose(&mut random).unwrap(),
+      Some(ord_map.clone()),
+      0,
+      i32::MAX,
+    )?;
+    searcher.search(join_query, 1)?; // no exception due to missing rewrites
+  }
+  {
+    let join_query = JoinUtil::create_join_query_global_ordinals_with_min_max(
+      "join_field",
+      MatchNoDocsQuery::new(),
+      MatchNoDocsQuery::new(),
+      &searcher,
+      JoinScoreMode::None,
+      Some(ord_map),
+      1,
+      i32::MAX,
+    )?;
+    let rewritten = searcher.rewrite(join_query.clone())?;
+    // should simplify to GlobalOrdinalsQuery since min is set to 1
+    assert!(matches!(rewritten, Query::GlobalOrdinals(_)));
+    searcher.search(join_query, 1)?; // no exception due to missing rewrites
+  }
+  searcher.get_index_reader().close()?;
+  w.close(&mut random)?;
+  dir.close()
+}
 
 // TermsWithScoreCollector.MV.Avg forgets to grow beyond
 // TermsWithScoreCollector.INITIAL_ARRAY_SIZE
@@ -1204,8 +1827,151 @@ fn test_equals() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires JoinUtil.createJoinQuery with an OrdinalMap"]
-fn test_equals_global_ordinals_join() {}
+fn test_equals_global_ordinals_join() -> Result<()> {
+  let mut random = random();
+  let num_docs = at_least(&mut random, 50);
+  let dir = new_directory_shared(&mut random)?;
+  let result = catch_unwind(AssertUnwindSafe(|| {
+    let analyzer = MockAnalyzer::new(&mut random);
+    let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
+    iwc.set_merge_policy(new_log_merge_policy(&mut random)?);
+    let w = RandomIndexWriter::with_config(&mut random, dir.clone(), iwc);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+      let join_field = "field";
+      for id in 0..num_docs {
+        let mut doc = Document::new();
+        doc.add(TextField::from_string("id", id.to_string(), Store::No)?);
+        doc.add(TextField::from_string(
+          "name",
+          format!("name{}", id % 7),
+          Store::No,
+        )?);
+        doc.add(SortedDocValuesField::new(
+          join_field,
+          BytesRef::from_string(&random.random_range(0..13).to_string()),
+        ));
+        w.add_document(&mut random, doc)?;
+      }
+
+      let mut score_modes = JoinScoreMode::values().to_vec();
+      let score_mode1 = score_modes.remove(random.random_range(0..score_modes.len()));
+      let score_mode2 = *score_modes.choose(&mut random).unwrap();
+
+      let x = {
+        let r = Arc::new(w.get_reader(&mut random)?);
+        let result = catch_unwind(AssertUnwindSafe(|| {
+          let context = r.clone().get_context()?;
+          let mut values = Vec::with_capacity(context.leaves()?.len());
+          for leaf in context.leaves()? {
+            let leaf_reader = leaf.reader();
+            values.push(DocValues::get_sorted(leaf_reader, join_field)?);
+          }
+          let ordinal_map = Arc::new(OrdinalMap::build_from_sorted(
+            None,
+            &mut values,
+            PackedInts::DEFAULT,
+          )?);
+          let index_searcher = IndexSearcher::new(context)?;
+          let x = JoinUtil::create_join_query_global_ordinals(
+            join_field,
+            TermQuery::new(Term::from_text("name", "name5")),
+            MatchAllDocsQuery::new(),
+            &index_searcher,
+            score_mode1,
+            Some(ordinal_map.clone()),
+          )?;
+          assert_eq!(
+            x,
+            JoinUtil::create_join_query_global_ordinals(
+              join_field,
+              TermQuery::new(Term::from_text("name", "name5")),
+              MatchAllDocsQuery::new(),
+              &index_searcher,
+              score_mode1,
+              Some(ordinal_map.clone()),
+            )?,
+            "identical calls to createJoinQuery"
+          );
+
+          assert_ne!(
+            x,
+            JoinUtil::create_join_query_global_ordinals(
+              join_field,
+              TermQuery::new(Term::from_text("name", "name5")),
+              MatchAllDocsQuery::new(),
+              &index_searcher,
+              score_mode2,
+              Some(ordinal_map.clone()),
+            )?,
+            "score mode ({score_mode1:?} != {score_mode2:?}), but queries are equal"
+          );
+          assert_ne!(
+            x,
+            JoinUtil::create_join_query_global_ordinals(
+              join_field,
+              TermQuery::new(Term::from_text("name", "name6")),
+              MatchAllDocsQuery::new(),
+              &index_searcher,
+              score_mode1,
+              Some(ordinal_map),
+            )?,
+            "fromQuery (name:name5 != name:name6) but queries equals"
+          );
+          Ok(x)
+        }));
+        IOUtils::use_or_suppress_caught_result(
+          result,
+          catch_unwind(AssertUnwindSafe(|| r.close())),
+        )?
+      };
+
+      for i in 0..13 {
+        let mut doc = Document::new();
+        doc.add(TextField::from_string("id", "new_id", Store::No)?);
+        doc.add(TextField::from_string("name", "name5", Store::No)?);
+        doc.add(SortedDocValuesField::new(
+          join_field,
+          BytesRef::from_string(&i.to_string()),
+        ));
+        w.add_document(&mut random, doc)?;
+      }
+      let r = Arc::new(w.get_reader(&mut random)?);
+      let result = catch_unwind(AssertUnwindSafe(|| {
+        let context = r.clone().get_context()?;
+        let mut values = Vec::with_capacity(context.leaves()?.len());
+        for leaf in context.leaves()? {
+          let leaf_reader = leaf.reader();
+          values.push(DocValues::get_sorted(leaf_reader, join_field)?);
+        }
+        let ordinal_map = Arc::new(OrdinalMap::build_from_sorted(
+          None,
+          &mut values,
+          PackedInts::DEFAULT,
+        )?);
+        let index_searcher = IndexSearcher::new(context)?;
+        assert_ne!(
+          x,
+          JoinUtil::create_join_query_global_ordinals(
+            join_field,
+            TermQuery::new(Term::from_text("name", "name5")),
+            MatchAllDocsQuery::new(),
+            &index_searcher,
+            score_mode1,
+            Some(ordinal_map),
+          )?,
+          "Query shouldn't be equal, because different index readers "
+        );
+        Ok(())
+      }));
+      IOUtils::use_or_suppress_caught_result(result, catch_unwind(AssertUnwindSafe(|| r.close())))
+    }));
+    IOUtils::use_or_suppress_caught_result(
+      result,
+      catch_unwind(AssertUnwindSafe(|| w.close(&mut random))),
+    )
+  }));
+  IOUtils::use_or_suppress_caught_result(result, catch_unwind(AssertUnwindSafe(|| dir.close())))
+}
 
 #[test]
 fn test_equals_numeric_join() -> Result<()> {
@@ -1867,11 +2633,11 @@ fn create_context<R: Rng + ?Sized>(
     for leaf_context in searcher.get_leaf_contexts()? {
       values.push(DocValues::get_sorted(leaf_context.reader(), "join_field")?);
     }
-    Some(OrdinalMap::build_from_sorted(
+    Some(Arc::new(OrdinalMap::build_from_sorted(
       None,
       &mut values,
       PackedInts::DEFAULT,
-    )?)
+    )?))
   } else {
     None
   };
@@ -2280,8 +3046,7 @@ struct IndexIterationContext {
   from_hits_to_join_score: HashMap<String, HashMap<i32, JoinScore>>,
   to_hits_to_join_score: HashMap<String, HashMap<i32, JoinScore>>,
 
-  #[allow(dead_code)]
-  ordinal_map: Option<OrdinalMap>,
+  ordinal_map: Option<Arc<OrdinalMap>>,
 
   dir: Arc<DirEnum>,
   searcher: DefaultIndexSearchCR,

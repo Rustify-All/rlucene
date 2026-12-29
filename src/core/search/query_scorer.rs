@@ -97,6 +97,8 @@ use crate::core::util::bit_set_iterator::BitSetIterator;
 use crate::core::util::doc_id_set_builder::OwnedDocIdSetBuilderIterator;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::fixed_bit_set::FixedBitSet;
+use crate::join::base_global_ordinal_scorer::BaseGlobalOrdinalScorer;
+use crate::join::{global_ordinals_query, global_ordinals_with_score_query};
 use crate::queries::function::docvalues::double_doc_values::DoubleRange;
 use crate::queries::function::docvalues::int_doc_values::IntRange;
 use crate::queries::function::docvalues::long_doc_values::LongRange;
@@ -533,6 +535,8 @@ type BlendedIterator<ST> = DisjunctionDISIApproximation<
   >,
 >;
 
+type GlobalOrdinalScorer<ST, D, M> = BaseGlobalOrdinalScorer<BuiltinQueryScorer<ST>, D, M>;
+
 scorer_nodes! {
   boxed {
     #[cfg(test)] SharedBitSet: ConstantScoreScorer<crate::core::search::constant_score_scorer::DisiState<BitSetIterator<Arc<FixedBitSet>>>> => test,
@@ -541,6 +545,16 @@ scorer_nodes! {
     #[cfg(test)] RandomApproximation: crate::test_framework::core::search::random_approximation_query::RandomApproximationScorer<BuiltinQueryScorer<ST>>,
     #[cfg(test)] MaxScoreWrapper: crate::test_framework::core::search::query::MaxScoreWrapperScorer<BuiltinQueryScorer<ST>>,
     #[cfg(test)] NumericDocValuesScore: crate::test::join::test_join_util::NumericDocValuesScoreScorer<BuiltinQueryScorer<ST>, ST::Numeric>,
+    GlobalOrdinalsMap: GlobalOrdinalScorer<ST, ST::Sorted, global_ordinals_query::OrdinalMapScorer<false>>,
+    GlobalOrdinalsMapEmpty: GlobalOrdinalScorer<ST, crate::core::index::doc_values::EmptySorted, global_ordinals_query::OrdinalMapScorer<true>>,
+    GlobalOrdinalsMapScore: GlobalOrdinalScorer<ST, ST::Sorted, global_ordinals_with_score_query::OrdinalMapScorer<false, false>>,
+    GlobalOrdinalsMapAvg: GlobalOrdinalScorer<ST, ST::Sorted, global_ordinals_with_score_query::OrdinalMapScorer<true, false>>,
+    GlobalOrdinalsMapNoScore: GlobalOrdinalScorer<ST, ST::Sorted, global_ordinals_with_score_query::OrdinalMapScorer<false, true>>,
+    GlobalOrdinalsSegment: GlobalOrdinalScorer<ST, ST::Sorted, global_ordinals_query::SegmentOrdinalScorer<false>>,
+    GlobalOrdinalsSegmentEmpty: GlobalOrdinalScorer<ST, crate::core::index::doc_values::EmptySorted, global_ordinals_query::SegmentOrdinalScorer<true>>,
+    GlobalOrdinalsSegmentScore: GlobalOrdinalScorer<ST, ST::Sorted, global_ordinals_with_score_query::SegmentOrdinalScorer<false, false>>,
+    GlobalOrdinalsSegmentAvg: GlobalOrdinalScorer<ST, ST::Sorted, global_ordinals_with_score_query::SegmentOrdinalScorer<true, false>>,
+    GlobalOrdinalsSegmentNoScore: GlobalOrdinalScorer<ST, ST::Sorted, global_ordinals_with_score_query::SegmentOrdinalScorer<false, true>>,
     ParentChildrenBlockJoin: crate::join::parent_children_block_join_query::ParentChildrenBlockJoinScorer<BuiltinQueryScorer<ST>>,
     PointInSetIncludingScore: crate::join::point_in_set_including_score_query::PointInSetIncludingScoreScorer,
     TermsIncludingScore: crate::join::terms_including_score_query::SVInOrderScorer,

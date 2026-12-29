@@ -145,6 +145,8 @@ define_nodes! {
     SpanTerm: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_term_query::SpanTermWeight, SIM>,
     SpanWithin: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_within_query::SpanWithinWeight<SIM>, SIM>,
     IndexOrDocValues: search::index_or_doc_values_query::IndexOrDocValuesQueryWeight<IRC, SIM>,
+    GlobalOrdinals: crate::join::global_ordinals_query::GlobalOrdinalsWeight<IRC, SIM>,
+    GlobalOrdinalsWithScore: crate::join::global_ordinals_with_score_query::GlobalOrdinalsWithScoreWeight<IRC, SIM>,
     ParentChildrenBlockJoin: crate::join::parent_children_block_join_query::ParentChildrenBlockJoinWeight<IRC, SIM>,
     PointInSetIncludingScore: crate::join::point_in_set_including_score_query::PointInSetIncludingScoreWeight,
     TermsIncludingScore: crate::join::terms_including_score_query::TermsIncludingScoreWeight,
