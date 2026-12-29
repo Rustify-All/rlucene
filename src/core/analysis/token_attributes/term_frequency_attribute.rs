@@ -21,7 +21,7 @@ use crate::core::util::error::lucene_error::Result;
 ///
 /// If this attribute is present in the analysis chain for a given field,
 /// that field must be indexed with
-/// [`IndexOptions::DocsAndFreqs`](crate::core::index::index_options::IndexOptions).
+/// [`IndexOptions::DocsAndFreqs`](crate::core::index::index_options::IndexOptions::DocsAndFreqs).
 ///
 /// See also: [`IndexOptions`](crate::core::index::index_options::IndexOptions)
 pub trait TermFrequencyAttribute: Attribute {

@@ -14,4 +14,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Test scenarios for virtual filesystems and filesystem diagnostics.
+//!
+//! The ignored cases track behavior that depends on filesystem providers
+//! unavailable in this test harness. They cover leaked file handles, logging
+//! of destructive operations, Windows restrictions on open files, skipping
+//! physical `fsync` calls, extra directory entries and deterministic
+//! shuffling of directory listings.
+
 pub mod mock_file_system_test_case;

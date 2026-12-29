@@ -98,6 +98,7 @@ where
   flush_notifications: FN,
 }
 pub(crate) struct Inner {
+  // Track the full-flush queue for assertions about flush tickets.
   current_full_flush_del_queue: Option<Arc<DocumentsWriterDeleteQueue>>,
 }
 impl<D, FN> DocumentsWriter<D, FN>
@@ -160,9 +161,7 @@ where
     F: FnOnce(&DocumentsWriterDeleteQueue) -> Result<i64>,
     L: LiveIndexWriterConfig,
   {
-    // Check the apply_all_deletes flag first. This helps exit early most of the time without checking
-    // `is_full_flush`, which takes a lock and introduces contention on small documents that are quick
-    // to index.
+    // Keep the queue stable while applying the change and deciding whether to flush deletes.
     let _guard = &self.guard.lock();
     let mut seq_no = {
       let seq_no = {
@@ -186,9 +185,9 @@ where
     // to index.
     let should_apply_all_deletes = self.flush_control.get_apply_all_deletes()
             && !self.flush_control.is_full_flush()
-            // never apply deletes during full flush this breaks happens before relationship.
+            // A full flush must publish its documents before later deletes can take effect.
             && delete_queue.is_open()
-            // if it's closed then it's already fully applied and we have a new delete queue
+            // Only consume the flag for an open queue. A closed queue was already drained.
             && self.flush_control.get_and_reset_apply_all_deletes();
     if !should_apply_all_deletes {
       return Ok(false);
@@ -209,6 +208,7 @@ where
   ) -> Result<Option<FlushTicket<D>>> {
     match delete_queue.maybe_freeze_global_buffer()? {
       Some(frozen_updates) => Ok(Some(FlushTicket::new(Some(frozen_updates), false))),
+      // Without frozen updates there is nothing to publish and no ticket to enqueue.
       None => Ok(None),
     }
   }
@@ -266,7 +266,7 @@ where
     if self.info_stream.is_enabled("DW") {
       self.info_stream.message("DW", "lockAndAbortAll")?;
     }
-    // Make sure we move all pending tickets into the flush queue:
+    // Force a purge of pending tickets so aborted segments release their reserved document IDs.
     self.ticket_queue.force_purge(|ticket| {
       if let Some(flushed_segment) = ticket.get_flushed_segment() {
         self.pending_num_docs.fetch_add(
@@ -281,6 +281,8 @@ where
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
       self.flush_control.delete_queue.lock().clear();
+      // Block new writers while the finalizer holds the current writers. The caller takes over
+      // cleanup only on success.
       self.flush_control.per_thread_pool.lock_new_writers();
       finalizer.writers = self
         .flush_control
@@ -319,6 +321,7 @@ where
             .info_stream
             .message("DW", "finished lockAndAbortAll success=false")?;
         }
+        // Release the acquired states on failure without losing the original error.
         let close_result =
           std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| finalizer.close()));
         IOUtils::use_or_suppress_caught_result(result, close_result)?;
@@ -355,11 +358,8 @@ where
       .get_max_completed_seq_no()
   }
   pub(crate) fn any_changes(&self) -> Result<bool> {
-    // changes are either in a DWPT or in the delete_queue.
-    // yet if we currently flush deletes and / or dwpt there
-    // could be a window where all changes are in the ticket queue
-    // before they are published to the IW. ie we need to check if the
-    // ticket queue has any tickets.
+    // Changes can move from a per-thread writer or delete queue into a flush ticket
+    // before publication. Also count changes held by an in-progress full flush.
     let num_docs = self.num_docs_in_ram.load(Ordering::SeqCst);
     let deletions = self.any_deletions();
     let tickets = self.ticket_queue.has_tickets();
@@ -471,6 +471,7 @@ where
       // Try pickup pending threads here if possible
       // no need to loop over the next pending flushes... doFlush will take care of this
       has_events |= self.maybe_flush(writer)?;
+      // If helping with the queued flushes did not end the stall, wait here.
       self.flush_control.wait_if_stalled();
     }
 
@@ -547,6 +548,8 @@ where
     }));
 
     {
+      // A writer being flushed, aborted or bound to an old delete queue must not return to the
+      // free pool.
       let inner = self.flush_control.inner.lock();
       if dwpt_wrapper.state.is_flush_pending()
         || dwpt_wrapper.state.is_aborted()
@@ -598,22 +601,16 @@ where
           }
         });
 
-        // Since with DWPT the flush process is concurrent and several DWPT
-        // could flush at the same time we must maintain the order of the
-        // flushes before we can apply the flushed segment and the frozen global
-        // deletes it is buffering. The reason for this is that the global
-        // deletes mark a certain point in time where we took a DWPT out of
-        // rotation and freeze the global deletes.
-        //
-        // Example: A flush 'A' starts and freezes the global deletes, then
-        // flush 'B' starts and freezes all deletes occurred since 'A' has
-        // started. if 'B' finishes before 'A' we need to wait until 'A' is done
-        // otherwise the deletes frozen by 'B' are not applied to 'A' and we
-        // might miss to deletes documents in 'A'.
+        // Publish in ticket order even if per-thread flushes finish out of order.
+        // Each flush freezes the global deletes accumulated since the previous freeze.
+        // If B starts after A but finishes first, publishing B before A would miss
+        // the documents in A that B's frozen deletes should remove.
         let mut has_ticket = None;
         let mut success = false;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
           debug_assert!(self.assert_ticket_queue_modification(&flushing_dwpt.state.delete_queue));
+          // The ticket queue lock establishes publication order, even when flushes finish out
+          // of order.
           let ticket = {
             let mut dwpt = flushing_dwpt.dwpt.lock();
             self.ticket_queue.add_ticket(|| {
@@ -625,6 +622,8 @@ where
           let ticket = has_ticket.insert(ticket);
           let flushing_docs_in_ram = flushing_dwpt.state.get_num_docs_in_ram();
           {
+            // The ticket is reserved. Other writers can now flush concurrently without holding
+            // the queue lock.
             let mut dwpt = flushing_dwpt.dwpt.lock();
             let mut dwpt_success = false;
             let result =
@@ -633,6 +632,7 @@ where
                 match v {
                   Some(new_segment) => {
                     self.ticket_queue.add_segment(ticket, new_segment)?;
+                    // A successful flush has attached its segment to the reserved ticket.
                     dwpt_success = true;
                     Ok(())
                   },
@@ -663,15 +663,12 @@ where
           self.ticket_queue.mark_ticket_failed(ticket_idx)?;
         }
         unwrap_caught_result!(result)?;
-        //Now we are done and try to flush the ticket queue if the head of the
-        // queue has already finished the flush.
+        // Check whether completed flushes are accumulating faster than tickets are published.
         if self.ticket_queue.get_ticket_count() as usize
           >= self.flush_control.per_thread_pool.size()
         {
-          // This means there is a backlog: the one
-          // thread in innerPurge can't keep up with all
-          // other threads flushing segments.  In this case
-          // we forcefully stall the producers.
+          // Once there are as many tickets as pooled writers, request a forced purge.
+          // This makes producers wait for publication to catch up.
           self.flush_notifications.on_ticket_backlog()?;
         }
         Ok(())
@@ -809,6 +806,7 @@ where
       anything_flushed |= self.maybe_flush(writer)?;
       // If a concurrent flush is still in flight wait for it
       self.flush_control.wait_for_flush();
+      // With no segment flush to carry the deletes, publish them on a separate ticket.
       if !anything_flushed && flushing_delete_queue.any_changes(None) {
         {
           if self.info_stream.is_enabled("DW") {
@@ -825,9 +823,8 @@ where
           .ticket_queue
           .add_ticket(|| Self::maybe_freeze_global_buffer(&flushing_delete_queue))?;
       }
-      // we can't assert that we don't have any tickets in the queue since we might add a
-      // DocumentsWriterDeleteQueue
-      // concurrently if we have very small ram buffers this happens quite frequently
+      // The retiring delete queue must be drained. Concurrent indexing can already
+      // have added new tickets, especially with a small RAM buffer.
       debug_assert!(!flushing_delete_queue.any_changes(None));
       Ok(())
     }));
@@ -838,8 +835,7 @@ where
         None => false,
       }
     });
-    // all DWPT have been processed and this queue has been fully flushed to the
-    // ticket-queue
+    // Retire the old delete queue after processing its writers, even if flushing failed.
     flushing_delete_queue.close()?;
     unwrap_caught_result!(result)?;
     Ok(if anything_flushed { -seq_no } else { seq_no })
@@ -859,6 +855,7 @@ where
       }
       debug_assert!(self.set_flushing_delete_queue(None, None));
       if success {
+        // Release writers blocked by the full flush.
         self.flush_control.finish_full_flush(config)?;
       } else {
         self.flush_control.abort_full_flushes(self, config)?;

@@ -159,6 +159,7 @@ fn test_vlong15() -> Result<()> {
   }
   Ok(())
 }
+/// Checks that iteration reaches the last postings sub-blocks.
 #[test]
 fn test_final_block() -> Result<()> {
   run_case(|_, random| {
@@ -192,6 +193,8 @@ fn test_final_block() -> Result<()> {
     let reader = directory_reader::open_from_writer(&w)?;
     let leaf = get_only_leaf_reader(&reader)?;
     let terms = leaf.terms("field")?.expect("field terms should exist");
+    // Expect one root block for the empty prefix and one block for terms starting with z.
+    // Neither should split into floor blocks.
     let stats = BlockTreeStats::block_stats(&terms)?;
     assert_eq!(stats.floor_block_count, 0);
     assert_eq!(stats.non_floor_block_count, 2);
@@ -205,14 +208,19 @@ fn test_final_block() -> Result<()> {
 #[test]
 fn test_impact_serialization() -> Result<()> {
   let cases: &[&[Impact]] = &[
+    // Both frequency and norm take their implicit value of one.
     &[Impact { freq: 1, norm: 1 }],
+    // Only the norm needs an explicit value.
     &[Impact { freq: 1, norm: 42 }],
+    // Keep the frequency implicit while exercising a large unsigned norm.
     &[Impact {
       freq: 1,
       norm: -100,
     }],
+    // Keep the norm implicit with both a small and a larger frequency.
     &[Impact { freq: 30, norm: 1 }],
     &[Impact { freq: 500, norm: 1 }],
+    // Encode a sequence with both frequencies and norms.
     &[
       Impact { freq: 1, norm: 7 },
       Impact { freq: 3, norm: 9 },
@@ -221,6 +229,7 @@ fn test_impact_serialization() -> Result<()> {
       Impact { freq: 20, norm: 13 },
       Impact { freq: 28, norm: 14 },
     ],
+    // Exercise larger deltas and norms that cross the signed boundary.
     &[
       Impact { freq: 2, norm: 2 },
       Impact { freq: 10, norm: 10 },

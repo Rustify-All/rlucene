@@ -31,6 +31,8 @@ use crate::test::core::document::base_spatial_test_case::{BaseSpatialTestCase, V
 use rand::Rng;
 use std::fmt::Debug;
 
+/// Shared query builders for indexing and searching geographic points with
+/// `LatLonDocValuesField`.
 pub struct BaseLatLonDocValueTestCaseDefaults;
 
 impl BaseLatLonDocValueTestCaseDefaults {

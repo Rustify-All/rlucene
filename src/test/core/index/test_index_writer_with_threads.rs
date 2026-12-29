@@ -586,6 +586,8 @@ fn test_io_exception_during_write_segment_with_threads_only_once() -> Result<()>
   test_multiple_threads_failure(FailOnlyInWriteSegment::new(true))
 }
 
+// Race two writers adding the same field. If the first writer releases the lock before the second
+// times out, both documents must survive (LUCENE-3365).
 #[test]
 fn test_open_two_index_writers_on_different_threads() -> Result<()> {
   let mut random = random();
@@ -623,6 +625,7 @@ fn test_open_two_index_writers_on_different_threads() -> Result<()> {
       .collect::<Vec<_>>()
   });
 
+  // Only check the contents if both writers acquired the lock.
   if results.iter().any(|result| {
     matches!(
       result.as_ref().map_err(LuceneError::kind),
@@ -636,12 +639,14 @@ fn test_open_two_index_writers_on_different_threads() -> Result<()> {
     result?;
   }
 
+  // Verify that both successful writes are visible.
   let reader = directory_reader::open(dir)?;
   assert_eq!(2, reader.num_docs()?);
   reader.close()?;
   Ok(())
 }
 
+// Race rollback with commits and additions (LUCENE-4147).
 #[test]
 fn test_rollback_and_commit_with_threads() -> Result<()> {
   let mut rng = random();
@@ -654,6 +659,8 @@ fn test_rollback_and_commit_with_threads() -> Result<()> {
     dir.clone(),
     new_index_writer_config_with_analyzer(&mut rng, analyzer)?,
   )?;
+  // Start from a valid commit so a leftover partial segments file cannot look like a corrupt first
+  // commit.
   writer.commit()?;
 
   let writer_ref = Arc::new(Mutex::new(writer));
@@ -707,6 +714,7 @@ fn test_rollback_and_commit_with_threads() -> Result<()> {
               })();
               match result {
                 Ok(()) => Ok(()),
+                // A concurrent rollback can close the writer used for this operation.
                 Err(error) if matches!(error.kind(), LuceneErrorKind::AlreadyClosed(_)) => Ok(()),
                 Err(error) => Err(error),
               }
@@ -717,6 +725,7 @@ fn test_rollback_and_commit_with_threads() -> Result<()> {
               let doc = docs.next_doc()?;
               match writer.add_document(doc) {
                 Ok(_) => Ok(()),
+                // A concurrent rollback can close the writer used for this operation.
                 Err(error) if matches!(error.kind(), LuceneErrorKind::AlreadyClosed(_)) => Ok(()),
                 Err(error) => Err(error),
               }

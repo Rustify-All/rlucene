@@ -44,10 +44,9 @@ pub(crate) const VECTOR_INDEX_EXTENSION: &str = "vex";
 pub const VERSION_START: i32 = 0;
 pub const VERSION_CURRENT: i32 = VERSION_START;
 
-/// A maximum configurable maximum max conn.
-///
-/// NOTE: We eagerly populate `float[MAX_CONN*2]` and `int[MAX_CONN*2]`, so exceptionally large
-/// numbers here will use an inordinate amount of heap
+/// Largest allowed value of `max_conn`. Each node allocates storage for
+/// neighbor ordinals and scores up front. Level zero reserves
+/// `2 * max_conn + 1` slots, so a large limit costs considerable memory.
 pub const MAXIMUM_MAX_CONN: usize = 512;
 
 /// Default number of maximum connections per node
@@ -55,16 +54,17 @@ pub const DEFAULT_MAX_CONN: usize = OtherDEFAULT_MAX_CONN;
 
 /// The maximum size of the queue to maintain while searching during graph construction. This
 /// maximum value preserves the ratio of [`DEFAULT_BEAM_WIDTH`] / [`DEFAULT_MAX_CONN`] (i.e.
-/// `6.25 * 16 = 3200`).
+/// `6.25 * 512 = 3200`).
 pub const MAXIMUM_BEAM_WIDTH: usize = 3200;
 
-/// Default number of the size of the queue maintained while searching during a graph construction.
+/// Default number of candidate neighbors tracked during graph construction.
 pub const DEFAULT_BEAM_WIDTH: usize =
   crate::core::util::hnsw::hnsw_graph_builder::DEFAULT_BEAM_WIDTH;
 
 /// Default to use single thread merge
 pub const DEFAULT_NUM_MERGE_WORKER: usize = 1;
 
+/// Format for storing, reading and merging the vector data on disk.
 pub static FLAT_VECTORS_FORMAT: LazyLock<Lucene99FlatVectorsFormat<DefaultFlatVectorScorer>> =
   LazyLock::new(|| {
     let scorer = GET_LUCENE99_FLAT_VECTORS_SCORER.clone();
@@ -84,7 +84,7 @@ pub(crate) const DIRECT_MONOTONIC_BLOCK_SHIFT: i32 = 16;
 /// - For each level:
 ///   - For each node:
 ///     - **`vint`** the number of neighbor nodes
-///     - **``array`vint```** the delta encoded neighbor ordinals
+///     - **`vint` array** of delta-encoded neighbor ordinals
 /// - After all levels are encoded, memory offsets for each node's neighbor nodes are appended to
 ///   the end of the file. The offsets are encoded by [`DirectMonotonicWriter`](crate::core::util::packed::direct_monotonic_writer::DirectMonotonicWriter).
 ///
@@ -102,10 +102,14 @@ pub(crate) const DIRECT_MONOTONIC_BLOCK_SHIFT: i32 = 16;
 /// - **`vint`** number of levels in the graph
 /// - Graph nodes by level. For each level:
 ///   - **`vint`** the number of nodes on this level
-///   - **``array`vint```** for levels greater than 0 list of nodes on this level, stored as
-///     the level 0th delta encoded nodes' ordinals.
+///   - **`vint` array** for levels above zero, listing nodes on this level as
+///     delta-encoded level-zero ordinals.
 pub struct Lucene99HnswVectorsFormat {
+  /// Controls how many nearest-neighbor candidates connect to a newly inserted
+  /// node. Defaults to [`DEFAULT_MAX_CONN`]. See [`HnswGraph`](crate::core::util::hnsw::hnsw_graph::HnswGraph).
   max_conn: usize,
+  /// Number of candidates tracked during the graph search for each new node.
+  /// Defaults to [`DEFAULT_BEAM_WIDTH`]. See [`HnswGraph`](crate::core::util::hnsw::hnsw_graph::HnswGraph).
   beam_width: usize,
   num_merge_workers: usize,
   merge_exec: Option<Arc<TaskExecutor>>,
@@ -121,10 +125,12 @@ impl Lucene99HnswVectorsFormat {
       None,
     )
   }
+  /// Creates an HNSW format with the requested connection limit and candidate
+  /// queue size, using the default number of merge workers.
   pub fn with_graph_para(max_conn: usize, beam_width: usize) -> Result<Self> {
     Self::with_graph_para_with_threads(max_conn, beam_width, DEFAULT_NUM_MERGE_WORKER, None)
   }
-  /// Constructs a format using the given graph construction parameters and scalar quantization.
+  /// Creates a flat-vector HNSW format with the specified graph and merge parameters.
   ///
   /// # Arguments
   ///

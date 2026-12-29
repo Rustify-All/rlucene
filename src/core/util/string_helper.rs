@@ -213,6 +213,7 @@ impl StringHelper {
     let rounded_end = offset + (len & 0xfffffffc); // round down to 4 byte block
 
     if let Some(blocks) = data.get(offset..rounded_end) {
+      // Load complete four-byte blocks in little-endian order.
       for block in blocks.as_chunks::<4>().0 {
         let mut k1 = u32::from_le_bytes(*block).wrapping_mul(c1);
         k1 = k1.rotate_left(15);
@@ -291,9 +292,15 @@ impl StringHelper {
     })
   }
 
+  /// Length of an identifier in bytes.
   pub const ID_LENGTH: usize = 16;
+  /// Generates a globally unique ID for identification outside cryptographic
+  /// applications.
   pub fn random_id() -> [u8; StringHelper::ID_LENGTH] {
+    // Seed the counter once. These identifiers need uniqueness and reproducible test
+    // sequences without generating a fresh random value on every call.
     let mut next_id = NEXT_ID.lock();
+    // The unsigned counter always serializes to exactly 16 bytes, with no extra sign byte.
     let result = next_id.to_be_bytes();
     *next_id = next_id.wrapping_add(1);
     result
@@ -362,7 +369,7 @@ impl StringHelper {
 /// algorithm to ensure a different salt/seed for each run.
 pub static GOOD_FAST_HASH_SEED: LazyLock<i32> = LazyLock::new(|| {
   if let Ok(prop) = env::var("tests.seed") {
-    // If the system property `tests.seed` is set, use it as the seed.
+    // Use the tests.seed environment variable to reproduce hash iteration order.
     prop.encode_utf16().fold(0i32, |hash, code_unit| {
       hash.wrapping_mul(31).wrapping_add(code_unit as i32)
     })
@@ -386,6 +393,8 @@ fn initial_next_id() -> u128 {
 
 #[cfg(test)]
 fn initial_next_id() -> u128 {
+  // Use the low eight hexadecimal digits to reproduce the ID sequence under the same test
+  // seed.
   let (x0, x1) = if let Ok(prop) = env::var("tests.seed") {
     if !prop.is_ascii() {
       panic!("tests.seed must end in up to eight hexadecimal digits: {prop}");
@@ -408,6 +417,8 @@ fn initial_next_id() -> u128 {
 }
 
 fn scatter_id_seed(mut x0: u64, mut x1: u64) -> u128 {
+  // Run xorshift128 for a few rounds to spread nearby seeds across both halves of the
+  // counter.
   for _ in 0..10 {
     let mut s1 = x0;
     let s0 = x1;
@@ -415,5 +426,6 @@ fn scatter_id_seed(mut x0: u64, mut x1: u64) -> u128 {
     s1 ^= s1 << 23;
     x1 = s1 ^ s0 ^ (s1 >> 17) ^ (s0 >> 26);
   }
+  // Concatenate the two unsigned words with x0 in the high half.
   ((x0 as u128) << 64) | x1 as u128
 }

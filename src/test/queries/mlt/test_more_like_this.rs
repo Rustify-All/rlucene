@@ -569,6 +569,7 @@ fn test_seed_document_map_query_fields_set_should_build_query_from_specified_fie
 
 #[test]
 fn test_more_like_this_query() -> Result<()> {
+  // Check the basic query contracts, including equality and hashing.
   let mut random = random();
   let mut test = TestMoreLikeThis::set_up(&mut random)?;
 
@@ -794,6 +795,7 @@ fn test_multi_field_should_return_per_field_boolean_query() -> Result<()> {
       Ok(())
     }));
 
+    // Clean up the reader, directory, and analyzer even if the test fails.
     let close_result = catch_unwind(AssertUnwindSafe(|| {
       if let Some(reader) = reader {
         reader.close()?;

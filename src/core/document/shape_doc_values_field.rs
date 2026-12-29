@@ -138,6 +138,7 @@ impl<D> FieldBase for ShapeDocValuesField<D> {
 }
 
 impl<D> IndexableField for ShapeDocValuesField<D> {
+  /// Borrows the field name.
   fn name(&self) -> &str {
     self.parent_field.name()
   }
@@ -147,6 +148,7 @@ impl<D> IndexableField for ShapeDocValuesField<D> {
   where
     Self: 'a;
 
+  /// Returns the field type used for shape doc values.
   fn field_type(&self) -> Self::FieldType<'_> {
     &FIELD_TYPE
   }
@@ -223,6 +225,7 @@ impl ShapeDocValuesField {
   where
     I: IntoIterator,
   {
+    // TODO: Support general geometry queries over shape DocValues.
     Err(LuceneError::illegal_state(format!(
       "geometry queries not yet supported on shape doc values for field [{field}]"
     )))
@@ -241,11 +244,15 @@ pub(crate) trait ShapeDocValuesFieldBase: FieldBase + IndexableField {
   type Centroid;
   type BoundingBox;
 
+  /// Borrows the centroid of the geometry.
   fn get_centroid(&self) -> &Self::Centroid;
+  /// Borrows the bounding box of the geometry.
   fn get_bounding_box(&self) -> &Self::BoundingBox;
 
+  /// Converts an encoded x coordinate back to the geometry’s coordinate system.
   #[allow(dead_code)]
   fn decode_x(&self, encoded: i32) -> f64;
+  /// Converts an encoded y coordinate back to the geometry’s coordinate system.
   #[allow(dead_code)]
   fn decode_y(&self, encoded: i32) -> f64;
 }

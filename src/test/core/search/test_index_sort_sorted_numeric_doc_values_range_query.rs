@@ -484,6 +484,7 @@ fn test_rewrite_fallback_query() -> Result<()> {
   writer.add_document(&mut random, Document::new())?;
   let reader = writer.get_reader(&mut random)?;
 
+  // Use an empty Boolean query as a fallback guaranteed to change on rewrite.
   let fallback_query = Query::Boolean(Builder::new().build());
   let query = Query::IndexSortSortedNumericDocValuesRange(
     IndexSortSortedNumericDocValuesRangeQuery::new("field", 1, 42, fallback_query),
@@ -593,8 +594,8 @@ where
   let query = create_query("field", 0, 0);
   let weight = query.create_weight(&searcher, &ScoreMode::TopScores, 1.0)?;
 
-  // Check that the two-phase iterator is not null, indicating that we've fallen
-  // back to SortedNumericDocValuesField.newSlowRangeQuery.
+  // A two-phase iterator indicates that the query fell back to
+  // SortedNumericDocValuesField::new_slow_range_query.
   for ctx in searcher.get_leaf_contexts()? {
     let scorer = weight.scorer(ctx, &searcher)?.unwrap();
     assert_eq!(TwoPhaseState::Yes, scorer.has_two_phase_iterator());
@@ -622,7 +623,9 @@ fn test_fallback_count() -> Result<()> {
 
   let searcher = new_searcher_with_reader(reader)?;
 
+  // The fallback supplies a known count of zero, making delegation observable.
   let fallback_query = Query::MatchNoDocs(MatchNoDocsQuery::new());
+  // The index is sorted on a different field, so this range must use its fallback.
   let query = Query::IndexSortSortedNumericDocValuesRange(
     IndexSortSortedNumericDocValuesRangeQuery::new("another", 1, 42, fallback_query),
   );
@@ -770,6 +773,7 @@ fn test_count_boundary() -> Result<()> {
     &mut random,
     create_sndv_and_point_document("field", second_value)?,
   )?;
+  // Include a document whose sort key comes from the configured missing value.
   writer.add_document(&mut random, create_missing_value_document()?)?;
 
   let reader = writer.get_reader(&mut random)?;
@@ -951,7 +955,7 @@ fn do_test_count_with_bkd(reverse: bool) -> Result<()> {
       assert_eq!(1500, weight.count(ctx, &searcher)?);
     }
   }
-  // Everything matches
+  // The range covers all indexed values, from 5 through 13.
   {
     let fallback = LongPoint::new_range_query(field_name, 2, 14)?;
     let query = IndexSortSortedNumericDocValuesRangeQuery::new(field_name, 2, 14, fallback);
@@ -960,7 +964,7 @@ fn do_test_count_with_bkd(reverse: bool) -> Result<()> {
       assert_eq!(3500, weight.count(ctx, &searcher)?);
     }
   }
-  // Bounds equal to min/max values of the dataset, everything matches
+  // Both endpoints lie below the smallest indexed value, so this range matches nothing.
   {
     let fallback = LongPoint::new_range_query(field_name, 2, 3)?;
     let query = IndexSortSortedNumericDocValuesRangeQuery::new(field_name, 2, 3, fallback);

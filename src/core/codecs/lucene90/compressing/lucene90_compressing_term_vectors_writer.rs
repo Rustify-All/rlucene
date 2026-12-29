@@ -98,6 +98,7 @@ where
   payload_bytes: ByteBuffersDataOutput,
   writer: AbstractBlockPackedWriter<BlockPackedWriter>,
   packed_scratch: Vec<i64>,
+  // Hard limit on the number of documents in one chunk.
   max_docs_per_chunk: i32,
   scratch_buffer: ByteBuffersDataOutput,
 }
@@ -331,8 +332,8 @@ where
         // payload lengths for all terms, when enabled
         self.flush_payload_lengths()?;
 
-        // compress terms and payloads and write them to the output
-        // using ByteBuffersDataInput reduce memory copy
+        // Compress the buffered term suffixes and payloads through a borrowed input
+        // so the compressor can read the blocks without an intermediate copy.
         let mut input = self.term_suffixes.get_data_input_ref()?;
         self
           .compressor
@@ -704,11 +705,11 @@ where
       } else {
         (sum_offsets as f64 / sum_pos as f64) as f32
       };
-      // start offsets
+      // Store the field's average offset increase per position before the offset deltas.
       self.vectors_stream.write_int(chars.to_bits() as i32)?;
     }
 
-    // start offsets
+    // Encode start offsets relative to the prediction from position deltas.
     self.writer.reset();
 
     for doc in &self.pending_docs {
@@ -764,7 +765,7 @@ where
 
     self.writer.finish(&mut self.vectors_stream)?;
 
-    // lengths
+    // Store each occurrence length as a difference from the term's byte length.
     self.writer.reset();
 
     for doc in &self.pending_docs {
@@ -878,6 +879,7 @@ where
         self
           .index_writer
           .write_index(buffered_docs, self.vectors_stream.get_file_pointer()?)?;
+        // Rebase the chunk on the next document ID in the merged segment.
         self.vectors_stream.write_vint(self.num_docs)?;
         self.vectors_stream.write_vint(code)?;
 
@@ -891,9 +893,8 @@ where
           )));
         }
 
-        // copy bytes until the next chunk boundary (or end of chunk data).
-        // using the stored fields index for this isn't the most efficient, but fast enough
-        // and is a source of redundancy for detecting bad things.
+        // Copy up to the next boundary in the term vectors index, or the end of vector data.
+        // Consulting the index also gives an independent check on the chunk header.
         let end = if doc_id == sub.max_doc {
           reader.get_max_pointer()
         } else {
@@ -943,6 +944,8 @@ where
     I: IndexInput,
   {
     Ok(
+      // Check both the number of affected documents and the fraction of incomplete chunks
+      // before deciding to recompress.
       candidate.get_num_dirty_docs()? > self.max_docs_per_chunk as i64
         && candidate.get_num_dirty_chunks()? * 100 > candidate.get_num_chunks()?,
     )
@@ -965,6 +968,8 @@ where
           },
           Err(err) => return Err(err),
         };
+        // Honor the same bulk-copy switch as stored fields so suspect compressed chunks can be
+        // rewritten.
         let v = *BULK_MERGE_ENABLED
           && matching_readers.matching_readers[reader_index]
           && *reader.get_compression_mode() == self.compression_mode
@@ -1089,6 +1094,7 @@ where
   fn start_term(&mut self, term: &BytesRef<&[u8]>, freq: i32) -> Result<()> {
     debug_assert!(freq >= 1);
 
+    // The first term in a field has no previous term to share a prefix with.
     let prefix: usize = if self.last_term.length == 0 {
       0
     } else {

@@ -94,7 +94,7 @@ mod tests {
       result = writer.try_delete_document(searcher.get_index_reader(), 0)?;
     }
 
-    // The tryDeleteDocument should have succeeded:
+    // A result of -1 would mean the deletion failed.
     assert_ne!(result, -1);
 
     assert!(writer.has_deletions()?);
@@ -177,7 +177,7 @@ mod tests {
 
     assert_ne!(result, -1);
 
-    // writer.commit();
+    // Check the pending deletion before committing.
 
     assert!(writer.has_deletions()?);
 

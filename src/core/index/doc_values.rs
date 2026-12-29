@@ -100,6 +100,8 @@ impl DocValues {
     SingletonSortedNumericDocValues::new(dv)
   }
 
+  // When a leaf returns no values, distinguish an absent field from a field indexed with an
+  // incompatible DocValues type.
   fn check_field<LR>(reader: &LR, field: &str, expected: &[DocValuesType]) -> Result<()>
   where
     LR: LeafReader,

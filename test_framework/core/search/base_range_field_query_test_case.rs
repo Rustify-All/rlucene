@@ -44,6 +44,7 @@ use rand::{Rng, RngExt};
 use std::collections::HashSet;
 use std::fmt::Display;
 
+/// Shared range-field query tests inspired by the geographic point tests.
 pub(crate) trait BaseRangeFieldQueryTestCase {
   type Range: Range + Clone + Display;
   type RangeField: Into<Fields>;
@@ -167,6 +168,7 @@ pub(crate) trait BaseRangeFieldQueryTestCase {
 
       if id > 0 && x < 9 && have_real_doc {
         let mut i = 0;
+        // Sample only documents with an existing range, leaving the missing cases intact.
         let old_id = loop {
           let old_id = random.random_range(0..id);
           if !ranges[old_id][0].is_missing() {
@@ -193,11 +195,11 @@ pub(crate) trait BaseRangeFieldQueryTestCase {
               let d = m / 2;
               // current could be multivalue but old may not be, so use first box
               if even == 0 {
-                // even is min
+                // An even number of dimensions selects the minimum.
                 let min = ranges[old_id][0].get_min(d);
                 ranges[id][0].set_min(d, min);
               } else {
-                // odd is max
+                // An odd number of dimensions selects the maximum.
                 let max = ranges[old_id][0].get_max(d);
                 ranges[id][0].set_max(d, max);
               }
@@ -223,7 +225,7 @@ pub(crate) trait BaseRangeFieldQueryTestCase {
       iwc.set_max_buffered_docs(min_buffered_docs);
     }
     let dir = if ranges.len() > 50000 {
-      // Avoid slow codecs like SimpleText
+      // Use the default codec to avoid slow encodings on large test indexes.
       iwc.set_codec(TestUtil::get_default_codec());
       let name = std::any::type_name::<Self>();
       let simple_name = name.rsplit_once("::").map_or(name, |(_, name)| name);
@@ -265,6 +267,7 @@ pub(crate) trait BaseRangeFieldQueryTestCase {
     let max_doc = s.get_index_reader().max_doc()?;
 
     for iter in 0..iters {
+      // Range generation can also exercise open endpoints when the field type supports them.
       let query_range = self.next_range(random, dimensions)?;
       let rv = random.random_range(0..4);
       let (query, query_type) = if rv == 0 {
@@ -293,6 +296,7 @@ pub(crate) trait BaseRangeFieldQueryTestCase {
           Some(live_docs) => live_docs.get(doc_index)?,
           None => true,
         };
+        // A deleted document or one with no range must never match.
         let expected = if !is_live || ranges[id][0].is_missing() {
           false
         } else {
@@ -384,6 +388,7 @@ pub(crate) struct RangeBase {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Range relations supported by the test fixture.
 pub(crate) enum QueryType {
   Intersects,
   Within,
@@ -391,6 +396,7 @@ pub(crate) enum QueryType {
   Crosses,
 }
 
+/// Reference operations for checking range query results.
 pub(crate) trait Range {
   type Value: Clone;
 
@@ -425,6 +431,7 @@ pub(crate) trait Range {
   fn contains(&self, other: &Self) -> bool;
 
   fn relate(&self, other: &Self) -> Option<QueryType> {
+    // Disjoint ranges have no matching relation.
     if self.is_disjoint(other) {
       None
     } else if self.is_within(other) {

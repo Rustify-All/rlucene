@@ -14,6 +14,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Support for testing analysis components.
+//!
+//! * The helpers in [`base_token_stream_test_case`] contain many assertions to
+//!   catch analysis bugs. Use them especially with `MockAnalyzer` or `MockTokenizer`.
+//! * `MockTokenizer` can stand in for whitespace, simple and keyword tokenizers.
+//!   Wrap it in the token filter under test to benefit from its extra checks.
+//! * `MockAnalyzer` uses `MockTokenizer` for additional verification. Use it when
+//!   testing consumers of token streams such as query parsers and analyzer wrappers.
+
 pub mod base_token_stream_test_case;
 pub mod canned_binary_token_stream;
 pub mod canned_token_stream;

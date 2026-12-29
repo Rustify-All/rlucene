@@ -22,11 +22,13 @@ use crate::core::util::error::lucene_error::Result;
 struct TestLatLonDocValuesField;
 #[test]
 fn test_to_string() -> Result<()> {
+  // The displayed coordinates reflect the precision lost during encoding.
   assert_eq!(
     "LatLonDocValuesField <field:18.313693958334625,-65.22744401358068>",
     LatLonDocValuesField::new("field", 18.313694, -65.227444)?.to_string()
   );
 
+  // The distance sort field displays the supplied center coordinates.
   assert_eq!(
     "<distance:\"field\" latitude=18 longitude=19>",
     LatLonDocValuesField::new_distance_sort("field", 18.0, 19.0)?.to_string()

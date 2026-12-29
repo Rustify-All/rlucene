@@ -72,6 +72,7 @@ pub struct PackedTokenAttributeImpl {
 }
 
 impl PackedTokenAttributeImpl {
+  /// Constructs the packed attribute implementation.
   pub fn new() -> Result<CharTermAttributeImpl<Self>> {
     // TODO is there a better way to do this?
     #[cfg(any(test, debug_assertions))]
@@ -118,10 +119,11 @@ impl Attribute for PackedTokenAttributeImpl {
 
 impl TypeAttribute for PackedTokenAttributeImpl {
   /// Returns this Token's lexical type. Defaults to "word".
+  /// See [`TypeAttribute`].
   fn type_(&self) -> &str {
     self.type_.as_ref()
   }
-  /// Set the lexical type.
+  /// Sets the lexical type described by [`TypeAttribute`].
   #[inline]
   fn set_type(&mut self, type_: &str) {
     match &mut self.type_ {
@@ -133,6 +135,7 @@ impl TypeAttribute for PackedTokenAttributeImpl {
 }
 impl PositionIncrementAttribute for PackedTokenAttributeImpl {
   /// Set the position increment. The default value is one.
+  /// See [`PositionIncrementAttribute`]. A negative increment returns an error.
   fn set_position_increment(&mut self, position_increment: i32) -> Result<()> {
     if position_increment < 0 {
       return Err(LuceneError::illegal_state(format!(
@@ -144,12 +147,14 @@ impl PositionIncrementAttribute for PackedTokenAttributeImpl {
   }
 
   /// Returns the position increment of this Token.
+  /// See [`PositionIncrementAttribute`].
   fn get_position_increment(&self) -> i32 {
     self.position_increment
   }
 }
 impl PositionLengthAttribute for PackedTokenAttributeImpl {
   /// Set the position length of this Token.
+  /// See [`PositionLengthAttribute`]. The default is one. Nonpositive lengths return an error.
   fn set_position_length(&mut self, position_length: i32) -> Result<()> {
     if position_length < 1 {
       return Err(LuceneError::illegal_argument(format!(
@@ -161,18 +166,22 @@ impl PositionLengthAttribute for PackedTokenAttributeImpl {
   }
 
   /// Returns the position length of this Token.
+  /// See [`PositionLengthAttribute`].
   fn get_position_length(&self) -> i32 {
     self.position_length
   }
 }
 impl OffsetAttribute for PackedTokenAttributeImpl {
-  /// Returns this token’s starting offset—the position of the first character corresponding to this token in the source text.
+  /// Returns the position of the first character of this token in the source text.
   ///
-  /// Note that the difference between [`end_offset()`](Self::end_offset) and `start_offset()` may not equal `term_text.len()`, as the term text may have been altered by a stemmer or another filter.
+  /// A stemmer or another filter may alter the term text, so
+  /// [`Self::end_offset`] minus `start_offset()` may differ from the term length.
+  /// See [`OffsetAttribute`].
   fn start_offset(&self) -> i32 {
     self.start_offset
   }
   /// Set the starting and ending offset.
+  /// See [`OffsetAttribute`]. Negative or reversed offsets return an error.
   fn set_offset(&mut self, start_offset: i32, end_offset: i32) -> Result<()> {
     if start_offset < 0 || end_offset < start_offset {
       return Err(LuceneError::illegal_argument(format!(
@@ -183,8 +192,9 @@ impl OffsetAttribute for PackedTokenAttributeImpl {
     self.end_offset = end_offset;
     Ok(())
   }
-  /// Returns this token’s ending offset—one greater than the position of the last character corresponding to this token in the source text.
+  /// Returns the offset immediately after the last character of this token in the source text.
   /// The length of the token in the source text is `(end_offset() - start_offset())`.
+  /// See [`OffsetAttribute`].
   fn end_offset(&self) -> i32 {
     self.end_offset
   }
@@ -241,6 +251,8 @@ impl AttributeImpl for PackedTokenAttributeImpl {
 
   /// Resets the attributes at end
   fn end(&mut self) {
+    // The enclosing CharTermAttributeImpl has already called clear.
+    // Only adjust values that differ at the end of the stream.
     self.position_increment = 0;
   }
 

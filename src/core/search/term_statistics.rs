@@ -98,6 +98,7 @@ impl TermStatistics {
     T: IntoTermStatisticsTerm,
   {
     let term = term.into_term_statistics_term();
+    // TODO: Also check these bounds against collection statistics before using them for scoring.
     if doc_freq <= 0 {
       return Err(LuceneError::illegal_argument(format!(
         "docFreq must be positive, docFreq: {doc_freq}"

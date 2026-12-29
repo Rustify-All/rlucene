@@ -412,7 +412,8 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> SegmentCacheable<IRC>
   }
 }
 
-/// The FilterScorer from Java's FunctionScoreWeight.scorerSupplier.
+/// Traverses the wrapped scorer's matches and uses the function values
+/// to score them with the configured boost.
 pub(crate) struct FunctionScoreScorer<S, V> {
   inner: S,
   scores: V,

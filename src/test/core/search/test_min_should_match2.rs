@@ -551,6 +551,8 @@ fn test_advance_varying_number_of_terms() -> Result<()> {
 
   Ok(())
 }
+// This slower reference checks minimum-match counts using doc values. Recording the matched
+// ordinals would help diagnose differences in additional test cases.
 #[allow(dead_code)] // for quick search
 pub struct SlowMinShouldMatchScorer<
   IRC,
@@ -596,6 +598,7 @@ where
         continue;
       }
 
+      // Each term must contribute a distinct ordinal.
       let success = ords.insert(ord);
       assert!(success);
 
@@ -786,7 +789,9 @@ pub struct DocIdSetIteratorImpl<
   SIM: crate::core::search::similarities_impl::similarities::Similarity,
   IRC: IndexReaderContext,
 {
+  // Document currently being checked against the reference set.
   current_doc: i32,
+  // Number of query terms matched by this document.
   current_matched: i32,
 
   dv: IRCSSDV<IRC>,

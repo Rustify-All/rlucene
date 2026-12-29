@@ -28,13 +28,16 @@ use crate::queries::span::span_collector::SpanCollector;
 use crate::queries::span::span_query::SpanQuerySpans;
 use crate::queries::span::spans::Spans;
 
-/// Document conjunction and state shared by the ordered and unordered Near matchers.
-/// Candidate advancement confirms the child spans. Exact advancement also calls
-/// the enclosing Near's position matcher.
+/// Shared state for near and containment queries that require all child spans
+/// to match a document. Candidate advancement confirms the child spans.
+/// Exact advancement also calls the enclosing query's position matcher.
 pub(super) struct ConjunctionSpans<P: PostingsEnum> {
+  // The first start position is ready for next_start_position().
   pub(super) at_first_in_current_doc: bool,
+  // At least one child has exhausted its positions in the current document.
   pub(super) one_exhausted_in_current_doc: bool,
-  // The conjunction owns the child cursors, which are also used to read positions.
+  // Advance to the next document with all clauses. The conjunction owns
+  // the child cursors, which are also used to read positions in query order.
   conjunction: ConjunctionDISI<SpanApproximation<P>>,
   // Confirm the cheapest matches first, preserving insertion order for equal costs.
   two_phase_iterators: Vec<usize>,
@@ -119,6 +122,7 @@ macro_rules! impl_near_spans_base {
       }
     }
 
+    /// Provides the two-phase view of this conjunction of spans.
     impl<P: PostingsEnum $(, const $mode: bool)?> TwoPhaseIterator for $spans<P $(, $mode)?> {
       fn matches(&mut self) -> Result<bool> {
         self.two_phase_current_doc_matches()
@@ -154,8 +158,9 @@ impl<P: PostingsEnum> ConjunctionSpans<P> {
       ));
     };
 
-    // Java's asTwoPhaseIterator captures this sum in query order. Compute it
-    // once while building the Near iterator, separately from confirmation order.
+    // Sum each child's match_cost for two-phase spans and positions_cost for
+    // exact spans. The two-phase view needs this sum in query order.
+    // Compute it once at construction, independently of confirmation order.
     let mut two_phase_iterators = Vec::new();
     let mut match_cost = 0.0;
     for (index, child) in conjunction.all_disi.iter().enumerate() {
@@ -295,6 +300,7 @@ impl<P: PostingsEnum> ConjunctionSpans<P> {
 
 // Like ScorerDisi, only candidate document iteration is passed to the
 // conjunction. The same span cursor supplies confirmation and positions.
+// Without an approximation, the child iterator itself supplies the documents.
 pub(super) struct SpanApproximation<P: PostingsEnum> {
   pub(super) spans: SpanQuerySpans<P>,
 }

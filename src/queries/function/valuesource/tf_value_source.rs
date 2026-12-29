@@ -39,7 +39,9 @@ use std::sync::Arc;
 
 /// Returns [`TFIDFSimilarity::tf`] for every document.
 ///
-/// The similarity configured for the field must be a TFIDFSimilarity.
+/// The similarity configured for the field must provide a [`TFIDFSimilarity`].
+///
+/// This is an internal API.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct TFValueSource {
   term_freq: TermFreqValueSource,
@@ -111,12 +113,12 @@ pub struct TFValues<T: Terms> {
 
 impl<T: Terms> TFValues<T> {
   fn reset(&mut self) -> Result<()> {
-    // No one should call us for deleted docs?
+    // The caller is expected to skip deleted documents. These postings are unfiltered.
     let mut terms_enum = self.terms.iterator()?;
     self.docs = if terms_enum.seek_exact(self.term.bytes())? {
       Some(terms_enum.postings(None)?)
     } else {
-      // None represents Java's empty postings iterator.
+      // None represents an empty postings list.
       None
     };
     self.at_doc = -1;

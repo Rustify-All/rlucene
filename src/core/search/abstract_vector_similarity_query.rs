@@ -61,6 +61,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 /// Search for all (approximate) vectors above a similarity threshold.
+///
+/// This API is experimental.
 pub trait AbstractVectorSimilarityQuery: QueryBase {
   fn base(&self) -> &AbstractVectorSimilarityQueryBase;
 
@@ -361,6 +363,7 @@ where
     let live_docs = reader.get_live_docs()?;
     match &self.filter_weight {
       None => {
+        // Without a filter, search all live documents and use the largest possible visit limit.
         let results = self.query.approximate_search(
           context,
           live_docs.as_ref(),
@@ -378,14 +381,17 @@ where
           // If the filter does not match any documents
           None => return Ok(None),
         };
-        // TODO IMPORTANT 复用 Bitset 未实现 是不是可以让 DISI 加一个 super 获取 bitset?
+        // Collect every live match. TODO: When there are no deletions,
+        // consider exposing an existing bit set through the iterator for reuse.
         let mut filtered = FilteredDocIdSetIteratorImpl::new(live_docs.as_ref(), scorer);
         let accept_docs = of(&mut filtered, reader.max_doc()? as usize)?;
         let cardinality = accept_docs.cardinality();
         if cardinality == 0 {
+          // The filter matched no live documents.
           return Ok(None);
         }
 
+        // Bound approximate traversal by the number of live filter matches.
         let results = self.query.approximate_search(
           context,
           Some(&accept_docs),
@@ -394,6 +400,8 @@ where
         )?;
 
         let query_timeout = self.time_limiting_knn_collector_manager.get_query_timeout();
+        // Return the collected matches directly if complete. Only a timeout
+        // allows partial results in place of an exact search.
         if results.total_hits.relation() == EqualTo
           || query_timeout.is_some_and(|timeout| timeout.should_exit())
         {
@@ -495,6 +503,7 @@ impl VectorSimilarityScorerSupplier<DocsIteratorImpl> {
     if score_docs.is_empty() {
       return None;
     }
+    // Scoring iterators must visit documents in increasing ID order.
     score_docs.sort_unstable_by_key(|score_doc| score_doc.doc);
     let fixed_cost = Some(score_docs.len() as i64);
     Some(Self {
@@ -837,6 +846,8 @@ where
   }
 
   fn match_(&mut self, doc: i32) -> Result<bool> {
+    // The conjunction already advanced the vector scorer to this document. Test the raw
+    // similarity against the threshold and cache the boosted score for collection.
     let vector_scorer = self.base.inner_iter.non_bit_set_iterator()?;
     debug_assert_eq!(vector_scorer.doc_id(), doc);
     let score = vector_scorer.score()?;

@@ -150,6 +150,7 @@ fn test_multiple_doc_values_delegates() -> Result<()> {
 
   let reader_context = reader.get_context()?;
   let ctx = &reader_context.leaves()?[0];
+  // The update invalidates every composite that references field3, including nested composites.
   assert!(is_cacheable(&seg_dv1, ctx)?);
   assert!(!is_cacheable(&dv34, ctx)?);
   assert!(!is_cacheable(&dv2_dv34, ctx)?);

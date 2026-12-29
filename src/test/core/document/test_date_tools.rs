@@ -34,6 +34,7 @@ fn test_string_to_date() -> Result<()> {
   d = DateTools::string_to_date("20040705091055990")?;
   assert_eq!("2004-07-05 09:10:55:990", iso_format(d));
 
+  // Reject incomplete years, excess precision and nonnumeric input.
   assert!(matches!(
     (DateTools::string_to_date("97"))
       .as_ref()
@@ -58,9 +59,11 @@ fn test_string_to_date() -> Result<()> {
 #[test]
 fn test_stringto_time() -> Result<()> {
   let mut time = DateTools::string_to_time("197001010000")?;
+  // The all-zero time on January 1, 1970 is the Unix epoch in UTC.
   let mut cal = utc_datetime(1970, 1, 1, 0, 0, 0, 0);
   assert_eq!(cal.timestamp_millis(), time);
 
+  // Use the one-based month for February 2 at 11:05 UTC.
   cal = utc_datetime(1980, 2, 2, 11, 5, 0, 0);
   time = DateTools::string_to_time("198002021105")?;
   assert_eq!(cal.timestamp_millis(), time);
@@ -69,6 +72,7 @@ fn test_stringto_time() -> Result<()> {
 
 #[test]
 fn test_date_and_timeto_string() -> Result<()> {
+  // Start with February 3 in UTC and a nonzero value at every time resolution.
   let mut cal = utc_datetime(2004, 2, 3, 22, 8, 56, 333);
 
   let mut date_string = DateTools::date_to_string(cal, Resolution::YEAR)?;
@@ -121,6 +125,7 @@ fn test_date_and_timeto_string() -> Result<()> {
   );
 
   // Date before 1970.
+  // March 5, 1961 at 23:09:51.444 UTC. The month argument here is one-based.
   cal = utc_datetime(1961, 3, 5, 23, 9, 51, 444);
   date_string = DateTools::date_to_string(cal, Resolution::MILLISECOND)?;
   assert_eq!("19610305230951444", date_string);
@@ -136,11 +141,13 @@ fn test_date_and_timeto_string() -> Result<()> {
     iso_format(DateTools::string_to_date(&date_string)?)
   );
 
-  // timeToString.
+  // Format millisecond timestamps at millisecond resolution.
+  // January 1, 1970 at midnight UTC, the Unix epoch.
   cal = utc_datetime(1970, 1, 1, 0, 0, 0, 0);
   date_string = DateTools::time_to_string(cal.timestamp_millis(), Resolution::MILLISECOND)?;
   assert_eq!("19700101000000000", date_string);
 
+  // Repeat on the same day at 01:02:03 UTC to check the time components.
   cal = utc_datetime(1970, 1, 1, 1, 2, 3, 0);
   date_string = DateTools::time_to_string(cal.timestamp_millis(), Resolution::MILLISECOND)?;
   assert_eq!("19700101010203000", date_string);
@@ -149,6 +156,7 @@ fn test_date_and_timeto_string() -> Result<()> {
 
 #[test]
 fn test_round() -> Result<()> {
+  // Use the same UTC instant to check which components survive each rounding resolution.
   let date = utc_datetime(2004, 2, 3, 22, 8, 56, 333);
   assert_eq!("2004-02-03 22:08:56:333", iso_format(date));
 
@@ -190,7 +198,8 @@ fn test_round() -> Result<()> {
 
 #[test]
 fn test_date_tools_utc() -> Result<()> {
-  // Sun, 30 Oct 2005 00:00:00 +0000 -- the last second of 2005's DST in Europe/London.
+  // The instants at 00:00 and 01:00 UTC on 30 October 2005 have the same London wall time when the
+  // clocks go back. UTC formatting must distinguish them.
   let time = 1_130_630_400i64;
   let d1 = DateTools::date_to_string(date_time_from_millis(time * 1000), Resolution::MINUTE)?;
   let d2 = DateTools::date_to_string(

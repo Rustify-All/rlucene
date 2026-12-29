@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! General-purpose attributes for text analysis.
+
 pub mod bytes_term_attribute;
 pub mod bytes_term_attribute_impl;
 pub mod char_term_attribute;

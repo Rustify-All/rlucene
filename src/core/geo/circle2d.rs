@@ -219,10 +219,13 @@ where
       return Ok(WithinRelation::Disjoint);
     }
 
+    // A triangle vertex in the circle rules out containment of the circle by the indexed shape.
     if self.contains(a_x, a_y) || self.contains(b_x, b_y) || self.contains(c_x, c_y) {
       return Ok(WithinRelation::NotWithin);
     }
 
+    // Test only original boundary edges. A tessellation diagonal may pass through the circle
+    // without crossing the shape's boundary.
     if ab && self.calculator.intersects_line(a_x, a_y, b_x, b_y) {
       return Ok(WithinRelation::NotWithin);
     }
@@ -233,6 +236,7 @@ where
       return Ok(WithinRelation::NotWithin);
     }
 
+    // Once boundary crossings are ruled out, a triangle containing the center is a candidate.
     if point_in_triangle(
       min_x,
       max_x,
@@ -306,6 +310,7 @@ pub struct CartesianDistance {
 impl CartesianDistance {
   pub(crate) fn new(center_x: f32, center_y: f32, radius: f32) -> Result<Self> {
     let rectangle = XYRectangle::from_point_distance(center_x, center_y, radius)?;
+    // Widen before multiplying so the square is computed in double precision.
     let radius_squared = radius as f64 * radius as f64;
     Ok(Self {
       center_x: center_x as f64,
@@ -347,6 +352,7 @@ impl DistanceCalculator for CartesianDistance {
         return Ok(Relation::CellInsideQuery);
       }
     } else {
+      // Compute the squared distance from the center to the nearest point of the box.
       let mut sum_of_squared_diffs = 0.0f64;
       if self.center_x < min_x {
         let diff = min_x - self.center_x;
@@ -365,6 +371,7 @@ impl DistanceCalculator for CartesianDistance {
       }
 
       if sum_of_squared_diffs > self.radius_squared {
+        // Even the nearest point is outside the radius, so the box is disjoint.
         return Ok(Relation::CellOutsideQuery);
       }
     }
@@ -433,6 +440,8 @@ fn intersects_line<T>(
 where
   T: DistanceCalculator,
 {
+  // Project the center onto AB. The projection lies on the segment only when the fraction is in
+  // [0, 1]. See https://stackoverflow.com/questions/3120357/get-closest-point-to-a-line
   let vector_apx = center_x - a_x;
   let vector_apy = center_y - a_y;
 
@@ -620,6 +629,8 @@ impl DistanceCalculator for HaversinDistance {
 
   fn get_min_x(&self) -> f64 {
     if self.crosses_dateline {
+      // Component2D expects a non-wrapping box, so a dateline crossing spans the full longitude
+      // range.
       GeoUtils::MIN_LON_INCL
     } else {
       self.rectangle.min_lon
@@ -628,6 +639,7 @@ impl DistanceCalculator for HaversinDistance {
 
   fn get_max_x(&self) -> f64 {
     if self.crosses_dateline {
+      // Pair the maximum longitude with the global minimum for a wrapped box.
       GeoUtils::MAX_LON_INCL
     } else {
       self.rectangle.max_lon

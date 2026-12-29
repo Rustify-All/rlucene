@@ -40,19 +40,25 @@ pub type TokenSource<T> = TokenSourceStream<
   LimitTokenOffsetFilter<AnalyzerStream>,
 >;
 
-/// Convenience methods for obtaining a token stream for highlighting from
-/// term vectors or by using an analyzer to parse the stored content again.
+/// Obtains a [`TokenStream`] for the [`Highlighter`](super::highlighter::Highlighter)
+/// from term vectors with offsets and positions, or by using an [`Analyzer`]
+/// to parse the stored content again. See [`TokenStreamFromTermVector`].
 pub struct TokenSources;
 
 #[allow(deprecated)]
 impl TokenSources {
-  /// Un-invert the term vector if possible, otherwise analyze the text.
+  /// Returns a stream reconstructed from the term vector for `field` if possible.
+  /// Otherwise, uses `analyzer` to analyze `text` for that field. A successful call
+  /// always returns a stream.
   ///
-  /// Do not use this for multi-valued fields. The term vector offsets describe
-  /// a single stream with all the field values concatenated.
+  /// **Warning** — Do not use this for multi-valued fields. If a term vector
+  /// exists, its offsets describe a single stream with all field values concatenated.
   ///
-  /// Reuse `tv_fields` from the same document when highlighting multiple fields.
-  /// Use -1 for no limit, or the highlighter's maximum character count minus one.
+  /// Pass the optional result of [`TermVectors::get`] as `tv_fields`. For efficiency,
+  /// reuse it when highlighting several fields in the same document.
+  /// Terms starting after `max_start_offset` are excluded. Use `-1` for no limit,
+  /// or set it to [`get_max_doc_chars_to_analyze`](super::highlighter::Highlighter::get_max_doc_chars_to_analyze)
+  /// minus one.
   pub fn get_token_stream<F: Fields, A: Analyzer + ?Sized>(
     field: &str,
     tv_fields: Option<&F>,
@@ -75,8 +81,15 @@ impl TokenSources {
     Ok(TokenSourceStream::Analyzer(token_stream))
   }
 
-  /// Returns no stream if the document or field has no term vector, or the
-  /// vector has no offsets. Positions are recommended but optional.
+  /// Reconstructs a token stream from the term vector for `field`. Returns `None`
+  /// if `tv_fields` is `None`, the field has no term vector or its vector has no
+  /// offsets. Positions are recommended but optional.
+  ///
+  /// Reuse the optional result of [`TermVectors::get`] as `tv_fields` for efficient
+  /// highlighting of multiple fields in the same document. Terms starting after
+  /// `max_start_offset` are excluded. Use `-1` for no limit, or the highlighter's
+  /// [maximum character count](super::highlighter::Highlighter::get_max_doc_chars_to_analyze)
+  /// minus one.
   pub fn get_term_vector_token_stream_or_null<F: Fields>(
     field: &str,
     tv_fields: Option<&F>,
@@ -94,7 +107,12 @@ impl TokenSources {
     TokenStreamFromTermVector::new(tv_terms, max_start_offset).map(Some)
   }
 
-  /// Try the term vector first, falling back to the supplied document.
+  /// Returns the stream for `field` in the document identified by `doc_id`.
+  /// First tries to obtain a [`TokenStreamFromTermVector`] from `reader`. If the
+  /// vector is absent, uses `analyzer` on the field from `document`. This is useful
+  /// when the document is already available but the vector is preferred.
+  ///
+  /// Returns an error if loading fails. Deprecated for maintenance reasons.
   #[deprecated(note = "LUCENE-6445")]
   pub fn get_any_token_stream_with_document<R: IndexReader, A: Analyzer + ?Sized>(
     reader: &R,
@@ -114,7 +132,12 @@ impl TokenSources {
     Self::get_token_stream_from_document(document, field, analyzer).map(TokenSourceStream::Analyzer)
   }
 
-  /// Try term vectors before loading and analyzing the stored document.
+  /// Tries term vectors before loading and analyzing the stored document.
+  /// Checking for absent term vectors is inexpensive. The original Lucene
+  /// measurement reported 0 ms for 1,000 checks, motivating this lazy fallback.
+  ///
+  /// Returns an error for a low-level I/O failure or if the fallback cannot
+  /// retrieve a stored value for `field`. Deprecated for maintenance reasons.
   #[deprecated(note = "LUCENE-6445")]
   pub fn get_any_token_stream<R: IndexReader, A: Analyzer + ?Sized>(
     reader: &R,
@@ -134,7 +157,8 @@ impl TokenSources {
       .map(TokenSourceStream::Analyzer)
   }
 
-  /// Simply calls `get_token_stream_from_terms` now.
+  /// Simply calls [`get_token_stream_from_terms`](Self::get_token_stream_from_terms)
+  /// now. Deprecated for maintenance reasons.
   #[deprecated(note = "LUCENE-6445")]
   pub fn get_token_stream_with_contiguous_positions<T: Terms>(
     vector: T,
@@ -143,9 +167,13 @@ impl TokenSources {
     Self::get_token_stream_from_terms(vector)
   }
 
-  /// Generate a stream from terms with offsets. Without positions, tokens are
-  /// adjacent or coincident when they share a start offset. Store positions
-  /// to avoid matching phrases across filtered stop words.
+  /// Generates a pre-parsed token stream for the highlighter from [`Terms`].
+  /// Without stored positions, position increments make tokens adjacent, or
+  /// coincident when they share a start offset. If the index filters out stop
+  /// words, store positions in term vectors to avoid matching phrases across them.
+  ///
+  /// Returns an illegal argument error when offsets are unavailable.
+  /// Deprecated for maintenance reasons.
   #[deprecated(note = "LUCENE-6445")]
   pub fn get_token_stream_from_terms<T: Terms>(tpv: T) -> Result<TokenStreamFromTermVector<T>> {
     if !tpv.has_offsets() {
@@ -154,10 +182,15 @@ impl TokenSources {
         "Highlighting requires offsets from the TokenStream.",
       ));
     }
-    TokenStreamFromTermVector::new(tpv, -1) // TODO propagate maxStartOffset, see LUCENE-6445
+    TokenStreamFromTermVector::new(tpv, -1) // TODO: Propagate max_start_offset (LUCENE-6445).
   }
 
-  /// Return a term vector stream when offsets are available.
+  /// Uses `reader` to construct a stream with positions and offsets from the
+  /// term vector for `field` in document `doc_id`. Returns `None` if the field
+  /// has no term vector or its vector lacks offsets. For positions inferred
+  /// when none are stored, see [`get_token_stream_from_terms`](Self::get_token_stream_from_terms).
+  ///
+  /// Returns an error for low-level I/O failures. Deprecated for maintenance reasons.
   #[deprecated(note = "LUCENE-6445")]
   pub fn get_token_stream_with_offsets<R: IndexReader>(
     reader: &R,
@@ -176,6 +209,7 @@ impl TokenSources {
     Self::get_token_stream_from_terms(vector).map(Some)
   }
 
+  /// Deprecated for maintenance reasons.
   #[deprecated(note = "LUCENE-6445")]
   pub fn get_token_stream_from_reader<R: IndexReader, A: Analyzer + ?Sized>(
     reader: &R,
@@ -187,6 +221,7 @@ impl TokenSources {
     Self::get_token_stream_from_document(&doc, field, analyzer)
   }
 
+  /// Deprecated for maintenance reasons.
   #[deprecated(note = "LUCENE-6445")]
   pub fn get_token_stream_from_document<A: Analyzer + ?Sized>(
     doc: &Document,
@@ -201,6 +236,7 @@ impl TokenSources {
     Self::get_token_stream_from_text(field, &contents, analyzer)
   }
 
+  /// Deprecated for maintenance reasons.
   #[deprecated(note = "LUCENE-6445")]
   pub fn get_token_stream_from_text<A: Analyzer + ?Sized>(
     field: &str,

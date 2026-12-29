@@ -33,7 +33,7 @@ use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use std::fmt::{self, Display};
 use std::sync::Arc;
 
-/// Returns the frequency of the supplied term in each document.
+/// Returns the frequency of the supplied term in each document using [`PostingsEnum::freq`].
 ///
 /// If the term does not occur in the document, returns 0. If frequencies are omitted, returns 1.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -99,12 +99,12 @@ pub struct TermFreqValues<T: Terms> {
 
 impl<T: Terms> TermFreqValues<T> {
   fn reset(&mut self) -> Result<()> {
-    // No one should call us for deleted docs?
+    // The caller is expected to skip deleted documents. These postings are unfiltered.
     let mut terms_enum = self.terms.iterator()?;
     self.docs = if terms_enum.seek_exact(self.vs.source.term.bytes())? {
       Some(terms_enum.postings(None)?)
     } else {
-      // None represents Java's empty postings iterator.
+      // None represents an empty postings list.
       None
     };
     self.at_doc = -1;

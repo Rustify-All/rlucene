@@ -31,6 +31,12 @@ pub struct BytesRefBlockPoolPosition {
   pub length: usize,
 }
 
+/// Stores a logical list of byte sequences in a [`ByteBlockPool`]. Each entry
+/// starts with a one- or two-byte length followed by the bytes. Use the start
+/// position returned by the append operation to retrieve the entry.
+///
+/// An entry never crosses a block boundary, so a sequence can contain at most
+/// `BYTE_BLOCK_SIZE - 2` bytes.
 pub struct BytesRefBlockPool;
 
 impl Default for BytesRefBlockPool {
@@ -45,6 +51,7 @@ impl BytesRefBlockPool {
   }
   /// Resets this buffer to the empty state.
   pub fn reset(&mut self, byte_block_pool: &mut ByteBlockPool) {
+    // New entries overwrite their length and data, so the blocks need no zero fill.
     byte_block_pool.reset(false, false)
   }
 

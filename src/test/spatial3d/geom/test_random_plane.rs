@@ -86,6 +86,8 @@ fn test_plane_three_points_accuracy() -> Result<()> {
         panic!("{msg}");
       };
       // The check point chooses the side. Only the three defining points are tested here.
+      // The test does not require the following additional assertion.
+      // assert!(plane.is_within_vector(&check)?, "{} {msg}", plane.evaluate(&check));
       let point1_msg = format!("{} {msg}", format_java_float(plane.evaluate(&point1)));
       assert!(plane.is_within_vector(&point1)?, "{point1_msg}");
       let point2_msg = format!("{} {msg}", format_java_float(plane.evaluate(&point2)));
@@ -97,6 +99,6 @@ fn test_plane_three_points_accuracy() -> Result<()> {
   Ok(())
 }
 
-/// Construct a polygon from three nearby points. Pending GeoPolygonFactory.makeGeoPolygon.
+/// Construct a polygon from three nearby points. Requires a general polygon builder.
 #[test]
 fn test_polygon_accuracy() {}

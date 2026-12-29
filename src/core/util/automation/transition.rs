@@ -36,7 +36,7 @@ pub struct Transition {
   /// `init_transition`.
   pub transition_upto: Option<usize>,
 }
-/// Inline size of a [`Transition`] instance.
+/// Inline size of a [`Transition`].
 pub const BYTES_USED: usize = size_of::<Transition>();
 
 impl Default for Transition {

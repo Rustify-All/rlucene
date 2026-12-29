@@ -51,6 +51,7 @@ pub trait BaseShapeEncodingTestCase {
   fn create_polygon_2d(&self, polygon: &[Self::T]) -> Result<Self::Component2D>;
 
   fn test_polygon_encoding_min_lat_min_lon(&self) -> Result<()> {
+    // Only the lower-left corner of the bounding rectangle is a triangle vertex.
     let ay = 0.0;
     let ax = 0.0;
     let by = 1.0;
@@ -85,6 +86,7 @@ pub trait BaseShapeEncodingTestCase {
   }
 
   fn test_polygon_encoding_min_lat_max_lon(&self) -> Result<()> {
+    // Only the lower-right corner of the bounding rectangle is a triangle vertex.
     let ay = 1.0;
     let ax = 0.0;
     let by = 0.0;
@@ -119,6 +121,7 @@ pub trait BaseShapeEncodingTestCase {
   }
 
   fn test_polygon_encoding_max_lat_max_lon(&self) -> Result<()> {
+    // Only the upper-right corner of the bounding rectangle is a triangle vertex.
     let ay = 1.0;
     let ax = 0.0;
     let by = 2.0;
@@ -153,6 +156,7 @@ pub trait BaseShapeEncodingTestCase {
   }
 
   fn test_polygon_encoding_max_lat_min_lon(&self) -> Result<()> {
+    // Only the upper-left corner of the bounding rectangle is a triangle vertex.
     let ay = 2.0;
     let ax = 0.0;
     let by = 1.0;
@@ -186,6 +190,8 @@ pub trait BaseShapeEncodingTestCase {
     Ok(())
   }
   fn test_polygon_encoding_min_lat_min_lon_max_lat_max_lon_below(&self) -> Result<()> {
+    // The triangle shares the rising diagonal with the rectangle. Its third vertex lies below
+    // that diagonal.
     let ay = 0.0;
     let ax = 0.0;
     let by = 0.25;
@@ -220,6 +226,7 @@ pub trait BaseShapeEncodingTestCase {
   }
 
   fn test_polygon_encoding_min_lat_min_lon_max_lat_max_lon_above(&self) -> Result<()> {
+    // The third vertex lies above the diagonal joining the lower-left and upper-right corners.
     let ay = 0.0;
     let ax = 0.0;
     let by = 2.0;
@@ -254,6 +261,7 @@ pub trait BaseShapeEncodingTestCase {
   }
 
   fn test_polygon_encoding_min_lat_max_lon_max_lat_min_lon_below(&self) -> Result<()> {
+    // The third vertex lies below the diagonal joining the upper-left and lower-right corners.
     let ay = 8.0;
     let ax = 6.0;
     let by = 6.25;
@@ -287,6 +295,7 @@ pub trait BaseShapeEncodingTestCase {
     Ok(())
   }
   fn test_polygon_encoding_min_lat_max_lon_max_lat_min_lon_above(&self) -> Result<()> {
+    // The third vertex lies above the diagonal joining the upper-left and lower-right corners.
     let ay = 2.0;
     let ax = 0.0;
     let by = 0.0;
@@ -321,6 +330,7 @@ pub trait BaseShapeEncodingTestCase {
   }
 
   fn test_polygon_encoding_all_shared_above(&self) -> Result<()> {
+    // All three vertices are corners of the rectangle. Only the upper-left corner is absent.
     let ay = 0.0;
     let ax = 0.0;
     let by = 0.0;
@@ -355,6 +365,7 @@ pub trait BaseShapeEncodingTestCase {
   }
 
   fn test_polygon_encoding_all_shared_below(&self) -> Result<()> {
+    // All three vertices are corners of the rectangle. Only the lower-right corner is absent.
     let ay = 2.0;
     let ax = 0.0;
     let by = 0.0;
@@ -394,6 +405,7 @@ pub trait BaseShapeEncodingTestCase {
     cy_enc: i32,
     cx_enc: i32,
   ) -> Result<()> {
+    // For a non-collinear triangle all six permutations must yield the same canonical triangle.
     assert_ne!(
       GeoUtils::orient(
         ay_enc as f64,
@@ -408,6 +420,8 @@ pub trait BaseShapeEncodingTestCase {
 
     let mut b = [0u8; 7 * ShapeField::BYTES];
 
+    // Use ABC as the reference, then test its two cyclic rotations and all three rotations of
+    // the opposite winding.
     encode_triangle(
       &mut b, ay_enc, ax_enc, true, by_enc, bx_enc, true, cy_enc, cx_enc, false,
     )?;
@@ -663,6 +677,8 @@ pub trait BaseShapeEncodingTestCase {
   where
     R: Rng + ?Sized,
   {
+    // Encode each coordinate before packing the triangle so the reference uses exactly the same
+    // precision.
     let original = [
       self.encode_x(ax)?,
       self.encode_y(ay)?,
@@ -689,6 +705,7 @@ pub trait BaseShapeEncodingTestCase {
     let mut encoded = DecodedTriangle::new();
     decode_triangle(&bytes, &mut encoded)?;
 
+    // Recover spatial coordinates from the unpacked integer vertices.
     let encoded_quantized = [
       self.decode_x(encoded.a_x),
       self.decode_y(encoded.a_y),
@@ -697,6 +714,7 @@ pub trait BaseShapeEncodingTestCase {
       self.decode_x(encoded.c_x),
       self.decode_y(encoded.c_y),
     ];
+    // Put the quantized input in the encoder's canonical vertex order.
     let original_quantized = self.order_triangle(
       original[0],
       original[1],
@@ -706,6 +724,7 @@ pub trait BaseShapeEncodingTestCase {
       original[5],
     );
 
+    // Compare the spatial predicates on both representations against the same random polygons.
     for _ in 0..100 {
       let polygon = self.next_polygon(random)?;
       let polygon_2d = self.create_polygon_2d(slice::from_ref(&polygon))?;
@@ -790,6 +809,7 @@ pub trait BaseShapeEncodingTestCase {
       ax as f64, ay as f64, bx as f64, by as f64, cx as f64, cy as f64,
     );
 
+    // Reverse clockwise input to match the winding used by the encoder.
     if orientation == -1 {
       [
         self.decode_x(cx),
@@ -800,6 +820,8 @@ pub trait BaseShapeEncodingTestCase {
         self.decode_y(ay),
       ]
     } else if ax == bx && ay == by {
+      // Repeated vertices can describe either a single point or a line with two distinct
+      // endpoints.
       if ax != cx || ay != cy {
         if ax < cx {
           [

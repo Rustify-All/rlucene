@@ -83,6 +83,7 @@ fn test_basics() -> Result<()> {
   doc.add(LatLonPoint::new("foo", 0.0, 0.0)?);
   doc.add(LatLonDocValuesField::new("foo", 0.0, 0.0)?);
 
+  // Use a five-kilometer pivot, expressed in meters.
   let pivot_distance = 5000f64;
 
   for field in &mut doc {
@@ -217,6 +218,7 @@ fn test_crosses_date_line() -> Result<()> {
   doc.add(LatLonPoint::new("foo", 0.0, 0.0)?);
   doc.add(LatLonDocValuesField::new("foo", 0.0, 0.0)?);
 
+  // Use the same five-kilometer pivot for the reference scores.
   let pivot_distance = 5000f64;
 
   for field in &mut doc {

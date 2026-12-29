@@ -40,6 +40,7 @@ pub struct CharTermAttributeImpl<T> {
   attribute: Arc<HashSet<String>>,
 }
 impl CharTermAttributeImpl<EmptyAttributeImpl> {
+  /// Initializes this attribute with empty term text.
   pub fn new() -> Result<Self> {
     Self::with_sub(EmptyAttributeImpl::default())
   }
@@ -73,6 +74,7 @@ where
   }
   fn grow_term_buffer(&mut self, new_size: usize) -> Result<()> {
     if self.term_buffer.len() < new_size {
+      // The incoming copy will overwrite the term. Allow some extra space when growing.
       let new_capacity = ArrayUtil::oversize(new_size, size_of::<char>())?;
       if self.term_buffer.capacity() < new_size {
         self.term_buffer = smallvec::SmallVec::with_capacity(new_capacity);
@@ -82,6 +84,7 @@ where
     Ok(())
   }
 
+  // Character sequence operations.
   pub fn char_at(&self, index: usize) -> Result<char> {
     debug_assert!(index <= i32::MAX as usize);
     debug_assert!(self.term_length <= i32::MAX as usize);
@@ -139,8 +142,7 @@ where
 
   fn resize_buffer(&mut self, new_size: usize) -> Result<&mut [char]> {
     if self.term_buffer.len() < new_size {
-      // Not big enough; create a new array with slight
-      // over allocation:
+      // Grow with spare capacity and preserve the existing text.
       ArrayUtil::oversize(new_size, size_of::<char>())?;
       if self.term_buffer.capacity() < new_size {
         let capacity = new_size.max(self.term_buffer.capacity() * 2).max(4);
@@ -165,7 +167,9 @@ where
     self
   }
 
+  // Appending characters and subsequences.
   fn append_range(&mut self, csq: Option<&str>, start: usize, end: usize) -> Result<&mut Self> {
+    // Lucene's append contract treats an absent sequence as the literal "null".
     let csq = csq.unwrap_or("null");
     let (csq_len, ascii) = if csq.len() <= 64 {
       let ascii = csq.as_bytes().last().is_none_or(u8::is_ascii) && csq.is_ascii();
@@ -193,6 +197,8 @@ where
       };
       (len, len == csq.len())
     };
+    // Lucene checks this range before choosing a copy path, even where
+    // an optimized copy would perform its own bounds check.
     CoreHelper::check_from_to_index(start, end, csq_len)?;
 
     let len = end - start;
@@ -201,6 +207,7 @@ where
     }
 
     self.resize_buffer(self.term_length + len)?;
+    // Specialize longer sequences. Short ones can simply iterate over characters.
     if len > 4 {
       if ascii {
         for (slot, c) in self.term_buffer[self.term_length..self.term_length + len]
@@ -217,6 +224,7 @@ where
           *slot = c;
         }
       }
+      // Only the bulk copy needs this update. The short loop advances per character.
       self.term_length += len;
     } else {
       for c in csq.chars().skip(start).take(len) {
@@ -234,8 +242,10 @@ where
     Ok(self)
   }
 
+  // Convenience methods avoid the general subsequence path for whole terms.
   fn append_str(&mut self, s: Option<&str>) -> Result<&mut Self> {
     let Some(s) = s else {
+      // Preserve the append contract for an absent string.
       return self.append_null();
     };
     let ascii = s.as_bytes().last().is_none_or(u8::is_ascii) && s.is_ascii();
@@ -284,10 +294,12 @@ where
       self.term_length += len;
       Ok(self)
     } else {
+      // Preserve the append contract for an absent term.
       self.append_null()
     }
   }
 }
+// Term byte conversion.
 impl<T> TermToBytesRefAttribute for CharTermAttributeImpl<T>
 where
   T: AttributeImpl + CharTermAttributeImplBase,
@@ -306,6 +318,7 @@ where
 {
   fn clone(&self) -> Self {
     Self {
+      // Deep-copy the term buffer and its encoded bytes.
       term_buffer: smallvec::SmallVec::from(self.term_buffer.as_slice()),
       term_length: self.term_length,
       builder: BytesRefBuilder {
@@ -318,6 +331,7 @@ where
   }
 }
 
+// Attribute state management.
 impl<T> AttributeImpl for CharTermAttributeImpl<T>
 where
   T: AttributeImpl<AttributeImpl = T> + CharTermAttributeImplBase,
@@ -377,6 +391,7 @@ impl<T> Display for CharTermAttributeImpl<T>
 where
   T: AttributeImpl + CharTermAttributeImplBase,
 {
+  /// Formats only the term text, as required for a character sequence.
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     let mut buffer = [0u8; 1024];
     let mut length = 0;

@@ -70,9 +70,23 @@ use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::Arc;
 
+/// Writes a segment's doc values in the format chosen by the codec.
+///
+/// 1. Create the consumer with `DocValuesFormat::fields_consumer` for the
+///    segment being written.
+/// 2. For each field call [`Self::add_numeric_field`], [`Self::add_binary_field`],
+///    [`Self::add_sorted_field`], [`Self::add_sorted_numeric_field`] or
+///    [`Self::add_sorted_set_field`] according to its doc values type. The
+///    consumer pulls values from the producer and may request fresh iterators
+///    to make several passes over a field.
+/// 3. Close the consumer after all fields have been added.
+///
+/// This API is experimental.
 pub trait DocValuesConsumer: Closeable {
   type IndexOutput: crate::core::store::IndexOutput;
 
+  /// Writes the numeric values supplied by `values_producer` for `field`.
+  /// Propagates I/O errors encountered while writing.
   fn add_numeric_field<D1, D2, D>(
     &mut self,
     write_state: &SegmentWriteState<D1>,
@@ -83,6 +97,8 @@ pub trait DocValuesConsumer: Closeable {
   where
     D1: Directory<IndexOutput = Self::IndexOutput>,
     D: DocValuesProducer;
+  /// Writes the binary values supplied by `values_producer` for `field`.
+  /// Propagates I/O errors encountered while writing.
   fn add_binary_field<D1, D2, D>(
     &mut self,
     write_state: &SegmentWriteState<D1>,
@@ -93,6 +109,8 @@ pub trait DocValuesConsumer: Closeable {
   where
     D1: Directory<IndexOutput = Self::IndexOutput>,
     D: DocValuesProducer;
+  /// Writes the pre-sorted binary values and document ordinals supplied by
+  /// `values_producer` for `field`. Propagates I/O errors encountered while writing.
   fn add_sorted_field<D1, D2, D>(
     &mut self,
     write_state: &SegmentWriteState<D1>,
@@ -103,6 +121,8 @@ pub trait DocValuesConsumer: Closeable {
   where
     D1: Directory<IndexOutput = Self::IndexOutput>,
     D: DocValuesProducer;
+  /// Writes the sorted numeric values supplied by `values_producer` for `field`.
+  /// Propagates I/O errors encountered while writing.
   fn add_sorted_numeric_field<D1, D2, D>(
     &mut self,
     write_state: &SegmentWriteState<D1>,
@@ -113,6 +133,8 @@ pub trait DocValuesConsumer: Closeable {
   where
     D1: Directory<IndexOutput = Self::IndexOutput>,
     D: DocValuesProducer;
+  /// Writes the sorted-set values and ordinals supplied by `values_producer`
+  /// for `field`. Propagates I/O errors encountered while writing.
   fn add_sorted_set_field<D1, D2, D>(
     &mut self,
     write_state: &SegmentWriteState<D1>,
@@ -123,6 +145,10 @@ pub trait DocValuesConsumer: Closeable {
   where
     D1: Directory<IndexOutput = Self::IndexOutput>,
     D: DocValuesProducer;
+  /// Merges fields from the readers in `merge_state`. The default implementation
+  /// checks the input producers, then dispatches each field to the merge
+  /// method for its doc values type. A codec may use a specialized merge
+  /// strategy such as copying encoded bytes in bulk.
   fn merge<D1, D2, MS>(
     &mut self,
     write_state: &SegmentWriteState<D1>,
@@ -172,6 +198,9 @@ pub trait DocValuesConsumer: Closeable {
     Ok(())
   }
 
+  /// Merges numeric doc values. The default implementation calls
+  /// [`Self::add_numeric_field`] with a producer that merges segment values
+  /// and filters out deleted documents as it iterates.
   fn merge_numeric_field<D1, D2, MS>(
     &mut self,
     write_state: &SegmentWriteState<D1>,
@@ -190,6 +219,9 @@ pub trait DocValuesConsumer: Closeable {
     self.add_numeric_field(write_state, segment_info, merge_field_info, &producer)?;
     Ok(())
   }
+  /// Merges binary doc values. The default implementation calls
+  /// [`Self::add_binary_field`] with a producer that merges segment values
+  /// and filters out deleted documents as it iterates.
   fn merge_binary_field<D1, D2, MS>(
     &mut self,
     write_state: &SegmentWriteState<D1>,
@@ -207,6 +239,8 @@ pub trait DocValuesConsumer: Closeable {
     };
     self.add_binary_field(write_state, segment_info, merge_field_info, &producer)
   }
+  /// Merges sorted numeric doc values. By default [`Self::add_sorted_numeric_field`]
+  /// receives a producer that skips deleted documents.
   fn merge_sorted_numeric_field<D1, D2, MS>(
     &mut self,
     write_state: &SegmentWriteState<D1>,
@@ -224,6 +258,9 @@ pub trait DocValuesConsumer: Closeable {
     };
     self.add_sorted_numeric_field(write_state, segment_info, merge_field_info, &producer)
   }
+  /// Merges sorted doc values. The default implementation combines ordinals
+  /// and values from the source segments, excludes deleted documents and
+  /// passes the merged producer to [`Self::add_sorted_field`].
   fn merge_sorted_field<D1, D2, MS>(
     &mut self,
     write_state: &SegmentWriteState<D1>,
@@ -301,6 +338,7 @@ pub trait DocValuesConsumer: Closeable {
     }
     // step 2: create ordinal map (this conceptually does the "merging")
     let ordinal_map = OrdinalMap::build(None, live_terms, &weights, PackedInts::COMPACT)?;
+    // Write the field with live terms remapped to their merged ordinals.
     let producer = EmptyDocValuesProducerMerge4 {
       field_info,
       merge_state,
@@ -308,6 +346,9 @@ pub trait DocValuesConsumer: Closeable {
     };
     self.add_sorted_field(write_state, segment_info, field_info, &producer)
   }
+  /// Merges sorted-set doc values. The default implementation combines
+  /// ordinals and values across segments, filters out deleted documents and
+  /// passes the merged producer to [`Self::add_sorted_set_field`].
   fn merge_sorted_set_field<D1, D2, MS>(
     &mut self,
     write_state: &SegmentWriteState<D1>,
@@ -385,6 +426,7 @@ pub trait DocValuesConsumer: Closeable {
 
     // step 2: create ordinal map (this conceptually does the "merging")
     let ordinal_map = OrdinalMap::build(None, live_terms, &weights, PackedInts::COMPACT)?;
+    // Write the sorted sets using the new shared ordinal space.
     let v = EmptyDocValuesProducerMerge5 {
       merge_field_info,
       merge_state,
@@ -402,11 +444,14 @@ impl BitsFilteredTermsEnum {
     TE: TermsEnum,
   {
     let sub = Self { live_terms };
+    // Start by advancing the underlying iterator. The filter tests each
+    // ordinal directly and supplies no initial seek term.
     FilteredTermsEnum::with_seek(in_, false, sub)
   }
 }
 impl FilteredTermsEnumBase for BitsFilteredTermsEnum {
   fn accept(&mut self, _term: &BytesRef<&[u8]>, ord: i64) -> Result<AcceptStatus> {
+    // TODO: Consider seeking directly to the next live ordinal instead of testing every term.
     if self.live_terms.get(ord as usize) {
       Ok(AcceptStatus::Yes)
     } else {

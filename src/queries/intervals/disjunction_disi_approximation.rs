@@ -20,8 +20,9 @@ use crate::core::index::postings_enum::PostingsEnum;
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// A disjunction of the document approximations of the child interval iterators.
-/// The owning interval iterator holds the child cursors shared with the position queue.
+/// An internal disjunction over the child iterators' document approximations.
+/// The parent [`DocIdSetIterator`] delegates document traversal here and owns
+/// the child cursors it shares with the position queue.
 pub(super) struct DisjunctionDISIApproximation {
   pub(super) sub_iterators: DisiPriorityQueue,
   cost: i64,

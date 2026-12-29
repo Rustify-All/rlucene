@@ -37,10 +37,8 @@ struct TestBufferedIndexInput;
 const TEST_FILE_LENGTH: usize = 100 * 1024;
 
 #[test]
-// Call `read_byte` repeatedly past the buffer boundary and verify that it
-// is working as expected.
-// Our input comes from a dynamically generated/ "file" - see
-// MyBufferedIndexInput below.
+// Read across buffer boundaries with `read_byte`. `MyBufferedIndexInput` generates
+// the contents of the file on demand.
 fn test_read_byte() -> Result<()> {
   let sub_index_input = MyBufferedIndexInput::new();
   let resource_description = format!("MyBufferedIndexInput(len= {})", sub_index_input.len);
@@ -53,6 +51,7 @@ fn test_read_byte() -> Result<()> {
   Ok(())
 }
 
+// Check `read_bytes` with chunks ranging from a single byte to more than a full buffer.
 #[test]
 fn test_read_bytes() -> Result<()> {
   let mut random = random();
@@ -113,8 +112,7 @@ fn check_read_bytes<II>(input: &mut II, size: usize, pos: usize, buffer: &mut Ve
 where
   II: IndexInput,
 {
-  // Just to see that "offset" is treated properly in read_bytes(), we
-  // add an arbitrary offset at the beginning of the array
+  // Leave an arbitrary prefix to check that `read_bytes` honors the destination offset.
   let offset = size % 10; // arbitrary offset
   if buffer.len() < (offset + size) {
     buffer.resize(offset + size, 0); // Grow the buffer as
@@ -156,6 +154,7 @@ where
   Ok(())
 }
 
+// Reads ending exactly at `length()` must succeed. Even a small overrun must fail.
 #[test]
 fn test_eof() -> Result<()> {
   let sub_index_input = MyBufferedIndexInput::with_len(1024);
@@ -174,12 +173,12 @@ fn test_eof() -> Result<()> {
   let pos = length - 10;
   input.seek(pos)?;
 
-  // Small overflow: read exactly remaining bytes
+  // Read exactly the ten remaining bytes before testing overruns.
   check_read_bytes(&mut input, 10, pos, &mut buffer)?;
 
   input.seek(pos)?;
 
-  // Test block read past end of file
+  // Read one byte past the end and expect EOF.
   let mut result = check_read_bytes(&mut input, 11, pos, &mut buffer);
   assert!(matches!(
     result.as_ref().map_err(LuceneError::kind),
@@ -207,6 +206,7 @@ fn test_eof() -> Result<()> {
   Ok(())
 }
 
+// Backward reads should page backward, avoiding a refill for every byte.
 #[test]
 fn test_backwards_byte_reads() -> Result<()> {
   let mut random = random();
@@ -252,6 +252,7 @@ fn test_backwards_short_reads() -> Result<()> {
     i = next;
   }
 
+  // Three reads suffice unless the buffer start shifts to fit a whole i16.
   let actual_read_count = input.get_sub_index_input().read_count.get();
   assert!(
     actual_read_count == 3 || actual_read_count == 4,
@@ -288,6 +289,7 @@ fn test_backwards_int_reads() -> Result<()> {
     i = next;
   }
 
+  // Three reads suffice unless the buffer start shifts to fit a whole i32.
   let actual_read_count = input.get_sub_index_input().read_count.get();
   assert!(
     actual_read_count == 3 || actual_read_count == 4,
@@ -329,6 +331,7 @@ fn test_backwards_long_reads() -> Result<()> {
     i = next;
   }
 
+  // Three reads suffice unless the buffer start shifts to fit a whole i64.
   let actual_read_count = input.get_sub_index_input().read_count.get();
   assert!(
     actual_read_count == 3 || actual_read_count == 4,
@@ -536,6 +539,7 @@ impl MyBufferedIndexInput {
       read_count: Cell::new(0),
     }
   }
+  // Simulate an effectively infinite file.
   fn new() -> Self {
     Self::with_len(i64::MAX as usize)
   }
@@ -570,6 +574,8 @@ impl BufferedIndexInputBase for MyBufferedIndexInput {
     Ok(())
   }
 
+  // The generator can supply bytes at any position. The buffered input enforces the configured file
+  // length.
   fn read_internal(&self, b: &mut Cursor<Vec<u8>>, len: usize, _file_pointer: usize) -> Result<()> {
     let mut i = 0;
     self.read_count.set(self.read_count.get() + 1);

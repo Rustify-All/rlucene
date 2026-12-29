@@ -53,7 +53,7 @@ use crate::core::store::dummy::dummy_index_input::DummyIndexInput;
 use crate::core::util::iterator::{VecIter, VecIteratorExt};
 use crate::core::util::version::LATEST;
 
-/// Wraps terms, typically from term vectors, in a single-document leaf reader.
+/// Wraps [`Terms`], typically from term vectors, in a single-document [`LeafReader`].
 ///
 /// Experimental.
 pub struct TermVectorLeafReader<T> {
@@ -188,7 +188,7 @@ impl<T: Terms> LeafReader for TermVectorLeafReader<T> {
 
   type NormNumericDocValues = DummyNumericDocValues;
   fn get_norm_values(&self, _field: &str) -> Result<Option<Self::NormNumericDocValues>> {
-    Ok(None) // Is this needed? See MemoryIndex for a way to do it.
+    Ok(None) // Norms are unavailable here. MemoryIndex shows how to compute them.
   }
 
   fn get_field_infos(&self) -> Result<Arc<FieldInfos>> {

@@ -53,6 +53,7 @@ impl ValueSource for NumDocsValueSource {
     searcher: &IndexSearcher<IRC, SIM>,
     _reader_context: &LeafReaderContext<IRC::LeafReader>,
   ) -> Result<Self::Values<IRC::LeafReader>> {
+    // The searcher has no num_docs method, so ask its reader.
     let num_docs = searcher.get_index_reader().num_docs()?;
     Ok(ConstIntDocValues::new(num_docs, self))
   }

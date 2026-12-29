@@ -37,6 +37,9 @@ impl Default for PayloadAttributeImpl {
 }
 
 impl PayloadAttributeImpl {
+  /// Initializes the attribute without a payload.
+  ///
+  /// To initialize it with a given payload, call [`PayloadAttribute::set_payload`] after creation.
   pub fn new() -> Self {
     #[cfg(any(test, debug_assertions))]
     let mut attribute = HashSet::new();

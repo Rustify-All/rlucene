@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Postings formats that can delegate to different formats for each field.
 
 pub mod per_field_doc_values_format;
 pub mod per_field_knn_vectors_format;

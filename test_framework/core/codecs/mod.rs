@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Test codecs that simulate old on-disk formats, unusual hypothetical uses
+//! and other test scenarios.
+
 pub mod asserting_codec;
 pub mod asserting_doc_values_format;
 pub mod asserting_knn_vectors_format;

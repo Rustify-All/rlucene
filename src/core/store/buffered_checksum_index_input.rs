@@ -34,6 +34,7 @@ pub struct BufferedChecksumIndexInput<T> {
   digest: BufferedChecksum<HasherChecksum>,
 }
 impl<T> BufferedChecksumIndexInput<T> {
+  /// Wraps `main` and accumulates a buffered checksum as bytes are read.
   pub fn new(main: T) -> BufferedChecksumIndexInput<T> {
     let digest = BufferedChecksum::new(HasherChecksum::new(Hasher::new()));
     BufferedChecksumIndexInput { main, digest }

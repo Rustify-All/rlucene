@@ -31,9 +31,13 @@ pub trait Scorer {
   /// of interest here and read them in [`get_token_score`](Self::get_token_score).
   ///
   /// The second tuple element is the stream the highlighter advances and
-  /// closes. Return the input in the first element only when the replacement
+  /// closes. It can be the original stream or a replacement, for example
+  /// when initialization has consumed the input.
+  /// Return the input in the first element only when the replacement
   /// has a separate attribute source. The highlighter then reads the original
   /// term and offset attributes from that input.
+  ///
+  /// Returns an error if a low-level I/O operation fails.
   fn init<TS: TokenStream<Attrs = Attributes>>(
     &mut self,
     token_stream: TS,
@@ -47,8 +51,8 @@ pub trait Scorer {
     self.init(input.stream)
   }
 
-  /// Called when a new fragment is started for consideration. The text produced
-  /// so far is borrowed for this call.
+  /// Called when a new fragment is started for consideration. `new_fragment` is
+  /// the fragment to score next. The text produced so far is borrowed for this call.
   fn start_fragment(&mut self, new_fragment: &TextFragment<&str>);
 
   /// Called for each token after the highlighter advances the stream. Borrow

@@ -172,16 +172,14 @@ impl QueryBase for FieldExistsQuery {
           return Ok(None);
         }
       } else if field_info.get_vector_dimension() != 0 {
+        // Every document must have a vector for this field.
         if self.get_vector_values_size(field_info, leaf)? != leaf.max_doc()? as usize {
           return Ok(None);
         }
       } else if *field_info.get_doc_values_type() != DocValuesType::None {
-        // This optimization is possible due to LUCENE-9334 enforcing a field to always uses the
-        // same data structures (all or nothing). Since there's no index statistic to detect when
-        // all documents have doc values for a specific field, FieldExistsQuery can only be
-        // rewritten to MatchAllDocsQuery for doc values field, when that same field also indexes
-        // terms or point values which do have index statistics, and those statistics confirm that
-        // all documents in this segment have values terms or point values.
+        // LUCENE-9334 requires consistent indexing structures for every occurrence of a field.
+        // Doc values alone do not provide a document count here. Rewrite to MatchAllDocsQuery
+        // only if this field also has terms or points whose statistics confirm full coverage.
         let field = field_info.name.as_str();
         let FieldValues::Terms(terms) =
           leaf.get_field_values(field, Some(field_info), FieldValueKind::Terms)?
@@ -332,6 +330,7 @@ where
       // the field indexes norms
       reader.get_norm_values(field)?.map(DocIdSetIteratorEnum4::C)
     } else if fi.get_vector_dimension() != 0 {
+      // Select the vector iterator for the field's encoding.
       match fi.get_vector_encoding() {
         VectorEncoding::BYTE(_) => Some(DocIdSetIteratorEnum4::A(
           context
@@ -349,6 +348,7 @@ where
         )),
       }
     } else if *fi.get_doc_values_type() != DocValuesType::None {
+      // Use the doc values iterator corresponding to the field's type.
       match *fi.get_doc_values_type() {
         DocValuesType::Numeric => reader
           .get_numeric_doc_values(field)?
@@ -426,8 +426,7 @@ where
     };
 
     if fi.has_norms() {
-      // the field indexes norms
-      // If every field has a value then we can shortcut
+      // With norms on every document, the count is the number of live documents.
       let doc_count = LeafReader::get_doc_count(reader, query.get_field())?;
       if doc_count == reader.max_doc()? {
         return reader.num_docs();
@@ -448,6 +447,7 @@ where
     if *fi.get_doc_values_type() != DocValuesType::None {
       // the field indexes doc values
       if !reader.has_deletions()? {
+        // For a field that also indexes points, use their document count.
         if fi.get_point_dimension_count() > 0 {
           let FieldValues::Points(points) =
             reader.get_field_values(fi.name.as_str(), Some(fi), FieldValueKind::Points)?

@@ -155,6 +155,8 @@ impl BufferedUpdatesStream {
     let bytes = packet.bytes_used as i64;
     self.bytes_used.fetch_sub(bytes, Ordering::SeqCst);
 
+    // Track completion for the entire packet. Per-segment tracking could free updates sooner at
+    // the cost of extra bookkeeping.
     self.finished_segment(packet.del_gen())?;
     Ok(())
   }
@@ -249,11 +251,12 @@ impl BufferedUpdatesStream {
     let mut total_del_count: i64 = 0;
     for index in 0..wait_for.len() {
       let packet = &wait_for[index];
-      // Frozen packets are now resolved, concurrently, by the indexing threads that
-      // create them, by adding a DocumentsWriter.ResolveUpdatesEvent to the events queue,
-      // but if we get here and the packet is not yet resolved, we resolve it now ourselves:
+      // Indexing threads normally resolve their frozen packets through queued events.
+      // Try to apply each remaining packet here before waiting for other threads.
       let applied = writer.try_apply(packet)?;
       total_del_count += packet.total_del_count.load(Ordering::SeqCst);
+      // Another thread is resolving this packet. Defer waiting until we have tried the
+      // remaining packets.
       if !applied {
         // A preceding completed packet can fill the current slot.
         wait_for.swap(pending_count, index);
@@ -261,8 +264,7 @@ impl BufferedUpdatesStream {
       }
     }
     for packet in &wait_for[..pending_count] {
-      // now block on all the packets that were concurrently applied to ensure they are due before
-      // we continue.
+      // Wait for the packets claimed by other threads before continuing.
       writer.force_apply(packet)?;
     }
 
@@ -305,6 +307,7 @@ impl Accountable for BufferedUpdatesStream {
   }
 }
 
+/// Per-segment state used while resolving buffered updates.
 pub(crate) struct SegmentState<D>
 where
   D: Directory,

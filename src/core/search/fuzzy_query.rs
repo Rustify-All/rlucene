@@ -88,6 +88,7 @@ impl FuzzyQuery {
     TopTermsBlendedFreqScoringRewrite::new(max_expansions)
   }
 
+  /// Uses [`Self::DEFAULT_MAX_EDITS`] and all other default matching options.
   pub fn new<TermInput>(term: TermInput) -> Result<Self>
   where
     TermInput: Into<Term>,
@@ -96,6 +97,8 @@ impl FuzzyQuery {
     Self::with_max_edits(term, Self::DEFAULT_MAX_EDITS)
   }
 
+  /// Limits the edit distance to `max_edits` and uses
+  /// [`Self::DEFAULT_PREFIX_LENGTH`] for the exact prefix.
   pub fn with_max_edits<TermInput>(term: TermInput, max_edits: i32) -> Result<Self>
   where
     TermInput: Into<Term>,
@@ -104,6 +107,8 @@ impl FuzzyQuery {
     Self::with_max_edits_and_prefix(term, max_edits, Self::DEFAULT_PREFIX_LENGTH)
   }
 
+  /// Requires a common prefix of `prefix_length` characters. Uses
+  /// [`Self::DEFAULT_MAX_EXPANSIONS`] and [`Self::DEFAULT_TRANSPOSITIONS`].
   pub fn with_max_edits_and_prefix<TermInput>(
     term: TermInput,
     max_edits: i32,
@@ -122,6 +127,8 @@ impl FuzzyQuery {
     )
   }
 
+  /// Uses the supplied matching options and the [default rewrite
+  /// method](Self::default_rewrite_method) for `max_expansions` terms.
   pub fn with_options<TermInput>(
     term: TermInput,
     max_edits: i32,
@@ -191,8 +198,7 @@ impl FuzzyQuery {
       id: Identity::default(),
     })
   }
-  /// Returns:
-  // the maximum number of edit distances allowed for this query to match.
+  /// Returns the maximum edit distance at which a term can match.
   pub fn get_max_edits(&self) -> i32 {
     self.max_edits
   }
@@ -244,6 +250,7 @@ impl FuzzyQuery {
     builder.build_max_edit_automaton()
   }
 
+  /// Returns the pattern term used for fuzzy matching.
   pub fn get_term(&self) -> &Term {
     &self.term
   }
@@ -276,6 +283,10 @@ impl FuzzyQuery {
     rewrite_method.rewrite(searcher, &query)
   }
 
+  /// Converts a minimum similarity to a maximum edit distance. `term_len`
+  /// counts Unicode code points. Zero means an exact match. Values of at
+  /// least one specify the edit distance directly, capped at the maximum
+  /// supported by the automaton.
   pub fn float_to_edits(minimum_similarity: f32, term_len: usize) -> i32 {
     if minimum_similarity >= 1.0 {
       CoreHelper::min_f32(
@@ -283,6 +294,7 @@ impl FuzzyQuery {
         LevenshteinAutomata::MAXIMUM_SUPPORTED_DISTANCE as f32,
       ) as i32
     } else if minimum_similarity == 0.0 {
+      // Zero means exact matching, with no edits allowed.
       0
     } else {
       std::cmp::min(
@@ -602,6 +614,7 @@ impl MultiTermQuery for FuzzyQuery {
     T: Terms + Clone,
     TermsIntersect<T>: TermsEnum<PostingsEnum = TermsPosting<T>>,
   {
+    // A zero edit distance can match only the exact term.
     if self.max_edits == 0 {
       return Ok(FuzzyQueryTermsEnum::Single(SingleTermsEnum::new(
         terms.iterator()?,

@@ -19,7 +19,7 @@ use crate::core::index::concurrent_approximate_priority_queue::ConcurrentApproxi
 use crate::core::util::error::lucene_error::Result;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-/// A `ConcurrentApproximatePriorityQueue` of [`Lock`] objects.
+/// A `ConcurrentApproximatePriorityQueue` whose entries implement [`Lock`].
 pub(crate) struct LockableConcurrentApproximatePriorityQueue<T> {
   queue: ConcurrentApproximatePriorityQueue<T>,
   add_and_unlock_counter: AtomicI32,
@@ -45,13 +45,16 @@ impl<T> LockableConcurrentApproximatePriorityQueue<T>
 where
   T: Clone + Lock + IdentityId,
 {
-  /// Lock an entry, and poll it from the queue, in that order. If no entry can be found and locked, None is returned.
+  /// Locks an entry before removing it from the queue. Returns `None` if
+  /// no entry can be found and locked.
   pub(crate) fn lock_and_poll(&self) -> Option<T> {
     loop {
       let prev = self.add_and_unlock_counter.load(Ordering::SeqCst);
       if let Some(entry) = self.queue.poll(|e| e.try_lock()) {
         return Some(entry);
       }
+      // An entry could have been added and unlocked during the scan. Retry if that happened
+      // before concluding there is nothing available.
       if prev == self.add_and_unlock_counter.load(Ordering::SeqCst) {
         break;
       }
@@ -62,12 +65,12 @@ where
   pub(crate) fn remove(&self, o: &str) -> Option<T> {
     self.queue.remove(o)
   }
-  ///  Only used for assertions
+  /// Used only for assertions.
   pub(crate) fn contains(&self, o: &str) -> bool {
     self.queue.contains(o)
   }
 
-  ///  Add an entry to the queue and unlock it, in that order.
+  /// Adds the entry to the queue before unlocking it.
   pub(crate) fn add_and_unlock(&self, entry: T, weight: i64) -> Result<()> {
     let entry_to_unlock = entry.clone();
     self.queue.add(entry, weight);

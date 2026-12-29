@@ -22,7 +22,7 @@ use crate::core::store::data_output::DataOutput;
 use crate::core::util::close::{Closeable, CloseableWrite};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::io_utils::IOUtils;
-/// A [`DataOutput`] wrapping a plain [`OutputStream`](Write).
+/// A [`DataOutput`] that forwards bytes to a [`Write`] implementation.
 pub struct OutputStreamDataOutput<W: Write> {
   pub os: Option<BufWriter<W>>,
 }

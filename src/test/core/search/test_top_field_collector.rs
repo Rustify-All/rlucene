@@ -106,6 +106,8 @@ fn build_setup() -> Result<DefaultIndexSearchCR> {
   }
   let ir = iw.get_reader(&mut random)?;
   iw.close(&mut random)?;
+  // Some collector assertions rely on serial execution, so do not partition the search across
+  // threads.
   let is = new_searcher_with_threads(&mut random, ir, true, true, false)?;
   Ok(is)
 }
@@ -152,6 +154,8 @@ where
 #[test]
 fn test_sort_without_fill_fields() -> Result<()> {
   let is = setup()?;
+  // Exercise the collector manager directly. Each output entry must identify its own document
+  // even when the test only inspects doc IDs.
   let sorts = [
     Sort::with_fields(vec![SortField::get_field_doc()?])?,
     Sort::new()?,
@@ -173,7 +177,7 @@ fn test_sort_without_fill_fields() -> Result<()> {
 #[test]
 fn test_sort() -> Result<()> {
   let is = setup()?;
-  // Two Sort criteria to instantiate the multi/single comparators.
+  // Exercise the document ID comparator and the default score comparator separately.
   let sorts = [
     Sort::with_fields(vec![SortField::get_field_doc()?])?,
     Sort::new()?,
@@ -213,7 +217,7 @@ fn test_shared_hitcount_collector() -> Result<()> {
   let single_threaded_searcher =
     new_searcher_with_threads(&mut random, ir.clone(), true, true, false)?;
 
-  // Two Sort criteria to instantiate the multi/single comparators.
+  // Compare the collectors for both document ID order and the default score order.
   let sorts = [
     Arc::new(Sort::with_fields(vec![SortField::get_field_doc()?])?),
     Arc::new(Sort::new()?),
@@ -447,6 +451,7 @@ fn test_set_min_competitive_score() -> Result<()> {
   leaf_collector.collect(2, &mut scorer)?;
   assert_eq!(*scorer.min_competitive_score.as_ref().unwrap(), 2.0);
 
+  // A noncompetitive hit must leave the minimum-score sentinel untouched.
   scorer.score = 0.5;
   scorer.min_competitive_score = Some(f32::NAN);
   leaf_collector.collect(3, &mut scorer)?;
@@ -544,7 +549,7 @@ fn test_total_hits_with_score() -> Result<()> {
 }
 #[test]
 fn test_sort_no_results() -> Result<()> {
-  // Two Sort criteria to instantiate the multi/single comparators.
+  // Check empty results for both document ID order and the default score order.
   let sorts = [
     Sort::with_fields(vec![SortField::get_field_doc()?])?,
     Sort::new()?,

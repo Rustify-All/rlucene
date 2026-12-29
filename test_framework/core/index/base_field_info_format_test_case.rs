@@ -62,12 +62,17 @@ use crate::test_framework::core::util::test_util::TestUtil;
 
 pub struct BaseFieldInfoFormatTestCaseDefaults;
 
+/// Shared tests focused on the field information format. They aim to catch format
+/// defects in isolation. If a format passes here but fails elsewhere because of
+/// its field information implementation, extend this suite to cover that case.
 pub trait BaseFieldInfoFormatTestCase:
   BaseIndexFileFormatTestCase<Defaults = BaseFieldInfoFormatTestCaseDefaults>
 {
+  /// Return `false` for formats that cannot configure a doc values skip index.
   fn support_doc_values_skip_index(&self) -> bool {
     true
   }
+  /// Writes and reads field metadata for a single field.
   fn test_one_field<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -359,6 +364,7 @@ pub trait BaseFieldInfoFormatTestCase:
     dir.as_ref().close()?;
     Ok(())
   }
+  // TODO: Exercise more combinations of field metadata.
   // Test field infos read/write with random fields, with different values.
   fn test_random<R>(&self, random: &mut R) -> Result<()>
   where
@@ -367,6 +373,7 @@ pub trait BaseFieldInfoFormatTestCase:
     let dir = new_directory_shared(random)?;
     let codec = self.get_codec()?;
     let segment_info = Self::new_segment_info(random, dir.clone(), "_123")?;
+    // Generate a random collection of fields.
     let num_fields = at_least(random, 2000);
     let mut field_names = HashSet::new();
     for _ in 0..num_fields {
@@ -572,7 +579,7 @@ pub trait BaseFieldInfoFormatTestCase:
     Ok(())
   }
 
-  /// Asserts equality for two individual FieldInfo objects
+  /// Checks that the two individual `FieldInfo` entries agree.
   fn assert_field_info_equals(expected: &FieldInfo, actual: &FieldInfo) {
     assert_eq!(expected.number, actual.number);
     assert_eq!(expected.name, actual.name);
@@ -592,6 +599,7 @@ pub trait BaseFieldInfoFormatTestCase:
     assert_eq!(expected.get_doc_values_gen(), actual.get_doc_values_gen());
   }
 
+  /// Creates synthetic segment metadata for the test.
   fn new_segment_info<D, R>(random: &mut R, dir: Arc<D>, name: &str) -> Result<SegmentInfo<D>>
   where
     D: Directory,

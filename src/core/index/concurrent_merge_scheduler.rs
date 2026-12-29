@@ -118,6 +118,7 @@ struct ConcurrentMergeSchedulerShared {
   changed: Condvar,
   info_stream: Mutex<InfoStreamMT>,
   direct_merge_executor: OnceLock<Arc<TaskExecutor>>,
+  /// Executor for parallel work within a single merge, with its concurrency limit.
   #[allow(clippy::type_complexity)]
   intra_merge_executor: Mutex<Option<(usize, Arc<TaskExecutor>)>>,
 }
@@ -126,10 +127,8 @@ pub(crate) struct Inner {
   /// List of currently active merge work.
   merge_threads: Vec<Arc<MergeThreadState>>,
   active_merge_order: Vec<usize>,
-  // Max number of merge threads allowed to be running at once. When there are more merges then
-  // this, we forcefully pause the larger ones, letting the smaller ones run, up until
-  // max_merge_count merges at which point we forcefully pause incoming threads (that presumably
-  // are the ones causing so much merging).
+  // Limit concurrent large merges by pausing the largest first. Small merges
+  // can still run. At max_merge_count, producers may have to wait as well.
   max_thread_count: i32,
   // Max number of merges we accept before forcefully throttling the incoming threads.
   max_merge_count: i32,
@@ -921,6 +920,7 @@ impl ConcurrentMergeScheduler {
 
   /// Removes the calling thread from the active merge threads.
   fn remove_merge_thread(inner: &mut Inner) {
+    // Remove the entry for the running thread by identity.
     let removed = if let Some(index) = inner
       .merge_threads
       .iter()
@@ -942,6 +942,8 @@ impl ConcurrentMergeScheduler {
   }
 
   pub(crate) fn get_parallel_merge_executor(&self) -> Result<Arc<TaskExecutor>> {
+    // Read the parallelism under the scheduler lock. Reuse the intra-merge pool only if its
+    // size still matches that limit.
     let num_threads = cmp::max(1, self.shared.inner.lock().max_thread_count) as usize;
     let mut cached = self.shared.intra_merge_executor.lock();
     if let Some((cached_num_threads, executor)) = cached.as_ref()
@@ -1033,7 +1035,7 @@ impl ConcurrentMergeSchedulerDefaults {
     for (thread_idx, &merge_idx) in active_merges.iter().enumerate() {
       let merge_thread = &inner.merge_threads[merge_idx];
 
-      // pause the thread if max_thread_count is smaller than the number of merge threads.
+      // Pause the largest merges that exceed the active limit for large merges.
       let max_thread_count = cmp::max(0, inner.max_thread_count) as usize;
       let do_pause = thread_idx < big_merge_count.saturating_sub(max_thread_count);
 
@@ -1100,6 +1102,7 @@ impl ConcurrentMergeScheduler {
   /// `close`.
   pub fn sync(&self) -> Result<()> {
     let mut inner = self.shared.inner.lock();
+    // A merge thread can call sync itself. Waiting for that thread to exit would deadlock.
     while let Some(to_sync) = inner
       .merge_threads
       .iter()
@@ -1256,6 +1259,7 @@ impl ConcurrentMergeScheduler {
       let mut success = false;
       let setup_result =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+          // Stalling has finished and this merge can now start on its own thread.
           let new_merge_thread = self.get_merge_thread(inner, merge_source.clone(), merge)?;
           let merge_thread_state = &new_merge_thread.state;
           inner.merge_threads.push(merge_thread_state.clone());
@@ -1308,11 +1312,9 @@ impl ConcurrentMergeSchedulerDefaults {
       && ConcurrentMergeScheduler::merge_thread_count_locked(inner)
         >= inner.max_merge_count as usize
     {
-      // This means merging has fallen too far behind: we have already created max_merge_count
-      // threads, and now there's at least one more merge pending. Note that only max_thread_count
-      // of those created merge threads will actually be running; the rest will be paused (see
-      // update_merge_threads). We stall this producer thread to prevent creation of new segments,
-      // until merging has caught up:
+      // At max_merge_count with another merge pending, stall the segment producer
+      // until merging catches up. Some large merges may already be paused by
+      // update_merge_threads to respect max_thread_count.
       if inner
         .merge_threads
         .iter()
@@ -1343,7 +1345,7 @@ impl ConcurrentMergeScheduler {
 
 impl ConcurrentMergeSchedulerDefaults {
   pub(crate) fn do_stall(scheduler: &ConcurrentMergeScheduler, inner: &mut MutexGuard<'_, Inner>) {
-    // Defensively wait for only .25 seconds in case we are missing a notify/all somewhere:
+    // Recheck after 250 ms even if a notification was missed.
     scheduler
       .shared
       .changed
@@ -1434,6 +1436,7 @@ impl ConcurrentMergeScheduler {
     let merge_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       match self.merge_locked(&mut inner, merge_source, MergeTrigger::MergeFinished) {
         Ok(()) => Ok(()),
+        // Closing the writer can race with scheduling the next merge.
         Err(err) if matches!(err.kind(), LuceneErrorKind::AlreadyClosed(_)) => Ok(()),
         Err(err) if err.is_io_error() => {
           let mut unchecked = LuceneError::unchecked_io_error(err.to_string());
@@ -1620,7 +1623,7 @@ where
     });
 
     if !matches!(&merge_result, Ok(Ok(()))) {
-      // As in Java, a thread that failed before run_on_merge_finished remains visible until
+      // A thread that failed before run_on_merge_finished remains visible until
       // its error handler exits. The completion guard releases dead Rust bookkeeping.
       if matches!(
         merge_result
@@ -1757,9 +1760,8 @@ impl ConcurrentMergeScheduler {
 
     let now = Instant::now();
 
-    // Simplistic closed-loop feedback control: if we find any other similarly
-    // sized merges running, then we are falling behind, so we bump up the
-    // IO throttle, else we lower it:
+    // Compare this merge with similarly sized running merges. Increase the target
+    // for new backlog, keep it for existing backlog, and reduce it only when clear.
     let new_backlog = Self::is_backlog(inner, now, new_merge_thread);
 
     let mut cur_backlog = false;
@@ -1788,7 +1790,7 @@ impl ConcurrentMergeScheduler {
     } else if cur_backlog {
       // We still have an existing backlog; leave the rate as is.
     } else {
-      // We are not falling behind: decrease IO throttle by 10%
+      // With no backlog, divide the target by 1.10 and respect the minimum rate.
       inner.target_mb_per_sec /= 1.10;
       if inner.target_mb_per_sec < MIN_MERGE_MB_PER_SEC {
         inner.target_mb_per_sec = MIN_MERGE_MB_PER_SEC;

@@ -31,7 +31,9 @@ pub struct MockCharFilter {
 }
 
 impl MockCharFilter {
+  /// For testing only. Pass zero for Lucene's default remainder.
   pub fn new(input: ReaderEnum, remainder: i32) -> Result<Self> {
+    // TODO: Consider a fixed random seed in place of a fixed remainder.
     if !(0..10).contains(&remainder) {
       return Err(LuceneError::illegal_argument(format!(
         "invalid remainder parameter (must be 0..10): {remainder}"
@@ -55,6 +57,7 @@ impl MockCharFilter {
 
 impl Reader for MockCharFilter {
   fn read(&mut self) -> Result<i32> {
+    // Add the offset correction and return the buffered character.
     if self.buffered_ch >= 0 {
       let ch = self.buffered_ch;
       self.buffered_ch = -1;
@@ -65,6 +68,7 @@ impl Reader for MockCharFilter {
       return Ok(ch);
     }
 
+    // Otherwise, read the next character from the input.
     let ch = self.input.read()?;
     if ch < 0 {
       return Ok(ch);
@@ -79,6 +83,7 @@ impl Reader for MockCharFilter {
       return Ok(ch);
     }
 
+    // Duplicate this character by saving it for the next read.
     self.buffered_ch = ch;
     Ok(ch)
   }

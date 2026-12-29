@@ -140,6 +140,8 @@ where
   }
 }
 
+/// Experimental tests for vector formats. Implement this trait on a
+/// fixture and have its `get_codec` return a codec that uses the format under test.
 pub trait BaseKnnVectorsFormatTestCase:
   BaseIndexFileFormatTestCase<Defaults = BaseKnnVectorsFormatTestCaseDefaults>
 {
@@ -197,11 +199,13 @@ pub trait BaseKnnVectorsFormatTestCase:
     Ok(())
   }
 
+  // Check that the vector schema cannot change once established.
   fn test_illegal_dim_change_two_docs<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
   {
     {
+      // Reject a conflicting definition within the same segment.
       let dir = new_directory_shared(random)?;
       let w = IndexWriter::new(dir, new_index_writer_config(random)?)?;
 
@@ -227,6 +231,7 @@ pub trait BaseKnnVectorsFormatTestCase:
     }
 
     {
+      // Reject the same change across segment boundaries.
       let dir = new_directory_shared(random)?;
       let w = IndexWriter::new(dir, new_index_writer_config(random)?)?;
 
@@ -266,6 +271,7 @@ pub trait BaseKnnVectorsFormatTestCase:
     R: Rng + ?Sized,
   {
     {
+      // Reject a conflicting definition within the same segment.
       let dir = new_directory_shared(random)?;
       let w = IndexWriter::new(dir, new_index_writer_config(random)?)?;
 
@@ -295,6 +301,7 @@ pub trait BaseKnnVectorsFormatTestCase:
     }
 
     {
+      // Reject the same change across segment boundaries.
       let dir = new_directory_shared(random)?;
       let w = IndexWriter::new(dir, new_index_writer_config(random)?)?;
 
@@ -726,6 +733,7 @@ pub trait BaseKnnVectorsFormatTestCase:
       let mut iterator = vector_values.iterator()?;
 
       assert_eq!(0, iterator.next_doc()?);
+      // Either input can come first after a randomized merge.
       let mut value = vector_values.vector_value(0)?.as_ref()[0];
       assert!(value == 0.0 || value == 1.0);
 
@@ -1142,6 +1150,8 @@ pub trait BaseKnnVectorsFormatTestCase:
     Ok(())
   }
 
+  // Merge two vector segments. The second writer is the one intended to exercise an alternate
+  // codec.
   fn test_different_codecs1<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1179,6 +1189,7 @@ pub trait BaseKnnVectorsFormatTestCase:
     Ok(())
   }
 
+  // Exercise the reverse order, with the alternate codec configuration on the first writer.
   fn test_different_codecs2<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1269,6 +1280,7 @@ pub trait BaseKnnVectorsFormatTestCase:
       let values = leaf.get_float_vector_values("v")?.expect("vector values");
       assert_eq!(0, values.size());
 
+      // A field with no live vector documents must still be searchable.
       let mut collector = TopKnnCollector::new(1, i32::MAX as usize)?;
       leaf.search_nearest_vectors_f32(
         "v",
@@ -1415,6 +1427,7 @@ pub trait BaseKnnVectorsFormatTestCase:
       }
 
       assert_eq!(field_doc_counts[field], doc_count);
+      // Allow for quantization error accumulated across byte-encoded vectors.
       let delta = if matches!(field_vector_encodings[field], VectorEncoding::BYTE(_)) {
         num_docs as f64 * 0.01
       } else {
@@ -1450,6 +1463,7 @@ pub trait BaseKnnVectorsFormatTestCase:
     let mut values = vec![None; num_doc];
     for (i, value) in values.iter_mut().enumerate() {
       if random.random_range(0..7) != 3 {
+        // Give most documents a vector, leaving some without the field.
         *value = Some(Self::random_normalized_vector(random, dimension)?);
       }
 
@@ -1484,6 +1498,7 @@ pub trait BaseKnnVectorsFormatTestCase:
 
       let scorer = vector_values.scorer(vector_to_score.clone())?;
       assert!(scorer.is_some());
+      // Check that the scorer follows the vector iterator and produces valid scores.
       let mut scorer = scorer.unwrap();
 
       let mut values_iterator = vector_values.iterator()?;
@@ -1496,6 +1511,7 @@ pub trait BaseKnnVectorsFormatTestCase:
         assert_eq!(scorer.doc_id(), values_iterator.doc_id());
       }
 
+      // It must still be possible to create a fresh scorer after exhausting the iterator.
       let new_scorer = vector_values.scorer(vector_to_score.clone())?;
       assert!(new_scorer.is_some());
       let new_scorer = new_scorer.unwrap();
@@ -1533,6 +1549,7 @@ pub trait BaseKnnVectorsFormatTestCase:
     let mut values = vec![None; num_doc];
     for (i, value) in values.iter_mut().enumerate() {
       if random.random_range(0..7) != 3 {
+        // Give most documents a vector, leaving some without the field.
         *value = Some(Self::random_vector8(random, dimension)?);
       }
 
@@ -1566,6 +1583,7 @@ pub trait BaseKnnVectorsFormatTestCase:
 
       let scorer = vector_values.scorer(vector_to_score.clone())?;
       assert!(scorer.is_some());
+      // Check that the scorer follows the vector iterator and produces valid scores.
       let mut scorer = scorer.unwrap();
 
       let mut values_iterator = vector_values.iterator()?;
@@ -1578,6 +1596,7 @@ pub trait BaseKnnVectorsFormatTestCase:
         assert_eq!(scorer.doc_id(), values_iterator.doc_id());
       }
 
+      // It must still be possible to create a fresh scorer after exhausting the iterator.
       let new_scorer = vector_values.scorer(vector_to_score.clone())?.unwrap();
       assert!(!std::ptr::eq(&scorer, &new_scorer));
     }
@@ -1664,6 +1683,7 @@ pub trait BaseKnnVectorsFormatTestCase:
     VectorSimilarityFunction::random(random)
   }
 
+  /// Formats that only support 32-bit floating-point vectors can restrict the choice of encoding here.
   fn random_vector_encoding<R>(&self, random: &mut R) -> VectorEncoding
   where
     R: Rng + ?Sized,
@@ -1686,6 +1706,7 @@ pub trait BaseKnnVectorsFormatTestCase:
 
     let iw = IndexWriter::new(dir, iwc)?;
 
+    // Each field gets its own copy so reusing the input vector cannot change an earlier document.
     let mut doc1 = Document::new();
     doc1.add(KnnFloatVectorField::with_similarity_function(
       field_name,
@@ -1949,6 +1970,8 @@ pub trait BaseKnnVectorsFormatTestCase:
     iw.close()?;
     Ok(())
   }
+  /// Round-trips random float vectors, varying missing values, deletions,
+  /// merges and index sorting. Verifies the values read back from the index.
   fn test_random<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1978,11 +2001,13 @@ pub trait BaseKnnVectorsFormatTestCase:
 
     for i in 0..num_doc {
       if random.random_range(0..7) != 3 {
+        // Give most documents a vector, leaving some without the field.
         values[i] = Some(Self::random_normalized_vector(random, dimension)?);
         num_values += 1;
       }
 
       if random.random_bool(0.5) && values[i].is_some() {
+        // Reuse a scratch buffer and give the field an owned copy.
         scratch.copy_from_slice(values[i].as_ref().unwrap());
         self.add_float(
           random,
@@ -1997,8 +2022,10 @@ pub trait BaseKnnVectorsFormatTestCase:
       }
 
       if random.random_range(0..10) == 2 {
+        // Occasionally delete a random document.
         let id_to_delete = random.random_range(0..=i);
         iw.delete_documents_with_terms(vec![Term::from_text("id", id_to_delete.to_string())])?;
+        // Reflect the deletion in the reference data.
         if values[id_to_delete].is_some() {
           values[id_to_delete] = None;
           num_values -= 1;
@@ -2062,6 +2089,8 @@ pub trait BaseKnnVectorsFormatTestCase:
     Ok(())
   }
 
+  /// Round-trips random byte vectors, varying missing values, deletions,
+  /// merges and index sorting. Verifies the values read back from the index.
   fn test_random_bytes<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -2091,6 +2120,7 @@ pub trait BaseKnnVectorsFormatTestCase:
 
     for i in 0..num_doc {
       if random.random_range(0..7) != 3 {
+        // Give most documents a vector, leaving some without the field.
         values[i] = Some(BytesRef::from_bytes(Self::random_vector8(
           random, dimension,
         )?));
@@ -2098,6 +2128,7 @@ pub trait BaseKnnVectorsFormatTestCase:
       }
 
       if random.random_bool(0.5) && values[i].is_some() {
+        // Reuse a scratch buffer and give the field an owned copy.
         scratch.copy_from_slice(values[i].as_ref().unwrap().bytes.as_slice());
         self.add_byte(
           random,
@@ -2123,8 +2154,10 @@ pub trait BaseKnnVectorsFormatTestCase:
       }
 
       if random.random_range(0..10) == 2 {
+        // Occasionally delete a random document.
         let id_to_delete = random.random_range(0..=i);
         iw.delete_documents_with_terms(vec![Term::from_text("id", id_to_delete.to_string())])?;
+        // Reflect the deletion in the reference data.
         if values[id_to_delete].is_some() {
           values[id_to_delete] = None;
           num_values -= 1;
@@ -2186,6 +2219,8 @@ pub trait BaseKnnVectorsFormatTestCase:
     iw.close()?;
     Ok(())
   }
+  /// Checks how closely the vector search respects the visit limit. This
+  /// best-effort test does not define a strict bound for every implementation.
   fn test_search_with_visited_limit<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -2199,6 +2234,7 @@ pub trait BaseKnnVectorsFormatTestCase:
     let dimension = 10usize;
     for i in 0..num_doc {
       let value = if random.random_range(0..7) != 3 {
+        // Give most documents a vector, leaving some without the field.
         Some(Self::random_normalized_vector(random, dimension)?)
       } else {
         None
@@ -2214,6 +2250,7 @@ pub trait BaseKnnVectorsFormatTestCase:
     }
     iw.force_merge(1)?;
 
+    // Delete a few randomly selected documents.
     for _ in 0..30 {
       let id_to_delete = random.random_range(0..num_doc);
       iw.delete_documents_with_terms(vec![Term::from_text("id", id_to_delete.to_string())])?;
@@ -2228,6 +2265,7 @@ pub trait BaseKnnVectorsFormatTestCase:
         continue;
       };
 
+      // A visit limit barely above k should stop the search early.
       let mut k = 5 + random.random_range(0..45);
       let mut visited_limit = k + random.random_range(0..5);
       let mut results = ctx.reader().search_nearest_vectors_f32_with_limit(
@@ -2240,6 +2278,7 @@ pub trait BaseKnnVectorsFormatTestCase:
       assert_eq!(GreaterThanOrEqualTo, results.total_hits.relation());
       assert_eq!(visited_limit, results.total_hits.value());
 
+      // A limit above the number of vectors should allow the search to finish.
       k = vector_values.size();
       visited_limit = k + 30;
       results = ctx.reader().search_nearest_vectors_f32_with_limit(
@@ -2256,6 +2295,9 @@ pub trait BaseKnnVectorsFormatTestCase:
     iw.close()?;
     Ok(())
   }
+  /// Indexes random vectors with a similarity that produces an HNSW graph.
+  /// Vary missing values, updates, merges and index sorting, then verify that
+  /// the expected vectors can still be read.
   fn test_random_with_updates_and_graph<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -2275,6 +2317,7 @@ pub trait BaseKnnVectorsFormatTestCase:
     for _ in 0..num_doc {
       let id = random.random_range(0..num_doc);
       let value = if random.random_range(0..7) != 3 {
+        // Give most documents a vector, leaving some without the field.
         Some(Self::random_normalized_vector(random, dimension)?)
       } else {
         None
@@ -2337,6 +2380,7 @@ pub trait BaseKnnVectorsFormatTestCase:
         continue;
       }
 
+      // Check both the number of neighbors and their descending score order.
       let size = ctx
         .reader()
         .get_float_vector_values(field_name)?
@@ -2522,6 +2566,7 @@ pub trait BaseKnnVectorsFormatTestCase:
     let mut v = vec![0.0; dim];
     let mut square_sum = 0.0;
 
+    // Regenerate zero-length vectors before normalizing.
     while square_sum == 0.0 {
       square_sum = 0.0;
       for item in &mut v {
@@ -2609,6 +2654,7 @@ pub trait BaseKnnVectorsFormatTestCase:
     IOUtils::use_or_suppress_caught_result(result, close_result)
   }
   fn test_similarity_function_identifiers(&self) -> Result<()> {
+    // Keep persisted similarity identifiers stable across enum changes.
     assert_eq!(0, VectorSimilarityFunction::Euclidean as usize);
     assert_eq!(1, VectorSimilarityFunction::DotProduct as usize);
     assert_eq!(2, VectorSimilarityFunction::Cosine as usize);
@@ -2618,6 +2664,7 @@ pub trait BaseKnnVectorsFormatTestCase:
   }
 
   fn test_vector_encoding_ordinals(&self) -> Result<()> {
+    // Keep persisted vector encoding identifiers stable across enum changes.
     assert_eq!(0, VectorEncoding::BYTE(0).ordinal());
     assert_eq!(1, VectorEncoding::FLOAT32(0).ordinal());
     assert_eq!(2, VectorEncoding::COUNT);
@@ -2637,6 +2684,7 @@ pub trait BaseKnnVectorsFormatTestCase:
 
       for _ in 0..numdocs {
         let mut doc = Document::new();
+        // Give a random subset of documents a vector field.
         if random.random_range(0..4) == 3 {
           doc.add(KnnFloatVectorField::with_similarity_function(
             field_name,
@@ -2666,6 +2714,7 @@ pub trait BaseKnnVectorsFormatTestCase:
       let mut cur = -1;
       let mut i = 0;
       while i < numdocs {
+        // Occasionally advance directly to the target document.
         if random.random_range(0..4) == 3 {
           let expected_doc = loop {
             cur += 1;
@@ -2679,6 +2728,7 @@ pub trait BaseKnnVectorsFormatTestCase:
           if iter.doc_id() == NO_MORE_DOCS {
             break;
           }
+          // Start the next iteration beyond the document actually reached.
           i = iter.doc_id();
         }
         i += 1;

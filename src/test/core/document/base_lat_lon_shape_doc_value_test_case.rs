@@ -35,7 +35,7 @@ use rand::Rng;
 use std::fmt::Debug;
 use std::sync::Arc;
 
-/// Base test class for LatLonShape doc values.
+/// Hooks for shared tests of `LatLonShape` doc values.
 pub trait BaseLatLonShapeDocValueTestCaseHook {
   type Shape: Clone + Debug;
   type Validator: Validator<Shape = Self::Shape, Encoder = LatLonEncoder> + Copy;

@@ -51,6 +51,9 @@ const ID_FIELD: &str = "id";
 const HIGH_PRIORITY: &str = "high";
 const MED_PRIORITY: &str = "medium";
 
+/// Compares search results with and without compound files. The hit checks
+/// reflect the output observed in the original test. TODO: Validate those
+/// expectations independently and update the hit checks if needed.
 #[test]
 fn test_run() -> Result<()> {
   let mut random = random();
@@ -89,6 +92,7 @@ where
   }
   writer.close()?;
 
+  // Establish the hit list for a single priority term.
   let reader = directory_reader::open(directory.clone())?;
   let searcher = new_searcher_with_reader(reader)?;
   let sort = Sort::with_fields(vec![
@@ -117,6 +121,7 @@ where
   }
   check_hits(hits.score_docs(), max_docs, &searcher)?;
 
+  // Repeat with a disjunction and check that each document still occurs only once.
   let searcher = new_searcher_with_reader(directory_reader::open(directory.clone())?)?;
   let mut boolean_query = BooleanQueryBuilder::new();
   boolean_query.add(

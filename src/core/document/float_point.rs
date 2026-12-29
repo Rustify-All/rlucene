@@ -44,7 +44,7 @@ use std::fmt;
 /// Finding all documents within an N-dimensional shape or range at search time is efficient.
 /// Multiple values for the same field in one document is allowed.
 ///
-/// This field defines static factory methods for creating common queries:
+/// Use the following associated functions to build queries.
 ///
 /// * [`new_exact_query`](Self::new_exact_query) for matching an exact 1D point.
 /// * [`new_set_query`](Self::new_set_query) for matching a set of 1D values.
@@ -80,6 +80,7 @@ impl FloatPoint {
   /// The only difference with [`f32::next_up`] is that this method returns `+0.0` when the argument
   /// is `-0.0`.
   pub fn next_up(f: f32) -> f32 {
+    // In the index's total order, positive zero immediately follows negative zero.
     if f.to_bits() == 0x8000_0000u32 {
       0.0
     } else {
@@ -91,6 +92,7 @@ impl FloatPoint {
   /// The only difference with [`f32::next_down`] is that this method returns `-0.0` when the
   /// argument is `+0.0`.
   pub fn next_down(f: f32) -> f32 {
+    // The predecessor of positive zero is negative zero.
     if f.to_bits() == 0u32 {
       -0.0
     } else {
@@ -226,6 +228,7 @@ impl FloatPoint {
     T: Into<String>,
     V: Into<Vec<f32>>,
   {
+    // Sort the owned vector so a borrowed input slice retains its original order.
     let mut sorted_values = values.into();
     sorted_values.sort_unstable_by(|a, b| CoreHelper::compare_f32(*a, *b));
 

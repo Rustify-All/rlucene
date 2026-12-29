@@ -84,6 +84,7 @@ fn test_add_close_open() -> Result<()> {
 
   let mut writer = IndexWriter::new(dir1.clone(), iwc)?;
   for i in 0..97 {
+    // A concurrent merge can make the new reader stale immediately.
     let reader = directory_reader::open_from_writer(&writer)?;
     if i == 0 {
       writer.add_document(DocHelper::create_document(
@@ -116,8 +117,10 @@ fn test_add_close_open() -> Result<()> {
     assert!(!reader.is_current()?);
     reader.close()?;
   }
+  // Finish merging before testing the effect of a commit alone.
   writer.force_merge(1)?;
   let mut reader = directory_reader::open_from_writer(&writer)?;
+  // Even with no additional documents to expose, the commit makes the NRT reader stale.
   writer.commit()?;
 
   assert!(!reader.is_current()?);
@@ -136,8 +139,10 @@ fn test_add_close_open() -> Result<()> {
     "x",
     1 + random.random_range(0..5),
   ))?;
+  // Another writer's buffered changes are invisible to the original reader.
   assert!(reader.is_current()?);
   writer.close()?;
+  // Closing the new writer publishes its changes.
   assert!(!reader.is_current()?);
   reader.close()?;
   Ok(())
@@ -153,9 +158,11 @@ fn test_update_document() -> Result<()> {
   if iwc.get_max_buffered_docs() < 20 {
     iwc.set_max_buffered_docs(20);
   }
+  // Disable merges so only the explicit changes can invalidate the readers.
   iwc.set_merge_policy(NoMergePolicy::default());
   let mut writer = IndexWriter::new(dir1.clone(), iwc)?;
 
+  // Build the initial index without closing its writer.
   create_index_no_close(!do_full_merge, "index1", &writer)?;
 
   let r1 = directory_reader::open_from_writer(&writer)?;
@@ -191,6 +198,7 @@ fn test_update_document() -> Result<()> {
   r1.close()?;
   assert!(r2.is_current()?);
   writer.close()?;
+  // Closing the writer published a new commit.
   assert!(!r2.is_current()?);
 
   let r3 = directory_reader::open(dir1.clone())?;
@@ -256,7 +264,9 @@ fn test_is_current() -> Result<()> {
   let nrt_reader = directory_reader::open_from_writer(&writer)?;
   assert!(nrt_reader.is_current()?);
   writer.add_document(doc)?;
+  // An addition through this writer invalidates its NRT reader.
   assert!(!nrt_reader.is_current()?);
+  // Finish merging before comparing reader views.
   writer.force_merge(1)?;
   assert!(!nrt_reader.is_current()?);
   nrt_reader.close()?;
@@ -264,10 +274,12 @@ fn test_is_current() -> Result<()> {
   let dir_reader = directory_reader::open(dir.clone())?;
   let nrt_reader = directory_reader::open_from_writer(&writer)?;
 
+  // Both views are current. Only the NRT reader can see the uncommitted addition.
   assert!(dir_reader.is_current()?);
   assert!(nrt_reader.is_current()?);
   assert_eq!(2, nrt_reader.max_doc()?);
   assert_eq!(1, dir_reader.max_doc()?);
+  // Closing commits the changes and invalidates both readers opened before that commit.
   writer.close()?;
   assert!(!nrt_reader.is_current()?);
   assert!(!dir_reader.is_current()?);
@@ -277,6 +289,7 @@ fn test_is_current() -> Result<()> {
   Ok(())
 }
 
+/// Checks how adding indexes through the writer affects the reader.
 #[test]
 fn test_add_indexes() -> Result<()> {
   let do_full_merge = false;
@@ -288,12 +301,15 @@ fn test_add_indexes() -> Result<()> {
   if iwc.get_max_buffered_docs() < 20 {
     iwc.set_max_buffered_docs(20);
   }
+  // Disable merges so only the explicit changes can invalidate the readers.
   iwc.set_merge_policy(NoMergePolicy::default());
   let writer = IndexWriter::new(dir1.clone(), iwc)?;
 
+  // Build the initial index without closing its writer.
   create_index_no_close(!do_full_merge, "index1", &writer)?;
   writer.flush()?;
 
+  // Build a second index to import.
   let dir2 = new_directory_shared(&mut random)?;
   let writer2 = IndexWriter::new(dir2.clone(), new_index_writer_config(&mut random)?)?;
   create_index_no_close(!do_full_merge, "index2", &writer2)?;
@@ -311,6 +327,7 @@ fn test_add_indexes() -> Result<()> {
 
   writer.commit()?;
 
+  // A commit counts as a change for an NRT reader.
   assert!(!r1.is_current()?);
 
   assert_eq!(200, r1.max_doc()?);
@@ -320,6 +337,7 @@ fn test_add_indexes() -> Result<()> {
   assert_eq!(100, index2df);
 
   let mut stored_fields = r1.stored_fields()?;
+  // Verify that the documents came from different indexes.
   let doc5 = stored_fields.document(5)?;
   assert_eq!("index1", doc5.get("indexname")?.unwrap().as_ref());
   let doc150 = stored_fields.document(150)?;
@@ -342,6 +360,7 @@ fn test_add_indexes2() -> Result<()> {
   let dir2 = new_directory_shared(&mut random)?;
   let mut iwc2 = new_index_writer_config(&mut random)?;
   iwc2.set_max_full_flush_merge_wait_millis(0);
+  // Build a second index to import.
   let writer2 = IndexWriter::new(dir2.clone(), iwc2)?;
   create_index_no_close(!do_full_merge, "index2", &writer2)?;
   writer2.close()?;
@@ -360,6 +379,7 @@ fn test_add_indexes2() -> Result<()> {
   Ok(())
 }
 
+/// Checks reader visibility of documents deleted through the writer.
 #[test]
 fn test_delete_from_index_writer() -> Result<()> {
   let do_full_merge = true;
@@ -370,6 +390,7 @@ fn test_delete_from_index_writer() -> Result<()> {
   iwc.set_max_full_flush_merge_wait_millis(0);
   let mut writer = IndexWriter::new(dir1.clone(), iwc)?;
 
+  // Build the initial index without closing its writer.
   create_index_no_close(!do_full_merge, "index1", &writer)?;
   writer.flush_with_apply_merge_deletes(false, true)?;
 
@@ -384,6 +405,7 @@ fn test_delete_from_index_writer() -> Result<()> {
     .expect("id field should be stored")
     .into_owned();
 
+  // A fresh NRT reader must exclude documents deleted through the writer.
   writer.delete_documents_with_terms(vec![Term::from_text("id", &id10)])?;
   let r2 = directory_reader::open_from_writer(&writer)?;
   assert_eq!(1, count(&mut random, &Term::from_text("id", &id10), &r1)?);
@@ -423,6 +445,7 @@ fn test_delete_from_index_writer() -> Result<()> {
   r4.close()?;
   writer.close()?;
 
+  // Reopen the writer to verify that the delete reached the directory.
   drop(writer);
   let mut iwc = new_index_writer_config(&mut random)?;
   iwc.set_max_full_flush_merge_wait_millis(0);
@@ -667,6 +690,7 @@ fn test_index_writer_reopen_segment() -> Result<()> {
   do_test_index_writer_reopen_segment(false)
 }
 
+/// Creates a segment and checks that a reader opened from the writer can see it.
 fn do_test_index_writer_reopen_segment(do_full_merge: bool) -> Result<()> {
   // TODO: getAssertNoDeletesDirectory is not implemented, so this currently lacks the wrapper
   // assertion that reopened segments expose no deletes.
@@ -685,25 +709,30 @@ fn do_test_index_writer_reopen_segment(do_full_merge: bool) -> Result<()> {
 
   let r2 = directory_reader::open_from_writer(&writer)?;
   assert_eq!(r2.max_doc()?, 100);
+  // Add another hundred documents.
   for x in 10000..10000 + 100 {
     let d = DocHelper::create_document(x, "index1", 5);
     writer.add_document(d)?;
   }
   writer.flush_with_apply_merge_deletes(false, true)?;
 
+  // A new version confirms that the reader was reopened internally.
   let iwr2 = directory_reader::open_from_writer(&writer)?;
   assert_ne!(iwr2.get_version()?, r1.get_version()?);
   assert_eq!(200, iwr2.max_doc()?);
 
+  // The flushed segment must also be visible to a new NRT reader.
   let r3 = directory_reader::open_from_writer(&writer)?;
   assert_ne!(r2.get_version()?, r3.get_version()?);
   assert_eq!(200, r3.max_doc()?);
 
+  // Release the readers before closing the writer.
   r1.close()?;
   iwr1.close()?;
   r2.close()?;
   r3.close()?;
   iwr2.close()?;
+  // Reopen after closing the writer to verify that the 200 document slots reached the directory.
   writer.close()?;
 
   drop(writer);
@@ -725,6 +754,7 @@ fn test_merge_warmer() -> Result<()> {
   let cms = ConcurrentMergeScheduler::new();
   let mock = MockAnalyzer::new(&mut random);
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, mock)?;
+  // Count calls to the merged-segment warmer.
   iwc
     .set_max_buffered_docs(2)
     .set_max_full_flush_merge_wait_millis(0)
@@ -803,6 +833,7 @@ fn test_after_commit() -> Result<()> {
   Ok(())
 }
 
+// The reader must remain usable after the writer closes.
 #[test]
 fn test_after_close() -> Result<()> {
   let mut random = random();
@@ -811,6 +842,7 @@ fn test_after_close() -> Result<()> {
   iwc.set_max_full_flush_merge_wait_millis(0);
   let writer = IndexWriter::new(dir1.clone(), iwc)?;
 
+  // Build the initial index without closing its writer.
   create_index_no_close(false, "test", &writer)?;
 
   let r = directory_reader::open_from_writer(&writer)?;
@@ -818,6 +850,7 @@ fn test_after_close() -> Result<()> {
 
   TestUtil::check_index(&mut random, dir1)?;
 
+  // Check the document count through the still-open reader.
   assert_eq!(100, r.num_docs()?);
   let q = TermQuery::new(Term::from_text("indexname", "test"));
   let searcher = index_searcher::from_reader(r)?;
@@ -829,6 +862,7 @@ fn test_after_close() -> Result<()> {
   searcher.reader_context.reader().close()?;
   Ok(())
 }
+// Stress reader refresh while importing other indexes.
 #[cfg(feature = "nightly")]
 #[test]
 #[ignore = "nightly"]
@@ -841,6 +875,7 @@ fn test_during_add_indexes() -> Result<()> {
     .set_merge_policy(new_log_merge_policy_with_merge_factor(&mut random, 2)?);
   let writer = IndexWriter::new(dir1.clone(), iwc)?;
 
+  // Build the initial index without closing its writer.
   create_index_no_close(false, "test", writer.as_ref())?;
   writer.commit()?;
 
@@ -856,6 +891,8 @@ fn test_during_add_indexes() -> Result<()> {
   let failures = Arc::new(Mutex::new(Vec::new()));
   let thread_done = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
+  // Use a single importing thread because the writer acquires a write lock on every input
+  // directory.
   let handle = {
     let writer = writer.clone();
     let dirs = dirs.clone();
@@ -898,6 +935,7 @@ fn test_during_add_indexes() -> Result<()> {
   }
 
   handle.join().expect("addIndexes thread panicked");
+  // Check the final view after the indexing thread finishes.
   let r2 = directory_reader::open_if_changed(&r)?;
   if let Some(r2) = r2 {
     r.close()?;
@@ -913,6 +951,7 @@ fn test_during_add_indexes() -> Result<()> {
   Ok(())
 }
 
+// Stress reader refresh during concurrent additions and deletions.
 #[test]
 fn test_during_add_delete() -> Result<()> {
   let mut random = random();
@@ -920,11 +959,13 @@ fn test_during_add_delete() -> Result<()> {
   let mut iwc = new_index_writer_config(&mut random)?;
   iwc.set_merge_policy(new_log_merge_policy_with_merge_factor(&mut random, 2)?);
   if is_night_mode() {
+    // Avoid unnecessary flushes that could make large nightly runs time out.
     iwc.set_ram_buffer_size_mb(DEFAULT_RAM_BUFFER_SIZE_MB);
     iwc.set_max_buffered_docs(DISABLE_AUTO_FLUSH);
   }
   let writer = IndexWriter::new(dir1.clone(), iwc)?;
 
+  // Build the initial index without closing its writer.
   create_index_no_close(false, "test", writer.as_ref())?;
   writer.commit()?;
 
@@ -985,6 +1026,7 @@ fn test_during_add_delete() -> Result<()> {
   for handle in threads {
     handle.join().expect("add/delete thread panicked");
   }
+  // Run at least one search even if the worker finished immediately.
   let r2 = directory_reader::open_if_changed(&r)?;
   if let Some(r2) = r2 {
     r.close()?;
@@ -1101,6 +1143,7 @@ fn test_deletes_num_docs() -> Result<()> {
 #[test]
 fn test_empty_index() -> Result<()> {
   let mut random = random();
+  // A writer must provide a reader before its empty index has been committed.
   let dir = new_directory_shared(&mut random)?;
   let w = IndexWriter::new(dir.clone(), new_index_writer_config(&mut random)?)?;
   let r = directory_reader::open_from_writer(&w)?;
@@ -1190,6 +1233,7 @@ fn test_reopen_after_no_real_change() -> Result<()> {
   iwc.set_max_full_flush_merge_wait_millis(0);
   let w = IndexWriter::new(d.clone(), iwc)?;
 
+  // Opening the first NRT reader starts reader pooling.
   let r = directory_reader::open_from_writer(&w)?;
 
   let r2 = directory_reader::open_if_changed(&r)?;
@@ -1202,12 +1246,15 @@ fn test_reopen_after_no_real_change() -> Result<()> {
   assert!(r3.get_version()? != r.get_version()?);
   assert!(r3.is_current()?);
 
+  // The delete term matches no documents.
   w.delete_documents_with_terms(vec![Term::from_text("foo", "bar")])?;
 
+  // The pending delete still marks the reader stale, even if reopening finds no actual change.
   assert!(!r3.is_current()?);
   let r4 = directory_reader::open_if_changed(&r3)?;
   assert!(r4.is_none());
 
+  // The delete term matches no documents.
   w.delete_documents_with_terms(vec![Term::from_text("foo", "bar")])?;
   let r5 = directory_reader::open_if_changed_with_writer(&r3, &w)?;
   assert!(r5.is_none());
@@ -1244,9 +1291,9 @@ fn test_nrt_open_exceptions() -> Result<()> {
   // add a new document so a new NRT reader is required
   writer.add_document(Document::new())?;
 
-  // try to obtain an NRT reader twice: first time it fails and closes all the
-  // other NRT readers. second time it fails, but also fails to close the
-  // other NRT reader, since it is already marked closed!
+  // Fail two consecutive near-real-time opens. The first failure cleans up other readers. Cleanup
+  // on the second attempt must neither leak file handles nor mask the injected error by closing a
+  // reader twice.
   for _ in 0..2 {
     should_fail.store(true, AtomicOrdering::SeqCst);
     match (directory_reader::open_from_writer(&writer)).map_err(LuceneError::into_kind) {
@@ -1306,6 +1353,7 @@ where
   }
 }
 
+/// Opening near-real-time readers repeatedly must still allow merges to make progress.
 #[test]
 fn test_too_many_segments() -> Result<()> {
   let mut random = random();
@@ -1315,14 +1363,15 @@ fn test_too_many_segments() -> Result<()> {
   iwc.set_max_full_flush_merge_wait_millis(0);
   let w = IndexWriter::new(dir.clone(), iwc)?;
 
-  // Create 500 segments:
+  // Flush one document per refresh for 500 iterations. Merges should keep the number of live
+  // segments below 100.
   for i in 0..500 {
     let mut doc = Document::new();
     doc.add(StringField::from_string("id", i.to_string(), Store::No)?);
     w.add_document(doc)?;
     let r = directory_reader::open_from_writer(&w)?;
     let context = (&r).get_context()?;
-    // Make sure segment count never exceeds 100:
+    // Require fewer than 100 leaves after each refresh.
     assert!(context.leaves()?.len() < 100);
     r.close()?;
   }
@@ -1330,6 +1379,7 @@ fn test_too_many_segments() -> Result<()> {
   dir.close()
 }
 
+// LUCENE-5912 checks that reopening an NRT reader at a commit shares the unchanged segment readers.
 #[test]
 fn test_reopen_nrt_reader_on_commit() -> Result<()> {
   let mut random = random();
@@ -1338,6 +1388,7 @@ fn test_reopen_nrt_reader_on_commit() -> Result<()> {
   let w = IndexWriter::new(dir.clone(), iwc)?;
   w.add_document(Document::new())?;
 
+  // Start with a single-segment NRT reader.
   let r1 = directory_reader::open_from_writer(&w)?;
   let r1_context = (&r1).get_context()?;
   assert_eq!(1, r1_context.leaves()?.len());
@@ -1351,6 +1402,7 @@ fn test_reopen_nrt_reader_on_commit() -> Result<()> {
   let r2_context = (&r2).get_context()?;
   assert_eq!(2, r2_context.leaves()?.len());
 
+  // Check identity of the shared segment reader, not just equality of its contents.
   assert!(Arc::ptr_eq(
     r1_context.leaves()?[0].reader(),
     r2_context.leaves()?[0].reader()
@@ -1366,8 +1418,10 @@ fn test_index_reader_writer_with_leaf_sorter() -> Result<()> {
   let mut random = random();
   let field_name = "field1";
   let asc_sort = random.random_bool(0.5);
+  // Sort leaves without a value last in either direction.
   let missing_value: i64 = if asc_sort { i64::MAX } else { i64::MIN };
 
+  // Order leaves by the minimum point for ascending order and by the maximum for descending order.
   let point_sorter = Arc::new(PointValueLeafSorter {
     asc_sort,
     field_name: field_name.to_string(),
@@ -1395,12 +1449,12 @@ fn test_index_reader_writer_with_leaf_sorter() -> Result<()> {
     }
   }
 
-  // Test1: test that leafReaders are sorted according to leaf_sorter provided in
-  // IndexWriterConfig
+  // Readers opened from the writer use the leaf sorter from its configuration.
   {
     let reader = directory_reader::open_from_writer(&writer)?;
     assert_leaves_sorted(&reader, &point_sorter)?;
 
+    // Add values that should put the new leaf first.
     let first_value: i64 = if asc_sort { 0 } else { 100 };
     for _i in 0..10 {
       let mut doc = Document::new();
@@ -1409,18 +1463,19 @@ fn test_index_reader_writer_with_leaf_sorter() -> Result<()> {
     }
     writer.commit()?;
 
+    // Reopen to apply the leaf ordering to the new set of segments.
     let reader2 = directory_reader::open_if_changed(&reader)?.expect("reader should have changed");
     assert_leaves_sorted(&reader2, &point_sorter)?;
     reader.close()?;
     reader2.close()?;
   }
 
-  // Test2: test that leafReaders are sorted according to the provided leaf_sorter
-  // when opened from directory
+  // Supply the leaf sorter explicitly when opening the directory.
   {
     let reader = directory_reader::open_with_sorter::<_>(dir.clone(), leaf_sorter.clone())?;
     assert_leaves_sorted(&reader, &point_sorter)?;
 
+    // Add values that should put the new leaf first.
     let first_value: i64 = if asc_sort { 0 } else { 100 };
     for _i in 0..10 {
       let mut doc = Document::new();
@@ -1429,14 +1484,14 @@ fn test_index_reader_writer_with_leaf_sorter() -> Result<()> {
     }
     writer.commit()?;
 
+    // Reopen to apply the leaf ordering to the new set of segments.
     let reader2 = directory_reader::open_if_changed(&reader)?.expect("reader should have changed");
     assert_leaves_sorted(&reader2, &point_sorter)?;
     reader.close()?;
     reader2.close()?;
   }
 
-  // Test3: test that FilterDirectoryReader sorts leaves according
-  // to leaf_sorter of its wrapped reader
+  // Wrapping the sorted reader in an AssertingDirectoryReader must preserve leaf order.
   {
     let reader = AssertingDirectoryReader::new(directory_reader::open_with_sorter::<_>(
       dir.clone(),
@@ -1444,6 +1499,7 @@ fn test_index_reader_writer_with_leaf_sorter() -> Result<()> {
     )?)?;
     assert_leaves_sorted(&reader, &point_sorter)?;
 
+    // Add values that should put the new leaf first.
     let first_value: i64 = if asc_sort { 0 } else { 100 };
     for _i in 0..10 {
       let mut doc = Document::new();
@@ -1452,14 +1508,14 @@ fn test_index_reader_writer_with_leaf_sorter() -> Result<()> {
     }
     writer.commit()?;
 
+    // Reopen to apply the leaf ordering to the new set of segments.
     let reader2 = directory_reader::open_if_changed(&reader)?.expect("reader should have changed");
     assert_leaves_sorted(&reader2, &point_sorter)?;
     reader.close()?;
     reader2.close()?;
   }
 
-  // Test4: test that leafReaders are sorted according to the provided leaf_sorter
-  // when opened from commit
+  // Verify the requested leaf order when opening a specific commit.
   {
     let commits = directory_reader::list_commits(dir.clone())?;
     let latest_commit = &commits[commits.len() - 1];
@@ -1470,6 +1526,7 @@ fn test_index_reader_writer_with_leaf_sorter() -> Result<()> {
     )?;
     assert_leaves_sorted(&reader, &point_sorter)?;
 
+    // Add values that should put the new leaf first.
     let first_value: i64 = if asc_sort { 0 } else { 100 };
     for _i in 0..10 {
       let mut doc = Document::new();
@@ -1478,6 +1535,7 @@ fn test_index_reader_writer_with_leaf_sorter() -> Result<()> {
     }
     writer.commit()?;
 
+    // Reopen to apply the leaf ordering to the new set of segments.
     let reader2 = directory_reader::open_if_changed(&reader)?.expect("reader should have changed");
     assert_leaves_sorted(&reader2, &point_sorter)?;
     reader.close()?;

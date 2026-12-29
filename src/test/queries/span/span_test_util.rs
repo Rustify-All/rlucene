@@ -33,10 +33,12 @@ use crate::queries::span::spans::{NO_MORE_POSITIONS, Spans};
 use crate::test::queries::span::asserting_span_query::AssertingSpanQuery;
 use crate::test_framework::core::search::query_utils::QueryUtils;
 
+/// Helpers for testing span queries.
 #[allow(dead_code)] // for quick search
 struct SpanTestUtil;
 
-/// Adds the query and spans assertions used by Java's SpanTestUtil.
+/// Adds query and spans assertions. Use this wrapper to make failures easier
+/// to debug by checking a query and its iterators at the point of use.
 pub(super) fn span_query(query: SpanQueryEnum) -> SpanQueryEnum {
   let checked = Query::from(query.clone());
   QueryUtils::check_from_query(&checked);
@@ -150,7 +152,8 @@ pub(super) fn span_near_unordered_query_with_clauses<I: IntoIterator<Item = Span
   Ok(span_query(SpanNearQuery::new(clauses, slop, false)?.into()))
 }
 
-/// Asserts the next position, advancing to the next document when needed.
+/// Asserts that the next match from `spans` runs from `start` to `end` in
+/// document `doc`, advancing to the next document when necessary.
 pub(super) fn assert_next<S: Spans>(spans: &mut S, doc: i32, start: i32, end: i32) -> Result<()> {
   if spans.doc_id() >= doc {
     assert_eq!(doc, spans.doc_id(), "docId");

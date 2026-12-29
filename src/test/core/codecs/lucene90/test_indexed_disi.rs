@@ -57,18 +57,25 @@ fn test_empty() -> Result<()> {
 #[test]
 #[ignore = "nightly"]
 fn test_empty_blocks() -> Result<()> {
+  // Empty blocks occupy no bytes. A jump across one or more gaps must still land at the
+  // right file offset.
   const B: usize = 65536;
   let mut random = random();
   let max_doc = B * 11;
   let mut set = SparseFixedBitSet::new(max_doc)?;
+  // Leave block zero empty and put one sparse entry in each of blocks one and four. Blocks
+  // two, three and five stay empty.
   set.set(B + 5)?;
   set.set(B * 4 + 5)?;
+  // Fill block six completely to exercise ALL encoding.
   for i in 0..B {
     set.set(B * 6 + i)?;
   }
+  // Set every third bit in block seven to force DENSE encoding.
   for i in (0..B).step_by(3) {
     set.set(B * 7 + i)?;
   }
+  // Block eight is dense with one missing bit. The final two blocks remain empty.
   for i in 0..B {
     if i != 32768 {
       set.set(B * 8 + i)?;
@@ -78,6 +85,8 @@ fn test_empty_blocks() -> Result<()> {
     let dir = new_directory(&mut random)?;
     set = do_test_all_single_jump(&mut random, set, &dir)?;
   }
+  // Put one sparse entry at the start of block zero to exercise a jump to file position
+  // zero.
   set.set(0)?;
   {
     let dir = new_directory(&mut random)?;
@@ -93,6 +102,8 @@ fn test_last_empty_blocks() -> Result<()> {
   const B: usize = 65536;
   let max_doc = B * 3;
   let mut set = SparseFixedBitSet::new(max_doc)?;
+  // Follow two full blocks with an empty one. There is no encoded data for the trailing
+  // block.
   for i in 0..(B * 2) {
     set.set(i)?;
   }
@@ -105,7 +116,9 @@ where
   B: BitSet,
   D: Directory,
 {
+  // Check the iterator position after advancing beyond the last encoded block.
   let cardinality = set.cardinality();
+  // Fix the dense rank interval to isolate end-of-input behavior.
   let dense_rank_power = 9;
   let mut out = dir.create_output("bar", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
   let mut v = BitSetIterator::new(set, cardinality as i64)?;
@@ -130,11 +143,16 @@ where
     dense_rank_power,
     cardinality as i64,
   )?;
+  // Probe the first document ID outside the bit set.
   assert!(
     !disi.advance_exact(disi2.bits.length().try_convert()?)?,
     "There should be no set bit beyond the valid docID range"
   );
+  // The reference iterator has reached NO_MORE_DOCS. Advance the encoded iterator to that
+  // sentinel too.
   disi.advance(doc)?;
+  // The reference loop counts its final call returning NO_MORE_DOCS, so compare against
+  // the encoded index plus one.
   assert_eq!(
     index,
     disi.index_u() + 1,
@@ -149,6 +167,8 @@ where
 fn test_random_blocks() -> Result<()> {
   let mut random = random();
   let dir = new_directory(&mut random)?;
+  // TODO: Consider reducing the cost of testing every possible jump in this randomized
+  // nightly case.
   let set = create_set_with_random_blocks(&mut random, 5)?;
   let _ = do_test_all_single_jump(&mut random, set, &dir)?;
   Ok(())
@@ -158,7 +178,10 @@ fn test_random_blocks() -> Result<()> {
 fn test_position_not_zero() -> Result<()> {
   let mut random = random();
   let dir = new_directory(&mut random)?;
+  // During merges the block data can come from a slice whose cursor has already moved.
   const BLOCKS: usize = 10;
+  // Usually enable dense ranks with a random interval, but occasionally disable them with
+  // -1.
   let dense_rank_power = if rarely(&mut random) {
     -1
   } else {
@@ -200,6 +223,8 @@ where
   R: Rng + ?Sized,
 {
   let mut block_data = create_block_slice(full_input, "blocks", 0, length, jump_table_entry_count)?;
+  // LUCENE-8585. Move the slice cursor before constructing the iterator to catch a missing
+  // reset.
   block_data.seek(random.random_range(0..block_data.length()?))?;
   let jump_table = create_jump_table(full_input, 0, length, jump_table_entry_count)?;
   let mut disi: IndexedDISI<I, Owned> = IndexedDISIImpl::from_components(
@@ -221,6 +246,7 @@ where
   let mut set = SparseFixedBitSet::new(block_count * B)?;
   for block in 0..block_count {
     match random.random_range(0..4) {
+      // Leave this block empty, or fill every position in the next case for ALL encoding.
       0 => {},
       1 => {
         for doc_id in (block * B)..((block + 1) * B) {
@@ -228,11 +254,13 @@ where
         }
       },
       2 => {
+        // A stride of 101 leaves fewer than 4,096 entries, selecting SPARSE.
         for doc_id in (block * B..(block + 1) * B).step_by(101) {
           set.set(doc_id)?;
         }
       },
       3 => {
+        // A stride of three crosses the DENSE threshold without filling the entire block.
         for doc_id in (block * B..(block + 1) * B).step_by(3) {
           set.set(doc_id)?;
         }
@@ -250,6 +278,7 @@ where
   D: Directory,
 {
   let cardinality = set.cardinality();
+  // Vary the rank interval and include jumps with dense ranks disabled.
   let dense_rank_power = if rarely(random) {
     -1
   } else {
@@ -284,6 +313,7 @@ where
       cardinality as i64,
     )?;
     let doc = disi2.advance(i as i32)? as usize;
+    // A bad jump table offset could move the iterator backwards.
     assert!(i <= doc);
     if v.bits.get(i)? {
       assert_eq!(i, doc);
@@ -366,12 +396,14 @@ fn test_sparse_dense_boundary() -> Result<()> {
   let dir = new_directory(&mut random)?;
   let mut set = FixedBitSet::new(200_000);
   let start = 65536 + random.random_range(0..100);
+  // Exercise the encoding boundary both with and without a dense rank table.
   let dense_rank_power = if rarely(&mut random) {
     -1
   } else {
     (random.random_range(0..7) + 7) as i8
   };
 
+  // MAX_ARRAY_LENGTH is the largest cardinality that still uses SPARSE encoding.
   set.set_with_range(start, start + MAX_ARRAY_LENGTH as usize);
   let mut out = dir.create_output("sparse", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
   let mut v = BitSetIterator::new(set, MAX_ARRAY_LENGTH as i64)?;
@@ -398,6 +430,7 @@ fn test_sparse_dense_boundary() -> Result<()> {
 
   set = do_test(set, &dir, &mut random)?;
 
+  // One more bit in the same block must switch it to DENSE.
   set.set(start + MAX_ARRAY_LENGTH as usize + random.random_range(0..100))?;
   let mut out = dir.create_output("bar", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
   let mut v = BitSetIterator::new(set, (MAX_ARRAY_LENGTH + 1) as i64)?;
@@ -460,6 +493,7 @@ fn test_few_missing_docs() -> Result<()> {
 fn test_dense_multi_block() -> Result<()> {
   let mut random = random();
   let dir = new_directory(&mut random)?;
+  // Set every other bit across ten blocks so all ten use DENSE encoding.
   let max_doc = 10 * 65536;
   let mut set = FixedBitSet::new(max_doc);
   for i in (0..max_doc).step_by(2) {
@@ -471,11 +505,13 @@ fn test_dense_multi_block() -> Result<()> {
 
 #[test]
 fn test_illegal_dense_rank_power() -> Result<()> {
+  // The allowed powers are 7 through 15, plus -1 to disable dense ranks.
   for &power in &[-1, 7, 8, 9, 10, 11, 12, 13, 14, 15] {
     create_and_open_disi(power, power)?;
   }
 
   for &power in &[-2, 0, 1, 6, 16] {
+    // An invalid write power must fail before the reader can open the data.
     assert!(matches!(
       (create_and_open_disi(power, 8))
         .as_ref()
@@ -483,6 +519,7 @@ fn test_illegal_dense_rank_power() -> Result<()> {
       Err(LuceneErrorKind::IllegalArgument(_))
     ));
 
+    // Write with a valid power so this failure has to come from the reader.
     assert!(matches!(
       (create_and_open_disi(8, power))
         .as_ref()
@@ -507,6 +544,7 @@ fn create_and_open_disi(write_power: i8, read_power: i8) -> Result<()> {
   drop(out);
 
   let input = dir.open_input("foo", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
+  // Opening the iterator is sufficient to validate the rank power.
   let _ = IndexedDISIImpl::new(&input, 0, length, jump_count, read_power, cardinality)?;
   Ok(())
 }
@@ -515,6 +553,7 @@ fn create_and_open_disi(write_power: i8, read_power: i8) -> Result<()> {
 fn test_one_doc_missing_fixed() -> Result<()> {
   let mut random = random();
   let max_doc = 9699;
+  // Check a nearly full set with varied rank intervals, occasionally disabling ranks.
   let dense_rank_power = if rarely(&mut random) {
     -1
   } else {
@@ -595,6 +634,7 @@ where
   D: Directory,
 {
   let cardinality = set.cardinality() as i64;
+  // Run the iteration checks with a random dense rank interval or with ranks disabled.
   let dense_rank_power = if rarely(random) {
     -1
   } else {
@@ -694,8 +734,8 @@ where
     } else if random.random_bool(0.5) {
       let advanced_doc = disi.next_doc()?;
       assert_eq!(doc, advanced_doc);
-      // This is a bit strange when doc == NO_MORE_DOCS as the index
-      // overcounts in the disi2 while-loop
+      // The reference loop increments index even on the step to NO_MORE_DOCS. Compare the two
+      // exhausted iterators at that extra position too.
       assert_eq!(index, disi.index());
       target = doc;
     }

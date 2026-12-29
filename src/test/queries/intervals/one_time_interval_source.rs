@@ -34,7 +34,7 @@ use crate::queries::intervals::{
 use std::sync::Arc;
 
 /// A mock interval source that will only return a constant position for all documents.
-/// Rust Eq must remain reflexive, unlike this mock's Java equals implementation.
+/// The derived `Eq` keeps equality reflexive even for this mock.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OneTimeIntervalSource;
 
@@ -200,7 +200,7 @@ impl MatchesIterator for OneTimeIntervalMatchesIterator {
   }
 
   fn get_query(&self) -> Result<&Arc<Query>> {
-    // Java returns null. The interval cache reads that through query_for_cache.
+    // This mock has no query. The interval cache uses query_for_cache for that case.
     Err(LuceneError::unsupported_operation(
       "No query for this compound interval",
     ))

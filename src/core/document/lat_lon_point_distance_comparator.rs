@@ -87,6 +87,8 @@ impl LatLonPointDistanceComparator {
   }
 
   fn haversin2(partial: f64) -> f64 {
+    // Finish the haversine calculation only when a distance in meters is needed. Preserve the
+    // infinity sentinel for a missing value.
     if partial.is_infinite() {
       partial
     } else {
@@ -219,6 +221,7 @@ impl<DVS: SortedNumericDocValues> LatLonPointDistanceLeafComparator<DVS> {
     comparator: &mut <LatLonPointDistanceLeafComparator<DVS> as LeafFieldComparator>::FieldComparator,
   ) -> Result<f64> {
     let mut min_value = f64::INFINITY;
+    // TODO: Consider a fast path for single-valued documents.
     if let Some(num_values) = self.values_for_doc(doc, comparator)? {
       for i in 0..num_values {
         let encoded = comparator.current_values[i];
@@ -249,9 +252,9 @@ where
   fn set_bottom(&mut self, slot: usize, comparator: &mut Self::FieldComparator) -> Result<()> {
     comparator.bottom = comparator.values[slot];
 
-    // make bounding box(es) to exclude non-competitive hits, but start
-    // sampling if we get called way too much: don't make gobs of bounding
-    // boxes if comparator hits a worst case order (e.g. backwards distance order)
+    // Bound competitive hits by the current bottom distance. In reverse distance order
+    // the bottom can change on every hit, so rebuild the box only once every 64 calls
+    // after the first 1,024.
     if comparator.set_bottom_counter < 1024 || (comparator.set_bottom_counter & 0x3F) == 0x3F {
       let box_ = Rectangle::from_point_distance(
         comparator.latitude,
@@ -264,15 +267,15 @@ where
       comparator.min_lat = GeoEncodingUtils::encode_latitude(box_.min_lat)?;
       comparator.max_lat = GeoEncodingUtils::encode_latitude(box_.max_lat)?;
       if box_.crosses_dateline() {
-        // box1
+        // The first longitude interval runs from the dateline to max_lon.
         comparator.min_lon = i32::MIN;
         comparator.max_lon = GeoEncodingUtils::encode_longitude(box_.max_lon)?;
-        // box2
+        // The second runs from min_lon2 to the dateline.
         comparator.min_lon2 = GeoEncodingUtils::encode_longitude(box_.min_lon)?;
       } else {
         comparator.min_lon = GeoEncodingUtils::encode_longitude(box_.min_lon)?;
         comparator.max_lon = GeoEncodingUtils::encode_longitude(box_.max_lon)?;
-        // disable box2
+        // Disable the second interval when the box does not cross the dateline.
         comparator.min_lon2 = i32::MAX;
       }
     }
@@ -310,7 +313,7 @@ where
         continue;
       }
 
-      // only compute actual distance if its inside "competitive bounding box"
+      // Compute the haversine sort key only for points inside the competitive bounds.
       let doc_latitude = GeoEncodingUtils::decode_latitude(latitude_bits);
       let doc_longitude = GeoEncodingUtils::decode_longitude(longitude_bits);
       cmp = cmp.max(

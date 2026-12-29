@@ -23,6 +23,9 @@ use crate::core::util::error::lucene_error::Result;
 use crate::core::util::fixed_bit_set::FixedBitSet;
 use crate::core::util::long_values::LongValues;
 use crate::core::util::packed::direct_monotonic_reader::DirectMonotonicReader;
+/// Filters sparse vector ordinals by looking up the corresponding document ID
+/// in `map` and testing it against `accept_docs`. The length is the number of
+/// vectors, which can be smaller than the number of documents.
 pub struct SparseOffHeapVectorValueBits<'a, B, R> {
   accept_docs: B,
   size: usize,
@@ -62,8 +65,11 @@ where
   }
 }
 
+/// A view of the accepted documents indexed by vector ordinal.
 pub enum OffHeapVectorValueBits<'a, R, B> {
+  /// Each document has a vector, so its document ID is also its ordinal.
   Dense(B),
+  /// Only documents with a vector have an ordinal.
   Sparse(SparseOffHeapVectorValueBits<'a, B, R>),
 }
 

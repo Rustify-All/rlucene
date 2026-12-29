@@ -47,27 +47,36 @@ use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use crate::core::util::{IOUtils, ToInt, TryIntoInt};
 use std::sync::Arc;
 
-/// Recursively builds a block KD-tree to assign all incoming points in N-dim
-/// space to smaller and smaller N-dim rectangles (cells) until the number of
-/// points in a given rectangle is <= `config.max_points_in_leaf_node()`. The
-/// tree is partially balanced, which means the leaf nodes will have the
-/// requested `config.max_points_in_leaf_node()` except one that might have
-/// less. Leaf nodes may straddle the two bottom levels of the binary tree.
-/// Values that fall exactly on a cell boundary may be in either cell.
+// TODO: Support variable-length values across documents and dimensions.
+// Recording the file offset at each partition boundary could allow variable-length
+// encoding without separate readers and writers for byte sequences.
+// TODO: Explore compressed lists of document IDs for shared prefixes, like
+// auto-prefix terms, when a query fully contains a cell.
+// TODO: An FST or a monotonic encoding could shrink the leaf file pointers.
+// The packed index is already small (about 1.1 MB for 60 million OpenStreetMap
+// points with 128 points per leaf), and larger leaves reduce it further.
+// TODO: The upper levels of the tree could be built in parallel.
+/// Recursively partitions points into smaller rectangular cells until each
+/// leaf holds at most `config.max_points_in_leaf_node` points. All leaves
+/// except possibly the last are full. They can occupy the two bottom levels
+/// of the binary tree. A point on a cell boundary can fall in either cell.
 ///
-/// The number of dimensions can be 1 to 8, but every byte-slice value is fixed
-/// length.
+/// Each dimension has the same fixed width in bytes. A point can have up to
+/// 16 dimensions, of which one to eight are indexed in the tree.
 ///
-/// This consumes heap during writing: it allocates a `Vec<i64>` (`num_leaves`
-/// size), a `Vec<u8>` (`num_leaves * (1 + config.bytes_per_dim)`) and then uses
-/// up to the specified `max_mb_sort_in_heap` heap space for writing.
+/// The multidimensional writer stores one file pointer per leaf and one
+/// dimension byte plus `config.bytes_per_dim` split bytes per inner node.
+/// Sorting can use up to `max_mb_sort_in_heap` additional MiB. The limit on
+/// the split buffer caps the leaf count at
+/// `ArrayUtil::MAX_ARRAY_LENGTH / config.bytes_per_dim`, with at most
+/// `config.max_points_in_leaf_node` points per leaf.
 ///
-/// **NOTE**: This can write at most `i32::MAX * config.max_points_in_leaf_node
-/// / config.bytes_per_dim` total points.
+/// This API is experimental.
 pub struct BKDWriter<D, const N: usize = 0>
 where
   D: Directory,
 {
+  /// Configuration of dimensions, bytes per dimension and leaf capacity for this BKD tree.
   config: BKDConfig,
   comparator: BKDBytes<N>,
   common_prefix_comparator: BKDPrefix<N>,
@@ -149,6 +158,8 @@ where
     let bytes_per_dim = config.bytes_per_dim;
     let packed_bytes_length = config.packed_bytes_length();
     let packed_index_bytes_length = config.packed_index_bytes_length();
+    // Track temporary files centrally so a failed build can remove them without
+    // requiring a separate cleanup path at each point of creation.
     let temp_dir = TrackingDirectoryWrapper::new(temp_dir);
     let comparator = BKDBytes::new(bytes_per_dim);
     let equals_predicate = BKDEquals(BKDBytes::new(bytes_per_dim));
@@ -449,8 +460,8 @@ where
 
     Ok(())
   }
-  /// In the 2+D case, we recursively pick the split dimension, compute the
-  /// median value and partition other values around it.
+  /// For multidimensional points, recursively select a split dimension and
+  /// partition the points at the boundary that fills the left subtree.
   pub fn write_field_n_dims<M, IO>(
     &mut self,
     data_out: &mut IO,
@@ -464,12 +475,12 @@ where
       return Err(LuceneError::illegal_state("cannot mix add and write_field"));
     }
 
-    // Catch user silliness:
+    // Reject attempts to reuse a finished writer.
     if self.finished {
       return Err(LuceneError::illegal_state("already finished"));
     }
 
-    // Mark that we already finished:
+    // Mark the writer as finished before writing any blocks.
     self.finished = true;
 
     let point_count = values.size()?;
@@ -694,7 +705,8 @@ where
     let unbalanced_leaf_nodes = num_leaves - leaves_full_level;
     // distribute unbalanced leaf nodes
     num_left_leaf_nodes += unbalanced_leaf_nodes.min(num_left_leaf_nodes);
-    // we should always place unbalanced leaf nodes on the left
+    // Fill the left side first. It must have at least as many leaves as the right side and at most
+    // twice as many.
     debug_assert!(
       num_left_leaf_nodes >= num_leaves - num_left_leaf_nodes
         && num_left_leaf_nodes <= 2 * (num_leaves - num_left_leaf_nodes)
@@ -703,6 +715,7 @@ where
     num_left_leaf_nodes
   }
 
+  // The split values must fit into one contiguous byte buffer.
   fn check_max_leaf_node_count(&self, num_leaves: usize) -> Result<()> {
     if (self.config.bytes_per_dim as u64) * (num_leaves as u64) > ArrayUtil::MAX_ARRAY_LENGTH as u64
     {
@@ -713,13 +726,15 @@ where
     }
     Ok(())
   }
-  /// Writes the BKD tree to the provided [`IndexOutput`]s and returns an
-  /// `IORunnable` that writes the index of the tree if at least one point
-  /// has been added, or `None` otherwise.
+  /// Writes the leaf blocks to `data_out` and returns the metadata needed by
+  /// [`Self::write_index`]. Returns `None` if no points were added.
   pub fn finish<IO>(&mut self, data_out: &mut IO) -> Result<Option<IORunnable>>
   where
     IO: IndexOutput,
   {
+    // TODO: A dedicated one-dimensional path could sort once and avoid
+    // partitioning at every recursive step.
+    // Reject attempts to finish the same writer twice.
     if self.finished {
       return Err(LuceneError::illegal_state("already finished"));
     }
@@ -735,6 +750,7 @@ where
       None => return Err(LuceneError::illegal_state("point writer is None")),
       Some(writer) => writer.close()?,
     }
+    // Take the closed writer out of the builder before partitioning the points.
     let mut point_writer = expect_invariant!(
       self.point_writer.take(),
       "closing the initialized point writer does not remove its owner"
@@ -766,8 +782,7 @@ where
       self.config.max_points_in_leaf_node
     );
 
-    // We re-use the selector so we do not need to create an object every
-    // time.
+    // Reuse a single selector for all recursive partitions.
     let mut radix_selector = BKDRadixSelector::<N>::new_with_bytes(
       self.config.clone(),
       self.max_points_sort_in_heap,
@@ -850,6 +865,7 @@ where
     )
   }
 
+  /// Packages the leaf pointers and split values for a later call to `write_index`.
   fn make_writer(
     &self,
     split_packed_values: BytesRef<Vec<u8>>,
@@ -908,6 +924,7 @@ where
     )?;
 
     let mut blocks = blocks.into_iter();
+    // Combine the blocks in traversal order into one contiguous packed index.
     let mut index = blocks
       .next()
       .flatten()
@@ -997,6 +1014,7 @@ where
       let split_bytes = split_value.bytes;
       let address = split_value.offset;
 
+      // Find the prefix shared with the most recent split in this dimension.
       let prefix: usize = self
         .common_prefix_comparator
         .compare(
@@ -1031,6 +1049,7 @@ where
       let suffix = self.config.bytes_per_dim - prefix;
       stack_or_heap_buffer!(sav_split_value, u8, suffix, MAX_NUM_BYTES, 0);
 
+      // The first differing byte is in the VInt. Write only the remaining suffix.
       if suffix > 1 {
         write_buffer.write_bytes_range(split_bytes, address + prefix + 1, suffix - 1)?;
       }
@@ -1050,6 +1069,8 @@ where
 
       let num_bytes = self.append_block(write_buffer, blocks);
 
+      // Reserve a slot for the left subtree length. A reader can then seek
+      // directly to the right child without traversing the left subtree.
       let idx_sav = blocks.len();
       if num_left_leaf_nodes != 1 {
         if blocks.spilled() && blocks.len() == blocks.capacity() {
@@ -1073,6 +1094,7 @@ where
         num_left_leaf_nodes,
       )?;
 
+      // Fill the reserved slot now that the left subtree size is known.
       let bytes2_len = if num_left_leaf_nodes != 1 {
         write_buffer.write_vint(left_num_bytes.try_convert()?)?;
         let bytes = write_buffer.get_array_copy();
@@ -1099,6 +1121,7 @@ where
         num_leaves - num_left_leaf_nodes,
       )?;
 
+      // Restore the previous sign and split bytes before returning to the parent.
       negative_deltas[split_dim] = sav_negative_delta;
 
       let start = split_dim * self.config.bytes_per_dim + prefix;
@@ -1111,6 +1134,7 @@ where
       Ok(num_bytes + bytes2_len + left_num_bytes + right_num_bytes)
     }
   }
+  /// Packs the tree and writes its metadata and index after the leaf blocks.
   pub fn write_index<O>(
     &self,
     meta_out: &mut O,
@@ -1233,8 +1257,7 @@ where
         let mut num_run_lens = 0;
         let mut i = 0;
         while i < count {
-          // do run-length compression on the byte at
-          // compressed_byte_offset
+          // Count runs of the selected byte, each limited to 255 values as in the actual encoding.
           let run_len = Self::run_len(
             packed_values,
             i,
@@ -1257,7 +1280,7 @@ where
           })?;
         let high_cardinality_cost = count * value + 2 * num_run_lens;
 
-        // +1 is the byte needed for storing the cardinality
+        // Estimate one byte per distinct value for its variable-length repetition count.
         let low_cardinality_cost =
           leaf_cardinality * (self.config.packed_bytes_length() - prefix_len_sum + 1);
 
@@ -1552,6 +1575,9 @@ where
     prior_result: CaughtResult<T>,
     writer: &PointWriterEnum<<TrackingDirectoryWrapper<D> as Directory>::IndexOutput, N>,
   ) -> Result<R> {
+    // TODO: Sharing readers across recursive partitions could validate checksums
+    // during the single pass through each file. This would require keeping the
+    // inputs open longer and coordinating reads across child nodes.
     if let PointWriterEnum::Offline(writer) = writer {
       // We are reading from a temp file; go verify the checksum:
       if self.temp_dir.has_created_file(&writer.name) {
@@ -1566,6 +1592,7 @@ where
         return IOUtils::rethrow_always(result);
       }
     }
+    // An in-memory writer or a file already removed has no checksum to verify.
     IOUtils::rethrow_always(prior_result)
   }
   /// Pick the next dimension to split.
@@ -1584,10 +1611,8 @@ where
     max_packed_value: &[u8],
     parent_splits: &[i32],
   ) -> Result<usize> {
-    // First look at whether there is a dimension that has split less than
-    // 2x less than the dim that has most splits, and return it if
-    // there is such a dimension and it does not only have equal
-    // values. This helps ensure all dimensions are indexed.
+    // Give every dimension a chance to be indexed. Prefer the first dimension
+    // with distinct bounds and fewer than `max_num_splits / 2` prior splits.
     let mut max_num_splits = 0;
     for num_splits in parent_splits {
       max_num_splits = std::cmp::max(max_num_splits, *num_splits);
@@ -1704,9 +1729,8 @@ where
     ))
   }
 
-  /// Recursively reorders the provided reader and writes the bkd-tree on the
-  /// fly; this method is used when we are writing a new segment directly
-  /// from IndexWriter's indexing buffer (MutablePointsReader).
+  /// Recursively reorders a [`MutablePointTree`] and writes the BKD tree
+  /// directly from the indexing buffer when flushing a new segment.
   #[allow(clippy::too_many_arguments)]
   fn build_with_reader<M, IO>(
     &mut self,
@@ -1956,6 +1980,7 @@ where
       let split_offset = right_offset - 1;
       let address = split_offset * self.config.bytes_per_dim;
       split_dimension_values[split_offset] = split_dim as u8;
+      // Use the first point of the right partition as the split value.
       let value = reader.get_value(mid, &mut self.scratch_bytes_ref1)?;
       let start = value.offset + (split_dim * self.config.bytes_per_dim);
       let copy_source = &value.bytes[start..start + self.config.bytes_per_dim];
@@ -2114,10 +2139,13 @@ where
     IO: IndexOutput,
   {
     if num_leaves == 1 {
+      // Write a leaf block. Its points can be reordered to improve compression.
       let mut heap_writer;
       let heap_source = match &mut *points.writer {
         PointWriterEnum::Heap(heap) => heap,
         source => {
+          // A merge of large segments with many deleted points can leave even
+          // a leaf-sized partition on disk.
           heap_writer = self.switch_to_heap(source)?;
           &mut heap_writer
         },
@@ -2128,6 +2156,7 @@ where
 
       let mut sorted_dim = 0;
       {
+        // Keep the common prefixes in the scratch buffer for the block header.
         self.compute_common_prefix_length(heap_source, from, to)?;
         let mut sorted_dim_cardinality = i32::MAX as usize;
         if self.used_bytes.is_empty() {
@@ -2146,6 +2175,8 @@ where
           }
         }
 
+        // Choose the dimension with the fewest distinct bytes just after its
+        // common prefix. Sorting by it produces longer runs of that byte.
         #[allow(clippy::needless_range_loop)]
         for dim in 0..self.config.num_dims {
           let prefix = self.common_prefix_lengths[dim];
@@ -2178,6 +2209,7 @@ where
           }
         }
       }
+      // Sort by the chosen dimension, skipping the prefix shared by all points.
       radix_selector.heap_radix_sort(
         heap_source,
         from,
@@ -2186,13 +2218,17 @@ where
         self.common_prefix_lengths[sorted_dim],
       )?;
       let count = to - from;
+      // Count distinct packed values to choose the leaf encoding.
       let leaf_cardinality =
         heap_source.compute_cardinality(from, to, &self.common_prefix_lengths)?;
       {
+        // Save the start of this leaf for the packed index.
         leaf_block_fps[leaves_offset] = out.get_file_pointer()?;
 
         debug_assert!(count > 0);
         debug_assert!(count <= spare_doc_ids.len());
+        // Write document IDs first in a separate chunk. Queries that fully
+        // contain the cell can collect them without decoding the point values.
         for (i, out) in spare_doc_ids.iter_mut().take(count).enumerate() {
           *out = heap_source.get_packed_value_slice(from + i)?.doc_id();
         }
@@ -2200,8 +2236,12 @@ where
 
       self.write_leaf_block_docs(out, spare_doc_ids, 0, count)?;
 
+      // Write the common prefixes once for the entire block.
+      // TODO: The reader might recover prefixes during index traversal,
+      // as a terms dictionary does with an FST.
       self.write_common_prefixes(out, &self.common_prefix_lengths, &self.scratch)?;
 
+      // Supply the full values so the encoder can write the remaining suffixes.
       let mut packed_values = PackedValuesImpl3 { heap_source, from };
       debug_assert!(values_in_order_and_bounds(
         self.config.clone(),
@@ -2222,9 +2262,13 @@ where
         leaf_cardinality,
       )?;
     } else {
+      // Partition this inner node, then recurse into its two children.
       let split_dim = if self.config.num_index_dims == 1 {
         0
       } else {
+        // For more than two indexed dimensions, tighter bounds help select
+        // the split dimension. Scanning the points is expensive, so repeat
+        // this only every `SPLITS_BEFORE_EXACT_BOUNDS` levels below the root.
         if num_leaves != leaf_block_fps.len()
           && self.config.num_index_dims > 2
           && parent_splits.iter().sum::<i32>() % SPLITS_BEFORE_EXACT_BOUNDS == 0
@@ -2236,6 +2280,7 @@ where
 
       debug_assert!(num_leaves <= leaf_block_fps.len());
 
+      // Fill every leaf in the left subtree. Only the rightmost leaf may be short.
       let num_left_leaf_nodes = self.get_num_left_leaf_nodes(num_leaves);
       let left_count = num_left_leaf_nodes * self.config.max_points_in_leaf_node;
 
@@ -2276,6 +2321,7 @@ where
       max_split_packed_value[start..][..copy_source.len()].copy_from_slice(copy_source);
 
       parent_splits[split_dim] += 1;
+      // The split value bounds the left subtree from above.
       let mut left_slice = match select_slice.left_writer {
         Some(ref mut left_writer) => {
           PathSlice::new(left_writer, select_slice.left_from, select_slice.left_to)
@@ -2296,6 +2342,7 @@ where
         leaf_block_fps,
         spare_doc_ids,
       )?;
+      // The same value bounds the right subtree from below.
       let mut right_slice = match select_slice.right_writer {
         Some(ref mut right_writer) => {
           PathSlice::new(right_writer, select_slice.right_from, select_slice.right_to)
@@ -2374,6 +2421,8 @@ where
   }
   pub fn close(&mut self) -> Result<()> {
     self.finished = true;
+    // An unfinished write can leave a temporary file, for example if the
+    // caller closes the writer after an error before reaching `finish`.
     if let Some(PointWriterEnum::Offline(offline_point_writer)) = self.point_writer.as_mut() {
       let close_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // On failure, close the output directly without writing a footer.
@@ -2446,12 +2495,12 @@ where
       return Err(LuceneError::illegal_state("cannot mix add and merge"));
     }
 
-    // Catch user silliness:
+    // Reject attempts to reuse a finished writer.
     if bkd_writer.finished {
       return Err(LuceneError::illegal_state("already finished"));
     }
 
-    // Mark that we already finished:
+    // Mark the writer as finished before writing any blocks.
     bkd_writer.finished = true;
 
     let data_start_fp = data_out.get_file_pointer()?;
@@ -2521,6 +2570,8 @@ where
       )));
     }
 
+    // Sorted one-dimensional points can be flushed as soon as the block
+    // is full. Only `finish` may write a partial block.
     if self.leaf_count == self.bkd_writer.config.max_points_in_leaf_node {
       self.write_leaf_block(self.leaf_cardinality)?;
       self.leaf_values.clear();
@@ -2529,6 +2580,7 @@ where
       self.leaf_count = 0;
     }
 
+    // Only debug builds need the preceding document ID for the order check.
     debug_assert!(doc_id >= 0);
     #[cfg(debug_assertions)]
     {
@@ -2809,7 +2861,9 @@ where
   packed_bytes_length: usize,
   doc_map: DM,
   merge_intersects_visitor: MergeIntersectsVisitor,
+  /// Index of the next document to inspect in the current leaf block.
   doc_block_upto: usize,
+  /// Mapped document ID of the current live point.
   doc_id: i32,
   packed_value_offset: usize,
 }
@@ -2991,22 +3045,19 @@ where
   }
 }
 
-/// flat representation of a kd-tree
+/// Flat representation of a KD-tree.
 trait BKDTreeLeafNodes {
-  /// number of leaf nodes
+  /// Number of leaf nodes.
   fn num_leaves(&self) -> usize;
 
-  /// pointer to the leaf node previously written. Leaves are order from left
-  /// to right, so leaf at `index` 0 is the leftmost leaf and the leaf at
-  /// `num_leaves()` - 1 is the rightmost
+  /// File pointer to a leaf block already written. The leftmost leaf has
+  /// index 0 and the rightmost has index `num_leaves() - 1`.
   fn get_leaf_lp(&self, index: usize) -> usize;
 
-  /// split value between two leaves. The split value at position n
-  /// corresponds to the leaves at (n -1) and n.
+  /// Split value at the boundary between leaves `index` and `index + 1`.
   fn get_split_value(&self, index: usize) -> BytesRef<&[u8]>;
 
-  /// split dimension between two leaves. The split dimension at position n
-  /// corresponds to the leaves at (n -1) and n.
+  /// Split dimension at the boundary between leaves `index` and `index + 1`.
   fn get_split_dimension(&self, index: usize) -> usize;
 }
 struct BKDTreeLeafNodesOneDimension {
@@ -3068,6 +3119,7 @@ enum BKDTreeLeafNodesEnum {
   OneDimension(BKDTreeLeafNodesOneDimension),
   MultiDimensions(BKDTreeLeafNodesImpl),
 }
+/// Leaf and split metadata retained until [`BKDWriter::write_index`] runs.
 pub struct IORunnable {
   leaf_nodes: BKDTreeLeafNodesEnum,
   num_leaves: usize,

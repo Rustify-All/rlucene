@@ -54,6 +54,7 @@ fn test_random() -> Result<()> {
     let dir = new_directory_shared(&mut random)?;
     let mock = MockAnalyzer::new(&mut random);
     let mut iwc = new_index_writer_config_with_analyzer(&mut random, mock)?;
+    // Retain fully deleted segments so the reference document IDs remain valid.
     iwc.set_merge_policy(KeepFullyDeletedSegmentsMergePolicy::default());
     let w = IndexWriter::new(dir, iwc)?;
 
@@ -83,6 +84,7 @@ fn test_random() -> Result<()> {
 
     for i in 0..num_docs {
       let (term, value) = if !only_unique_terms && random.random_bool(0.5) && !terms.is_empty() {
+        // Reuse a previously generated term.
         let term = terms[random.random_range(0..terms.len())].clone();
         let value = term.utf8_to_string()?;
         docs.get_mut(&term).unwrap().push(i);

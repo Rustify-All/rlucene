@@ -32,20 +32,26 @@ use std::sync::Arc;
 
 /// A rectangular solid collapsed to a single XYZ position. Its intersection
 /// with the planet is either that point or the empty set.
+///
+/// This is an internal implementation detail of Geo3D.
 #[allow(non_camel_case_types)]
 #[derive(Clone, Debug)]
 pub struct dXdYdZSolid {
   base: BasePlanetObject,
+  /// Fixed X coordinate.
   x: f64,
+  /// Fixed Y coordinate.
   y: f64,
+  /// Fixed Z coordinate.
   z: f64,
 
-  // Presence records both the surface test and the single edge point.
+  /// The point if it lies on the planet, also the sole boundary sample.
+  /// An off-surface position has no point and an empty edge slice.
   the_point: Option<GeoPoint>,
 }
 
 impl dXdYdZSolid {
-  /// Keeps the point as a boundary sample only if it lies on the planet.
+  /// Keeps `(x, y, z)` as a boundary sample only if it lies on `planet_model`.
   pub fn new(planet_model: Arc<PlanetModel>, x: f64, y: f64, z: f64) -> Self {
     let base = BasePlanetObject::new(planet_model);
     let planet_model = base.get_planet_model();
@@ -64,7 +70,8 @@ impl dXdYdZSolid {
     }
   }
 
-  /// Reads the defining coordinates in X, Y, Z order and reconstructs the solid.
+  /// Reads the defining coordinates from `input` in X, Y, Z order and reconstructs
+  /// the solid on `planet_model`.
   pub fn read<R: Read + ?Sized>(planet_model: Arc<PlanetModel>, input: &mut R) -> Result<Self> {
     Ok(Self::new(
       planet_model,
@@ -116,29 +123,36 @@ impl GeoArea for dXdYdZSolid {
       return Ok(DISJOINT);
     }
 
+    // eprintln!("{self} relationship with shape {:p}", path);
     let inside_rectangle = base_xyz_solid::is_shape_inside_area(self, path)?;
     if inside_rectangle == SOME_INSIDE {
+      // eprintln!("Some shape points inside the solid");
       return Ok(OVERLAPS);
     }
 
     // Determine whether the shape contains the entire solid.
     let inside_shape = base_xyz_solid::is_area_inside_shape(self, path)?;
     if inside_shape == SOME_INSIDE {
+      // eprintln!("Some solid points inside the shape");
       return Ok(OVERLAPS);
     }
 
     if inside_rectangle == ALL_INSIDE && inside_shape == ALL_INSIDE {
+      // eprintln!("All samples inside each other");
       return Ok(OVERLAPS);
     }
 
     if inside_rectangle == ALL_INSIDE {
+      // eprintln!("All shape samples inside the solid");
       return Ok(WITHIN);
     }
 
     if inside_shape == ALL_INSIDE {
+      // eprintln!("Shape contains all solid samples");
       return Ok(CONTAINS);
     }
 
+    // eprintln!("Disjoint");
     Ok(DISJOINT)
   }
 }

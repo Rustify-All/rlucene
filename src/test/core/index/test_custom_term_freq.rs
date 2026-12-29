@@ -395,6 +395,7 @@ fn test_total_term_freq() -> Result<()> {
   Ok(())
 }
 
+// Custom term frequencies cannot be combined with positions.
 #[test]
 fn test_invalid_prox() -> Result<()> {
   let mut random = random();
@@ -429,6 +430,7 @@ fn test_invalid_prox() -> Result<()> {
   Ok(())
 }
 
+// A docs-only field has nowhere to store a custom term frequency.
 #[test]
 fn test_invalid_docs_only() -> Result<()> {
   let mut random = random();
@@ -464,6 +466,7 @@ fn test_invalid_docs_only() -> Result<()> {
 
   Ok(())
 }
+// The sum of term frequencies must fit in an i32.
 #[test]
 fn test_overflow_int() -> Result<()> {
   let mut random = random();
@@ -665,6 +668,7 @@ fn test_term_vectors() -> Result<()> {
 
   Ok(())
 }
+/// Retains the field inversion state for verification after indexing.
 struct NeverForgetsSimilarity {
   last_state: Arc<Mutex<(FieldInvertState, i32)>>,
 }

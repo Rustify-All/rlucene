@@ -36,7 +36,7 @@ fn test_copy_to() -> Result<()> {
   t.set_bytes_ref(Some(BytesRef::from_string("hello")))?;
   copy = assert_copy_is_equal(&t)?;
   assert_eq!(t.get_bytes_ref()?, copy.get_bytes_ref()?);
-  // no need check same instance
+  // Comparing the payload bytes is sufficient.
 
   Ok(())
 }

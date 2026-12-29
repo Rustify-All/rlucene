@@ -19,7 +19,9 @@ use crate::core::util::error::lucene_error::Result;
 #[allow(dead_code)] // for quick search
 struct TestAssertions;
 
-/// Corresponds to Java Lucene's assertion check for `TokenStream` subclasses.
+// The upstream assertion requires either the token stream or its token
+// advancement method to be final. Rust trait implementations do not have
+// that inheritance rule, so this entry only records the original check.
 #[test]
 #[ignore = ""]
 fn test_token_streams() -> Result<()> {

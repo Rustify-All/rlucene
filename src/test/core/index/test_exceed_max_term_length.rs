@@ -60,6 +60,7 @@ fn test_token_stream() -> Result<()> {
   let mut doc = Document::new();
 
   if random.random_bool(0.5) {
+    // Include a short, valid value alongside the overlong term.
     doc.add(Field::new(
       TestUtil::random_simple_string_range(&mut random, 1, 10),
       TestUtil::random_simple_string_range(&mut random, 1, 10),
@@ -70,9 +71,11 @@ fn test_token_stream() -> Result<()> {
   let name = TestUtil::random_simple_string_range(&mut random, 1, 50);
   let value =
     TestUtil::random_simple_string_range(&mut random, MIN_TEST_TERM_LENGTH, MAX_TEST_TERM_LENGTH);
+  // Construct the field whose term exceeds the length limit.
   let f = Field::new(name.clone(), value, ft.clone());
 
   if random.random_bool(0.5) {
+    // Include a short, valid value alongside the overlong term.
     doc.add(Field::new(
       TestUtil::random_simple_string_range(&mut random, 1, 10),
       TestUtil::random_simple_string_range(&mut random, 1, 10),
@@ -145,6 +148,7 @@ fn test_binary_value() -> Result<()> {
   let mut doc = Document::new();
 
   if random.random_bool(0.5) {
+    // Include a short, valid value alongside the overlong term.
     doc.add(Field::from_bytes_ref(
       TestUtil::random_simple_string_range(&mut random, 1, 10),
       TestUtil::random_binary_term_with_len(&mut random, 10),
@@ -160,6 +164,7 @@ fn test_binary_value() -> Result<()> {
   let f = Field::from_bytes_ref(name.clone(), value, ft.clone())?;
 
   if random.random_bool(0.5) {
+    // Include a short, valid value alongside the overlong term.
     doc.add(Field::from_bytes_ref(
       TestUtil::random_simple_string_range(&mut random, 1, 10),
       TestUtil::random_binary_term_with_len(&mut random, 10),

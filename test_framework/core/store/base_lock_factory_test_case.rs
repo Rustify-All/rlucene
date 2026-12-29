@@ -49,13 +49,13 @@ where
 {
   type Directory: Directory + Send + Sync + 'static;
 
-  /// Implementations return the directory to test; an FS-based directory should point to
-  /// the specified path, else it can ignore it.
+  /// Returns the directory to test. Filesystem implementations must use the supplied
+  /// path. In-memory implementations may ignore it.
   fn get_directory<R>(&self, random: &mut R, path: PathBuf) -> Result<Self::Directory>
   where
     R: Rng + ?Sized;
 
-  /// Test obtaining and releasing locks, checking validity
+  /// Checks exclusive acquisition, release and reacquisition.
   fn test_basics<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -79,7 +79,7 @@ where
     Ok(())
   }
 
-  /// Test closing locks twice
+  /// Checks that closing the same lock twice succeeds.
   fn test_double_close<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -173,9 +173,8 @@ where
     Ok(())
   }
 
-  // Verify: do stress test, by opening IndexReaders and
-  // IndexWriters over & over in 2 threads and making sure
-  // no unexpected errors are raised:
+  /// Repeatedly opens writers and readers in separate threads. Both threads must
+  /// finish without unexpected errors.
   fn test_stress_locks<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -184,7 +183,7 @@ where
     let dir = Arc::new(self.get_directory(random, temp_path.path().to_path_buf())?);
     let field_to_type = Arc::new(Mutex::new(HashMap::new()));
 
-    // First create a 1 doc index:
+    // Start with a one-document index so the reader can open it immediately.
     let analyzer = MockAnalyzer::new(random);
     let mut iwc = new_index_writer_config_with_analyzer(random, analyzer)?;
     iwc.set_open_mode(OpenMode::Create);
@@ -273,6 +272,8 @@ where
         let analyzer = MockAnalyzer::new(&mut random);
         let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
         iwc.set_open_mode(OpenMode::Append);
+        // LUCENE-6684. A pending deletion on Windows can cause a transient error
+        // while opening a writer. This test reports every failure to open it.
         let writer = match IndexWriter::new(self.dir.clone(), iwc) {
           Ok(writer) => writer,
           Err(_v) => {
@@ -355,6 +356,7 @@ where
             break;
           },
         };
+        // Only the success of the search matters here, regardless of the hit count.
         if searcher.search(query.clone(), 1000).is_err() {
           hit_exception = true;
           break;

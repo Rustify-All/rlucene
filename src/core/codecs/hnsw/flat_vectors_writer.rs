@@ -33,10 +33,11 @@ use crate::core::util::hnsw::closeable_random_vector_scorer_supplier::{
 };
 use std::sync::Arc;
 
-/// Vectors' writer for a field that allows additional indexing logic to be implemented by the caller
+/// Writes flat vectors for a field while allowing callers to build additional indexes.
 pub trait FlatVectorsWriter: KnnVectorsWriter<Self::IndexOutput> {
   type IndexOutput: IndexOutput;
   type FlatVectorsScorer: FlatVectorsScorer;
+  /// Returns the flat vector scorer used by this writer.
   fn get_flat_vector_scorer(&self) -> &Self::FlatVectorsScorer;
   /// Add a new field for indexing
   ///
@@ -46,7 +47,7 @@ pub trait FlatVectorsWriter: KnnVectorsWriter<Self::IndexOutput> {
   ///
   /// # Returns
   ///
-  /// A writer for the field.
+  /// The index of the writer for this field.
   ///
   /// # Errors
   ///

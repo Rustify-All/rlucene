@@ -27,9 +27,11 @@ use crate::queries::function::value_source::ValueSource;
 use std::fmt::{self, Display};
 use std::sync::Arc;
 
-/// Returns the inverse document frequency for every document.
+/// Returns the inverse document frequency from `TFIDFSimilarity::idf` for every document.
 ///
-/// The similarity configured for the field must be a TFIDFSimilarity.
+/// The similarity configured for the field must provide a `TFIDFSimilarity`.
+///
+/// This is an internal API.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct IDFValueSource {
   source: DocFreqValueSource,
@@ -64,6 +66,7 @@ impl ValueSource for IDFValueSource {
     searcher: &IndexSearcher<IRC, SIM>,
     _reader_context: &LeafReaderContext<IRC::LeafReader>,
   ) -> Result<Self::Values<IRC::LeafReader>> {
+    // Resolve the field's TF-IDF implementation even through a similarity wrapper.
     let similarity = searcher
       .get_similarity()
       .as_tfidf(&self.source.field)

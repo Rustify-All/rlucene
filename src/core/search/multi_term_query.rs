@@ -44,12 +44,10 @@ use crate::test_framework::core::search::multi_term::DumbPrefixQuery;
 use crate::test_framework::core::search::multi_term::DumbRegexpQuery;
 use std::fmt::Debug;
 use std::sync::Arc;
-/// A [`Query`] trait that matches documents containing a subset of terms provided by a
-/// [`FilteredTermsEnum`](crate::core::index::filtered_terms_enum::FilteredTermsEnum) enumeration.
+/// A query that matches documents containing any of a selected set of terms.
 ///
-/// This query cannot be used directly; implement the trait and define
-/// [`MultiTermQuery::get_terms_enum`] to provide a [`FilteredTermsEnum`](crate::core::index::filtered_terms_enum::FilteredTermsEnum) that iterates
-/// through the terms to be matched.
+/// Implement [`MultiTermQuery::get_terms_enum`] to enumerate the matching terms,
+/// for example with a [`FilteredTermsEnum`](crate::core::index::filtered_terms_enum::FilteredTermsEnum).
 ///
 /// **NOTE**: if [`RewriteMethod`] is either [`CONSTANT_SCORE_BOOLEAN_REWRITE`] or
 /// [`SCORING_BOOLEAN_REWRITE`], you may encounter a
@@ -60,8 +58,8 @@ use std::sync::Arc;
 ///
 /// The recommended rewrite method is [`ConstantScoreBlendedRewrite`]: it doesn't
 /// spend CPU computing unhelpful scores, and is the most performant rewrite method given the query.
-/// If you need scoring (like [`FuzzyQuery`], use [`TopTermsScoringBooleanQueryRewrite`] which uses
-/// a priority queue to only collect competitive terms and not hit this limitation.
+/// If you need scoring, as for [`FuzzyQuery`], [`TopTermsScoringBooleanQueryRewrite`]
+/// uses a priority queue to collect only competitive terms within the clause limit.
 ///
 /// The classic [`QueryParser`](crate::queryparser::classic::query_parser::QueryParser) uses
 /// [`ConstantScoreBlendedRewrite`] by default.
@@ -71,14 +69,12 @@ pub trait MultiTermQuery: QueryBase + Clone {
   type TermsEnum<T>: TermsEnum<PostingsEnum = TermsPosting<T>>
   where
     T: Terms;
-  /// Construct the enumeration to be used, expanding the pattern term. This method should only be
-  /// called if the field exists (ie, implementations can assume the field does exist). This method
-  /// should not return `None` (should instead return [`EmptyTermsEnum`](crate::core::index::terms_enum::EmptyTermsEnum) if no terms match). The
-  /// [`TermsEnum`] must already be positioned to the first matching term. The given
-  /// [`AttributeSource`](crate::core::util::attribute_source::AttributeSource) is passed by the
-  /// [`RewriteMethod`] to share information
-  /// between segments; for example, top-terms rewrite implementations use it to share maximum
-  /// competitive boosts.
+  /// Expands the pattern over the terms of an existing field. The first
+  /// call to `next` should yield the first matching term. If no terms match,
+  /// return an empty iterator, such as [`EmptyTermsEnum`](crate::core::index::terms_enum::EmptyTermsEnum).
+  ///
+  /// A top-terms rewrite can share competitive boosts across segments
+  /// by setting a competitive threshold on the term iterator.
   fn get_terms_enum<T>(&self, terms: T) -> Result<Self::TermsEnum<T>>
   where
     T: Terms + Clone;
@@ -101,7 +97,7 @@ pub trait RewriteMethod {
     Q: MultiTermQuery + Into<MultiTermQuerySet>,
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync;
-  /// Returns the [`MultiTermQuery`]s [`TermsEnum`].
+  /// Returns the term iterator for this multi-term query.
   ///
   /// See [`MultiTermQuery::get_terms_enum`].
   fn get_terms_enum<M, T>(&self, query: &M, terms: T) -> Result<<M as MultiTermQuery>::TermsEnum<T>>
@@ -141,9 +137,8 @@ impl RewriteMethod for ConstantScoreBlendedRewrite {
     Ok(MultiTermQueryConstantScoreBlendedWrapper::new(query.clone()).into())
   }
 }
-/// A rewrite method that first creates a private Filter, by visiting each term in sequence and
-/// marking all docs for that term. Matching documents are assigned a constant score equal to the
-/// query's boost.
+/// Visits matching terms in sequence and marks the documents containing each
+/// term. Every matching document receives a constant score equal to the query's boost.
 ///
 /// This method is faster than the BooleanQuery rewrite methods when the number of matched terms
 /// or matched documents is non-trivial. Also, it will never return
@@ -166,6 +161,13 @@ impl RewriteMethod for ConstantScoreRewrite {
   }
 }
 
+/// Filters candidates using sorted or sorted-set doc values. Each matching
+/// document receives a constant score equal to the query boost. This can be
+/// slow on its own but is often efficient alongside a sparse query clause.
+///
+/// For fields without doc values, choose a postings-based rewrite such as
+/// [`ConstantScoreBlendedRewrite`] or [`SCORING_BOOLEAN_REWRITE`], depending
+/// on whether the term scores are useful.
 pub const DOC_VALUES_REWRITE: DocValuesRewriteMethod = DocValuesRewriteMethod;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -405,17 +407,16 @@ impl TopTermsRewrite for TopTermsBlendedFreqScoringRewrite {
   }
 }
 
-/// A rewrite method that first translates each term into [`Occur::Should`] clause
-/// in a [`BooleanQuery`](crate::core::search::boolean_query::BooleanQuery), and keeps the scores as computed by the query.
-///
-/// This rewrite method only uses the top scoring terms so it will not overflow the boolean max
-/// clause count.
+/// Rewrites each selected term as an [`Occur::Should`] clause of a
+/// [`BooleanQuery`](crate::core::search::boolean_query::BooleanQuery). Each
+/// clause scores only its boost. Keeping the highest-scoring terms limits
+/// the number of clauses to the configured maximum.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TopTermsBoostOnlyBooleanQueryRewrite {
   size: usize,
 }
 impl TopTermsBoostOnlyBooleanQueryRewrite {
-  /// Create a [`TopTermsScoringBooleanQueryRewrite`] for at most `size` terms.
+  /// Creates a [`TopTermsBoostOnlyBooleanQueryRewrite`] for at most `size` terms.
   ///
   /// NOTE: if [`index_searcher::get_max_clause_count`] is smaller than `size`, then
   /// it will be used instead.
@@ -490,6 +491,7 @@ use crate::core::search::top_terms_rewrite::TopTermsRewrite;
 use crate::core::search::{blended_term_query, boolean_query, index_searcher};
 pub(crate) use dispatch_multi_term_query;
 
+/// Queries whose matches may span multiple terms in a field.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum MultiTermQuerySet {
   Automaton(AutomatonQuery),
@@ -513,6 +515,7 @@ impl MultiTermQuerySet {
     dispatch_multi_term_query!(self, |query| query.get_field())
   }
 
+  /// Returns the rewrite method used to build the final query.
   pub(crate) fn get_rewrite_method(&self) -> &RewriteMethodEnum {
     dispatch_multi_term_query!(self, |query| query.get_rewrite_method())
   }
@@ -544,6 +547,9 @@ impl QueryBase for MultiTermQuerySet {
     dispatch_multi_term_query!(self, |q| q.create_weight(searcher, score_mode, boost))
   }
 
+  /// Applies the query's rewrite method. To simplify an expansion, return
+  /// a suitable iterator from `get_terms_enum`, for example `SingleTermsEnum`
+  /// when a pattern represents just one term.
   fn rewrite<IRC, SIM>(&self, searcher: &IndexSearcher<IRC, SIM>) -> Result<Option<Query>>
   where
     SIM: Similarity,

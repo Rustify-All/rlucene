@@ -55,6 +55,7 @@ impl SpanPositionCheckQuery {
     }
   }
 
+  /// Returns the span query whose matches are filtered.
   pub(super) fn get_match(&self) -> &SpanQueryEnum {
     &self.match_query
   }
@@ -69,7 +70,13 @@ pub(super) trait SpanPositionCheckQueryBase: SpanQuery + Clone {
   fn position_check(&self) -> &SpanPositionCheckQuery;
   fn position_check_mut(&mut self) -> &mut SpanPositionCheckQuery;
 
-  /// Checks the current position after the wrapped spans returned a valid start position.
+  /// Checks the current match from the wrapped query. Called only after
+  /// [`Spans::next_start_position`] returned a valid position for `spans`.
+  ///
+  /// Return [`AcceptStatus::Yes`] to accept the match, [`AcceptStatus::No`]
+  /// to reject it, or [`AcceptStatus::NoMoreInCurrentDoc`] to reject it
+  /// and continue with the next document.
+  /// See [`DocIdSetIterator::next_doc`](crate::core::search::doc_id_set_iterator::DocIdSetIterator::next_doc).
   fn accept_position<S: Spans>(&self, spans: &S) -> AcceptStatus;
 
   /// Wraps this query's concrete filter in the shared span cursor.
@@ -193,6 +200,7 @@ impl SpanPositionCheckQuery {
 }
 
 impl PartialEq for SpanPositionCheckQuery {
+  /// The shared position checks are equal if their wrapped queries are equal.
   fn eq(&self, other: &Self) -> bool {
     self.match_query == other.match_query
   }

@@ -247,6 +247,7 @@ where
     let mut leaf = TermOrdValLeafComparator {
       terms_index: Box::new(terms_index),
       bottom_same_reader: false,
+      // Cache the queue bottom's ordinal in this leaf for repeated comparisons.
       bottom_ord: -1,
       top_same_reader,
       top_ord,
@@ -256,6 +257,7 @@ where
       single_valued,
     };
 
+    // Recompute the bottom ordinal when moving to a new term dictionary.
     if let Some(bottom_slot) = comparator.bottom_slot {
       leaf.set_bottom(bottom_slot, comparator)?;
     }
@@ -361,8 +363,7 @@ where
           max_ord = i32::MAX;
         }
       } else if self.bottom_same_reader {
-        // If there is no tie breaker, we can start ignoring values that compare equal to the
-        // current top value too.
+        // With no tie-breaker, a value equal to the current bottom cannot compete.
         max_ord = if comparator.single_sort {
           self.bottom_ord - 1
         } else {
@@ -381,8 +382,7 @@ where
           min_ord = -1;
         }
       } else if self.bottom_same_reader {
-        // If there is no tie breaker, we can start ignoring values that compare equal to the
-        // current top value too.
+        // With no tie-breaker, a value equal to the current bottom cannot compete.
         min_ord = if comparator.single_sort {
           self.bottom_ord + 1
         } else {
@@ -475,6 +475,7 @@ where
             self.bottom_ord = -ord - 2;
             self.bottom_same_reader = false;
           } else {
+            // An exact term match lets the slot use this reader's ordinal directly.
             self.bottom_ord = ord;
             self.bottom_same_reader = true;
             comparator.reader_gen[bottom_slot] = comparator.current_reader_gen;
@@ -687,6 +688,7 @@ where
       // The deque holds the postings for one contiguous range of ords.
       let count = self.postings.len() as i32;
       debug_assert!(self.first_postings_ord <= min_ord);
+      // Trim ordinals no longer competitive at either end before rebuilding the disjunction.
       let remove = (min_ord - self.first_postings_ord).clamp(0, count);
       drop(self.postings.drain(..remove as usize));
       self.first_postings_ord += remove;

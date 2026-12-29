@@ -79,7 +79,7 @@ pub(crate) static TYPE_: LazyLock<FieldType> = LazyLock::new(|| {
 /// Finding all documents within a range at search time is efficient. Multiple values for the same
 /// field in one document is allowed.
 ///
-/// This field defines static factory methods for common operations:
+/// The following associated functions cover common operations.
 ///
 /// * [`Self::new_box_query`] for matching points within a bounding box.
 /// * [`Self::new_distance_query`] for matching points within a specified distance.
@@ -134,6 +134,8 @@ impl LatLonPoint {
         return Err(LuceneError::illegal_state("should not be here"));
       },
     };
+    // TODO: Weigh the extra precision of quantizing f64 coordinates against the simpler
+    // round-trip semantics of accepting f32 coordinates directly.
     let latitude_encoded = GeoEncodingUtils::encode_latitude(latitude)?;
     let longitude_encoded = GeoEncodingUtils::encode_longitude(longitude)?;
     NumericUtils::int_to_sortable_bytes(latitude_encoded, bytes, 0);
@@ -173,8 +175,7 @@ impl LatLonPoint {
 
   /// Checks field information and returns an error if it is definitely not a [`LatLonPoint`].
   pub(crate) fn check_compatible(field_info: &FieldInfo) -> Result<()> {
-    // point/dv properties could be "unset", if you e.g. used only StoredField with this same name
-    // in the segment.
+    // A segment containing only a stored field with this name may have no point dimensions.
     if field_info.get_point_dimension_count() != 0
       && field_info.get_point_dimension_count() != TYPE_.point_dimension_count()
     {
@@ -222,11 +223,16 @@ impl LatLonPoint {
     max_longitude: f64,
   ) -> Result<Query> {
     let mut min_longitude = min_longitude;
+    // The encoded grid stops just short of 90 degrees latitude and 180 degrees longitude. A
+    // lower latitude bound of 90 therefore excludes every point.
+    // TODO: Should rounding up to an unrepresentable coordinate return an error so callers
+    // cannot silently widen the box?
     if min_latitude == 90.0 {
       return Ok(
         MatchNoDocsQuery::with_reason("LatLonPoint.newBoxQuery with minLatitude=90.0").into(),
       );
     }
+    // A longitude interval containing only the positive endpoint is empty on this grid.
     if min_longitude == 180.0 {
       if max_longitude == 180.0 {
         return Ok(
@@ -236,6 +242,7 @@ impl LatLonPoint {
           .into(),
         );
       } else if max_longitude < min_longitude {
+        // A wrapped interval starting at the dateline resumes at the lowest encoded longitude.
         min_longitude = -180.0;
       }
     }
@@ -243,14 +250,18 @@ impl LatLonPoint {
     let lower = LatLonPoint::encode_ceil(min_latitude, min_longitude)?;
     let upper = LatLonPoint::encode(max_latitude, max_longitude)?;
 
+    // Split a wrapped interval into two boxes and combine them at constant score. A
+    // multi-valued document may match both halves.
     if max_longitude < min_longitude {
       let mut q = Builder::new();
 
+      // For 179 to -179 degrees, the first box extends from the lowest longitude to -179.
       let mut left_open = lower.clone();
       NumericUtils::int_to_sortable_bytes(i32::MIN, &mut left_open, BitUtil::INT_BYTES);
       let left = Self::new_box_internal(field, left_open, upper.clone())?;
       q.add(left, Occur::Should)?;
 
+      // The second extends from 179 to the highest longitude. Both keep the latitude bounds.
       let mut right_open = upper;
       NumericUtils::int_to_sortable_bytes(i32::MAX, &mut right_open, BitUtil::INT_BYTES);
       let right = Self::new_box_internal(field, lower, right_open)?;
@@ -455,6 +466,8 @@ impl LatLonPoint {
     IRC: IndexReaderContext,
     IndexSearcher<IRC, SIM>: Sync,
   {
+    // TODO: Define how nearest-neighbor hits should be counted for documents with multiple
+    // points.
     GeoUtils::check_latitude(latitude)?;
     GeoUtils::check_longitude(longitude)?;
 
@@ -485,6 +498,7 @@ impl LatLonPoint {
       latitude, longitude, &readers, &live_docs, &doc_bases, n as usize,
     )?;
 
+    // Return each hit's distance as its sort value.
     let mut score_docs = Vec::with_capacity(hits.len());
     for hit in hits {
       let hit_distance = SloppyMath::haversin_meters_from_sort_key(hit.distance_sort_key);

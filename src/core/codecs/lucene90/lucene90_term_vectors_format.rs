@@ -110,6 +110,7 @@ pub struct Lucene90TermVectorsFormat {
 }
 
 impl Lucene90TermVectorsFormat {
+  /// Creates the Lucene 9.0 term vectors format with fast LZ4 compression.
   pub fn new() -> Result<Self> {
     let base = Lucene90CompressingTermVectorsFormat::new(
       "Lucene90TermVectorsData",

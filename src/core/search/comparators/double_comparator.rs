@@ -142,6 +142,7 @@ impl FieldComparator for DoubleComparator {
     self.base.set_single_sort();
   }
 }
+/// Compares `f64` values for one leaf and skips noncompetitive documents.
 pub struct DoubleLeafComparator<
   LR,
   D = FieldDoubleValues<NumericLeafComparatorDocValues<LR>, DoubleBitsDecoder>,

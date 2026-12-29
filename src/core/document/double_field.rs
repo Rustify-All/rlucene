@@ -71,7 +71,7 @@ pub static FIELD_TYPE_STORED: LazyLock<FieldType> = LazyLock::new(|| {
 /// indexes the field for fast range filters. If you need more fine-grained control, use
 /// [`DoublePoint`], [`DoubleDocValuesField`](crate::core::document::double_doc_values_field::DoubleDocValuesField) and [`StoredField`](crate::core::document::stored_field::StoredField).
 ///
-/// This field defines static factory methods for creating common queries:
+/// Use the following associated functions to build queries.
 ///
 /// * [`new_exact_query`](Self::new_exact_query) for matching an exact 1D point.
 /// * [`new_range_query`](Self::new_range_query) for matching a 1D range.

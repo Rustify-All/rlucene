@@ -139,6 +139,7 @@ impl<S> SortedDocIDMerger<S> {
     }
     for (index, sub) in self.subs.iter_mut().enumerate().skip(1) {
       let mapped_doc_id = sub.next_mapped_doc(context)?;
+      // Omit a subreader if every document in it was deleted.
       if mapped_doc_id != NO_MORE_DOCS {
         self.queue.add(QueuedSub {
           index,

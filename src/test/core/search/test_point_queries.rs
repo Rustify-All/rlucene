@@ -80,6 +80,7 @@ use std::vec;
 #[allow(dead_code)] // for quick search
 pub struct TestPointQueries;
 
+// Vary the center and width of the random value domain to exercise narrow ranges too.
 struct PointValueRange {
   value_mid: i64,
   value_range: i64,
@@ -626,6 +627,7 @@ fn test_all_equal() -> Result<()> {
 #[test]
 fn test_random_longs_tiny() -> Result<()> {
   let mut random = random();
+  // Keep all points in one BKD leaf for this case.
   do_test_random_longs(&mut random, 10)
 }
 #[test]
@@ -653,6 +655,7 @@ where
   let mut id = 0;
   for ord in 0..num_values {
     if ord > 0 && random.random_range(0..100) < same_value_pct {
+      // Reuse an earlier value to create ties.
       values[ord] = values[random.random_range(0..ord)];
     } else {
       values[ord] = random_value(random);
@@ -682,12 +685,14 @@ fn test_long_encode() -> Result<()> {
 
   Ok(())
 }
+// Check the point query against the original long values.
 fn verify_longs<R>(random: &mut R, values: &[i64], ids: Option<&[usize]>) -> Result<()>
 where
   R: Rng + ?Sized,
 {
   let mut iwc = new_index_writer_config(random)?;
 
+  // Avoid quadratic merging by increasing the flush size with the input size.
   let mbd = iwc.get_max_buffered_docs();
   let min_buffered_docs = (values.len() / 100) as i32;
   if mbd != -1 && mbd < min_buffered_docs {
@@ -705,6 +710,8 @@ where
     new_directory_shared(random)?
   };
 
+  // Often leave no values missing. An inverse BKD visitor requires exactly one point per document
+  // and cannot be selected if even one document lacks a point.
   let missing_pct = if random.random_bool(0.5) {
     0
   } else {
@@ -837,6 +844,8 @@ where
               && values[id] >= lower
               && values[id] <= upper;
 
+            // Both the range query and the reference compare the exact indexed integers, so they
+            // must agree on every document.
             if hits.get(doc_id as usize)? != expected {
               failed.store(true, Ordering::SeqCst);
               return Err(LuceneError::illegal_state(format!(
@@ -896,8 +905,10 @@ where
   let mut id = 0;
   for ord in 0..num_values {
     if ord > 0 && random.random_range(0..100) < same_value_pct {
+      // Reuse all dimensions of a previously generated point.
       doc_values.push(doc_values[random.random_range(0..ord)].clone());
     } else {
+      // Generate fresh bytes for each dimension.
       let mut values = Vec::with_capacity(num_dims);
       for _ in 0..num_dims {
         let mut value = vec![0u8; num_bytes_per_dim];
@@ -913,6 +924,7 @@ where
     }
   }
 
+  // Verify the indexed points against the original byte arrays.
   verify_binary(random, &doc_values, &ids, num_bytes_per_dim)
 }
 
@@ -930,6 +942,7 @@ where
   let num_dims = doc_values[0].len();
   let bytes_per_dim = doc_values[0][0].len();
 
+  // Tiny flushes on a large input could make merging quadratic.
   let mbd = iwc.get_max_buffered_docs();
   let min_buffered_docs = (doc_values.len() / 100) as i32;
   if mbd != -1 && mbd < min_buffered_docs {
@@ -1099,6 +1112,7 @@ where
 }
 fn matches(bytes_per_dim: usize, lower: &[Vec<u8>], upper: &[Vec<u8>], value: &[Vec<u8>]) -> bool {
   for dim in 0..value.len() {
+    // A point below the lower bound or above the upper bound in any dimension is outside the box.
     if value[dim][0..bytes_per_dim] < lower[dim][0..bytes_per_dim]
       || value[dim][0..bytes_per_dim] > upper[dim][0..bytes_per_dim]
     {
@@ -1501,7 +1515,7 @@ fn test_wrong_num_dims() -> Result<()> {
 
   let r = w.get_reader(&mut random)?;
 
-  // no wrapping, else the exc might happen in executor thread:
+  // Construct the searcher directly so this thread receives the validation error.
   let searcher = index_searcher::from_reader(r)?;
 
   let point = [[0u8; 8], [0u8; 8]];
@@ -1543,7 +1557,7 @@ fn test_wrong_num_bytes() -> Result<()> {
 
   let r = w.get_reader(&mut random)?;
 
-  // no wrapping, else the exc might happen in executor thread:
+  // Construct the searcher directly so this thread receives the validation error.
   let searcher = index_searcher::from_reader(r)?;
 
   let point = [[0u8; 10]];
@@ -1584,8 +1598,7 @@ fn test_all_point_docs_were_deleted_and_then_merged_again() -> Result<()> {
     w.add_document(doc)?;
   }
 
-  // Add document that won't be deleted to avoid IW dropping
-  // segment below since it's 100% deleted:
+  // Keep a live document in the segment so deleting id 0 cannot remove the entire segment.
   w.add_document(Document::new())?;
   w.commit()?;
 
@@ -1869,6 +1882,8 @@ fn test_random_point_in_set_query() -> Result<()> {
 
   Ok(())
 }
+// TODO: Consider adding a multidimensional set query constructor to the point types if needed
+// outside these tests.
 fn new_multi_dim_int_set_query(field: &str, num_dims: usize, values_in: &[i32]) -> Result<Query> {
   if !values_in.len().is_multiple_of(num_dims) {
     return Err(LuceneError::illegal_argument(format!(
@@ -1878,6 +1893,7 @@ fn new_multi_dim_int_set_query(field: &str, num_dims: usize, values_in: &[i32]) 
     )));
   }
 
+  // Pack each group of coordinates into one point.
   let mut packed_values = Vec::with_capacity(values_in.len() / num_dims);
   for i in 0..values_in.len() / num_dims {
     let mut packed_value = vec![0u8; num_dims * std::mem::size_of::<i32>()];
@@ -1891,6 +1907,7 @@ fn new_multi_dim_int_set_query(field: &str, num_dims: usize, values_in: &[i32]) 
     packed_values.push(packed_value);
   }
 
+  // Supply the packed points in byte order.
   packed_values.sort();
 
   Ok(
@@ -2230,6 +2247,7 @@ fn test_basic_point_in_set_query() -> Result<()> {
 }
 
 #[test]
+/// Arrays and vectors of primitive point values should produce equal set queries.
 fn test_point_int_set_boxed() -> Result<()> {
   assert_eq!(
     IntPoint::new_set_query("foo", [1, 2, 3])?,
@@ -2982,6 +3000,7 @@ fn test_range_optimizes_if_all_points_match() -> Result<()> {
   let leaf = &searcher.get_leaf_contexts()?[0];
   let mut supplier = weight.scorer_supplier(leaf, &searcher)?.unwrap();
   let _scorer = supplier.get(i64::MAX, leaf, &searcher)?;
+  // Missing points rule out the shortcut that matches the entire leaf.
   assert!(!matches!(supplier.inner, SupplierNode::PointAll(_)));
 
   w.close(&mut random)?;
@@ -3366,6 +3385,7 @@ fn test_inverse_point_range() -> Result<()> {
   let w = IndexWriter::new(dir.clone(), new_index_writer_config(&mut random)?)?;
 
   let num_dims = random.random_range(1..=3);
+  // Build enough points for multiple BKD leaves inside a single segment.
   let num_docs = at_least(
     &mut random,
     (10 * BKDConfig::DEFAULT_MAX_POINTS_IN_LEAF_NODE) as i32,

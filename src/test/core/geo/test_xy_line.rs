@@ -24,18 +24,21 @@ use std::hash::{Hash, Hasher};
 #[allow(dead_code)] // for quick search
 struct TestXYLine;
 
+// Lucene rejects a missing x array when constructing a line.
 #[test]
 #[ignore = "Java-only: Rust coordinate vectors cannot be null"]
 fn test_line_null_xs() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// Lucene rejects a missing y array when constructing a line.
 #[test]
 #[ignore = "Java-only: Rust coordinate vectors cannot be null"]
 fn test_polygon_null_ys() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+/// A line needs at least two points.
 #[test]
 fn test_line_enough_points() {
   let err = XYLine::new(vec![18.0], vec![-66.0]);
@@ -48,6 +51,7 @@ fn test_line_enough_points() {
   }
 }
 
+/// Rejects x and y coordinate vectors of different lengths.
 #[test]
 fn test_lines_bogus() {
   let err = XYLine::new(
@@ -63,6 +67,7 @@ fn test_lines_bogus() {
   }
 }
 
+/// Rejects NaN coordinates.
 #[test]
 fn test_line_nan() {
   let err = XYLine::new(
@@ -78,6 +83,7 @@ fn test_line_nan() {
   }
 }
 
+/// Rejects positive infinite coordinates.
 #[test]
 fn test_line_positive_infinite() {
   let err = XYLine::new(
@@ -93,6 +99,7 @@ fn test_line_positive_infinite() {
   }
 }
 
+/// Rejects negative infinite coordinates.
 #[test]
 fn test_line_negative_infinite() {
   let err = XYLine::new(
@@ -108,6 +115,7 @@ fn test_line_negative_infinite() {
   }
 }
 
+/// Checks equality and hash consistency for copies and distinct geometries.
 #[test]
 fn test_equals_and_hash_code() -> Result<()> {
   let mut rng = random();

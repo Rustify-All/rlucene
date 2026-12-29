@@ -50,9 +50,12 @@ impl GradientFormatter {
   /// [`QueryScorer::get_max_term_weight`](super::query_scorer::QueryScorer::get_max_term_weight)
   /// can be used to calibrate the scoring scale.
   ///
-  /// For both foreground and background, supply a minimum hex color for
-  /// zero scores, e.g. `#FFFFFF` (white), and a maximum hex color for the
-  /// highest scores, e.g. `#000000` (black). Use `None` if no color is required.
+  /// - `min_foreground_color` and `min_background_color` are the hex colors
+  ///   for an IDF score of zero, for example `#FFFFFF` (white).
+  /// - `max_foreground_color` and `max_background_color` are the hex colors
+  ///   for the highest IDF scores, for example `#000000` (black).
+  ///
+  /// Use `None` for both endpoints to omit the foreground or background color.
   pub fn new(
     max_score: f32,
     min_foreground_color: Option<&str>,
@@ -60,7 +63,7 @@ impl GradientFormatter {
     min_background_color: Option<&str>,
     max_background_color: Option<&str>,
   ) -> Result<Self> {
-    // Java substring indexes UTF-16 units. An unpaired surrogate in a color
+    // Color component offsets count UTF-16 units. An unpaired surrogate in a color
     // component must fail the same digit check as any other non-hex character.
     let component = |color: &str, start: usize, end: usize| {
       if color.is_ascii() {
@@ -139,7 +142,7 @@ impl GradientFormatter {
     }
     // self.corpus_reader = corpus_reader;
     formatter.max_score = max_score;
-    // total_num_docs = corpus_reader.num_docs();
+    // The supplied maximum score is sufficient to scale colors without a document count.
     Ok(formatter)
   }
 }
@@ -222,14 +225,15 @@ impl GradientFormatter {
     ]
   }
 
-  /// Converts a hex string into an integer. Signed radix parsing assumes
+  /// Converts a hex string into an integer. [`i32::from_str_radix`] assumes
   /// nonnegative input unless preceded by a minus sign. This method reads
   /// two's complement instead. Eight hex digits can therefore restore a
-  /// negative integer written by `Integer.toHexString()`, but a signed
-  /// representation such as `-FF` is not accepted.
+  /// negative `i32` written with `format!("{x:X}")`. A signed representation
+  /// such as `-FF` is invalid.
   ///
-  /// Accepts up to 16 upper- or lowercase hexadecimal digits. Returns a
-  /// number format error for longer strings or invalid hexadecimal digits.
+  /// Accepts up to 16 UTF-16 code units of upper- or lowercase hex digits
+  /// (`0-9`, `a-f`, `A-F` and their supported Unicode equivalents). Returns a
+  /// number format error for longer strings or invalid digits.
   pub fn hex_to_int(hex: &str) -> Result<i32> {
     let len = hex.encode_utf16().count();
     if len > 16 {

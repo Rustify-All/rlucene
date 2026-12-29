@@ -29,6 +29,7 @@ impl BitMixer {
   pub const PHI_C64: u64 = 0x9e3779b97f4a7c15;
   /// Mix a `u8` key using simple multiplication by PHI_C32.
   pub fn mix_u8(key: u8) -> u32 {
+    // The byte-sized key domain needs only a multiplicative mix.
     (key as u32).wrapping_mul(Self::PHI_C32)
   }
 

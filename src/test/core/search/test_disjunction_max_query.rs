@@ -65,6 +65,7 @@ use std::sync::{Arc, LazyLock};
 
 #[allow(dead_code)] //for quick search
 struct TestDisjunctionMaxQuery;
+/// Tolerance for comparing floating-point scores. Zero requires an exact match.
 const SCORE_COMP_THRESH: f32 = 0.0000f32;
 static LIGHT_SEARCHER: LazyLock<Arc<DefaultIndexSearchLR<SearchSimilarity>>> =
   LazyLock::new(|| {
@@ -106,6 +107,8 @@ where
   non_analyzed_type.set_tokenized(false)?;
 
   {
+    // The headline (hed) has more weight than the secondary field (dek). Document 1 matches only
+    // elephant, in both fields.
     let mut d1 = Document::new();
     d1.add(new_field(
       random,
@@ -133,6 +136,7 @@ where
 
   // d2
   {
+    // Document 2 adds albino in the secondary field, matching both query terms.
     let mut d2 = Document::new();
     d2.add(new_field(
       random,
@@ -167,6 +171,7 @@ where
 
   // d3
   {
+    // Document 3 matches both terms in the more important headline.
     let mut d3 = Document::new();
     d3.add(new_field(
       random,
@@ -194,6 +199,7 @@ where
 
   // d4
   {
+    // Document 4 also repeats albino in the secondary field for the strongest match.
     let mut d4 = Document::new();
     d4.add(new_field(
       random,
@@ -507,6 +513,7 @@ fn test_boolean_optional_no_tiebreaker() -> Result<()> {
   assert_eq!(4, h.len(), "4 docs should match {}", q.to_string("")?);
 
   let score = h[0].score;
+  // Compare the tied scores up to, but excluding, the weaker final hit.
   for (i, sd) in h.iter().enumerate().skip(1).take(h.len().saturating_sub(2)) {
     assert!(
       (score - sd.score).abs() <= SCORE_COMP_THRESH,
@@ -762,6 +769,7 @@ fn test_disjunct_order_and_equals() -> Result<()> {
   let mut random = random();
   let _s = set_up(&mut random)?;
 
+  // Equality is independent of disjunct insertion order.
   let sub1: Query = tq("hed", "albino").into();
   let sub2: Query = tq("hed", "elephant").into();
 
@@ -778,6 +786,7 @@ fn test_to_string_order_matters() -> Result<()> {
   let mut random = random();
   let _s = set_up(&mut random)?;
 
+  // As in the interval disjunction test, use enough clauses to expose unstable display order.
   let clause_nbr = random.random_range(4..=25);
 
   let mut terms = Vec::with_capacity(clause_nbr);
@@ -830,6 +839,7 @@ fn test_explain_match() -> Result<()> {
   let explanation = weight.explain(ctx, 1, &s)?;
 
   assert_eq!("max of:", explanation.get_description());
+  // Both subqueries match, so both explanations should be present.
   assert_eq!(2, explanation.get_details().len());
 
   Ok(())
@@ -853,6 +863,7 @@ fn test_explain_no_match() -> Result<()> {
   let explanation = weight.explain(ctx, 1, &s)?;
 
   assert_eq!("No matching clause", explanation.get_description());
+  // Neither subquery matches. Explain both failures.
   assert_eq!(2, explanation.get_details().len());
 
   Ok(())
@@ -877,6 +888,7 @@ fn test_explain_match_one_non_matching_subquery_not_included_in_explanation() ->
   let explanation = weight.explain(ctx, 1, &s)?;
 
   assert_eq!("max of:", explanation.get_description());
+  // Only the first subquery matches. The unsuccessful alternative should be omitted.
   assert_eq!(1, explanation.get_details().len());
 
   Ok(())
@@ -892,6 +904,7 @@ where
   let iwc = IndexWriterConfig::with_analyzer(analyzer)?;
   let writer = IndexWriter::new(dir.clone(), iwc)?;
 
+  // Use more documents in nightly runs so some postings lists have skip data.
   let num_docs = if is_night_mode() {
     at_least(random, 1000)
   } else {

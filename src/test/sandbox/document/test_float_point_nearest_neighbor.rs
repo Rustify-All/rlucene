@@ -67,8 +67,8 @@ fn test_nearest_neighbor_with_deleted_docs() -> Result<()> {
   w.add_document(&mut random, doc)?;
 
   let r = w.get_reader(&mut random)?;
-  // Can't wrap because we require Lucene60PointsFormat directly but e.g. ParallelReader wraps
-  // with its own points impl:
+  // Use the codec's point values directly. A wrapper such as a parallel reader
+  // may supply its own point implementation.
   let s = new_searcher_with_wrap(&mut random, r, false)?;
   let hits = FloatPointNearestNeighbor::nearest(&s, "point", 1, [40.0, 50.0])?;
   let hit = hits.score_docs()[0].as_field().unwrap();
@@ -87,8 +87,8 @@ fn test_nearest_neighbor_with_deleted_docs() -> Result<()> {
 
   w.delete_documents_with_terms(&mut random, vec![Term::from_text("id", "0")])?;
   let r = w.get_reader(&mut random)?;
-  // Can't wrap because we require Lucene60PointsFormat directly but e.g. ParallelReader wraps
-  // with its own points impl:
+  // Use the codec's point values directly. A wrapper such as a parallel reader
+  // may supply its own point implementation.
   let s = new_searcher_with_wrap(&mut random, r, false)?;
   let hits = LatLonPoint::nearest(&s, "point", 40.0, 50.0, 1)?;
   let hit = hits.score_docs()[0].as_field().unwrap();
@@ -125,8 +125,8 @@ fn test_nearest_neighbor_with_all_deleted_docs() -> Result<()> {
   w.add_document(&mut random, doc)?;
 
   let r = w.get_reader(&mut random)?;
-  // Can't wrap because we require Lucene60PointsFormat directly but e.g. ParallelReader wraps
-  // with its own points impl:
+  // Use the codec's point values directly. A wrapper such as a parallel reader
+  // may supply its own point implementation.
   let s = new_searcher_with_wrap(&mut random, r, false)?;
   let hits = FloatPointNearestNeighbor::nearest(&s, "point", 1, [40.0, 50.0])?;
   let hit = hits.score_docs()[0].as_field().unwrap();
@@ -146,8 +146,8 @@ fn test_nearest_neighbor_with_all_deleted_docs() -> Result<()> {
   w.delete_documents_with_terms(&mut random, vec![Term::from_text("id", "0")])?;
   w.delete_documents_with_terms(&mut random, vec![Term::from_text("id", "1")])?;
   let r = w.get_reader(&mut random)?;
-  // Can't wrap because we require Lucene60PointsFormat directly but e.g. ParallelReader wraps
-  // with its own points impl:
+  // Use the codec's point values directly. A wrapper such as a parallel reader
+  // may supply its own point implementation.
   let s = new_searcher_with_wrap(&mut random, r, false)?;
   assert_eq!(
     0,
@@ -176,8 +176,8 @@ fn test_tie_break_by_doc_id() -> Result<()> {
   w.add_document(doc)?;
 
   let r = directory_reader::open_from_writer(&w)?;
-  // Can't wrap because we require Lucene60PointsFormat directly but e.g. ParallelReader wraps
-  // with its own points impl:
+  // Use the codec's point values directly. A wrapper such as a parallel reader
+  // may supply its own point implementation.
   let s = new_searcher_with_wrap(&mut random, r, false)?;
   let hits = FloatPointNearestNeighbor::nearest(&s, "point", 2, [45.0, 50.0])?;
   assert_eq!(
@@ -216,8 +216,8 @@ fn test_nearest_neighbor_with_no_docs() -> Result<()> {
   let iwc = get_index_writer_config(&mut random)?;
   let w = RandomIndexWriter::with_config(&mut random, dir.clone(), iwc);
   let r = w.get_reader(&mut random)?;
-  // Can't wrap because we require Lucene60PointsFormat directly but e.g. ParallelReader wraps
-  // with its own points impl:
+  // Use the codec's point values directly. A wrapper such as a parallel reader
+  // may supply its own point implementation.
   let s = new_searcher_with_wrap(&mut random, r, false)?;
   assert_eq!(
     0,
@@ -272,8 +272,8 @@ fn test_nearest_neighbor_random() -> Result<()> {
   if cfg!(feature = "test_log_verbose") {
     println!("TEST: reader={r}");
   }
-  // Can't wrap because we require Lucene60PointsFormat directly but e.g. ParallelReader wraps
-  // with its own points impl:
+  // Use the codec's point values directly. A wrapper such as a parallel reader
+  // may supply its own point implementation.
   let s = new_searcher_with_wrap(&mut random, r, false)?;
   let iters = at_least(&mut random, 100);
   for iter in 0..iters {
@@ -289,7 +289,7 @@ fn test_nearest_neighbor_random() -> Result<()> {
       *value = f;
     }
 
-    // Dumb brute force search to get the expected result:
+    // Compute the expected result by brute force.
     let mut expected_hits = Vec::with_capacity(num_points);
     for (id, point) in values.iter().enumerate() {
       expected_hits.push(NearestHit {

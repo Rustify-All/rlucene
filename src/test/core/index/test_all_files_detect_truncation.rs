@@ -73,8 +73,8 @@ where
   let mut conf = new_index_writer_config_with_analyzer(random, analyzer)?;
   conf.set_codec(TestUtil::get_default_codec());
 
-  // Disable CFS 80% of the time so we can truncate individual files, but the other 20% of the
-  // time we test truncation of .cfs/.cfe too:
+  // Disable compound files to exercise truncation of individual files. The other variant lets the
+  // configuration choose compound files, so it can also cover .cfs and .cfe.
   if !cfs {
     conf.set_use_compound_file(false);
     conf
@@ -176,8 +176,7 @@ where
         let footer_result = IOUtils::use_or_suppress_result(footer_result, input.close());
         match footer_result {
           Ok(_) => {
-            // In some rare cases, the codec footer would still appear as correct even though the
-            // file has been truncated. We just skip the test is this rare case.
+            // Skip this truncation if the shortened file happens to end in a valid-looking footer.
             return Ok(());
           },
           Err(error) if matches!(error.kind(), LuceneErrorKind::CorruptIndex(_)) => {

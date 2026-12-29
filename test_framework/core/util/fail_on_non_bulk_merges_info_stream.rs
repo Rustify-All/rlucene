@@ -28,6 +28,8 @@ impl CloseableRef for FailOnNonBulkMergesInfoStream {
 }
 
 impl InfoStream for FailOnNonBulkMergesInfoStream {
+  // TODO: Forward messages to a wrapped stream as well so verbose diagnostics stay
+  // available.
   fn message(&self, _component: &str, message: &str) -> Result<()> {
     assert!(!message.contains("non-bulk merges"));
     Ok(())

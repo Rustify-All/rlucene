@@ -24,7 +24,10 @@ use crate::core::util::bkd::bkd_util::{BKDUtil, ByteArrayPredicate};
 #[cfg(test)]
 pub(crate) const RUNTIME_BKD_WIDTH: usize = usize::MAX;
 
-/// `N` is 4 or 8 for the fixed-width paths, and 0 for other widths.
+/// Compares one packed BKD dimension at a time. The fixed-width paths use
+/// `N = 8` for long and double points and `N = 4` for integer, float and
+/// latitude/longitude points and shapes. Other widths use `N = 0` and the
+/// runtime byte count.
 #[derive(Clone, Copy)]
 pub(crate) struct BKDBytes<const N: usize> {
   num_bytes: usize,
@@ -46,6 +49,7 @@ impl<const N: usize> BKDBytes<N> {
 }
 
 impl<const N: usize> ByteArrayComparator for BKDBytes<N> {
+  /// Compares the configured number of bytes at each offset in unsigned order.
   fn compare(&self, a: &[u8], a_i: usize, b: &[u8], b_i: usize) -> i32 {
     #[cfg(not(test))]
     let width = N;
@@ -63,6 +67,8 @@ impl<const N: usize> ByteArrayComparator for BKDBytes<N> {
   }
 }
 
+/// Computes the number of common leading bytes in two dimension values
+/// starting at the supplied offsets, up to the configured width.
 pub(crate) struct BKDPrefix<const N: usize>(pub(crate) BKDBytes<N>);
 
 impl<const N: usize> ByteArrayComparator for BKDPrefix<N> {
@@ -81,9 +87,12 @@ impl<const N: usize> ByteArrayComparator for BKDPrefix<N> {
   }
 }
 
+/// Tests whether the two dimension values starting at the supplied offsets
+/// are identical over the configured number of bytes.
 pub(crate) struct BKDEquals<const N: usize>(pub(crate) BKDBytes<N>);
 
 impl<const N: usize> ByteArrayPredicate for BKDEquals<N> {
+  /// Compares one dimension starting at `a_i` and `b_i`.
   fn test(&self, a: &[u8], a_i: usize, b: &[u8], b_i: usize) -> bool {
     #[cfg(not(test))]
     let width = N;

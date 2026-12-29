@@ -17,4 +17,6 @@
 use crate::spatial3d::geom::geo_area_shape::GeoAreaShape;
 
 /// A polygonal area whose edges can be tested for intersection with other shapes.
+///
+/// This API is experimental.
 pub trait GeoPolygon: GeoAreaShape {}

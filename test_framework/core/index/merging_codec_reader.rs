@@ -271,6 +271,7 @@ where
   type PointsReader = CR::PointsReader;
   type KnnVectorsReader = CR::KnnVectorsReader;
 
+  // TODO: Exercise merge-specific readers for other formats as well.
   fn get_fields_reader(&self) -> Result<Option<Self::StoredFieldsReader>> {
     match self.in_.get_fields_reader()? {
       Some(reader) => {

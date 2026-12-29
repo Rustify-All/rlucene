@@ -14,6 +14,31 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! The logical representation of documents for indexing and searching, with
+//! utilities for working with documents and their fields.
+//!
+//! # Documents and indexable fields
+//!
+//! A [`Document`](document::Document) is a collection of
+//! [`IndexableField`](crate::core::index::indexable_field::IndexableField) values.
+//! Each field represents content to index or store. Its properties determine how
+//! Lucene handles the content, including whether to index, tokenize or store it.
+//! See [`Field`](field::Field) for details. Documents are commonly described as
+//! collections of fields even when the concrete field types differ.
+//!
+//! # Working with documents
+//!
+//! The application creates a document from its input, whether a Word document,
+//! plain text, a PDF, an Excel spreadsheet or some other format. It decides how
+//! to extract the content and map it to fields. Other projects provide tools to
+//! help convert files to Lucene documents.
+//!
+//! [`DateTools`](date_tools::DateTools) makes dates and times searchable.
+//! [`IntPoint`](int_point::IntPoint), [`LongPoint`](long_point::LongPoint),
+//! [`FloatPoint`](float_point::FloatPoint) and [`DoublePoint`](double_point::DoublePoint)
+//! index numbers, including dates represented as numbers, for fast range queries
+//! with [`PointRangeQuery`](crate::core::search::point_range_query::PointRangeQuery).
+
 pub(crate) mod base_shape_doc_values_query;
 pub mod binary_doc_values_field;
 pub mod binary_point;

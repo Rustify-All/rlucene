@@ -26,75 +26,61 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use parking_lot::Mutex;
 use std::sync::Arc;
 
-/// Disk-based implementation of a [`DocIdSetIterator`] which can return the
-/// index of the current document, i.e. the ordinal of the current document
-/// among the list of documents that this iterator can return. This is useful to
-/// implement sparse doc values by only having to encode values for
-/// documents that actually have a value.
+/// A disk-backed [`DocIdSetIterator`] that also exposes the ordinal of the
+/// current document among those returned by the iterator. Sparse doc values
+/// can use that ordinal to store values only for documents that have them.
 ///
-/// Implementation-wise, this [`DocIdSetIterator`] is inspired by
-/// [`RoaringDocIdSet`](crate::core::util::roaring_doc_id_set::RoaringDocIdSet)
-/// (roaring bitmaps) and encodes ranges of `65536` documents independently,
-/// picking between 3 encodings depending on the density of the range:
+/// # Block encoding
 ///
-/// - [`Method::ALL`]: if the range contains exactly 65536 documents,
-/// - `DENSE`: if the range contains 4096 documents or more; in that case
-///   documents are stored in a bit set,
-/// - `SPARSE`: otherwise, and the lower 16 bits of the doc IDs are stored as
-///   [`DataInput::read_short`].
+/// Following the approach of [`RoaringDocIdSet`](crate::core::util::roaring_doc_id_set::RoaringDocIdSet),
+/// each range of 65,536 document IDs is encoded independently. Empty ranges
+/// have no data block. Each nonempty block starts with a 16-bit block number
+/// and a 16-bit document count minus one. The count determines the encoding.
 ///
-/// Only ranges that contain at least one value are encoded.
+/// - [`Method::ALL`] represents 65,536 documents with just the header.
+/// - [`Method::Dense`] represents 4,096 through 65,535 documents with a bitmap.
+/// - [`Method::Sparse`] stores the low 16 bits of each document ID when fewer
+///   than 4,096 documents are present.
 ///
-/// This implementation uses 6 bytes per document in the worst-case scenario,
-/// which happens when all ranges contain exactly one document.
+/// Excluding the lookup tables and end marker, the worst case is one document
+/// per block, costing six bytes per document.
 ///
-/// To avoid O(n) lookup time complexity (where n is the number of documents),
-/// two lookup tables are used: a lookup table for block offset and index, and a
-/// rank structure for DENSE block index lookups.
+/// # Block lookup
 ///
-/// The lookup table contains `i32` pairs, one pair per block. It allows
-/// for direct jumping to the block, rather than iterating forward from the
-/// current position block-by-block.
+/// To avoid a linear scan, a jump table at the end of the data records two
+/// `i32` values for each logical block.
 ///
-/// Each `i32` pair entry consists of two logical parts:
+/// 1. The number of documents before this block, which fits in a signed
+///    32-bit integer because there are fewer than `2^31` documents.
+/// 2. The byte offset from the start of the block data. Even allowing for
+///    `2^16` block numbers, keeping each block below `2^15` bytes keeps this
+///    offset in range. The largest encoding has a four-byte header, an
+///    8,192-byte bitmap and at most 1,024 bytes of ranks (256 by default).
 ///
-/// - The first `i32` holds the index (number of set bits in the blocks)
-///   up to just before the wanted block. The maximum number of set bits is the
-///   maximum number of documents, which is less than 2^31.
-/// - The second `i32` holds the byte offset into the underlying slice. Since
-///   there is a maximum of 2^16 blocks, the maximum size of any block must not
-///   exceed 2^15 bytes to avoid overflow (2^16 if treated as unsigned). This is
-///   currently safe, with the largest block being DENSE and using 2^13 + 36
-///   bytes.
+/// Empty ranges point to the next nonempty block with the cumulative count
+/// before that block. Each entry costs eight bytes per 65,536 possible IDs,
+/// or one byte per 8,192 IDs. The last entry points to the `NO_MORE_DOCS`
+/// sentinel. The writer omits the table if only one real block and the
+/// sentinel would be addressed.
 ///
-/// The cache overhead is `num_docs / 1024` bytes.
+/// # Dense ranks
 ///
-/// Note: There are 4 types of blocks: [`Method::ALL`], [`Method::Dense`], [`Method::Sparse`], and
-/// non-existing (0 set bits). In the case of non-existing blocks, the entry in
-/// the lookup table has the same index as the previous entry and the offset
-/// points to the next non-empty block.
+/// An optional rank table immediately precedes each dense bitmap to keep the
+/// counts close to the bits. Each two-byte entry counts set bits in this block
+/// strictly before the start of a sub-block. The default sub-block covers
+/// 512 bits (eight 64-bit words), giving 128 entries. The first count is zero.
+/// Even the last sub-block starts below 65,536, so the count fits in 16 bits.
+/// A rank lookup lets an advance resume counting from a nearby boundary.
 ///
-/// The block lookup table is stored at the end of the total block structure.
-///
-/// The rank structure for `DENSE` blocks is an array of byte pairs with one
-/// entry per sub-block (default 512 bits) out of the 65536 bits in the outer
-/// `DENSE` block.
-///
-/// Each rank entry states the number of set bits within the block up to the bit
-/// before the bit positioned at the start of the sub-block. Note that the rank
-/// entry of the first sub-block is always 0, and the last entry can at most be
-/// 65536 - 2 = 65534, so it will always fit into a byte pair (16 bits).
-///
-/// The rank structure for a given `DENSE` block is stored at the beginning of
-/// the block itself, ensuring locality and simplifying block logistics.
-///
-/// # Lucene Internal
+/// This is an internal API.
 pub struct IndexedDISIImpl<I, R>
 where
   I: IndexInput,
   R: RandomAccessInput,
 {
+  // The document blocks, excluding the optional jump table.
   slice: I,
+  // Maps ranges of 65,536 IDs to their starting ordinal and byte offset.
   jump_table: Option<R>,
   jump_table_entry_count: i32,
   dense_rank_power: i8,
@@ -125,6 +111,9 @@ where
   gap: i32,
 }
 
+/// A document ID iterator that exposes the ordinal of each document with a
+/// value. The policy selects the input slice and jump table types. See
+/// [`IndexedDISIImpl`] for the block encoding and lookup algorithm.
 pub type IndexedDISI<I, P> =
   IndexedDISIImpl<<P as IndexedDISIPolicy<I>>::Slice, <P as IndexedDISIPolicy<I>>::JumpTable>;
 
@@ -133,25 +122,14 @@ where
   I: IndexInput,
   R: RandomAccessInput,
 {
-  /// Constructs a new [`IndexedDISI`] instance by reading from the backing
-  /// input data.
+  /// Reads document IDs from `length` bytes starting at `offset` in `index_input`.
+  /// Creates an independent block slice and, when present, a random-access
+  /// view of the jump table. Use [`Self::from_components`] to reuse these views.
   ///
-  /// This method always creates a new `block_slice` and a new
-  /// `jump_table` from the input, to ensure that operations are
-  /// independent from the caller. For re-using existing slices and
-  /// tables, see [`IndexedDISIImpl::from_components`] (if implemented).
-  ///
-  /// # Parameters
-  /// - `input`: The backing input data.
-  /// - `offset`: The starting byte offset of the blocks in the input.
-  /// - `length`: The number of bytes that hold both blocks and the jump
-  ///   table.
-  /// - `jump_table_entry_count`: The number of blocks covered by the jump
-  ///   table. This must match the number returned by `write_bit_set`
-  /// - `dense_rank_power`: The number of doc IDs covered by each rank entry
-  ///   in DENSE blocks, expressed as `2^dense_rank_power`. This must match
-  ///   the value passed to `write_bit_set` when writing.
-  /// - `cost`: Typically the number of logical doc IDs.
+  /// Pass the jump-table entry count returned by the writer and the same
+  /// `dense_rank_power` used at write time. Each rank covers `2^dense_rank_power`
+  /// document IDs, or `-1` disables ranks. The iteration `cost` is typically
+  /// the number of documents with values.
   pub fn new<D>(
     index_input: &D,
     offset: usize,
@@ -182,24 +160,14 @@ where
   I: IndexInput,
   R: RandomAccessInput,
 {
-  /// Constructs an [`IndexedDISI`] using the provided block slice and jump
-  /// table, allowing reuse of existing data structures.  
+  /// Uses an existing block slice and optional jump table, for example to
+  /// reuse the input views when merging norms. [`create_block_slice`] and
+  /// [`create_jump_table`] build these views from the serialized data.
   ///
-  /// This is useful in cases like Lucene80 norms producer's merge instance,
-  /// where reuse improves performance and avoids unnecessary allocations.
-  ///
-  /// # Parameters
-  /// - `block_slice`: The data blocks, typically created using
-  ///   [`create_block_slice`].
-  /// - `jump_table`: The table holding jump data for block skips, typically
-  ///   created using
-  ///   [`create_jump_table`].
-  /// - `jump_table_entry_count`: The number of blocks covered by the jump
-  ///   table. This must match the number returned by `write_bit_set`
-  /// - `dense_rank_power`: The number of doc IDs covered by each rank entry
-  ///   in DENSE blocks, expressed as `2^dense_rank_power`. This must match
-  ///   the value used in `write_bit_set`.
-  /// - `cost`: Typically the number of logical doc IDs.
+  /// `jump_table_entry_count` and `dense_rank_power` must match the writer's
+  /// metadata. Rank powers 7 through 15 cover 128 through 32,768 document
+  /// IDs per entry. Use `-1` for no ranks. The iteration `cost` is typically
+  /// the number of documents with values.
   pub fn from_components(
     block_slice: I,
     jump_table: Option<R>,
@@ -216,6 +184,7 @@ where
       )));
     }
 
+    // Prefetch the first pages of both views. Subsequent reads benefit from read-ahead.
     if block_slice.length()? > 0 {
       block_slice.prefetch(0, 1)?;
     }
@@ -355,6 +324,7 @@ where
     Ok(())
   }
   #[inline(always)]
+  /// Positions the cursor at `target` and returns whether that document has a value.
   pub fn advance_exact(&mut self, target: i32) -> Result<bool> {
     let target_block = ((target as u32) & 0xFFFF_0000) as i32;
     if self.method == Method::Dense
@@ -380,6 +350,8 @@ where
     self.doc = target;
     Ok(found)
   }
+  /// Returns the zero-based ordinal of the current document among documents
+  /// with values. Use this only after a successful advance.
   pub fn index(&self) -> i32 {
     self.index
   }
@@ -551,6 +523,7 @@ impl MethodBehavior for SparseMethod {
     let target_in_block = target & 0xFFFF;
 
     let next_block_index = disi.next_block_index;
+    // Sparse IDs are sorted. A binary search could avoid scanning long runs.
     while disi.index < next_block_index {
       let doc = disi.slice.read_short()? as u16 as i32;
       disi.index += 1;
@@ -585,6 +558,7 @@ impl MethodBehavior for SparseMethod {
       return Ok(disi.exists);
     }
     let next_block_index = disi.next_block_index;
+    // Sparse IDs are sorted. A binary search could avoid scanning long runs.
     while disi.index < next_block_index {
       let doc = disi.slice.read_short()? as u16 as i32;
       disi.index += 1;
@@ -648,6 +622,9 @@ impl MethodBehavior for DenseMethod {
       return Ok(true);
     }
 
+    // No bit remains in the target word. Scan until the next nonzero word.
+    // Rank information could skip empty sub-blocks, but such long empty
+    // runs should be unusual in dense blocks.
     while {
       disi.word_index += 1;
       disi.word_index < 1024
@@ -660,6 +637,7 @@ impl MethodBehavior for DenseMethod {
         return Ok(true);
       }
     }
+    // No set bit remains at or after the target in this dense block.
     Ok(false)
   }
 
@@ -973,7 +951,7 @@ where
   }
 
   fn prefetch(&self, _pos: usize, _len: usize) -> Result<()> {
-    // Not delegating to the wrapped instance on purpose. This is only used for merging.
+    // Deliberately avoid delegating to the shared input. This is only used for merging.
     Ok(())
   }
 }
@@ -1034,44 +1012,26 @@ use crate::core::util::bit_set::BitSet;
 use crate::core::util::bit_set_iterator::BitSetIterator;
 use crate::core::util::fixed_bit_set::FixedBitSet;
 
-// jump-table time/space trade-offs to consider:
-// The block offsets and the block indexes could be stored in more
-// compressed form with two PackedInts or two MonotonicDirectReaders.
-// The DENSE ranks (default 128 shorts = 256 bytes) could likewise be
-// compressed. But as there is at least 4096 set bits in DENSE blocks,
-// there will be at least one rank with 2^12 bits, so it is doubtful if
-// there is much to gain here. The number of docIDs that a single block
-// represents
+// Block offsets and cumulative counts could use two packed or monotonic
+// integer streams. Compressing dense ranks is less promising. At the
+// default spacing they cost only 256 bytes for a block with at least
+// 4,096 documents, and counts can already need more than 12 bits.
+//
+// Number of document IDs represented by one block.
 const BLOCK_SIZE: i32 = 65536;
 // One `i64` contains `i64::BITS` bits.
+// A dense block occupies 1,024 words of 64 bits each.
 const DENSE_BLOCK_LONGS: usize = BLOCK_SIZE as usize / i64::BITS as usize;
 // Every 512 docIDs / 8 longs
 pub const DEFAULT_DENSE_RANK_POWER: i8 = 9;
 pub(crate) const MAX_ARRAY_LENGTH: i32 = (1 << 12) - 1;
-/// Writes the doc IDs from the iterator into the output in logical blocks,
-/// with one block for every 65,536 doc IDs, in monotonically increasing and
-/// gap-less order.
+/// Writes strictly increasing document IDs to `out`, grouping them into
+/// ranges of 65,536 possible IDs. Gaps in the document IDs are allowed.
 ///
-/// DENSE blocks use
-/// [`DEFAULT_DENSE_RANK_POWER`] of 9,
-/// meaning a rank is written every 512 doc IDs (8 longs).
-///
-/// The caller must keep track of:
-/// - The number of jump-table entries (returned by this method),
-/// - The `dense_rank_power` (9 in this method), and provide them when
-///   constructing an [`IndexedDISI`] for reading.
-///
-/// # Parameters
-/// - `it`: the document ID iterator (monotonically increasing, no gaps).
-/// - `out`: the output target for writing the encoded blocks.
-///
-/// # Returns
-/// The number of jump-table entries that follow the blocks, or `-1` if
-/// there are no entries. This value should be stored in metadata and
-/// used when creating an [`IndexedDISI`] instance.
-///
-/// # Errors
-/// Returns an error if writing to the output fails.
+/// Uses [`DEFAULT_DENSE_RANK_POWER`] (9), one rank per 512 IDs or eight
+/// 64-bit words. Store this power and the returned jump-table entry count
+/// in the metadata for [`IndexedDISI`]. An omitted table has count zero.
+/// Propagates errors from the iterator and output.
 #[allow(dead_code)]
 pub(crate) fn write_bitset<O, I>(it: &mut I, out: &mut O) -> Result<i16>
 where
@@ -1080,34 +1040,17 @@ where
 {
   write_bitset_with_dense_rank_power(it, out, DEFAULT_DENSE_RANK_POWER)
 }
-/// Writes the doc IDs from the iterator into the output in logical blocks,
-/// with one block for every 65,536 doc IDs, in monotonically increasing and
-/// gap-less order.
+/// Writes the strictly increasing document IDs from `it` to `out` in blocks
+/// covering 65,536 possible IDs each. Empty ranges are skipped.
 ///
-/// The caller must keep track of:
-/// - The number of jump-table entries (returned by this method),
-/// - The `dense_rank_power`, and provide them when constructing an
-///   [`IndexedDISI`] for reading.
+/// For dense blocks a rank entry covers `2^dense_rank_power` document IDs.
+/// Use `-1` to disable ranks, or a power between 7 and 15 (128–32,768 IDs).
+/// The recommended range is 8–12 (256–4,096 IDs, or 4–64 words). The default
+/// power of 9 places one entry every 512 IDs.
 ///
-/// # Parameters
-/// - `it`: The iterator over document IDs (must be sorted, gap-less,
-///   increasing).
-/// - `out`: The destination where blocks will be written.
-/// - `dense_rank_power`: For `DENSE` blocks, a rank will be written every
-///   `2^dense_rank_power` doc IDs.
-///     - Values `< 7` (every 128 doc IDs) or `> 15` (every 32,768 doc IDs)
-///       disable DENSE rank.
-///     - Recommended values: 8–12 (every 256–4096 doc IDs, or 4–64 longs).
-///     - The default value is `DEFAULT_DENSE_RANK_POWER = 9`, which means
-///       every 512 doc IDs.
-///
-/// # Returns
-/// The number of jump-table entries that follow the blocks, or `-1` if
-/// there are no entries. This value should be stored in metadata and
-/// used when creating an instance of [`IndexedDISI`].
-///
-/// # Errors
-/// Returns an error if writing to the output fails.
+/// Store both the returned jump-table entry count and `dense_rank_power` in
+/// metadata for the reader. The count is zero if the table was omitted.
+/// Returns an error for an invalid rank power or if reading or writing fails.
 pub fn write_bitset_with_dense_rank_power<O, I>(
   it: &mut I,
   out: &mut O,
@@ -1117,6 +1060,7 @@ where
   O: IndexOutput,
   I: DocIdSetIterator,
 {
+  // All jump offsets are relative to the start of this block sequence.
   let origo = out.get_file_pointer()?;
   if !(7..=15).contains(&dense_rank_power) && dense_rank_power != -1 {
     return Err(LuceneError::illegal_argument(format!(
@@ -1145,6 +1089,7 @@ where
   while doc != NO_MORE_DOCS {
     let prev_block = prev_doc >> 16;
     if prev_block != -1 && doc >> 16 != prev_block {
+      // Point any preceding empty ranges at the block about to be flushed.
       add_jumps(
         &mut jumps,
         out.get_file_pointer()? - origo,
@@ -1153,6 +1098,7 @@ where
         (prev_block + 1) as usize,
       )?;
       jump_block_index = (prev_block + 1) as usize;
+      // Flush the completed block before adding the first document from the next one.
       buffer = flush(prev_block, buffer, block_cardinality, dense_rank_power, out)?;
       // Only words between the first and last doc in this sorted block can be set.
       let start = first_in_block & !63;
@@ -1212,6 +1158,7 @@ where
   out.write_short(0)?; // One entry, encoded as cardinality minus one.
   out.write_short((NO_MORE_DOCS & 0xFFFF) as i16)?;
 
+  // Append the ordinal and offset pairs after the sentinel block.
   flush_block_jumps(&jumps, last_block + 1, out)
 }
 /// Helper method for using [`IndexedDISIImpl::from_components`].
@@ -1227,12 +1174,8 @@ where
 /// - `jump_table_entry_count`: Number of blocks covered by the jump table.
 ///
 /// # Returns
-/// A jump table containing the block skip data, or `None` if no such table
-/// exists.
-///
-/// # Errors
-/// Returns an error if a [`RandomAccessInput`] could not be created from the
-/// slice.
+/// An input slice containing only the serialized blocks. Returns an error
+/// if the underlying input cannot create the requested slice.
 pub fn create_block_slice<I>(
   slice: &I,
   slice_description: &str,
@@ -1303,6 +1246,7 @@ where
   out.write_short((cardinality - 1) as i16)?;
 
   if cardinality > MAX_ARRAY_LENGTH {
+    // A full block has no bitmap or ranks. Its header implies every bit is set.
     if cardinality != BLOCK_SIZE {
       if dense_rank_power != -1 {
         let (rank, rank_len) = create_rank(&buffer, dense_rank_power as u8);
@@ -1388,7 +1332,7 @@ where
 }
 
 // Creates a DENSE rank-entry (the number of set bits up to a given point)
-// for the buffer. One rank entry for every `2^dense_rank_power`.
+// for the buffer. One rank entry for every `2^dense_rank_power`
 // bits, with each rank entry using 2 bytes. Represented as bytes for
 // fast flushing and mirroring of the retrieval representation.
 fn create_rank(buffer: &FixedBitSet, dense_rank_power: u8) -> ([u8; DENSE_BLOCK_LONGS], usize) {
@@ -1462,6 +1406,8 @@ fn add_jumps(
     offset < i32::MAX as usize,
     "Logically the offset should not exceed 2^30 but was >= i32::MAX"
   );
+  // Keep one fixed-width index and offset per block for direct lookup. Packing these monotonic
+  // sequences would save space at the cost of an extra decoding step.
   let required = end_block * 2;
   if jumps.len() < required {
     ArrayUtil::oversize(required, std::mem::size_of::<i32>())?;
@@ -1483,15 +1429,13 @@ fn add_jumps(
   }
   Ok(())
 }
-// Flushes the offset & index jump-table for blocks. This should be the last
-// data written to out This method returns the block_count for the blocks
-// reachable for the jump_table or -1 for no jump-table
+// Append the jump table after all data blocks. Return the entry count
+// as stored in metadata, or zero when no table was written.
 fn flush_block_jumps<O>(jumps: &[i32], mut block_count: usize, out: &mut O) -> Result<i16>
 where
   O: IndexOutput,
 {
-  // Jumps with a single real entry + NO_MORE_DOCS is just wasted space so
-  // we ignore that
+  // The first block and the sentinel alone do not justify a jump table.
   if block_count == 2 {
     block_count = 0;
   }
@@ -1500,25 +1444,18 @@ where
   for entries in jumps[..block_count * 2].chunks(32) {
     out.write_ints(entries)?;
   }
-  // As there are at most 32k blocks, the count is a short
+  // Store the entry count in the 16-bit metadata field.
   // `jump_table_offset` will be at `last_pos - (block_count * LONG_BYTES)`.
   Ok(block_count as i16)
 }
-/// If the distance between the current position and the target is greater
-/// than 8 words, the rank cache will be used to guarantee a worst-case
-/// of one rank lookup and up to seven word-read-and-bit-count
-/// operations.
+/// Uses the dense rank at or before `target_in_block` (the low 16 bits of a
+/// document ID) to resume counting at the start of its sub-block. Callers use
+/// this when the target is at least one rank interval ahead.
 ///
-/// **Note**: This does *not* guarantee a skip up to the target, only up to
-/// the nearest rank boundary. It is the caller’s responsibility to
-/// continue iterating to reach the actual target.
-///
-/// # Parameters
-/// - `disi`: The standard `DISI` instance.
-/// - `target_in_block`: The lower 16 bits of the target document ID.
-///
-/// # Errors
-/// Returns an error if seeking in the `DISI` failed.
+/// With the default spacing the lookup loads the first of eight words,
+/// leaving at most seven further reads and population counts to reach the
+/// target word. The caller must finish the advance. Seeking and reading the
+/// bitmap can return I/O errors.
 fn rank_skip<I, R>(disi: &mut IndexedDISIImpl<I, R>, target_in_block: i32) -> Result<()>
 where
   I: IndexInput,
@@ -1529,7 +1466,7 @@ where
     "dense_rank_power = {}",
     disi.dense_rank_power
   );
-  // Resolve the rank within eight 64-bit words of `target_in_block`.
+  // Resolve the nearest preceding rank, within eight words at the default spacing.
   // The rank base offset recorded when the block is opened is absolute.
   let rank_index = target_in_block >> disi.dense_rank_power; // Default is 9 (8 longs: 2^3 * 2^6 = 512 docIDs)
   let byte_index = (rank_index << 1) as usize;
@@ -1561,13 +1498,15 @@ where
 
   Ok(())
 }
-///  Returns an iterator that delegates to the IndexedDISI. Advancing this
-/// iterator will advance the underlying IndexedDISI, and vice-versa.
+/// Consumes the document ID iterator and exposes its current ordinal as a
+/// vector index. All advances delegate to the same underlying cursor.
 pub fn get_doc_index_iterator<I>(
   disi: IndexedDISIImpl<I::IndexInput, I::RandomAccessSlice>,
 ) -> DocIndexIteratorImpl<I>
 where
   I: IndexInput,
 {
+  // TODO: Check whether a generic document iterator adapter can also expose the sparse ordinal
+  // maintained by IndexedDISI.
   DocIndexIteratorImpl::new(disi)
 }

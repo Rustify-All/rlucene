@@ -17,10 +17,13 @@
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
 
 use crate::core::util::ToInt;
+use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::iterator::IteratorExt;
+
 /// Provides a merged, sorted view over several sorted iterators.
 ///
 /// If built with `remove_duplicates` set to `true` and an element appears in multiple iterators,
-/// then it is deduplicated; in other words, this iterator returns the sorted union of elements.
+/// this iterator returns the sorted union, deduplicating elements across iterators.
 ///
 /// If built with `remove_duplicates` set to `false`, then all elements from all iterators are
 /// returned.
@@ -34,9 +37,8 @@ use crate::core::util::ToInt;
 /// - When elements are deduplicated, it is not defined which instance is returned.
 /// - If `remove_duplicates` is set to `false`, the order in which duplicates are returned is
 ///   undefined.
-use crate::core::util::error::lucene_error::{LuceneError, Result};
-use crate::core::util::iterator::IteratorExt;
-
+///
+/// This API is internal to Lucene.
 pub struct MergedIterator<E>
 where
   E: IteratorExt,
@@ -153,6 +155,7 @@ where
         top.current = top.iterator.next()?;
         self.queue.add(idx)?;
       } else {
+        // This iterator has no more elements.
         top.current = None;
       }
     }

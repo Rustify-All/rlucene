@@ -106,6 +106,8 @@ impl<SFW> StoredFieldsWriter for CrankyStoredFieldsWriter<SFW>
 where
   SFW: StoredFieldsWriter,
 {
+  // Inject failures less often for per-document and per-field operations
+  // because they run many times during a single flush.
   fn start_document(&mut self) -> Result<()> {
     if self.random.lock().random_range(0..10000) == 0 {
       return Err(LuceneError::io(Error::other(

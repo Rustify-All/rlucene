@@ -14,4 +14,22 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Shared configuration for query parsers.
+//!
+//! The [standard] module defines settings that parsers with different
+//! query languages can share. A parser can separate recognizing syntax,
+//! processing individual clauses and building a [query](crate::core::search::query::Query).
+//! For example, the Boolean expression `a AND b` groups two terms.
+//!
+//! ```text
+//!   AND
+//!  /   \
+//! a     b
+//! ```
+//!
+//! After recognizing the terms and operator, a parser can apply its analyzer
+//! and validate or rewrite clauses before building the Boolean query.
+//! The [classic parser](super::classic) uses this configuration through
+//! [`QueryParserBase`](super::classic::query_parser_base::QueryParserBase).
+
 pub mod standard;

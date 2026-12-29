@@ -376,6 +376,7 @@ where
 {
   fn close(&mut self) -> Result<()> {
     self.in_.close()?;
+    // Close the consumer a second time to verify idempotence.
     self.in_.close()
   }
 }
@@ -423,6 +424,7 @@ where
   fn close(&self) -> Result<()> {
     self.in_.close()?;
     if self.asserting {
+      // The asserting producer also checks that repeated closes succeed.
       self.in_.close()
     } else {
       Ok(())

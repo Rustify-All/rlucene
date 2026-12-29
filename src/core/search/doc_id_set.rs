@@ -44,6 +44,8 @@ pub trait DocIdSet: Accountable {
   /// [`FixedBitSet`](crate::core::util::fixed_bit_set::FixedBitSet),
   /// which return themselves if used as a [`DocIdSet`].
   type Bits: Bits + Clone;
+  // TODO: Distinguish iteration cost from lookup cost so expensive checks such as distance
+  // filters can run after cheaper clauses match.
   fn bits(&self) -> Option<Self::Bits>;
 
   /// Some implementations require calling the finish method before invoking iterator.
@@ -107,6 +109,7 @@ impl DocIdSet for EmptyDocIdSet {
   type Bits = DummyBits;
 
   fn bits(&self) -> Option<Self::Bits> {
+    // An empty iterator finishes immediately, so a random-access view would add no value.
     None
   }
 }

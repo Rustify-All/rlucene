@@ -199,7 +199,8 @@ impl<P: PostingsEnum> IntervalIterator for OrderedIntervalIterator<P> {
       }
       self.end = subs[subs.len() - 1].end()?;
       let mut slop = self.end.wrapping_sub(self.start).wrapping_add(1);
-      // Iterate directly over the slice to avoid allocations in the hot loop.
+      // The sub-iterators support random access. Traverse their slice directly
+      // to avoid allocating in this hot nested loop.
       for it in subs.iter() {
         slop = slop.wrapping_sub(it.width()?);
       }

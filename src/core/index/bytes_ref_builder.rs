@@ -20,7 +20,7 @@ use crate::core::util::access::{ByteSource, SharedAccessVec, WritableVec};
 use crate::core::util::array_util::ArrayUtil;
 use crate::core::util::error::lucene_error::Result;
 
-/// A builder for [`BytesRef`] instances.
+/// An internal builder for [`BytesRef`] values.
 pub struct BytesRefBuilder<AV> {
   pub(crate) bytes_ref: BytesRef<AV>,
 }
@@ -37,6 +37,7 @@ impl<AV> BytesRefBuilder<AV>
 where
   AV: SharedAccessVec<u8>,
 {
+  /// Creates an empty builder.
   pub fn new() -> BytesRefBuilder<AV>
   where
     AV: WritableVec<u8>,
@@ -45,10 +46,11 @@ where
       bytes_ref: BytesRef::new(),
     }
   }
-  /// Return a reference to the bytes of this builder.
+  /// Borrows the byte range held by this builder.
   pub fn bytes(&self) -> &BytesRef<AV> {
     &self.bytes_ref
   }
+  /// Mutably borrows the byte range. Keep its offset at zero.
   pub fn bytes_mut(&mut self) -> &mut BytesRef<AV> {
     &mut self.bytes_ref
   }
@@ -77,6 +79,7 @@ where
       bytes[offset] = value;
     })
   }
+  /// Ensures space for at least `capacity` bytes without further resizing.
   pub fn grow(&mut self, capacity: usize) -> Result<()>
   where
     AV: WritableVec<u8>,
@@ -86,6 +89,8 @@ where
       .bytes
       .access_mut(|bytes| ArrayUtil::grow_with(bytes, capacity, || 0))
   }
+  /// Ensures space for `capacity` bytes without preserving the old contents
+  /// when the buffer needs to grow. See [`ArrayUtil::grow_no_copy`].
   pub fn grow_no_copy(&mut self, capacity: usize) -> Result<()>
   where
     AV: WritableVec<u8>,
@@ -136,31 +141,21 @@ where
       .access(|bytes| self.append_with_range(bytes, b.offset, b.length))
   }
 
-  /// Reset this builder to the empty state.
+  /// Appends the bytes currently held by `b`.
   pub fn append_builder(&mut self, b: &mut BytesRefBuilder<AV>) -> Result<()>
   where
     AV: WritableVec<u8>,
   {
     self.append(b.get_bytes_mut_ref())
   }
+  /// Resets this builder to the empty state, retaining its buffer.
   pub fn clear(&mut self) {
     self.set_length(0);
   }
 
-  /// Replaces the content of this builder with the provided bytes.
-  ///
-  /// This is equivalent to calling [`clear`](BytesRefBuilder::clear) and then
-  /// [`append`](BytesRefBuilder::append_with_range) with the specified
-  /// `Vec<u8>` and range parameters (`start` and `end`).
-  ///
-  /// # Parameters
-  /// - `bytes`: The byte vector to replace the current content.
-  /// - `start`: The starting index of the byte slice to append.
-  /// - `End`: The ending index of the byte slice to append.
-  ///
-  /// # See Also
-  /// - [`clear`](BytesRefBuilder::clear)
-  /// - [`append`](BytesRefBuilder::append_with_range)
+  /// Replaces the contents with the `len` bytes of `b` starting at `off`.
+  /// On success this has the same effect as [`Self::clear`] followed by
+  /// [`Self::append_with_range`] with the same slice, offset and length.
   pub fn copy_bytes_from_vec(&mut self, b: &[u8], off: usize, len: usize) -> Result<()>
   where
     AV: WritableVec<u8>,
@@ -176,24 +171,31 @@ where
       .access_mut(|bytes| bytes[..source.len()].copy_from_slice(source));
     Ok(())
   }
+  /// Replaces the contents with the byte range described by `b`.
+  /// On success the result is the same as [`Self::clear`] followed by [`Self::append`].
   pub fn copy_bytes_from_ref<B: ByteSource>(&mut self, b: &BytesRef<B>) -> Result<()>
   where
     AV: WritableVec<u8>,
   {
     self.copy_bytes_from_vec(b.bytes.as_slice(), b.offset, b.length)
   }
+  /// Replaces the contents with the bytes held by `b`. On success the result
+  /// is the same as [`Self::clear`] followed by [`Self::append_builder`].
   pub fn copy_bytes_from_builder(&mut self, b: &mut BytesRefBuilder<AV>) -> Result<()>
   where
     AV: WritableVec<u8> + ByteSource,
   {
     self.copy_bytes_from_ref(b.get_bytes_mut_ref())
   }
+  /// Replaces the contents with the UTF-8 bytes of `s`.
   pub fn copy_chars_from_string(&mut self, s: &str) -> Result<()>
   where
     AV: WritableVec<u8>,
   {
     self.copy_chars_range(s, 0, s.len())
   }
+  /// Copies `len` bytes from the UTF-8 encoding of `s`, starting at byte `off`.
+  /// The range can split a multibyte character.
   pub fn copy_chars_range(&mut self, s: &str, off: usize, len: usize) -> Result<()>
   where
     AV: WritableVec<u8>,
@@ -202,6 +204,7 @@ where
     let sub_bytes = &s.as_bytes()[off..off + len];
     self.copy_chars_from_vec(sub_bytes, 0, sub_bytes.len())
   }
+  /// Replaces the contents with `s[off..off + len]` without validating UTF-8.
   pub fn copy_chars_from_vec(&mut self, s: &[u8], off: usize, len: usize) -> Result<()>
   where
     AV: WritableVec<u8>,
@@ -217,6 +220,8 @@ where
     self.bytes_ref.offset = 0;
     Ok(())
   }
+  /// Replaces the contents with the UTF-8 encoding of `s[off..off + len]`.
+  /// Here `off` and `len` count `char` values.
   pub fn copy_chars_from_chars(&mut self, s: &[char], off: usize, len: usize) -> Result<()>
   where
     AV: WritableVec<u8>,
@@ -273,9 +278,9 @@ where
     Ok(())
   }
 
-  /// Return a BytesRef that points to the internal content of this builder.
-  /// Any update to  the content of this builder might invalidate the
-  /// provided bytes_ref and vice versa.
+  /// Mutably borrows the builder's own [`BytesRef`]. Changes through this
+  /// reference affect the builder directly. Keep the offset at zero.
+  /// Reusing the builder can overwrite or reallocate its backing storage.
   pub fn get_bytes_mut_ref(&mut self) -> &mut BytesRef<AV> {
     debug_assert_eq!(
       self.bytes_ref.offset, 0,
@@ -283,6 +288,8 @@ where
     );
     &mut self.bytes_ref
   }
+  /// Borrows the internal [`BytesRef`]. Use [`Self::get_bytes_ref_copy`] for
+  /// an independent copy that survives reuse of the builder.
   pub fn get_bytes_ref(&self) -> &BytesRef<AV> {
     debug_assert_eq!(
       self.bytes_ref.offset, 0,
@@ -290,8 +297,8 @@ where
     );
     &self.bytes_ref
   }
-  /// # Note
-  /// This method should be only called with `BytesRef<Vec<u8>>`
+  /// Takes the accumulated bytes and leaves the builder empty.
+  /// Use this method only with `BytesRef<Vec<u8>>`.
   pub fn get_bytes_owner(&mut self) -> BytesRef<AV>
   where
     AV: WritableVec<u8>,

@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Vector fields and k-nearest neighbor search.
+
 pub mod knn_collector_manager;
 pub mod multi_leaf_knn_collector;
 pub mod top_knn_collector_manager;

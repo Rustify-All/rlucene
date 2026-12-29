@@ -36,17 +36,17 @@ impl ConcurrentMergeSchedulerBase for FakeFailConcurrentMergeScheduler {
     let error = result
       .caught_failure("panic in merge thread")
       .ok_or_else(|| LuceneError::illegal_argument("merge result must contain a failure"))?;
-    // Suppress only errors whose source is FakeIOException:
+    // Only the injected failure may be ignored, whether direct or suppressed.
     if matches!(error.kind(), LuceneErrorKind::IllegalState(_)) && error.to_string() == "fake fail"
     {
-      // ok to ignore
+      // Ignore the failure injected directly by the test.
       Ok(())
     } else if error.is_illegal_state_error()
       && error
         .get_suppressed()?
         .is_some_and(|cause| cause.to_string() == "fake fail")
     {
-      // also ok to ignore
+      // The injected failure was attached to the outer error.
       Ok(())
     } else {
       ConcurrentMergeSchedulerDefaults::handle_merge_exception(scheduler, result)

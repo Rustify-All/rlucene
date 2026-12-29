@@ -128,6 +128,7 @@ impl<O: IndexOutput> Lucene90NormsConsumer<O> {
       self.closed = true;
       let mut success = false;
       let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+        // Terminate the field metadata before writing the checksums for both streams.
         self.meta.write_int(-1)?;
         CodecUtil::write_footer(&mut self.meta)?;
         CodecUtil::write_footer(&mut self.data)?;
@@ -229,6 +230,8 @@ where
       self.meta.write_short(-1)?; // jumpTableEntryCount
       self.meta.write_byte(-1i8 as u8)?; // denseRankPower
     } else if num_docs_with_value == self.max_doc {
+      // All documents have norms. Write the dense offset marker, zero bitset length,
+      // and -1 for both the jump table entry count and the dense rank power.
       self.meta.write_long(-1)?;
       self.meta.write_long(0)?;
       self.meta.write_short(-1)?;
@@ -260,6 +263,7 @@ where
     if num_bytes_per_value == 0 {
       self.meta.write_long(min)?;
     } else {
+      // For varying norms, this metadata slot holds the offset of the values in the data file.
       self.meta.write_long(self.data.get_file_pointer()? as i64)?;
       let mut values = norms_producer.get_norms(field)?;
       Self::write_values(&mut values, num_bytes_per_value, &mut self.data)?;

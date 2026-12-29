@@ -64,8 +64,9 @@ where
   SS: SimScorer,
   N: NumericDocValues,
 {
-  /// Score the current doc. The default implementation scores the doc
-  /// with the similarity using a slop-adjusted frequency derived from [`Spans::width`].
+  /// Scores the current document using the similarity and the accumulated
+  /// slop-adjusted frequency. Each match contributes `1 / (1 + width)`,
+  /// where [`Spans::width`] measures how closely the spans match.
   pub fn score_current_doc(&mut self) -> Result<f32> {
     let mut norm: i64 = 1;
     if let Some(ref mut norms) = self.norms
@@ -103,7 +104,7 @@ where
       // Equal end positions are valid when start positions are equal.
       debug_assert!((start_pos != prev_start_pos) || (end_pos >= prev_end_pos));
       if self.scorer.is_none() {
-        // scores not required, break out here
+        // Scores are unnecessary. Stop as soon as one match is known.
         self.freq = 1.0;
         return Ok(());
       }
@@ -129,7 +130,7 @@ where
     Ok(())
   }
 
-  /// Returns the intermediate "sloppy freq" adjusted for edit distance
+  /// Returns the intermediate sloppy frequency adjusted for edit distance.
   ///
   /// This API is for internal use.
   pub fn sloppy_freq(&mut self) -> Result<f32> {
@@ -230,8 +231,7 @@ where
     crate::core::search::doc_id_set_iterator::BitSetIteratorAccess::bit_set_length(&self.spans)
   }
 }
-// In Java, twoPhaseIterator returns spans.asTwoPhaseIterator(). Forward the
-// approximation and match operations to the same spans cursor here.
+// Forward both approximation and match confirmation to the same spans cursor.
 impl<S, SS, N> ApproximationDISI for SpanScorer<S, SS, N>
 where
   S: Spans + 'static,

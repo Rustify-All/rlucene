@@ -14,6 +14,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Storage and scoring of vectors in flat files for HNSW.
+//!
+//! Separating these operations lets an HNSW format change how it stores or scores
+//! vectors with few changes to the graph implementation. Examples include
+//! [`DefaultFlatVectorScorer`](default_flat_vector_scorer::DefaultFlatVectorScorer)
+//! and [`Lucene99ScalarQuantizedVectorScorer`](super::lucene99::lucene99_scalar_quantized_vector_scorer::Lucene99ScalarQuantizedVectorScorer)
+//! for scoring, and [`Lucene99FlatVectorsFormat`](super::lucene99::lucene99_flat_vectors_format::Lucene99FlatVectorsFormat)
+//! and [`Lucene99ScalarQuantizedVectorsFormat`](super::lucene99::lucene99_scalar_quantized_vectors_format::Lucene99ScalarQuantizedVectorsFormat)
+//! for storage.
+
 pub mod default_flat_vector_scorer;
 pub mod flat_field_vectors_writer;
 pub mod flat_vector_scorer_util;

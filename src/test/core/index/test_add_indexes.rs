@@ -89,6 +89,7 @@ pub struct TestAddIndexes;
 #[test]
 fn test_simple_case() -> Result<()> {
   let mut random = random();
+  // Prepare the destination and two source indexes.
   let dir = new_directory_shared(&mut random)?;
   let aux = new_directory_shared(&mut random)?;
   let aux2 = new_directory_shared(&mut random)?;
@@ -98,6 +99,7 @@ fn test_simple_case() -> Result<()> {
   let mut conf = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   conf.set_open_mode(OpenMode::Create);
   let writer = new_writer(dir.clone(), conf)?;
+  // Seed the destination with 100 documents.
   add_docs(&mut random, &writer, 100, &mut field_types)?;
   assert_eq!(100, writer.get_doc_stats()?.max_doc);
   writer.close()?;
@@ -109,6 +111,7 @@ fn test_simple_case() -> Result<()> {
   conf.set_open_mode(OpenMode::Create);
   conf.set_merge_policy(new_log_merge_policy_with_cfs(&mut random, false)?);
   let writer = new_writer(aux.clone(), conf)?;
+  // Write 40 documents to separate files in the first source.
   add_docs(&mut random, &writer, 40, &mut field_types)?;
   assert_eq!(40, writer.get_doc_stats()?.max_doc);
   writer.close()?;
@@ -118,6 +121,7 @@ fn test_simple_case() -> Result<()> {
   let mut conf = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   conf.set_open_mode(OpenMode::Create);
   let writer = new_writer(aux2.clone(), conf)?;
+  // Write 50 documents to the second source.
   add_docs2(&mut random, &writer, 50, &mut field_types)?;
   assert_eq!(50, writer.get_doc_stats()?.max_doc);
   writer.close()?;
@@ -127,6 +131,7 @@ fn test_simple_case() -> Result<()> {
   let mut conf = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   conf.set_open_mode(OpenMode::Append);
   let writer = new_writer(dir.clone(), conf)?;
+  // Check the starting count before importing more segments.
   assert_eq!(100, writer.get_doc_stats()?.max_doc);
   writer.add_indexes_from_directory(&[aux.clone(), aux2.clone()])?;
   assert_eq!(190, writer.get_doc_stats()?.max_doc);
@@ -134,9 +139,12 @@ fn test_simple_case() -> Result<()> {
   TestUtil::check_index(&mut random, dir.clone())?;
   drop(writer);
 
+  // Verify that adding the source index left it intact.
   verify_num_docs(aux.clone(), 40)?;
+  // Check the destination after importing both indexes.
   verify_num_docs(dir.clone(), 190)?;
 
+  // Add a further batch from another directory.
   let aux3 = new_directory_shared(&mut random)?;
   let analyzer = MockAnalyzer::new(&mut random);
   let conf = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
@@ -150,12 +158,14 @@ fn test_simple_case() -> Result<()> {
   let mut conf = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   conf.set_open_mode(OpenMode::Append);
   let writer = new_writer(dir.clone(), conf)?;
+  // Check the starting count before importing more segments.
   assert_eq!(190, writer.get_doc_stats()?.max_doc);
   writer.add_indexes_from_directory(std::slice::from_ref(&aux3))?;
   assert_eq!(230, writer.get_doc_stats()?.max_doc);
   writer.close()?;
   drop(writer);
 
+  // Verify the new count after the second import.
   verify_num_docs(dir.clone(), 230)?;
   verify_term_docs(
     &mut random,
@@ -171,6 +181,7 @@ fn test_simple_case() -> Result<()> {
   )?;
 
   let analyzer = MockAnalyzer::new(&mut random);
+  // Fully merge the combined index.
   let mut conf = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   conf.set_open_mode(OpenMode::Append);
   let writer = new_writer(dir.clone(), conf)?;
@@ -178,6 +189,7 @@ fn test_simple_case() -> Result<()> {
   writer.close()?;
   drop(writer);
 
+  // Check that merging preserved all imported documents.
   verify_num_docs(dir.clone(), 230)?;
   verify_term_docs(
     &mut random,
@@ -192,6 +204,7 @@ fn test_simple_case() -> Result<()> {
     50,
   )?;
 
+  // Exercise adding an index containing a single document.
   let aux4 = new_directory_shared(&mut random)?;
   let analyzer = MockAnalyzer::new(&mut random);
   let conf = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
@@ -406,9 +419,11 @@ fn test_with_pending_deletes3() -> Result<()> {
   writer.close()?;
   Ok(())
 }
+// Case 0 checks that the destination cannot also be an input.
 #[test]
 fn test_add_self() -> Result<()> {
   let mut random = random();
+  // Keep the source and destination directories separate.
   let dir = new_directory_shared(&mut random)?;
   let aux = new_directory_shared(&mut random)?;
   let mut field_types = HashMap::new();
@@ -416,6 +431,7 @@ fn test_add_self() -> Result<()> {
   let analyzer = MockAnalyzer::new(&mut random);
   let conf = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   let writer = new_writer(dir.clone(), conf)?;
+  // Seed the destination with 100 documents.
   add_docs(&mut random, &writer, 100, &mut field_types)?;
   assert_eq!(100, writer.get_doc_stats()?.max_doc);
   writer.close()?;
@@ -427,6 +443,7 @@ fn test_add_self() -> Result<()> {
   conf.set_max_buffered_docs(1000);
   conf.set_merge_policy(new_log_merge_policy_with_cfs(&mut random, false)?);
   let writer = new_writer(aux.clone(), conf)?;
+  // Create an initial batch of 40 documents in separate files.
   add_docs(&mut random, &writer, 40, &mut field_types)?;
   writer.close()?;
   drop(writer);
@@ -446,6 +463,7 @@ fn test_add_self() -> Result<()> {
   conf.set_open_mode(OpenMode::Append);
   let writer2 = new_writer(dir.clone(), conf)?;
 
+  // Even with another valid input, adding the index to itself must fail without changing it.
   let err = writer2.add_indexes_from_directory(&[aux.clone(), dir.clone()]);
   assert!(matches!(
     err.as_ref().map_err(LuceneError::kind),
@@ -456,6 +474,7 @@ fn test_add_self() -> Result<()> {
   writer2.close()?;
   drop(writer2);
 
+  // Check the destination after rejecting the invalid import.
   verify_num_docs(dir.clone(), 100)?;
   Ok(())
 }
@@ -465,6 +484,7 @@ fn test_add_self() -> Result<()> {
 #[test]
 fn test_no_tail_segments() -> Result<()> {
   let mut random = random();
+  // Create independent destination and source directories.
   let dir = new_directory_shared(&mut random)?;
   let aux = new_directory_shared(&mut random)?;
   let mut field_types = HashMap::new();
@@ -485,6 +505,7 @@ fn test_no_tail_segments() -> Result<()> {
   writer.close()?;
   drop(writer);
 
+  // Verify the destination by reopening it.
   verify_num_docs(dir.clone(), 1040)?;
   dir.close()?;
   aux.close()?;
@@ -527,6 +548,7 @@ fn test_no_copy_segments() -> Result<()> {
 #[test]
 fn test_no_merge_after_copy() -> Result<()> {
   let mut random = random();
+  // Create independent destination and source directories.
   let dir = new_directory_shared(&mut random)?;
   let aux = new_directory_shared(&mut random)?;
   let mut field_types = HashMap::new();
@@ -552,14 +574,18 @@ fn test_no_merge_after_copy() -> Result<()> {
   assert_eq!(1000, writer.max_doc(0));
   writer.close()?;
 
+  // Verify the destination by reopening it.
   verify_num_docs(dir.clone(), 1060)?;
   dir.close()?;
   aux.close()?;
   Ok(())
 }
+// In case 4 the tail segments satisfy the merge policy's size constraints until the copy
+// introduces a violation.
 #[test]
 fn test_merge_after_copy() -> Result<()> {
   let mut random = random();
+  // Create independent destination and source directories.
   let dir = new_directory_shared(&mut random)?;
   let aux = new_directory_shared(&mut random)?;
   let mut field_types = HashMap::new();
@@ -613,9 +639,11 @@ fn test_merge_after_copy() -> Result<()> {
   Ok(())
 }
 
+// Case 5 exercises tail segments that violate the merge policy's size invariants.
 #[test]
 fn test_more_merges() -> Result<()> {
   let mut random = random();
+  // Create independent destination and source directories.
   let dir = new_directory_shared(&mut random)?;
   let aux = new_directory_shared(&mut random)?;
   let aux2 = new_directory_shared(&mut random)?;
@@ -779,6 +807,7 @@ where
   reader.close()?;
   Ok(())
 }
+// Like add_docs, but assign consecutive IDs starting at the supplied offset.
 fn add_docs_with_id<R, D>(
   random: &mut R,
   writer: &IndexWriter<D>,
@@ -846,6 +875,7 @@ where
   conf.set_max_buffered_docs(1000);
   let writer = new_writer(dir.clone(), conf)?;
 
+  // Build one segment of 1,000 documents in the destination.
   if with_id {
     add_docs_with_id(random, &writer, 1000, 0, field_types)?;
   } else {
@@ -866,6 +896,7 @@ where
 
   let mut writer = new_writer(aux.clone(), conf)?;
 
+  // Create three source segments of ten documents each.
   for i in 0..3 {
     if with_id {
       add_docs_with_id(random, &writer, 10, 10 * i, field_types)?;
@@ -890,6 +921,7 @@ where
   writer.close()?;
   Ok(())
 }
+// Regression test for LUCENE-1270.
 #[test]
 fn test_hang_on_close() -> Result<()> {
   let mut random = random();
@@ -975,6 +1007,7 @@ fn test_hang_on_close() -> Result<()> {
   writer.close()?;
   Ok(())
 }
+// TODO: Share this document-writing helper with the index writer tests.
 fn add_doc<D, R>(
   random: &mut R,
   writer: &IndexWriter<D>,
@@ -1102,7 +1135,8 @@ fn test_add_indexes_with_partial_merge_failures() -> Result<()> {
   );
   c.dest_writer.commit()?;
 
-  // Verify no docs got added and all interim files from successful merges have been deleted.
+  // The destination must retain its original document count. Closing the directories also exercises
+  // cleanup of temporary merge files.
   let reader = directory_reader::open(c.dest_dir.clone())?;
   assert_eq!(AddIndexesWithReadersSetup::INIT_DOCS, reader.num_docs()?);
   reader.close()?;
@@ -1444,6 +1478,7 @@ impl RunAddIndexesThreadBody for CommitAndAddIndexes {
     match j % 5 {
       0 => {
         writer2.add_indexes_from_directory(dirs)?;
+        // Concurrent shutdown may abort the forced merge.
         if let Err(error) = writer2.force_merge(1)
           && !matches!(error.kind(), LuceneErrorKind::MergeAborted(_))
         {
@@ -1476,6 +1511,7 @@ impl RunAddIndexesThreadBody for CommitAndAddIndexes {
   }
 }
 
+// LUCENE-1335 runs concurrent additions and commits from several threads.
 #[test]
 fn test_add_indexes_with_threads() -> Result<()> {
   let mut random = random();
@@ -1561,6 +1597,7 @@ impl RunAddIndexesThreadBody for CommitAndAddIndexes2 {
   }
 }
 
+// LUCENE-1335 exercises closing the writer during add_indexes.
 #[test]
 fn test_add_indexes_with_close() -> Result<()> {
   let mut random = random();
@@ -1568,6 +1605,7 @@ fn test_add_indexes_with_close() -> Result<()> {
   let mut c = CommitAndAddIndexes2::new(&mut random, NUM_COPY)?;
   c.launch_threads(&mut random, -1);
 
+  // Close the writer before joining the workers to race shutdown against ongoing imports.
   c.base.close(true)?;
   c.base.join_threads()?;
   c.base.close_dir()?;
@@ -1685,6 +1723,7 @@ fn test_add_indexes_with_close_no_wait() -> Result<()> {
   Ok(())
 }
 
+// LUCENE-1335 also covers rollback while add_indexes is running.
 #[test]
 fn test_add_indexes_with_rollback() -> Result<()> {
   let mut random = random();
@@ -1717,6 +1756,7 @@ fn test_add_indexes_with_rollback() -> Result<()> {
   Ok(())
 }
 
+// LUCENE-2996 checks that importing readers respects existing deletes.
 #[test]
 fn test_existing_deletes() -> Result<()> {
   let mut random = random();
@@ -1800,7 +1840,7 @@ fn test_simple_case_custom_codec() -> Result<()> {
   conf.set_open_mode(OpenMode::Create);
   conf.set_codec(codec.clone());
   let writer = new_writer(aux2.clone(), conf)?;
-  // Add 40 documents in compound files.
+  // Add 50 documents in compound files.
   add_docs2(&mut random, &writer, 50, &mut field_types)?;
   assert_eq!(50, writer.get_doc_stats()?.max_doc);
   writer.commit()?;
@@ -1821,6 +1861,7 @@ fn test_simple_case_custom_codec() -> Result<()> {
   aux.close()?;
   aux2.close()
 }
+// LUCENE-2790 checks that add_indexes removes files packed into a compound file.
 #[test]
 fn test_non_cfs_leftovers() -> Result<()> {
   let mut random = random();
@@ -1860,6 +1901,7 @@ fn test_non_cfs_leftovers() -> Result<()> {
   ));
   let analyzer = MockAnalyzer::new(&mut random);
   let mut conf = IndexWriterConfig::with_analyzer(analyzer)?;
+  // Ensure the merge creates a compound file regardless of segment size.
   let mut merge_policy = new_log_merge_policy_with_cfs(&mut random, true)?;
   MergePolicy::<AddIndexesDirectory>::get_base_mut(&mut merge_policy).set_no_cfs_ratio(1.0)?;
   MergePolicy::<AddIndexesDirectory>::get_base_mut(&mut merge_policy)
@@ -1869,7 +1911,7 @@ fn test_non_cfs_leftovers() -> Result<()> {
   TestUtil::add_indexes_slowly(&writer, &readers)?;
   writer.close()?;
 
-  // We should now see segments_X, _Y.cfs, _Y.cfe, _Z.si.
+  // The latest commit should reference one compound segment.
   let segment_infos = SegmentInfos::read_latest_commit(dir.clone())?;
   assert_eq!(
     1,
@@ -1892,6 +1934,7 @@ fn test_non_cfs_leftovers() -> Result<()> {
   dir.close()
 }
 
+// A missing codec must produce the expected error during import.
 #[test]
 fn test_add_index_missing_codec() -> Result<()> {
   let mut random = random();
@@ -1951,6 +1994,7 @@ fn test_add_index_missing_codec() -> Result<()> {
   to_add.close()
 }
 
+// Regression test for LUCENE-3575.
 #[test]
 fn test_field_names_changed() -> Result<()> {
   let mut random = random();
@@ -2047,6 +2091,8 @@ fn test_add_empty() -> Result<()> {
   Ok(())
 }
 
+// Fully deleted segments are normally dropped. Simulate an input reader with no live documents to
+// exercise this path in add_indexes.
 #[test]
 fn test_fake_all_deleted() -> Result<()> {
   let mut random = random();
@@ -2082,6 +2128,7 @@ fn test_fake_all_deleted() -> Result<()> {
   dest.close()
 }
 
+/// An open writer on an incoming directory must cause `add_indexes_from_dir` to return `LockObtainFailed`.
 #[test]
 fn test_locks_block() -> Result<()> {
   let mut random = random();
@@ -2123,6 +2170,7 @@ fn test_illegal_index_sort_change1() -> Result<()> {
   w1.commit(&mut random)?;
   w1.add_document(&mut random, Document::new())?;
   w1.commit(&mut random)?;
+  // Force a merge so the sort is recorded in the segment metadata.
   w1.force_merge(&mut random, 1)?;
   w1.close(&mut random)?;
   drop(w1);

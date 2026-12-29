@@ -33,18 +33,14 @@ use crate::core::util::ToInt;
 use crate::core::util::doc_id_set_builder::{DocIdSetBuilder, OwnedDocIdSetBuilderIterator};
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
 
+// Keep both limits powers of two so sampling can use a bit mask.
 const MIN_SKIP_INTERVAL: i32 = 32;
 const MAX_SKIP_INTERVAL: i32 = 8192;
-/// Base numeric comparator for comparing numeric values.
-/// This comparator provides a skipping functionality – an iterator that can skip over
-/// non-competitive documents.
+/// Shared numeric comparator state for skipping noncompetitive documents.
 ///
-/// The `field` parameter supplied at creation is used as a field name in the default
-/// implementations of the methods `get_numeric_doc_values` and `get_point_values` to retrieve
-/// doc values and points.
-///
-/// You can pass a dummy value for a field name (e.g. when sorting by script),
-/// but in this case both methods must be provided.
+/// The configured field name identifies both the doc values used for
+/// sorting and the points used to skip documents. Disable skipping when
+/// sorting by a computed value that differs from the indexed points.
 #[derive(Default)]
 pub struct NumericComparator<V> {
   pub(crate) field: String,
@@ -87,6 +83,10 @@ impl<V> NumericComparator<V> {
       pruning,
     }
   }
+  /// Retrieves numeric doc values for this field on one leaf, applying the
+  /// configured selector to sorted numeric values when needed. Propagates
+  /// reader errors. Point-based skipping is safe only when points and doc
+  /// values encode the same values for each document.
   pub(crate) fn get_numeric_doc_values<LR: LeafReader>(
     &self,
     reader: Option<&LR>,
@@ -220,6 +220,8 @@ macro_rules! set_numeric_scorer {
 }
 pub(super) use set_numeric_scorer;
 
+/// Compares numeric values on one leaf and maintains a competitive iterator
+/// that can skip documents using indexed points.
 #[allow(clippy::type_complexity)]
 pub struct NumericLeafComparator<PV, N, T, C = N>
 where
@@ -233,6 +235,7 @@ where
   // if skipping functionality should be enabled on this segment
   enable_skipping: bool,
   max_doc: i32,
+  // The top value is set before creating a leaf comparator and stays fixed.
   leaf_top_set: bool,
   min_value_as_long: i64,
   max_value_as_long: i64,
@@ -279,6 +282,7 @@ where
     LR: LeafReader<PointValues = PV>,
   {
     let point_values = parent.get_point_values(context)?;
+    // Point-based skipping is available only on leaves with indexed points.
     let (enable_skipping, max_doc, competitive_iterator) = if point_values.is_some() {
       let max_doc = context.reader().max_doc()?;
       let competitive_iterator = Some(CompetitiveIterator::new(CompetitiveIteratorType::A(
@@ -292,6 +296,7 @@ where
     let mut v = Self {
       doc_values,
       point_values,
+      // Open the point tree only if skipping actually needs it.
       point_tree: None,
       enable_skipping,
       max_doc,
@@ -312,6 +317,8 @@ where
     }
     Ok(v)
   }
+  // Restrict iteration to documents that can still enter the queue, subject to the search-after
+  // bound.
   fn update_competitive_iterator(
     &mut self,
     bottom: T::V,
@@ -326,7 +333,7 @@ where
       return Ok(());
     }
     debug_assert!(self.point_values.is_some());
-    // if some documents have missing points, check that missing values prohibits optimization
+    // Check whether missing points could still produce a competitive hit.
     if let Some(ref pv) = self.point_values
       && pv.get_doc_count()? < self.max_doc
       && self.is_missing_value_competitive(bottom, top, comparator)
@@ -437,6 +444,9 @@ where
       }
     }
   }
+  /// Encodes the queue's bottom value as a competitive bound. With ascending
+  /// order and `Pruning::GreaterThanOrEqualTo`, a bottom of 5 allows only
+  /// values in `[i64::MIN, 4]`.
   fn encode_bottom(&mut self, bottom: T::V, comparator: &mut NumericComparator<T::V>) {
     if !comparator.reverse {
       // ascending order
@@ -452,6 +462,9 @@ where
       }
     }
   }
+  /// Encodes the previous page's last value. For a single ascending sort
+  /// with a full queue and `Pruning::GreaterThanOrEqualTo`, a top value of
+  /// 3 limits candidates to `[4, i64::MAX]`.
   fn encode_top(&mut self, top: T::V, comparator: &mut NumericComparator<T::V>) {
     if !comparator.reverse {
       self.min_value_as_long = self.convert.value_to_long(top);
@@ -551,6 +564,8 @@ where
     comparator: &mut NumericComparator<T::V>,
     open_doc_values: impl FnOnce(&NumericComparator<T::V>) -> Result<C>,
   ) -> Result<()> {
+    // Start with the scorer's cost on this leaf. If unavailable, assume every document is a
+    // candidate.
     match cost {
       Ok(c) => self.iterator_cost = c,
       Err(e) => match e.kind() {
@@ -702,6 +717,7 @@ pub type CompetitiveIteratorType<T> =
 pub trait ToLong {
   type V: PartialOrd + Copy;
   fn value_to_long(&self, v: Self::V) -> i64;
+  /// Decodes sortable bytes to an `i64` using the field's point encoding.
   fn bytes_to_long(&self, bytes: &[u8]) -> i64;
 }
 

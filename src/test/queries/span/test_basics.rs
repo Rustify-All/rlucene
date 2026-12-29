@@ -56,12 +56,12 @@ use std::sync::{Arc, LazyLock};
 
 /// Tests basic search capabilities.
 ///
-/// Uses a collection of 2000 documents, each the english rendition of their document number.
-/// For example, the document numbered 333 has text "three hundred thirty three".
+/// Each of 2,000 documents contains its number written in English. For example,
+/// document 333 contains "three hundred thirty-three", which the analyzer
+/// splits into `three hundred thirty three`.
 ///
-/// Tests are each a single query, and its hits are checked to ensure that all and only the
-/// correct documents are returned, thus providing end-to-end testing of the indexing and search
-/// code.
+/// Each query's complete hit set is compared with the expected document IDs
+/// to test indexing and searching together.
 #[allow(dead_code)]
 pub struct TestBasics;
 
@@ -81,6 +81,7 @@ impl TestBasics {
     iwc.set_max_buffered_docs(TestUtil::next_int(random, 100, 1000));
     iwc.set_merge_policy(new_log_merge_policy(random)?);
     let writer = RandomIndexWriter::with_config(random, dir, iwc);
+    // Keep optional writer diagnostics to standard output disabled here.
     let mut field_to_type = HashMap::new();
     for i in 0..2000 {
       let mut doc = Document::new();
@@ -523,7 +524,7 @@ fn test_span_not_window_neg_pre() -> Result<()> {
 fn test_span_not_window_double_excludes_before() -> Result<()> {
   let mut random = random();
   let searcher = &*CONTEXT;
-  // Test hitting two excludes before an include.
+  // Exclude "one hundred forty two" because "one" occurs two positions before "forty two".
   let near = span_near_ordered_query("field", 2, &["forty", "two"])?;
   let exclude = span_term_query("field", "one");
   let query = span_not_query_with_pre_post(near, exclude, 4, 1)?;

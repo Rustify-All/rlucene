@@ -317,7 +317,7 @@ fn test_ignore_stored_fields() -> Result<()> {
   assert!(pr.stored_fields()?.document(0)?.get_field("f2").is_none());
   assert!(pr.stored_fields()?.document(0)?.get_field("f3").is_none());
   assert!(pr.stored_fields()?.document(0)?.get_field("f4").is_none());
-  // Check that fields are there.
+  // Only the main reader supplies indexed terms, so expect terms for f3 and f4 alone.
   assert!(pr.terms("f1")?.is_none());
   assert!(pr.terms("f2")?.is_none());
   assert!(pr.terms("f3")?.is_some());
@@ -348,7 +348,7 @@ fn test_ignore_stored_fields() -> Result<()> {
   );
   assert!(pr.stored_fields()?.document(0)?.get_field("f3").is_none());
   assert!(pr.stored_fields()?.document(0)?.get_field("f4").is_none());
-  // Check that fields are there.
+  // Only the main reader supplies indexed terms, so expect terms for f3 and f4 alone.
   assert!(pr.terms("f1")?.is_none());
   assert!(pr.terms("f2")?.is_none());
   assert!(pr.terms("f3")?.is_some());

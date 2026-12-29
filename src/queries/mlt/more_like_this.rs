@@ -88,6 +88,7 @@ pub const DEFAULT_STOP_WORDS: Option<HashSet<String>> = None;
 /// [`get_max_clause_count`](crate::core::search::index_searcher::get_max_clause_count).
 pub const DEFAULT_MAX_QUERY_TERMS: i32 = 25;
 
+// Store each word's frequency in its field map and update the count in place.
 type FieldTermFrequencies = HashMap<String, HashMap<String, i32>>;
 
 /// Builds a query for documents similar to an indexed document or to source text.
@@ -118,7 +119,9 @@ type FieldTermFrequencies = HashMap<String, HashMap<String, i32>>;
 /// Set up an index reader and searcher, create a `MoreLikeThis`, and obtain
 /// the text of the source document. Use [`Self::like_readers`] to generate a
 /// query from that text, or [`Self::like`] to use an indexed document ID.
-/// Pass a borrowed analyzer to the method that needs to tokenize source text.
+/// No analyzer is set by default. Pass a borrowed analyzer to each method
+/// that tokenizes source text. Term vectors and pre-tokenized terms need
+/// no analyzer.
 ///
 /// ```no_run
 /// # use rlucene::core::analysis::analyzer::Analyzer;
@@ -509,7 +512,7 @@ impl<R: IndexReader, Owner: Borrow<R>> MoreLikeThis<R, Owner> {
       let mut term_query: Query =
         TermQuery::new(Term::from_text(&score_term.top_field, &score_term.word)).into();
       if self.boost {
-        // As in Java, the min-heap's first pop uses the lowest retained score
+        // The min-heap's first pop supplies the lowest retained score
         // as the initial boost denominator.
         if best_score == -1.0 {
           best_score = score_term.score;
@@ -531,12 +534,15 @@ impl<R: IndexReader, Owner: Borrow<R>> MoreLikeThis<R, Owner> {
     Ok(query.build().into())
   }
 
-  /// Builds a priority queue from each field's map of words to source frequencies.
+  /// Builds a priority queue ordered by TF × IDF from each field's map of words
+  /// to frequencies in the source document.
   fn create_queue(&self, per_field_term_frequencies: &FieldTermFrequencies) -> Result<FreqQ> {
     // Source words and their frequencies have already been collected.
     let limit = usize::try_from(self.max_query_terms)
       .map_err(|_| LuceneError::illegal_argument("max query terms must be non-negative"))?
       .min(self.get_terms_count(per_field_term_frequencies));
+    // Rank words across fields in one bounded queue, keeping the lowest retained score at the
+    // top.
     let mut queue = PriorityQueue::new(limit, ScoreTermOrder)?;
     let reader = self.reader.borrow();
     for (field_name, per_word_term_frequencies) in per_field_term_frequencies {
@@ -558,7 +564,7 @@ impl<R: IndexReader, Owner: Borrow<R>> MoreLikeThis<R, Owner> {
         if doc_freq > self.max_doc_freq {
           continue;
         }
-        // A source term can be absent from the index.
+        // A source term can be absent from the index, possibly after an update.
         if doc_freq == 0 {
           continue;
         }
@@ -740,6 +746,7 @@ impl<R: IndexReader, Owner: Borrow<R>> MoreLikeThis<R, Owner> {
         .get_attribute_source_mut()
         .ensure_packed_token_attributes(&[AttributeKey::CharTerm, AttributeKey::TermFrequency]);
       stream.reset()?;
+      // Count every token against the parse limit, including noise words that will be skipped.
       while stream.increment_token()? {
         let attributes = stream.get_attribute_source();
         let (length, buffer) = attributes.char_term_buffer()?;
@@ -758,16 +765,15 @@ impl<R: IndexReader, Owner: Borrow<R>> MoreLikeThis<R, Owner> {
       }
       stream.end()
     }));
-    // As with Java's try-with-resources, close the stream after success or
-    // failure and keep a close failure secondary to a processing failure.
+    // Always close the stream. If processing and closing both fail, preserve
+    // the processing error as the primary failure.
     let close_result = catch_unwind(AssertUnwindSafe(|| stream.close()));
     IOUtils::use_or_suppress_caught_result(result, close_result)
   }
 
   /// Returns `true` to ignore the term and `false` to consider it further.
   ///
-  /// Compare its length in UTF-16 code units, as Java's `String.length()`
-  /// does, and check the configured stop words.
+  /// Compare its length in UTF-16 code units and check the configured stop words.
   fn is_noise_word(&self, term: &str) -> bool {
     let len = term.encode_utf16().count();
     if self.min_word_len > 0 && len < self.min_word_len as usize {
@@ -788,11 +794,9 @@ impl<R: IndexReader, Owner: Borrow<R>> MoreLikeThis<R, Owner> {
   /// [`Self::get_max_query_terms`] entries, each with the word, its field,
   /// and its score. Popping the queue yields the lowest retained score first.
   ///
-  /// The historical Java description listed an entry for every word with six
-  /// values in best-first order. The extra three values were IDF, document
-  /// frequency in the index, and term frequency in the source, intended for
-  /// troubleshooting. Use [`Self::retrieve_interesting_terms_from_reader`]
-  /// to obtain the words alone.
+  /// For troubleshooting, inspect the IDF, index document frequency and
+  /// source term frequency as the queue is built. Use
+  /// [`Self::retrieve_interesting_terms_from_reader`] to obtain the words alone.
   fn retrieve_terms_from_reader<A: Analyzer>(
     &self,
     reader: ReaderEnum,
@@ -829,6 +833,7 @@ impl<R: IndexReader, Owner: Borrow<R>> MoreLikeThis<R, Owner> {
         break;
       }
       remaining -= 1;
+      // Only the word is of interest here. Discard the field and score.
       terms.push(score_term.word);
     }
     Ok(terms)
@@ -855,6 +860,7 @@ impl<R: IndexReader, Owner: Borrow<R>> MoreLikeThis<R, Owner> {
         break;
       }
       remaining -= 1;
+      // Only the word is of interest here. Discard the field and score.
       terms.push(score_term.word);
     }
     Ok(terms)
@@ -864,7 +870,7 @@ impl<R: IndexReader, Owner: Borrow<R>> MoreLikeThis<R, Owner> {
 /// Priority queue that puts the lowest retained word score at the top.
 type FreqQ = PriorityQueue<ScoreTerm, ScoreTermOrder>;
 
-/// Compares entries by score alone, as Java's `FreqQ.lessThan` does.
+/// Compares entries by score alone.
 struct ScoreTermOrder;
 
 impl Compare<ScoreTerm> for ScoreTermOrder {

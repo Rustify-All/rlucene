@@ -198,11 +198,10 @@ fn test_basic_slop() -> Result<()> {
   CloseableRef::close(dir.as_ref())
 }
 
-// Verify that position lengths are used at query time: index "speedy wifi
-// network", search on "fast wi fi network" using (simulated!)
-// query-time synonym filter to add "wifi" over "wi fi" with a position length of 2.
-// To make this real we need a version of TS2A that operates on whole
-// terms, not characters.
+// Check query-time position lengths by indexing "speedy wifi network" and searching
+// for "fast wi fi network". Simulate a synonym filter that adds "wifi" spanning
+// both "wi" and "fi" with a position length of 2. Building this from a stream
+// requires a TokenStreamToAutomaton variant that labels arcs with whole terms.
 #[test]
 fn test_pos_length_at_query_time_mock() -> Result<()> {
   let mut random = random();
@@ -591,9 +590,8 @@ fn test_random() -> Result<()> {
   ];
   let num_iters = at_least(&mut random, 1000);
   for iter in 0..num_iters {
-    // Build the (finite, no any transitions) TermAutomatonQuery and
-    // also the "equivalent" BooleanQuery and make sure they match the
-    // same docs:
+    // Build a finite TermAutomatonQuery with no leading or trailing ANY transitions
+    // and check that the equivalent BooleanQuery matches the same documents.
     let mut boolean_query = BooleanQueryBuilder::new();
     let count = TestUtil::next_int(&mut random, 1, 5);
     let mut strings = HashSet::new();
@@ -667,6 +665,9 @@ fn test_random() -> Result<()> {
       if cfg!(feature = "test_log_verbose") {
         println!("  use random filter");
       }
+      // The filter density must be in 0.0..=1.0. To trace accepted documents,
+      // log their stored IDs alongside local IDs in RandomQuery::bitset_for_context:
+      // println!("  accepted id={value_ord} doc_id={doc_id}");
       let filter = RandomQuery::new(
         random.random::<u64>(),
         random.random::<f32>(),
@@ -727,7 +728,7 @@ where
   Ok(result)
 }
 
-/// See if we can create a TAQ with cycles.
+/// Tests a term automaton query with a cycle between two states.
 #[test]
 fn test_with_cycles1() -> Result<()> {
   let mut random = random();
@@ -764,7 +765,7 @@ fn test_with_cycles1() -> Result<()> {
   CloseableRef::close(dir.as_ref())
 }
 
-/// See if we can create a TAQ with cycles.
+/// Tests a term automaton query with a self-loop.
 #[test]
 fn test_with_cycles2() -> Result<()> {
   let mut random = random();
@@ -994,12 +995,8 @@ fn test_rewrite_simple_phrase() -> Result<()> {
   IOUtils::use_or_suppress_result(close_result, CloseableRef::close(dir.as_ref()))
 }
 
-/* Implement a custom term automaton query to ensure that rewritten queries
- *  do not get rewritten to primitive queries. The custom extension will allow
- *  the following explain tests to evaluate Explain for the query we intend to
- *  test, TermAutomatonQuery.
- * */
-
+// The explanation tests use CustomTermAutomatonQuery to suppress rewrites to
+// primitive queries. This ensures that explain runs on TermAutomatonQuery itself.
 #[test]
 fn test_explain_no_matching_document() -> Result<()> {
   let mut query = TermAutomatonQuery::with_hook("field", CustomTermAutomatonQuery);
@@ -1042,6 +1039,7 @@ fn test_explain_no_matching_document() -> Result<()> {
   IOUtils::use_or_suppress_result(close_result, CloseableRef::close(dir.as_ref()))
 }
 
+// TODO: Make it easier to work with explain.
 #[test]
 fn test_explain_matching_documents() -> Result<()> {
   let mut query = TermAutomatonQuery::with_hook("field", CustomTermAutomatonQuery);

@@ -348,6 +348,7 @@ where
     self.upto = self.advance_shallow(target)?;
     let req_max_score_block = self.req_scorer.get_max_score(self.upto)?;
     self.max_score = self.get_max_score(self.upto)?;
+    // Require the optional clause in this block if the required clause alone cannot compete.
     self.opt_is_required = req_max_score_block < self.min_score;
     Ok(())
   }
@@ -430,7 +431,8 @@ where
       if req_doc > upper_bound {
         continue;
       }
-      // Find the next common doc within the current block
+      // Find a common document within the block, or across all remaining blocks
+      // if the required clause's global score bound is already too low.
 
       let opt_approximation = &mut self.opt_scorer;
       loop {
@@ -446,6 +448,8 @@ where
         }
 
         if opt_doc != req_doc {
+          // Advancing the required approximation to the optional document restores req_doc >=
+          // opt_doc.
           req_doc = req_approximation.approx_advance(opt_doc)?;
           if req_doc > upper_bound {
             continue 'advance_head;
@@ -489,6 +493,8 @@ where
     }
 
     if opt_scorer_doc == cur_doc {
+      // TODO: If bulk scoring handles required clauses here, consider accumulating in f64 and
+      // rounding once to f32.
       score += self.opt_scorer.score()?;
     }
 
@@ -607,9 +613,8 @@ where
     }
     let opt_had_tpi = self.disi.opt_scorer.has_two_phase_iterator() == TwoPhaseState::Yes;
     if opt_had_tpi {
-      // The below condition is rare and can only happen if we transitioned to
-      // `opt_is_required = true`
-      // after the opt approximation was advanced and before it was confirmed.
+      // A newly required optional clause can lag behind if the score threshold
+      // changed after the approximation advanced but before verification.
       let req_doc = (self.disi.req_scorer).scoring_doc_id()?;
       let opt_doc = self.disi.opt_scorer.approx_doc_id();
       if self.disi.opt_is_required {

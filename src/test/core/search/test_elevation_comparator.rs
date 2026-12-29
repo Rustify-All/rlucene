@@ -286,9 +286,11 @@ impl FieldComparator for ElevationComparator {
     })
   }
   fn compare(&self, slot1: usize, slot2: usize) -> i32 {
+    // The test priorities are small enough to subtract without overflow.
     self.values[slot2] - self.values[slot1]
   }
   fn compare_values(&self, first: Option<&i32>, second: Option<&i32>) -> Result<i32> {
+    // Missing priorities count as zero and the small differences fit in i32.
     Ok(second.copied().unwrap_or(0) - first.copied().unwrap_or(0))
   }
   fn set_top_value(&mut self, _value: i32) -> Result<()> {

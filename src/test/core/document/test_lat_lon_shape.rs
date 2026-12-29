@@ -209,7 +209,7 @@ fn test_basic_contains() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let writer = RandomIndexWriter::new(&mut random, dir.clone())?;
 
-  // Add a random polygon document.
+  // Index the square with both latitude and longitude ranging from -10 to 10 degrees.
   let poly_lats = [-10.0, -10.0, 10.0, 10.0, -10.0];
   let poly_lons = [-10.0, 10.0, 10.0, -10.0, -10.0];
   let p = Polygon::new(poly_lats, poly_lons, [])?;

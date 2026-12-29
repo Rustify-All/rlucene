@@ -27,6 +27,8 @@ use crate::spatial3d::geom::geo_point::GeoPoint;
 /// in the shape reach the shape-specific distance methods.
 /// Implementations of [`GeoDistance`](super::geo_distance::GeoDistance)
 /// and [`GeoDistanceShape`] can delegate to the functions in this module.
+///
+/// This API is experimental.
 pub trait GeoBaseDistanceShape: GeoBaseAreaShape + GeoDistanceShape {
   /// Measures the internal distance after `(x, y, z)` has passed the
   /// membership test.

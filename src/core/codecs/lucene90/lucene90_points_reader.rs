@@ -29,7 +29,7 @@ use crate::core::util::io_utils::IOUtils;
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::sync::Arc;
-/// Reads point values previously written with [`Lucene90PointsWriter`](crate::core::codecs::lucene90_points_writer::Lucene90PointsWriter)
+/// Reads point values previously written with [`Lucene90PointsWriter`](crate::core::codecs::lucene90::lucene90_points_writer::Lucene90PointsWriter)
 pub struct Lucene90PointsReader<I>
 where
   I: IndexInput,
@@ -44,6 +44,7 @@ impl<I> Lucene90PointsReader<I>
 where
   I: IndexInput,
 {
+  /// Opens the segment's point index and data inputs for BKD tree traversal.
   pub fn new<D1, D2>(
     read_state: &SegmentReadState<D1>,
     segment_info: &SegmentInfo<D2>,
@@ -82,7 +83,7 @@ where
         suffix,
       )?;
       CodecUtil::retrieve_checksum(index_in_ref)?;
-      // Points read whole ranges of bytes at once, so pass ReadAdvice.NORMAL to perform readahead.
+      // Points read whole ranges of bytes at once, so use normal read advice to allow read-ahead.
       data_in = Some(Arc::new(Mutex::new(read_state.with_file_name(
         &segment_info.name,
         Lucene90PointsFormat::DATA_EXTENSION,
@@ -167,6 +168,8 @@ where
       let close_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| meta_in.close()));
       IOUtils::use_or_suppress_caught_result(metadata_result, close_result)?;
 
+      // The metadata checksum has been verified, so use its recorded lengths to validate the
+      // index and data files.
       CodecUtil::retrieve_checksum_with_expected(
         index_in
           .as_mut()
@@ -248,6 +251,8 @@ where
 
   type PointValuesType = Arc<BKDReader<I>>;
 
+  /// Returns a shared BKD reader for the field, or `None` if it has no reader.
+  /// An unrecognized field or a field that does not index points is an error.
   fn get_values(&self, field_name: &str) -> Result<Option<Self::PointValuesType>> {
     match self.field_infos.field_info_by_name(field_name)? {
       Some(field_info) => {

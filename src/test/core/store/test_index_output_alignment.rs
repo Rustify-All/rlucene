@@ -48,8 +48,10 @@ fn test_alignment_calculation() -> Result<()> {
   assert_eq!(align_offset(val - 1, BitUtil::LONG_BYTES)?, val);
   assert_eq!(align_offset(val - 1, BitUtil::INT_BYTES)?, val);
   assert_eq!(align_offset(val - 1, BitUtil::SHORT_BYTES)?, val);
+  // A one-byte boundary leaves every offset unchanged.
   assert_eq!(align_offset(val - 1, 1)?, val - 1);
 
+  // Single-byte alignment leaves even the largest offset unchanged.
   assert_eq!(align_offset(i64::MAX as usize, 1)?, i64::MAX as usize);
   Ok(())
 }
@@ -84,13 +86,14 @@ pub fn run_test_output_alignment(alignment: usize) -> Result<()> {
   let mut out = OutputStreamIndexOutput::new("test", "test", &mut buffer, 8192)?;
 
   for _ in 0..(10 * random_multiplier()) {
+    // Write a random number of bytes before aligning the file pointer.
     let length = random.random_range(0..32);
     let data = [0; 31];
     let data = &data[..length];
     out.write_bytes_with_len(data, length)?;
 
     let orig_pos = out.get_file_pointer()?;
-    // align to next boundary
+    // Advance to the next boundary if necessary.
     let new_pos = out.align_file_pointer(alignment)?;
 
     assert_eq!(out.get_file_pointer()?, new_pos);

@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 /// A comparison operator for use in a conditional.
 pub trait ComparisonBoolFunction: Eq + Hash + Clone {
-  /// Compare the two operands for the current document.
+  /// Compares the two operands for the current document and returns the Boolean result.
   fn compare<L: FunctionValues, R: FunctionValues>(
     doc: i32,
     lhs: &mut L,

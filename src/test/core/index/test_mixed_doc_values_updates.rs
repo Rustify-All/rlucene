@@ -71,6 +71,7 @@ fn test_many_reopens_and_fields() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let analyzer = MockAnalyzer::new(&mut random);
   let mut conf = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
+  // Encourage frequent merges.
   conf.set_merge_policy(new_log_merge_policy_with_merge_factor(&mut random, 3)?);
   let writer = IndexWriter::new(dir.clone(), conf)?;
 
@@ -82,7 +83,9 @@ fn test_many_reopens_and_fields() -> Result<()> {
     directory_reader::open(dir.clone())?
   };
 
+  // Choose three to six fields.
   let num_fields = random.random_range(0..4) + 3;
+  // Make at least one and at most half of the fields numeric.
   let num_ndv_fields = random.random_range(0..(num_fields / 2)) + 1;
   let mut field_values = vec![1_i64; num_fields];
 
@@ -97,6 +100,7 @@ fn test_many_reopens_and_fields() -> Result<()> {
         format!("doc-{doc_id}"),
         Store::No,
       )?);
+      // Add the update key and initialize every field to its current value.
       doc.add(StringField::from_string("key", "all", Store::No)?);
       #[allow(clippy::needless_range_loop)]
       for f in 0..field_values.len() {
@@ -131,11 +135,13 @@ fn test_many_reopens_and_fields() -> Result<()> {
     }
 
     if random.random_bool(0.2) {
+      // It is fine to pick a document that was already deleted.
       let delete_doc = random.random_range(0..doc_id);
       writer
         .delete_documents_with_terms(vec![Term::from_text("id", format!("doc-{delete_doc}"))])?;
     }
 
+    // Publish the changes first if verification uses a directory reader.
     if !is_nrt {
       writer.commit()?;
     }
@@ -144,6 +150,7 @@ fn test_many_reopens_and_fields() -> Result<()> {
     reader.close()?;
     reader = new_reader;
 
+    // At most one document can disappear per round.
     assert!(reader.num_docs()? > 0);
     let context = (&reader).get_context()?;
     for context in context.leaves()? {
@@ -223,6 +230,7 @@ fn test_stress_multi_threading() -> Result<()> {
         format!("f{j}"),
         to_bytes(&mut random, value)?,
       ));
+      // The control field always tracks twice the corresponding value.
       doc.add(NumericDocValuesField::new(
         format!("cf{j}"),
         value.wrapping_mul(2),
@@ -270,15 +278,19 @@ fn test_stress_multi_threading() -> Result<()> {
               )?;
 
               if random.random_bool(0.2) {
+                // Delete a randomly selected document.
                 let doc = random.random_range(0..num_docs);
                 writer
                   .delete_documents_with_terms(vec![Term::from_text("id", format!("doc{doc}"))])?;
               }
 
+              // Commit once per twenty updates on average.
               if random.random_bool(0.05) {
                 writer.commit()?;
               }
 
+              // Refresh the near-real-time reader about once per ten updates to apply pending
+              // changes.
               if random.random_bool(0.1) {
                 if let Some(old_reader) = reader.take() {
                   if let Some(new_reader) = directory_reader::open_if_changed(&old_reader)? {
@@ -413,10 +425,11 @@ fn test_tons_of_updates() -> Result<()> {
   let mock = MockAnalyzer::new(&mut random);
   let mut conf = new_index_writer_config_with_analyzer(&mut random, mock)?;
   conf.set_ram_buffer_size_mb(crate::core::index::index_writer_config::DEFAULT_RAM_BUFFER_SIZE_MB);
+  // Keep the document count from triggering a flush.
   conf.set_max_buffered_docs(crate::core::index::index_writer_config::DISABLE_AUTO_FLUSH);
   let writer = IndexWriter::new(dir.clone(), conf)?;
 
-  // test data: lots of documents (few 10Ks) and lots of update terms (few hundreds)
+  // Choose 10 to 100 distinct update terms for at least 20,000 documents.
   let num_docs = at_least(&mut random, 20000);
   let num_binary_fields = at_least(&mut random, 5);
   let num_terms = TestUtil::next_usize(&mut random, 10, 100); // terms should affect many docs
@@ -453,8 +466,7 @@ fn test_tons_of_updates() -> Result<()> {
 
   writer.commit()?; // commit so there's something to apply to
 
-  // set to flush every 2048 bytes (approximately every 12 updates), so we get
-  // many flushes during binary updates
+  // Use a 2 KiB RAM buffer to trigger frequent flushes while updating DocValues.
   writer
     .get_config()?
     .set_ram_buffer_size_mb(2048.0 / 1024.0 / 1024.0);
@@ -591,6 +603,7 @@ fn test_try_update_multi_threaded() -> Result<()> {
           let doc_id = random.random_range(0..values.len());
           let mut value_guard = values[doc_id].lock();
           let value = if rarely(&mut random) {
+            // Occasionally clear the value.
             None
           } else {
             Some(random.random::<i64>())
@@ -678,6 +691,7 @@ where
   <D as Directory>::IndexInput: Send + Sync,
 {
   let mut seq_id = -1;
+  // A merge can invalidate the document ID. Reopen and search again before retrying the update.
   while seq_id == -1 {
     let reader = directory_reader::open_from_writer(writer)?;
     let searcher = new_searcher_with_reader(reader)?;

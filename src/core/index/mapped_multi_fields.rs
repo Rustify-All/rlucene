@@ -283,6 +283,8 @@ where
   fn iterator(&self) -> Result<Self::TermsEnum> {
     let iterator = self.inner.iterator()?;
     match iterator {
+      // LUCENE-6826. Preserve an empty terms iterator without wrapping it for document
+      // remapping.
       MultiTermsEnumType::B(empty) => Ok(MappedMultiTermsTE::A(empty)),
       MultiTermsEnumType::A(v) => {
         let v = MappedMultiTermsEnum::new(self.field.clone(), self.merge_state.clone(), v);

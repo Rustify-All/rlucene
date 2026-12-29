@@ -183,14 +183,12 @@ fn output_as_byte_array(
   output_as_one_buffer(file_name, output)
 }
 
-/// An in-memory byte-buffer-based [`Directory`] implementation that can be used to store
-/// index files on the heap.
+/// An experimental [`Directory`] storing index files in heap-allocated byte buffers.
 ///
-/// Important: Note that [`MMapDirectory`](crate::core::store::mmap_directory::MMapDirectory) is nearly always a better choice as it
-/// uses OS caches more effectively (through memory-mapped buffers). A
-/// heap-based directory like this one can have the advantage in case of
-/// ephemeral, small, short-lived indexes when disk syncs provide an additional
-/// overhead.
+/// [`MMapDirectory`](crate::core::store::mmap_directory::MMapDirectory) usually
+/// makes more effective use of the operating system's page cache. This directory
+/// can be useful for small, short-lived indexes where filesystem synchronization
+/// would add significant overhead.
 pub struct ByteBuffersDirectory<LF>
 where
   LF: LockFactory,
@@ -202,8 +200,7 @@ where
   /// input for a given file.
   output_to_input: BBOutputToInput,
 
-  /// A supplier of [`ByteBuffersDataOutput`] instances used to buffer up the
-  /// content of written files.
+  /// Supplies a fresh [`ByteBuffersDataOutput`] to collect each file's bytes.
   bb_output_supplier: BBOutputSupplier,
 
   base: BaseDirectoryBase<LF>,
@@ -518,6 +515,7 @@ impl FileEntry {
   }
 
   fn length(&self) -> usize {
+    // The published length stays zero until the output has been closed and flushed.
     // An NRT close can update cache accounting before publishing its length.
     // Keep the lock for zero so deletion still waits for such a close.
     let _state = self.state.read();
@@ -565,6 +563,8 @@ impl ByteBuffersIndexOutputOnClose for ByteBuffersDirectoryOutputOnClose {
       BBOutputToInput::NRTCachingDirectory(_)
     ) {
       let state = self.entry.state.write();
+      // A file may have been deleted before its output was closed. Check under
+      // the entry lock so deletion cannot race with the cache size update.
       if state.deleted {
         return Ok(());
       }
@@ -574,7 +574,7 @@ impl ByteBuffersIndexOutputOnClose for ByteBuffersDirectoryOutputOnClose {
     };
     let file_name = &self.entry.file_name;
     let (content, cached_length) = if matches!(self.output_to_input, BBOutputToInput::Custom(_)) {
-      // Java invokes the conversion before publishing content. User code may
+      // Convert the output before publishing its contents. User code may
       // query this directory, so it must not run under the file entry's lock.
       let size = output.observe_size();
       let content = self.output_to_input.to_input(file_name, output)?;

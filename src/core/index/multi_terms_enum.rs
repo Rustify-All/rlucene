@@ -38,6 +38,7 @@ pub struct MultiTermsEnum<TE> {
   /// Current subs that have at least one term for this field
   // Equal-length current-sub and top-sub index columns.
   sub_indices: Box<[usize]>,
+  // Keep the total number of sub-readers even when some have no terms for this field.
   sub_reader_count: usize,
   last_seek_exact: bool,
   has_last_seek: bool,
@@ -192,7 +193,8 @@ where
     // restore queue
     self.push_top()?;
 
-    // gather equal top fields
+    // Collect all sub-readers on the same term. This could be deferred until the caller
+    // needs the whole group for statistics or postings.
     if self.queue.q.size() > 0 {
       self.pull_top()?;
     } else {
@@ -211,6 +213,7 @@ impl<TE: TermsEnum> MultiTermsEnum<TE> {
     reuse: Option<MultiPostingsEnum<TE::PostingsEnum>>,
     flags: i32,
   ) -> Result<MultiPostingsEnum<TE::PostingsEnum>> {
+    // Reuse postings only if they belong to this terms iterator.
     let mut docs_enum = match reuse {
       Some(reuse) => {
         if reuse.can_reuse(&self.parent) {
@@ -555,6 +558,8 @@ where
   type ImpactsEnum = SlowImpactsEnum<MultiPostingsEnum<TE::PostingsEnum>>;
 
   fn impacts(&mut self, flags: i32) -> Result<Self::ImpactsEnum> {
+    // Provide impacts for index consistency checks. This fallback has no competitive skipping
+    // information.
     Ok(SlowImpactsEnum::new(self.postings_with_flags(None, flags)?))
   }
 

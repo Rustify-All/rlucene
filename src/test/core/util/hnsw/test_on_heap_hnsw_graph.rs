@@ -27,6 +27,7 @@ struct TestOnHeapHnswGraph;
 fn test_no_growth() {
   let mut graph = OnHeapHnswGraph::new(10, 100);
 
+  // The fixed-size graph cannot grow to accommodate an ID equal to its capacity.
   let result = graph.add_node(1, 100);
 
   assert!(matches!(
@@ -41,6 +42,8 @@ fn test_add_level_out_of_order() {
 
   graph.add_node(0, 0).unwrap();
 
+  // The first insertion fixes the highest level for this node. Adding a higher level later
+  // must trip the debug assertion.
   let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
     graph.add_node(1, 0).unwrap();
   }));
@@ -62,6 +65,7 @@ fn test_incomplete_graph_throw() {
 
   graph.add_node(0, 5).unwrap();
 
+  // The gap in node IDs makes the graph incomplete, so enumeration should fail.
   let result = graph.get_nodes_on_level(0);
   assert!(matches!(
     result,

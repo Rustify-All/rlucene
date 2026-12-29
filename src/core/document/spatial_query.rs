@@ -95,6 +95,7 @@ pub trait SpatialQueryBase {
   type SpatialVisitor: SpatialVisitor;
 
   fn spatial_query(&self) -> &SpatialQuery<Self::Geometry>;
+  /// Creates the spatial visitor used when building the query weight.
   fn get_spatial_visitor(&self) -> Result<Self::SpatialVisitor>;
 }
 
@@ -258,7 +259,7 @@ impl<G: Geometry> SpatialQuery<G> {
     let field = self.field.as_str();
     let values = match reader.get_point_values(field)? {
       Some(values) => values,
-      // No docs in this segment had any points fields.
+      // This field has no point values in the segment.
       None => return Ok(None),
     };
     let field_infos = reader.get_field_infos()?;
@@ -521,6 +522,7 @@ where
     }
   }
 
+  /// Builds a scorer for intersection queries and single-valued points.
   fn get_sparse_scorer(&mut self) -> Result<SpatialScorer> {
     let max_doc = self.max_doc as usize;
     if self.query_relation == QueryRelation::Disjoint
@@ -550,6 +552,7 @@ where
         iterator,
       )))
     } else if (self.values.get_doc_count()? as usize) < (self.values.size()? >> 2) {
+      // Use a dense bit set to skip documents already matched by another triangle.
       let mut result = FixedBitSet::new(max_doc);
       let cost = {
         let mut visitor =
@@ -585,6 +588,7 @@ where
     }
   }
 
+  /// Tracks documents across multiple values for within and disjoint queries.
   fn get_dense_scorer(&mut self) -> Result<SpatialScorer> {
     let max_doc = self.max_doc as usize;
     let mut result = FixedBitSet::new(max_doc);
@@ -605,6 +609,7 @@ where
         visitor.cost
       };
     } else {
+      // Collect candidate documents and track those to exclude in a separate bit set.
       let mut excluded = FixedBitSet::new(max_doc);
       cost = {
         let mut visitor = get_dense_visitor(
@@ -640,6 +645,8 @@ where
   fn get_contains_dense_scorer(&mut self) -> Result<SpatialScorer> {
     let max_doc = self.max_doc as usize;
     let mut result = FixedBitSet::new(max_doc);
+    // Collect candidates and exclusions separately. A later triangle can disqualify a document
+    // that an earlier triangle admitted.
     let mut excluded = FixedBitSet::new(max_doc);
     let cost = {
       let mut visitor = get_contains_dense_visitor(
@@ -667,6 +674,8 @@ where
 
   fn cost_value(&mut self) -> Result<i64> {
     if self.cost == -1 {
+      // Estimating the number of matches can traverse the point tree. Compute it only on
+      // demand.
       self.cost = self.values.estimate_doc_count(&get_estimate_visitor(
         &self.spatial_visitor,
         self.query_relation,
@@ -1320,6 +1329,7 @@ where
     self.result.and_not_iter(iterator)
   }
 
+  // Ignore packed triangles in this pass. Only whole cells can eliminate candidates here.
   fn visit_with_packed_value(&mut self, _doc_id: i32, _packed_value: &[u8]) -> Result<()> {
     Ok(())
   }
@@ -1411,6 +1421,8 @@ where
   }
 }
 
+/// Returns as soon as the visitor finds one matching document. The visitor
+/// signals success by terminating collection. Other errors propagate.
 fn has_any_hits<PV, V>(
   spatial_visitor: &V,
   query_relation: QueryRelation,
@@ -1561,9 +1573,10 @@ impl EncodedRectangle {
     }
 
     if self.min_x <= max_x {
-      // if the triangle's minX is less than the query maxX
+      // The rectangle reaches the query's minimum x.
       if self.wraps_coordinate_system || self.max_x >= min_x {
-        // intersects if the query box is wrapping (western box) or
+        // This suffices for the high-x interval of a wrapped query. Otherwise
+        // the rectangle must reach the query from the other side too.
         // the triangle maxX is greater than the query minX
         return true;
       }

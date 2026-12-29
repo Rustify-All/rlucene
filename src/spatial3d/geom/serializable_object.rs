@@ -30,13 +30,15 @@ use std::io::{Error, ErrorKind, Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-/// An object with a binary representation in the spatial3d stream format.
+/// A spatial value with a binary representation in the spatial3d stream format.
+///
+/// This API is experimental.
 pub trait SerializableObject {
-  /// Writes the object's fields in the order expected by its stream constructor.
+  /// Writes the fields to `output_stream` in the order expected by the decoder.
   fn write<W: Write + ?Sized>(&self, output_stream: &mut W) -> Result<()>;
 }
 
-/// Writes the planet model followed by the object's class and fields.
+/// Writes the planet model, type tag and fields to `output_stream`, in that order.
 pub fn write_planet_object<T: PlanetObject + TaggedObject, W: Write + ?Sized>(
   output_stream: &mut W,
   object: &T,
@@ -45,7 +47,7 @@ pub fn write_planet_object<T: PlanetObject + TaggedObject, W: Write + ?Sized>(
   write_object(output_stream, object)
 }
 
-/// Reads the model and the complete object before checking that the object
+/// Reads the model and the complete value from `input_stream` before checking that it
 /// implements [`PlanetObject`]. Both shapes and XYZ solids carry a model.
 pub fn read_planet_object<R: Read + ?Sized>(input_stream: &mut R) -> Result<PlanetObjectEnum> {
   let pm = Arc::new(PlanetModel::read(input_stream)?);
@@ -63,7 +65,7 @@ pub fn read_planet_object<R: Read + ?Sized>(input_stream: &mut R) -> Result<Plan
   })
 }
 
-/// Writes the class header followed by the object's fields.
+/// Writes a type tag followed by the serialized fields to `output_stream`.
 pub fn write_object<T: TaggedObject, W: Write + ?Sized>(
   output_stream: &mut W,
   object: &T,
@@ -72,7 +74,7 @@ pub fn write_object<T: TaggedObject, W: Write + ?Sized>(
   object.write(output_stream)
 }
 
-/// Reads the class and invokes its stream constructor with the supplied planet model.
+/// Reads the type tag from `input_stream` and decodes the value using `planet_model`.
 pub fn read_object_with_planet_model<R: Read + ?Sized>(
   planet_model: Arc<PlanetModel>,
   input_stream: &mut R,
@@ -81,20 +83,20 @@ pub fn read_object_with_planet_model<R: Read + ?Sized>(
   read_object_of_class_with_planet_model(planet_model, input_stream, class)
 }
 
-/// Reads an object whose stream constructor takes no planet model.
+/// Reads a tagged value from `input_stream` without a separate planet model.
 pub fn read_object<R: Read + ?Sized>(input_stream: &mut R) -> Result<SpatialObject> {
   let class = read_class(input_stream)?;
   read_object_of_class(input_stream, class)
 }
 
-/// Selects the constructor that takes a planet model and a stream.
+/// Selects a decoder that takes both `planet_model` and `input_stream`.
 fn read_object_of_class_with_planet_model<R: Read + ?Sized>(
   planet_model: Arc<PlanetModel>,
   input_stream: &mut R,
   class: StandardObjects,
 ) -> Result<SpatialObject> {
-  // Select one concrete stream constructor by class code. Constructor failures
-  // are wrapped only after a matching class has been found.
+  // Match the registered type code to a concrete decoder. Decoder errors
+  // are wrapped only after a matching type has been found.
   macro_rules! read_registered {
     ($($kind:ident { $($module:ident::$shape:ident),+ $(,)? })+) => {
       match class {
@@ -123,7 +125,7 @@ fn read_object_of_class_with_planet_model<R: Read + ?Sized>(
   super::standard_objects::shape_classes!(read_registered)
 }
 
-/// Selects the constructor that takes only a stream.
+/// Selects the decoder that needs only `input_stream`.
 fn read_object_of_class<R: Read + ?Sized>(
   input_stream: &mut R,
   class: StandardObjects,
@@ -138,7 +140,7 @@ fn read_object_of_class<R: Read + ?Sized>(
   }
 }
 
-// Constructor lookup fails before any fields are consumed.
+// Decoder lookup fails before any fields are consumed.
 fn missing_constructor(class: StandardObjects, parameters: &str) -> LuceneError {
   let name = class.class_name();
   Error::new(
@@ -148,8 +150,8 @@ fn missing_constructor(class: StandardObjects, parameters: &str) -> LuceneError 
   .into()
 }
 
-// Reflective construction wraps failures from the constructor, including
-// assertion failures. Keep class lookup and the subsequent cast outside this
+// Convert decoder errors and panics, including assertion failures, to InvalidData.
+// Keep type lookup and conversion to the caller's requested type outside this
 // boundary. On failure the caller sees the stream at the point of failure.
 fn invoke_constructor<T, F: FnOnce() -> Result<T>>(
   class: StandardObjects,
@@ -172,7 +174,7 @@ fn invoke_constructor<T, F: FnOnce() -> Result<T>>(
   )
 }
 
-/// A standard class uses its one-byte code. Other classes use their full name.
+/// A registered type uses its one-byte code. Named types use their fully qualified name.
 fn write_class<W: Write + ?Sized>(output_stream: &mut W, class: ObjectClass) -> Result<()> {
   match class {
     ObjectClass::Standard(index) => {
@@ -187,7 +189,7 @@ fn write_class<W: Write + ?Sized>(output_stream: &mut W, class: ObjectClass) -> 
   }
 }
 
-/// Resolves either form of class header before choosing a constructor.
+/// Resolves the code or full name in the type tag before choosing a decoder.
 fn read_class<R: Read + ?Sized>(input_stream: &mut R) -> Result<StandardObjects> {
   if read_boolean(input_stream)? {
     let mut index = [0];
@@ -212,17 +214,17 @@ fn read_class<R: Read + ?Sized>(input_stream: &mut R) -> Result<StandardObjects>
   }
 }
 
-/// Writes the UTF-8 bytes of a string with their byte count.
+/// Writes the UTF-8 bytes of `value` to `output_stream`, prefixed by their byte count.
 pub fn write_string<W: Write + ?Sized>(output_stream: &mut W, value: &str) -> Result<()> {
   write_byte_array(output_stream, value.as_bytes())
 }
 
-/// Decodes a length-prefixed UTF-8 string, replacing malformed sequences.
+/// Decodes a length-prefixed UTF-8 string from `input_stream`, replacing malformed sequences.
 pub fn read_string<R: Read + ?Sized>(input_stream: &mut R) -> Result<String> {
   Ok(String::from_utf8_lossy(&read_byte_array(input_stream)?).into_owned())
 }
 
-/// Writes a homogeneous array of points without individual class headers.
+/// Writes the point slice `values` to `output_stream` without individual type tags.
 pub fn write_point_array<W: Write + ?Sized>(
   output_stream: &mut W,
   values: &[GeoPoint],
@@ -230,7 +232,7 @@ pub fn write_point_array<W: Write + ?Sized>(
   write_homogeneous_array(output_stream, values)
 }
 
-/// Reads all the points with the same planet model.
+/// Reads points from `input_stream` using the same `planet_model` for each.
 pub fn read_point_array<R: Read + ?Sized>(
   planet_model: &PlanetModel,
   input_stream: &mut R,
@@ -242,7 +244,7 @@ pub fn read_point_array<R: Read + ?Sized>(
   })
 }
 
-/// Writes the concrete class of each polygon alongside its fields.
+/// Writes the type tag and fields of each polygon in `values` to `output_stream`.
 pub fn write_polygon_array<T: GeoPolygon + TaggedObject, W: Write + ?Sized>(
   output_stream: &mut W,
   values: &[T],
@@ -250,7 +252,7 @@ pub fn write_polygon_array<T: GeoPolygon + TaggedObject, W: Write + ?Sized>(
   write_heterogeneous_array(output_stream, values)
 }
 
-/// Reads a heterogeneous array, checking that each object is a polygon.
+/// Reads a heterogeneous array using `planet_model`, checking that each value is a polygon.
 pub fn read_polygon_array<R: Read + ?Sized>(
   planet_model: Arc<PlanetModel>,
   input_stream: &mut R,
@@ -258,7 +260,7 @@ pub fn read_polygon_array<R: Read + ?Sized>(
   read_heterogeneous_array(planet_model, input_stream)
 }
 
-/// Writes the count followed by the fields of each object, all of one class.
+/// Writes the count followed by the fields of each value, all of the same type.
 /// An empty slice also represents a missing array on the wire.
 pub fn write_homogeneous_array<T: SerializableObject, W: Write + ?Sized>(
   output_stream: &mut W,
@@ -274,7 +276,7 @@ pub fn write_homogeneous_array<T: SerializableObject, W: Write + ?Sized>(
   Ok(())
 }
 
-/// Reads the count and invokes the same stream constructor for every member.
+/// Reads the count and calls the supplied `read` function for every member.
 pub fn read_homogeneous_array<
   T: SerializableObject,
   R: Read + ?Sized,
@@ -292,7 +294,7 @@ pub fn read_homogeneous_array<
   Ok(values)
 }
 
-/// Writes the count followed by a class header and payload for each member.
+/// Writes the count followed by a type tag and payload for each member.
 /// An empty slice also represents a missing array on the wire.
 pub fn write_heterogeneous_array<T: TaggedObject, W: Write + ?Sized>(
   output_stream: &mut W,
@@ -308,7 +310,7 @@ pub fn write_heterogeneous_array<T: TaggedObject, W: Write + ?Sized>(
   Ok(())
 }
 
-/// Reads each object with its own class header and the common planet model.
+/// Reads each value with its own type tag and the common planet model.
 /// The conversion to `T` is checked before the next header is read.
 pub fn read_heterogeneous_array<
   T: SerializableObject + TryFrom<SpatialObject, Error = LuceneError>,
@@ -327,7 +329,8 @@ pub fn read_heterogeneous_array<
   Ok(array)
 }
 
-/// Bit zero is the low bit of the first byte. Trailing zero bytes are omitted.
+/// Writes `bits` to `output_stream`. Bit zero is the low bit of the first byte.
+/// Trailing zero bytes are omitted.
 pub fn write_bit_set<W: Write + ?Sized>(output_stream: &mut W, bits: &[bool]) -> Result<()> {
   let length = bits.iter().rposition(|b| *b).map_or(0, |i| i + 1);
   let mut bytes = vec![0_u8; length.div_ceil(8)];
@@ -379,7 +382,7 @@ pub fn write_double<W: Write + ?Sized>(output_stream: &mut W, value: f64) -> Res
   write_long(output_stream, BitUtil::double_to_long_bits(value))
 }
 
-/// Interprets the next 64 bits as a double without changing its bit pattern.
+/// Interprets the next 64 bits as an `f64` without changing its bit pattern.
 pub fn read_double<R: Read + ?Sized>(input_stream: &mut R) -> Result<f64> {
   Ok(f64::from_bits(read_long(input_stream)? as u64))
 }
@@ -406,7 +409,7 @@ pub fn write_int<W: Write + ?Sized>(output_stream: &mut W, value: i32) -> Result
 /// Reads four bytes in little-endian order. Each read past the end contributes
 /// `0xff`. An explicit I/O error still terminates the operation immediately.
 pub fn read_int<R: Read + ?Sized>(input_stream: &mut R) -> Result<i32> {
-  // InputStream.read() returns -1 at EOF. Masking its low byte yields 0xff.
+  // For each missing byte, preserve the low eight bits of the end-of-input marker (-1).
   let mut bytes = [0; 4];
   for byte in &mut bytes {
     if input_stream.read(std::slice::from_mut(byte))? == 0 {
@@ -422,7 +425,7 @@ pub fn write_boolean<W: Write + ?Sized>(output_stream: &mut W, value: bool) -> R
   Ok(())
 }
 
-/// Reads any nonzero byte as true. An empty stream raises an end-of-input error.
+/// Reads any nonzero byte as true. An empty stream returns an end-of-input error.
 pub fn read_boolean<R: Read + ?Sized>(input_stream: &mut R) -> Result<bool> {
   let mut byte = [0];
   if input_stream.read(&mut byte)? == 0 {

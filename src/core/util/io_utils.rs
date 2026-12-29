@@ -198,6 +198,7 @@ impl_close_resources_tuple!(
   (H, 7)
 );
 
+/// Internal utilities for closing resources and handling I/O errors.
 pub struct IOUtils;
 #[doc(hidden)]
 pub struct CloseWhileHandlingException {
@@ -391,6 +392,7 @@ impl IOUtils {
   {
     let mut failures = CloseWhileHandlingException::new();
     resources.close_while_handling(&mut failures);
+    // Only resume a captured panic after every resource has had a chance to close.
     failures.finish()
   }
 
@@ -514,6 +516,7 @@ impl IOUtils {
   {
     let mut unremoved = LinkedHashMap::new();
     for location in locations {
+      // TODO: Consider reporting missing locations instead of silently skipping None.
       let Some(location) = location else {
         continue;
       };
@@ -604,6 +607,7 @@ impl IOUtils {
   ///   where directory syncing is unsupported (like Windows), this will be
   ///   ignored for directories.
   pub fn fsync(file_to_sync: &Path, is_dir: bool) -> Result<()> {
+    // Windows cannot open directories for syncing. Still report a missing directory.
     if is_dir && cfg!(windows) {
       if !file_to_sync.exists() {
         return Err(LuceneError::not_such_file(format!(
@@ -614,6 +618,8 @@ impl IOUtils {
       return Ok(());
     }
 
+    // Open directories for reading and regular files for writing so that sync_all can
+    // flush their contents.
     let file = if is_dir {
       File::options()
         .read(true)
@@ -633,6 +639,8 @@ impl IOUtils {
 
     let sync_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
       if let Err(error) = file.sync_all() {
+        // Propagate file sync errors. Directory syncing is best effort, with a debug check
+        // on platforms where it should succeed.
         if !is_dir {
           return Err(LuceneError::io_with_path(
             file_to_sync.to_string_lossy().into_owned(),

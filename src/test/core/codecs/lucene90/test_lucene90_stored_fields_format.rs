@@ -173,6 +173,8 @@ pub(super) trait TestLucene90StoredFieldsFormatTests:
     )));
 
     let mut iwc = IndexWriterConfig::new()?;
+    // Use the configurable dummy codec to exercise the same compressed stored fields
+    // implementation with two documents per block.
     iwc.set_codec(DummyCompressingCodec::new(1 << 10, 2, false, 16)?);
     let writer = IndexWriter::new(dir.clone(), iwc)?;
 
@@ -194,12 +196,15 @@ pub(super) trait TestLucene90StoredFieldsFormatTests:
     assert_eq!(0, counter.load(Ordering::SeqCst));
     stored_fields.prefetch(0)?;
     assert_eq!(1, counter.load(Ordering::SeqCst));
+    // Documents zero and one share a block, so the second prefetch should be skipped.
     stored_fields.prefetch(1)?;
     assert_eq!(1, counter.load(Ordering::SeqCst));
     stored_fields.prefetch(15)?;
     assert_eq!(2, counter.load(Ordering::SeqCst));
+    // Document 14 is in the block just requested for document 15.
     stored_fields.prefetch(14)?;
     assert_eq!(2, counter.load(Ordering::SeqCst));
+    // The first block should remain cached even after prefetching a different block.
     stored_fields.prefetch(1)?;
     assert_eq!(2, counter.load(Ordering::SeqCst));
 

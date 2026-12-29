@@ -21,9 +21,11 @@ use crate::spatial3d::geom::membership::Membership;
 
 /// Measures the distance from a point outside the shape to the closest
 /// point on its outer boundary. A point inside the shape should yield zero.
+///
+/// This API is experimental.
 pub trait GeoOutsideDistance: Membership {
-  /// Returns the distance from `point` to the nearest edge in the given
-  /// metric, or zero for a point within the shape.
+  /// Returns the distance from `point` to the nearest edge using
+  /// `distance_style`, or zero for a point within the shape.
   fn compute_outside_distance<D: DistanceStyle>(
     &self,
     distance_style: &D,
@@ -32,7 +34,8 @@ pub trait GeoOutsideDistance: Membership {
     self.compute_outside_distance_xyz(distance_style, point.x, point.y, point.z)
   }
 
-  /// Measures the outside distance from Cartesian coordinates `(x, y, z)`.
+  /// Uses `distance_style` to measure the outside distance from `(x, y, z)`,
+  /// the point's Cartesian coordinates in the planet model's units.
   /// A point within the shape should yield zero. Membership and distance
   /// errors are returned to the caller.
   fn compute_outside_distance_xyz<D: DistanceStyle>(

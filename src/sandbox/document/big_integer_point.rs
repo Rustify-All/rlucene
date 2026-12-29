@@ -40,14 +40,17 @@ use std::fmt;
 /// An indexed 128-bit `BigInt` field.
 ///
 /// Finding all documents within an N-dimensional shape or range at search time is efficient.
-/// Multiple values for the same field in one document is allowed.
+/// A document can have multiple values for the same field.
 ///
 /// Associated functions construct the following queries:
 ///
 /// - [`new_exact_query`](Self::new_exact_query) for matching an exact 1D point.
+/// - [`new_set_query`](Self::new_set_query) for matching a set of 1D values.
 /// - [`new_range_query`](Self::new_range_query) for matching a 1D range.
 /// - [`new_range_query_n`](Self::new_range_query_n) for matching points/ranges in
 ///   n-dimensional space.
+///
+/// See also [`PointValues`](crate::core::index::point_values::PointValues).
 pub struct BigIntegerPoint {
   parent_field: Field,
 }
@@ -56,12 +59,12 @@ impl BigIntegerPoint {
   /// The number of bytes per dimension: 128 bits.
   pub const BYTES: usize = 16;
 
-  /// A value holding the minimum value a BigIntegerPoint can have, -2^127.
+  /// Returns the smallest value a point can hold, −2<sup>127</sup>.
   pub fn min_value() -> BigInt {
     -(BigInt::from(1) << (Self::BYTES * 8 - 1))
   }
 
-  /// A value holding the maximum value a BigIntegerPoint can have, 2^127-1.
+  /// Returns the largest value a point can hold, 2<sup>127</sup> − 1.
   pub fn max_value() -> BigInt {
     (BigInt::from(1) << (Self::BYTES * 8 - 1)) - BigInt::from(1)
   }
@@ -113,11 +116,12 @@ impl BigIntegerPoint {
   /// # Arguments
   ///
   /// - `name` - Field name.
-  /// - `point` - BigInteger values.
+  /// - `point` - One `BigInt` coordinate per dimension.
   ///
   /// # Errors
   ///
-  /// Returns an error if the field name or value is invalid.
+  /// Returns an error if the point is empty, has too many dimensions, or contains a
+  /// coordinate outside the signed 128-bit range.
   pub fn new<T, P>(name: T, point: P) -> Result<Self>
   where
     T: Into<Cow<'static, str>>,
@@ -129,20 +133,28 @@ impl BigIntegerPoint {
     Ok(Self { parent_field })
   }
 
-  /// Encode single BigInteger dimension.
+  // Public helpers for queries and other users of packed points.
+
+  /// Encodes one `BigInt` dimension.
   pub fn encode_dimension(value: &BigInt, dest: &mut [u8], offset: usize) -> Result<()> {
     NumericUtils::big_int_to_sortable_bytes(value, Self::BYTES, dest, offset)
   }
 
-  /// Decode single BigInteger dimension.
+  /// Decodes one `BigInt` dimension.
   pub fn decode_dimension(value: &[u8], offset: usize) -> Result<BigInt> {
     NumericUtils::sortable_bytes_to_big_int(value, offset, Self::BYTES)
   }
 
-  /// Create a query for matching an exact big integer value.
+  // Associated functions for creating queries.
+
+  /// Returns a query matching documents whose `field` contains the exact integer `value`.
   ///
-  /// This is for simple one-dimension points, for multidimensional points use
+  /// This is for one-dimensional points. For multidimensional points, use
   /// [`new_range_query_n`](Self::new_range_query_n) instead.
+  ///
+  /// # Errors
+  ///
+  /// Returns an error if `value` is outside the signed 128-bit range.
   pub fn new_exact_query<T, V>(field: T, value: V) -> Result<PointRangeQuery>
   where
     T: Into<String>,
@@ -152,9 +164,10 @@ impl BigIntegerPoint {
     Self::new_range_query(field, value, value)
   }
 
-  /// Create a range query for big integer values.
+  /// Returns a query matching documents whose `field` has a value in the inclusive
+  /// range from `lower_value` to `upper_value`.
   ///
-  /// This is for simple one-dimension ranges, for multidimensional ranges use
+  /// This is for one-dimensional ranges. For multidimensional ranges, use
   /// [`new_range_query_n`](Self::new_range_query_n) instead.
   ///
   /// You can have half-open ranges (which are in fact `<`/`<=` or `>`/`>=` queries) by setting
@@ -162,6 +175,10 @@ impl BigIntegerPoint {
   /// `upper_value = BigIntegerPoint::max_value()`.
   ///
   /// Ranges are inclusive. For exclusive ranges, pass `lower_value + 1` or `upper_value - 1`.
+  ///
+  /// # Errors
+  ///
+  /// Returns an error if either bound is outside the signed 128-bit range.
   pub fn new_range_query<T, L, U>(
     field: T,
     lower_value: L,
@@ -179,7 +196,8 @@ impl BigIntegerPoint {
     )
   }
 
-  /// Create a range query for n-dimensional big integer values.
+  /// Returns a query matching documents whose `field` contains an N-dimensional point
+  /// between the inclusive lower bounds `lower_value` and upper bounds `upper_value`.
   ///
   /// You can have half-open ranges (which are in fact `<`/`<=` or `>`/`>=` queries) by setting
   /// `lower_value[i] = BigIntegerPoint::min_value()` or
@@ -187,6 +205,11 @@ impl BigIntegerPoint {
   ///
   /// Ranges are inclusive. For exclusive ranges, pass `lower_value[i] + 1` or
   /// `upper_value[i] - 1`.
+  ///
+  /// # Errors
+  ///
+  /// Returns an error if the bounds are empty, have different lengths, or contain a
+  /// coordinate outside the signed 128-bit range.
   pub fn new_range_query_n<T, LV, UV>(
     field: T,
     lower_value: LV,
@@ -232,6 +255,7 @@ impl BigIntegerPoint {
     V: AsRef<[BigInt]>,
   {
     let values = values.as_ref();
+    // Sort references so the caller's values stay in their original order.
     let mut sorted_values = smallvec::SmallVec::<&BigInt, 4>::with_capacity(values.len());
     sorted_values.extend(values.iter());
     sorted_values.sort();

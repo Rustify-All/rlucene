@@ -103,6 +103,7 @@ fn test() -> Result<()> {
     if upto != -1 && random.random_bool(0.5) {
       let is_end = terms_enum.next()?.is_none();
       upto += 1;
+      // Exercise sequential traversal after a seek or a previous step.
       if is_end {
         assert_eq!(upto as usize, terms.len());
         upto = -1;
@@ -115,6 +116,7 @@ fn test() -> Result<()> {
       }
     } else {
       let target = if random.random_bool(0.5) {
+        // A newly generated term will usually be absent.
         if random.random_bool(0.5) {
           let s = TestUtil::random_simple_string(&mut random);
           new_bytes_ref_from_string(&mut random, &s)?
@@ -123,6 +125,7 @@ fn test() -> Result<()> {
           new_bytes_ref_from_string(&mut random, &s)?
         }
       } else {
+        // Pick a known term from the index.
         terms[random.random_range(0..terms.len())].clone()
       };
 
@@ -207,6 +210,7 @@ fn accepts(c: &mut CompiledAutomaton, b: &BytesRef<Vec<u8>>) -> Result<bool> {
   c.run_automaton.as_ref().unwrap().is_accept(state)
 }
 
+// Compare automaton intersection with filtering the sorted input terms.
 #[test]
 fn test_intersect_random() -> Result<()> {
   let mut random = random();
@@ -272,6 +276,8 @@ fn test_intersect_random() -> Result<()> {
 
   let num_iterations = at_least(&mut random, 3);
   for iter in 0..num_iterations {
+    // TODO: Exercise automata accepting infinite languages too.
+    // Compile an automaton accepting a random subset of the indexed terms.
     let mut accept_terms: HashSet<String> = HashSet::new();
     let mut sorted_accept_terms: BTreeSet<BytesRef<Vec<u8>>> = BTreeSet::new();
 
@@ -325,6 +331,7 @@ fn test_intersect_random() -> Result<()> {
       let mut te = get_terms(&r, "f")?.unwrap().intersect(&c, start_term)?;
       let mut loc = if let Some(st) = start_term {
         match terms_array.binary_search(st) {
+          // Skip an indexed start term because the lower bound is exclusive.
           Ok(p) => p + 1,
           Err(p) => p,
         }
@@ -472,6 +479,8 @@ fn test_easy() -> Result<()> {
   reader.close()?;
   dir.close()
 }
+// Exercise a prefix shared by a floor block and a non-floor block, and a term represented entirely
+// in the index.
 #[test]
 fn test_floor_blocks() -> Result<()> {
   let mut random = random();
@@ -503,7 +512,7 @@ fn test_floor_blocks() -> Result<()> {
   assert_eq!(0, doc_freq(&reader, "a")?);
   assert_eq!(1, doc_freq(&reader, "aa")?);
 
-  // Forwards to last floor block:
+  // Seek past the aa prefix to xx, then return to aa1 and try a term beyond the end.
   assert_eq!(1, doc_freq(&reader, "xx")?);
   assert_eq!(1, doc_freq(&reader, "aa1")?);
   assert_eq!(0, doc_freq(&reader, "yy")?);
@@ -532,6 +541,7 @@ fn test_floor_blocks() -> Result<()> {
   reader.close()?;
   dir.close()
 }
+// Convenience wrapper for exact seeks in these tests.
 fn seek_exact<R, T>(random: &mut R, te: &mut T, term: &str) -> Result<bool>
 where
   R: Rng + ?Sized,
@@ -539,6 +549,7 @@ where
 {
   te.seek_exact(&new_bytes_ref_from_string::<_, Vec<u8>>(random, term)?)
 }
+// Convenience wrapper for reading the next term.
 fn next_term<T>(te: &mut T) -> Result<Option<String>>
 where
   T: TermsEnum,
@@ -628,6 +639,7 @@ where
     if loc >= 0 {
       assert_eq!(t.as_bytes(), te.term()?.as_bytes());
     } else if do_seek_exact {
+      // A failed exact seek leaves the iterator unpositioned.
       continue;
     } else if loc == end_loc {
       continue;
@@ -641,6 +653,7 @@ where
 
     // do a bunch of next()
     let mut loc = loc as usize;
+    // Walk forward from the seek result and check the following terms.
     let num_next = random.random_range(0..valid_terms.len());
     for _ in 0..num_next {
       let t2 = te.next()?;
@@ -962,6 +975,8 @@ fn test_intersect_empty_string() -> Result<()> {
     No,
     &mut field_to_type,
   )?);
+  // Put the empty term in both documents so it has no singleton document ID. An FST dictionary
+  // should mark the first arc as having final output.
   doc.add(new_string_field(
     &mut random,
     "field",
@@ -979,6 +994,7 @@ fn test_intersect_empty_string() -> Result<()> {
   let sub = get_only_leaf_reader(&reader)?;
   let terms = sub.terms("field")?.expect("terms must exist");
 
+  // Accept every term, including the empty term.
   let automaton = RegExp::from_str_with_flags(".*", RegExp::NONE)?.to_automaton()?;
   let ca = CompiledAutomaton::new(automaton, false, false)?;
 
@@ -1009,6 +1025,7 @@ fn test_intersect_empty_string() -> Result<()> {
   reader.close()?;
   dir.close()
 }
+// Exercise common prefixes in the term dictionary (LUCENE-5667).
 #[test]
 fn test_common_prefix_terms() -> Result<()> {
   let mut random = random();
@@ -1096,6 +1113,7 @@ fn test_common_prefix_terms() -> Result<()> {
   w.close(&mut random)?;
   d.close()
 }
+// Stress the root block with many terms.
 #[cfg(feature = "nightly")]
 #[test]
 #[ignore = "nightly"]
@@ -1160,6 +1178,7 @@ fn test_varying_terms_per_segment() -> Result<()> {
   }
   dir.close()
 }
+// Exercise regular expression intersection (LUCENE-7576).
 #[test]
 fn test_intersect_regexp() -> Result<()> {
   let mut random = random();
@@ -1199,6 +1218,7 @@ fn test_intersect_regexp() -> Result<()> {
   writer.close(&mut random)?;
   dir.close()
 }
+// Exercise invalid automata during term enumeration (LUCENE-7576).
 #[test]
 fn test_invalid_automaton_terms_enum() -> Result<()> {
   let automaton = Automata::make_string("foo")?;

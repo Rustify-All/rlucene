@@ -199,6 +199,8 @@ where
 
 struct ConcurrentMergeWorker<S> {
   base: HnswGraphBuilder<MatchNoBits, S, FixedBitSet, false, ConcurrentMergeWorkerHook>,
+  /// Shared counter used by all workers to claim the next batch of vector
+  /// ordinals to add to the graph.
   work_progress: Arc<AtomicUsize>,
   batch_size: usize,
 }

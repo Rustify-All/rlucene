@@ -22,7 +22,7 @@ struct TestDisjunctionRewrites;
 
 #[test]
 fn test_disjunction_suffix() -> Result<()> {
-  // BLOCK(a,or(b, BLOCK(b, c))) => or(BLOCK(a, b), BLOCK(a, b, c))
+  // BLOCK(a, or(b, BLOCK(b, c))) => or(BLOCK(a, b), BLOCK(a, b, c))
   let actual = Intervals::phrase([
     Intervals::term("a").into(),
     Intervals::or([
@@ -142,9 +142,9 @@ fn test_disjunction_rewrite_preserves_filters() -> Result<()> {
 
 #[test]
 fn test_nested_max_gaps() -> Result<()> {
-  // MAXGAPS/3(ORDERED(MAXGAPS/4(ORDERED(a, or(b, BLOCK(c, d)))), e)
-  // => or(MAXGAPS/3(ORDERED(MAXGAPS/4(ORDERED(a, b)), e)), MAXGAPS/3(ORDERED(MAXGAPS/4(ORDERED(a,
-  // BLOCK(c, d))), e)))
+  // MAXGAPS/3(ORDERED(MAXGAPS/4(ORDERED(a, or(b, BLOCK(c, d)))), e))
+  // => or(MAXGAPS/3(ORDERED(MAXGAPS/4(ORDERED(a, b)), e)),
+  //       MAXGAPS/3(ORDERED(MAXGAPS/4(ORDERED(a, BLOCK(c, d))), e)))
   let actual = Intervals::maxgaps(
     3,
     Intervals::ordered([
@@ -192,9 +192,8 @@ fn test_nested_max_gaps() -> Result<()> {
 
 #[test]
 fn test_nested_max_width() -> Result<()> {
-  // maxwidth does not automatically pull up disjunctions at construction time, so we need to
-  // check
-  // that it does the right thing if wrapped by something that does need exact internal accounting
+  // maxwidth leaves disjunctions in place at construction. Check that an
+  // enclosing phrase pulls them up when it needs exact internal gap counts.
   // PHRASE(a, MAXWIDTH(4, OR(ORDERED(b, c), ORDERED(d, e))), f)
   // => or(PHRASE(a, MAXWIDTH(4, ORDERED(b, c)), f), PHRASE(a, MAXWIDTH(4, ORDERED(d, e)), f))
   let actual = Intervals::phrase([
@@ -236,7 +235,7 @@ fn test_nested_max_width() -> Result<()> {
 #[test]
 fn test_nested_fix_field() -> Result<()> {
   // PHRASE(a, FIXFIELD(field, or(PHRASE(a, b), b)), c)
-  // => or(PHRASE(a, FIXFIELD(PHRASE(a, b)), c), PHRASE(a, FIXFIELD(b), c))
+  // => or(PHRASE(a, FIXFIELD(field, PHRASE(a, b)), c), PHRASE(a, FIXFIELD(field, b), c))
   let actual = Intervals::phrase([
     IntervalsSourceEnum::from(Intervals::term("a")),
     Intervals::fix_field(
@@ -267,7 +266,7 @@ fn test_nested_fix_field() -> Result<()> {
 
 #[test]
 fn test_contained_by() -> Result<()> {
-  // the 'big' interval should not be minimized, the 'small' one should be
+  // Preserve each alternative of the big interval and minimize the small one.
   // CONTAINED_BY(or("s", BLOCK("s", "t")), MAXGAPS/4(or(ORDERED("a", "b"), ORDERED("c", "d"))))
   // => or(CONTAINED_BY(or("s", BLOCK("s", "t")), MAXGAPS/4(ORDERED("a", "b"))),
   //       CONTAINED_BY(or("s", BLOCK("s", "t")), MAXGAPS/4(ORDERED("c", "d"))))
@@ -312,7 +311,7 @@ fn test_contained_by() -> Result<()> {
 
 #[test]
 fn test_containing() -> Result<()> {
-  // the 'big' interval should not be minimized, the 'small' one should be
+  // Preserve each alternative of the big interval and minimize the small one.
   // CONTAINING(MAXGAPS/4(or(ORDERED("a", "b"), ORDERED("c", "d"))), or("s", BLOCK("s", "t")))
   // => or(CONTAINING(MAXGAPS/4(ORDERED("a", "b")), or("s", BLOCK("s", "t"))),
   //       CONTAINING(MAXGAPS/4(ORDERED("c", "d")), or("s", BLOCK("s", "t"))))
@@ -357,10 +356,10 @@ fn test_containing() -> Result<()> {
 
 #[test]
 fn test_not_contained_by() -> Result<()> {
-  // the 'big' interval should not be minimized, the 'small' one should be
+  // Preserve each alternative of the big interval and minimize the small one.
   // NOT_CONTAINED_BY(or(BLOCK("a", "b"), "a"), or(BLOCK("c", "d"), "d"))
-  // => or(NOT_CONTAINED_BY(or(BLOCK("a", "b"), "a"), BLOCK("c", "d"))),
-  // NOT_CONTAINED_BY(or(BLOCK("a", "b"), "a"), "d"))
+  // => or(NOT_CONTAINED_BY(or(BLOCK("a", "b"), "a"), BLOCK("c", "d")),
+  //       NOT_CONTAINED_BY(or(BLOCK("a", "b"), "a"), "d"))
   let actual = Intervals::not_contained_by(
     Intervals::or([
       Intervals::phrase_terms(["a", "b"])?,
@@ -393,10 +392,10 @@ fn test_not_contained_by() -> Result<()> {
 
 #[test]
 fn test_not_containing() -> Result<()> {
-  // the 'big' interval should not be minimized, the 'small' one should be
+  // Preserve each alternative of the big interval and minimize the small one.
   // NOT_CONTAINING(or(BLOCK("a", "b"), "a"), or(BLOCK("c", "d"), "d"))
-  // => or(NOT_CONTAINING(BLOCK("a", "b"), or(BLOCK("c", "d"), "d")), NOT_CONTAINING("a",
-  // or(BLOCK("c", "d"), "d")))
+  // => or(NOT_CONTAINING(BLOCK("a", "b"), or(BLOCK("c", "d"), "d")),
+  //       NOT_CONTAINING("a", or(BLOCK("c", "d"), "d")))
   let actual = Intervals::not_containing(
     Intervals::or([
       Intervals::phrase_terms(["a", "b"])?,

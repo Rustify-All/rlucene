@@ -190,6 +190,7 @@ fn test_simple() -> Result<()> {
           )
         } else {
           if terms.is_none()
+            // TODO: Occasionally sample high-frequency terms and refresh the term pool.
             && doc_count > min_docs_to_make_terms
             && let Some(body_terms) = multi_terms::get_terms(mock_reader.clone(), "body")?
           {
@@ -225,11 +226,14 @@ fn test_simple() -> Result<()> {
             PrefixQuery::new(Term::new("body", prefix))?.into_query()
           };
 
+          // TODO: Exercise sort orders with multiple fields.
           let sort = if random.random_bool(0.5) {
             None
           } else {
             match random.random_range(0..3) {
               0 => Some(Arc::new(Sort::new()?)),
+              // Avoid a global doc ID sort. The combined shards can exceed the range of a signed
+              // 32-bit doc ID.
               1 => None,
               2 => Some(Arc::new(Sort::with_fields(vec![SortField::with_reverse(
                 Some("docid_intDV"),
@@ -259,6 +263,8 @@ fn test_simple() -> Result<()> {
           Err(error) if SearcherExpiredException::is_instance(&error) => {
             // Expected; in a "real" app we would either
             // forward this error to the user or switch to the newest searcher.
+            // Even a new search can outlive its local searcher on a slow machine, so previous
+            // state is optional.
             if let Some(prev_search_index) = prev_search_index {
               prior_searches.remove(prev_search_index);
             }

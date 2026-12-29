@@ -110,6 +110,7 @@ where
     let mut reader = None;
     let mut success = false;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+      // Open the stored fields data file for random access.
       fields_stream = Some(IndexFileNames::with_segment_file_name(
         segment,
         segment_suffix,
@@ -251,6 +252,7 @@ where
       .ok_or_else(|| LuceneError::illegal_state("stored fields reader is missing"))
   }
 
+  // Cloning a reader uses this path to open an independent view of the stored fields.
   fn with_reader(
     reader: &Lucene90CompressingStoredFieldsReader<I>,
     merging: bool,
@@ -454,6 +456,8 @@ impl<I> CloseableRef for Lucene90CompressingStoredFieldsReader<I>
 where
   I: IndexInput,
 {
+  /// Closes the fields index reader and stored fields input. Repeated calls
+  /// after a successful close have no effect.
   fn close(&self) -> Result<()> {
     if self.closed.load(Ordering::Relaxed) {
       return Ok(());
@@ -611,6 +615,7 @@ where
   sliced: bool,
   offsets: Vec<i64>,
   num_stored_fields: Vec<i64>,
+  // File offset of the compressed document data in this chunk.
   start_pointer: usize,
   spare: BytesRef<Vec<u8>>,
   spare2: BytesRef<Vec<u8>>,
@@ -793,8 +798,10 @@ where
     let num_stored_fields = self.num_stored_fields[index].try_convert()?;
 
     let document_input = if length == 0 {
+      // A document without stored fields needs no decompression.
       DataInputEnum3::A(ByteArrayDataInput::new())
     } else if self.merging {
+      // The merge already decompressed the whole chunk. Borrow just this document's range.
       DataInputEnum3::C(ByteArrayDataInput::with_range(
         self.bytes.bytes.as_slice(),
         self.bytes.offset + offset as usize,
@@ -1083,6 +1090,7 @@ where
     SECOND_ENCODING => l = l.wrapping_mul(SECOND),
     HOUR_ENCODING => l = l.wrapping_mul(HOUR),
     DAY_ENCODING => l = l.wrapping_mul(DAY),
+    // A zero scale code leaves the timestamp in milliseconds.
     0 => {},
     _ => {
       debug_assert!(false, "should not be here");

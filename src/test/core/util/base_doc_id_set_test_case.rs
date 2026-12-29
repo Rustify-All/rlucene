@@ -27,8 +27,10 @@ use crate::core::util::error::lucene_error::Result;
 use crate::test::core::util::base_bit_set_test_case::random_set;
 use crate::test_framework::core::util::test_util::TestUtil;
 
+/// Shared tests for document ID set implementations.
 pub trait BaseDocIdSetTestCase {
   type DocIdSet: DocIdSet;
+  /// Copies a reference bit set of `length` bits into the document ID set under test.
   fn copy_of<R>(
     &self,
     random: &mut R,
@@ -80,6 +82,7 @@ pub trait BaseDocIdSetTestCase {
   {
     let num_bits = TestUtil::next_usize(random, 100, 1 << 20);
     let random_float: f32 = random.random();
+    // Compare random sets at several densities, including completely empty and full sets.
     for percent_set in [0f32, 0.0001f32, random_float, 0.9f32, 1f32] {
       let set = random_set(random, num_bits, percent_set);
       let copy = self.copy_of(random, &set, num_bits)?;
@@ -91,10 +94,13 @@ pub trait BaseDocIdSetTestCase {
     let mut copy = self.copy_of(random, &set, num_bits)?;
     self.assert_equals(random, num_bits, &set, copy)?;
     set.remove(0);
+    // Move the sole document from zero to a random position.
     set.insert(random.random_range(0..num_bits));
     copy = self.copy_of(random, &set, num_bits)?;
     self.assert_equals(random, num_bits, &set, copy)?;
     // rest regular increments
+    // Cap ordinary runs in case the random increments keep the stride small for many
+    // iterations.
     let max_iterations = if is_night_mode() { i32::MAX } else { 10 };
     let mut iterations = 0;
     let mut inc = 2;
@@ -179,7 +185,8 @@ pub trait BaseDocIdSetTestCaseSupperImpl {
         assert_eq!(doc, disi.doc_id());
       }
     }
-    // bits
+    // When a bits view exists, check that it agrees with the iterator, including the gaps
+    // between hits.
     let bitss = ds2.bits();
     let mut doc = -1;
     let mut previes_doc: Option<usize> = None;

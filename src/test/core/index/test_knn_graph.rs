@@ -184,6 +184,8 @@ impl TestKnnGraph {
     Ok(())
   }
 
+  // Check each leaf's vectors and graph. A fanout limit can make edges asymmetric, so test
+  // reachability or degree bounds as appropriate for the level.
   fn assert_consistent_graph(
     &self,
     writer: &Arc<IndexWriter<crate::core::store::directory::DirEnum>>,
@@ -197,9 +199,11 @@ impl TestKnnGraph {
       let Some(vector_values) = LeafReader::get_float_vector_values(&leaf, vector_field)? else {
         continue;
       };
+      // Recover the original vector using each document's stored ID.
       let mut stored_fields = IndexReader::stored_fields(&leaf)?;
       let mut iterator = vector_values.iterator()?;
       let mut doc = iterator.next_doc()?;
+      // Stop immediately at exhaustion to avoid advancing the iterator again.
       while doc != crate::core::search::doc_id_set_iterator::NO_MORE_DOCS {
         let id = stored_fields
           .document(doc)?
@@ -209,6 +213,7 @@ impl TestKnnGraph {
           .parse::<usize>()
           .expect("numeric stored id");
         let expected = values[id].as_ref().expect("document should have a vector");
+        // Compare the indexed vector with the input at that ID.
         let actual = vector_values.vector_value(iterator.index()?.try_convert()?)?;
         assert!(array_equals_f32(expected, actual.as_ref(), 0.0));
         num_docs_with_vectors += 1;
@@ -219,6 +224,8 @@ impl TestKnnGraph {
         .get_vector_reader()?
         .expect("vector reader should exist");
       let mut graph = vector_reader.get_graph(vector_field)?;
+      // Check each level for orphan nodes. A singleton is the only level allowed to have one. The
+      // base level has twice the connection budget of the upper levels.
       for level in 0..graph.num_levels()? {
         let max_conn_on_level = if level == 0 { self.m * 2 } else { self.m };
         let mut graph_on_level = vec![None; graph.size()];
@@ -250,8 +257,10 @@ impl TestKnnGraph {
         } else {
           assert!(!found_orphan, "Graph has orphan nodes on level [{level}]");
           if max_conn_on_level > count_on_level {
+            // Verify reachability between nodes while the connection budget exceeds the level size.
             Self::assert_connected(&graph_on_level);
           } else {
+            // Otherwise check the maximum fanout.
             Self::assert_max_conn(&graph_on_level, max_conn_on_level);
           }
         }
@@ -278,6 +287,7 @@ impl TestKnnGraph {
       .enumerate()
       .filter_map(|(node, friends)| friends.as_ref().map(|_| node));
     let mut visited = HashSet::new();
+    // Start a breadth-first traversal at an arbitrary node.
     let mut queue = VecDeque::from([nodes.clone().next().expect("expected a graph node")]);
     while let Some(node) = queue.pop_front() {
       if !visited.insert(node) {
@@ -289,6 +299,7 @@ impl TestKnnGraph {
         }
       }
     }
+    // Every node on the level must have been reached.
     for node in nodes {
       assert!(visited.contains(&node));
     }
@@ -302,6 +313,8 @@ impl TestKnnGraph {
   where
     R: Rng + ?Sized,
   {
+    // Index a square grid with known nearest neighbors. A stride of 17 is coprime to 25, so it
+    // visits every point exactly once in a reproducible, dispersed order.
     let n = 5;
     let step_size = 17;
     let mut values = vec![None; n * n];
@@ -312,6 +325,7 @@ impl TestKnnGraph {
       *value = Some(vec![x as f32, y as f32]);
       index = (index + step_size) % (n * n);
       self.add(writer, i, value.as_deref(), self.similarity_function)?;
+      // Split the grid across two segments.
       if i == 13 {
         writer.commit()?;
       }
@@ -464,14 +478,20 @@ fn test_search() -> Result<()> {
     case.index_data(&writer, random)?;
     let reader = directory_reader::open_from_writer(&writer)?;
     let searcher = new_searcher_with_reader(reader)?;
+    // Results are ordered by decreasing score, with document IDs breaking ties. Insertion IDs down
+    // the first column are 0, 15, 5, 20, 10. The remaining columns start at 3, 6, 9 and 12.
+    // The small grid makes search exhaustive. These checks exercise scoring and priority queue
+    // order more than approximate search.
     for (expected, target) in [
       (vec![0, 15, 3, 18, 5], vec![0.0, 0.1]),
       (vec![15, 18, 0, 3, 5], vec![0.3, 0.8]),
     ] {
+      // Resolve document-ID ties on the final search results.
       let mut top_docs =
         searcher.search(KnnFloatVectorQuery::new(KNN_GRAPH_FIELD, target, 5)?, 5)?;
       let mut stored_fields = searcher.stored_fields()?;
       for score_doc in &mut top_docs.score_docs {
+        // Translate the hit's document ID back to its insertion ID.
         score_doc.doc = stored_fields
           .document(score_doc.doc)?
           .get("id")?
@@ -520,6 +540,7 @@ fn test_multi_threaded_search() -> Result<()> {
         )?;
         let mut stored_fields = searcher.stored_fields()?;
         for score_doc in &mut results.score_docs {
+          // Translate the hit's document ID back to its insertion ID.
           score_doc.doc = stored_fields
             .document(score_doc.doc)?
             .get("id")?

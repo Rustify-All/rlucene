@@ -196,6 +196,8 @@ fn test_no_ords() -> Result<()> {
       terms_enum.seek_ceil(&BytesRef::<Vec<u8>>::from_string("this"))?
     );
 
+    // LUCENE-5156. A term lookup can succeed even though the vector dictionary supports
+    // neither retrieving nor seeking by ordinal.
     let err = terms_enum.ord();
     assert!(matches!(
       err.as_ref().map_err(LuceneError::kind),
@@ -213,6 +215,7 @@ fn test_no_ords() -> Result<()> {
     dir.close()
   })
 }
+/// Merges tiny segments with incomplete compressed chunks and checks that the merge recompresses them.
 #[test]
 fn test_chunk_cleanup() -> Result<()> {
   run_case(|_case, random| {
@@ -221,8 +224,8 @@ fn test_chunk_cleanup() -> Result<()> {
     let mut iwc = new_index_writer_config_with_analyzer(&mut *random, analyzer)?;
     iwc.set_merge_policy(NoMergePolicy::default());
 
-    // We have to enforce certain things like maxDocsPerChunk to cause dirty chunks to be created by
-    // this test.
+    // Limit chunks to four documents and reopen the reader after each short document. Each flush
+    // leaves one incomplete chunk.
     iwc.set_codec(CompressingCodec::random_instance_with_parameters(
       &mut *random,
       4 * 1024,
@@ -278,7 +281,8 @@ fn test_chunk_cleanup() -> Result<()> {
     let CodecTermVectorsReader::Lucene90(reader) = reader else {
       panic!("compressing codec should use Lucene90 term vectors");
     };
-    // At most 2: the 5 chunks from 5 doc segment will be collapsed into a single chunk.
+    // Merging the first five documents can leave one incomplete chunk. The extra document can
+    // contribute one more.
     assert!(reader.get_num_dirty_chunks()? <= 2);
     ir.close()?;
     iw.close()?;

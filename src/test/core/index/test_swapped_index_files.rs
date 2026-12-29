@@ -48,8 +48,8 @@ fn test() -> Result<()> {
   let dir1 = new_directory_shared(&mut random)?;
   let dir2 = new_directory_shared(&mut random)?;
 
-  // Disable CFS 80% of the time so we can truncate individual files, but the other 20% of the
-  // time we test truncation of .cfs/.cfe too:
+  // Swap individual files in four out of five runs. Use compound files in the remaining runs to
+  // cover .cfs and .cfe.
   let use_cfs = random.random_range(0..5) == 1;
 
   // Use LineFileDocs so we (hopefully) get most Lucene features tested.
@@ -128,6 +128,7 @@ where
 
   match directory_reader::open(dir_copy.clone()) {
     Ok(reader) => {
+      // Close before reporting the missed swap so leaked handles do not obscure the failure.
       reader.close()?;
       Err(LuceneError::illegal_state(format!(
         "swapped index file {} was not detected",

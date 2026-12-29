@@ -41,7 +41,7 @@ fn test_conversion() -> Result<()> {
   for _ in 0..times {
     let p_lat = (f64::from(random.random::<f32>()) * 180.0 - 90.0) * DEGREES_TO_RADIANS;
     let p_lon = (f64::from(random.random::<f32>()) * 360.0 - 180.0) * DEGREES_TO_RADIANS;
-    // 1e-6 since there's a square root in there (Karl says)
+    // Allow a tolerance of 1e-6 for rounding in the square root during the round trip.
     test_point_round_trip(&SPHERE, p_lat, p_lon, 1e-6)?;
     test_point_round_trip(&WGS84, p_lat, p_lon, 1e-6)?;
   }
@@ -58,7 +58,7 @@ fn test_point_round_trip(
   let p1 = GeoPoint::new(planet_model, p_lat, p_lon)?;
   // In order to force the reverse conversion, we have to construct a geopoint from just x,y,z
   let p2 = GeoPoint::from_xyz(p1.x, p1.y, p1.z);
-  // Now, construct the final point based on getLatitude() and getLongitude()
+  // Construct the final point using get_latitude() and get_longitude().
   let p3 = GeoPoint::new(planet_model, p2.get_latitude(), p2.get_longitude())?;
   let dist = p1.arc_distance(&p3);
   assert!(f64_equals(0.0, dist, epsilon));

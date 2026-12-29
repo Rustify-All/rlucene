@@ -80,6 +80,8 @@ const QUERY_4: &str = "X A A";
 const QUERY_5_4: &str = "H H H H";
 
 #[test]
+/// Only the third run of A terms in `DOC_4` matches `QUERY_4` at distance
+/// one. Every positive slop must find it.
 fn test_doc4_query4_all_slops_should_match() -> Result<()> {
   let mut random = random();
   for slop in 0..30 {
@@ -95,6 +97,8 @@ fn test_doc4_query4_all_slops_should_match() -> Result<()> {
 }
 
 #[test]
+/// `QUERY_1` occurs exactly in `DOC_1` and must match at every slop.
+/// Before LUCENE-1310, slop one failed.
 fn test_doc1_query1_all_slops_should_match() -> Result<()> {
   let mut random = random();
   for slop in 0..30 {
@@ -121,6 +125,8 @@ fn test_doc1_query1_all_slops_should_match() -> Result<()> {
 }
 
 #[test]
+/// The minimum slop for `QUERY_1` in `DOC_2` is six. Before LUCENE-1310
+/// it took seven.
 fn test_doc2_query1_slop_6_or_more_should_match() -> Result<()> {
   let mut random = random();
   for slop in 0..30 {
@@ -150,6 +156,8 @@ fn test_doc2_query1_slop_6_or_more_should_match() -> Result<()> {
 }
 
 #[test]
+/// `QUERY_2` occurs exactly in `DOC_2`. Before LUCENE-1310 it matched
+/// at slop zero and at eight or more, missing slops one through seven.
 fn test_doc2_query2_all_slops_should_match() -> Result<()> {
   let mut random = random();
   for slop in 0..30 {
@@ -176,6 +184,7 @@ fn test_doc2_query2_all_slops_should_match() -> Result<()> {
 }
 
 #[test]
+/// The exact occurrence of `QUERY_1` in `DOC_3` must match at every slop.
 fn test_doc3_query1_all_slops_should_match() -> Result<()> {
   let mut random = random();
   for slop in 0..30 {
@@ -202,11 +211,14 @@ fn test_doc3_query1_all_slops_should_match() -> Result<()> {
 }
 
 #[test]
+/// Checks that the match for `QUERY_5` in `DOC_5` stays consistent as
+/// slop changes (LUCENE-3412).
 fn test_doc5_query5_any_slop_should_be_consistent() -> Result<()> {
   let mut random = random();
   let n_repeats = 5;
   for slop in 0..3 {
     for _ in 0..n_repeats {
+      // This document must match consistently for every tested slop.
       check_phrase_query(
         &mut random,
         make_document(DOC_5_4)?,
@@ -216,6 +228,7 @@ fn test_doc5_query5_any_slop_should_be_consistent() -> Result<()> {
       )?;
     }
     for _ in 0..n_repeats {
+      // This document must consistently fail to match.
       check_phrase_query(
         &mut random,
         make_document(DOC_5_3)?,
@@ -258,9 +271,12 @@ where
   );
 
   writer.close(random)?;
+  // Compare the maximum phrase frequency. Even without norms, different token distributions and
+  // lengths change index statistics and can make score comparisons fragile.
   Ok(result.max)
 }
 
+/// Checks that no match receives an infinite score.
 fn assert_sane_scoring<R>(
   random: &mut R,
   pq: PhraseQuery,
@@ -466,6 +482,7 @@ impl Display for SaneScoringCollector {
     write!(f, "{}", std::any::type_name::<Self>())
   }
 }
+// LUCENE-3215. Check how increasing slop handles gaps in the query.
 #[test]
 fn test_slop_with_holes() -> Result<()> {
   let mut random = random();
@@ -509,6 +526,7 @@ fn test_slop_with_holes() -> Result<()> {
   builder.add(Term::from_text("lyrics", "drug"), 1)?;
   builder.add(Term::from_text("lyrics", "drug"), 4)?;
   let pq = builder.clone().build()?;
+  // Positions 1 and 4 require two intervening positions before any slop is allowed.
   assert_eq!(1, searcher.search(pq, 4)?.total_hits().value());
   builder.set_slop(1);
   let pq = builder.clone().build()?;
@@ -522,6 +540,7 @@ fn test_slop_with_holes() -> Result<()> {
 
 #[test]
 fn test_infinite_freq1() -> Result<()> {
+  // LUCENE-3215. Repeated terms must still produce finite scores.
   let mut random = random();
   let document = "drug druggy drug drug drug";
 
@@ -549,12 +568,14 @@ fn test_infinite_freq1() -> Result<()> {
   builder.set_slop(1);
   let pq = builder.build()?;
 
+  // One intervening position and a slop of one must still give a finite frequency.
   assert_sane_scoring(&mut random, pq, &searcher)?;
 
   Ok(())
 }
 #[test]
 fn test_infinite_freq2() -> Result<()> {
+  // Exercise the same finite-score check on longer text.
   let mut random = random();
   let document = "So much fun to be had in my head \
                 No more sunshine \
@@ -610,7 +631,7 @@ fn test_infinite_freq2() -> Result<()> {
   builder.set_slop(5);
   let pq = builder.build()?;
 
-  // "drug the drug"~5
+  // Two intervening positions separate the repeated terms, with slop 5.
   assert_sane_scoring(&mut random, pq, &searcher)?;
 
   Ok(())

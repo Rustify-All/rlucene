@@ -45,6 +45,7 @@ fn test_random() {
   for _ in 0..iterations {
     match rng.random_range(0..4) {
       0 => {
+        // Update with a slice of bytes.
         let length = rng.random_range(0..1024);
         bytes.clear();
         bytes.resize(length, 0);
@@ -53,15 +54,18 @@ fn test_random() {
         buffered.update_bytes(&bytes, 0, length);
       },
       1 => {
+        // Update with a single byte.
         let b = rng.random_range(0..=255) as u8;
         raw_crc.update(&[b]);
         buffered.update(b);
       },
       2 => {
+        // Reset both checksums.
         raw_crc = Hasher::new();
         buffered.reset();
       },
       3 => {
+        // Compare the running values without consuming the checksums.
         assert_eq!(buffered.get_value(), raw_crc.clone().finalize() as i64);
       },
       _ => unreachable!(),

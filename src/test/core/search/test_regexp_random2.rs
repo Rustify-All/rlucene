@@ -80,6 +80,7 @@ pub(crate) trait TestRegexpRandom2 {
     crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
   {
     let smart = RegexpQuery::with_flags(Term::from_text(field_name, &regexp), RegExp::NONE)?;
+    // TODO: Exercise concurrent rewriting once the NFA query supports it.
     let nfa_query = RegexpQuery::with_all_and_determinization(
       Term::from_text(field_name, &regexp),
       RegExp::NONE,
@@ -162,6 +163,7 @@ where
   R: Rng + ?Sized,
 {
   let dir = new_directory_shared(random)?;
+  // Include the empty string as a field name.
   let field_name = if random.random_bool(0.5) { "field" } else { "" };
   let a = MockAnalyzer::with_automaton(random, mock_tokenizer::KEYWORD.clone(), false);
   let mut config = new_index_writer_config_with_analyzer(random, a)?;

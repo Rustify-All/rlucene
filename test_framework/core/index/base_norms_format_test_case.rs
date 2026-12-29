@@ -55,9 +55,13 @@ use std::thread;
 
 pub struct BaseNormsFormatTestCaseDefaults;
 
+/// Shared tests focused on the norms format. They aim to catch format
+/// defects in isolation. If a format passes here but fails elsewhere because of
+/// its norms implementation, extend this suite to cover that case.
 pub trait BaseNormsFormatTestCase:
   BaseIndexFileFormatTestCase<Defaults = BaseNormsFormatTestCaseDefaults>
 {
+  /// Returns whether this codec supports sparse norms.
   fn codec_supports_sparsity(&self) -> bool {
     true
   }
@@ -401,6 +405,7 @@ pub trait BaseNormsFormatTestCase:
     })
   }
 
+  /// Exercises common norm values at each low bit width.
   #[cfg_attr(not(feature = "nightly"), allow(dead_code))]
   fn test_n_common_big<R>(&self, random: &mut R) -> Result<()>
   where
@@ -408,6 +413,7 @@ pub trait BaseNormsFormatTestCase:
   {
     let iterations = at_least(random, 1);
     for _ in 0..iterations {
+      // Sixteen distinct values fit in four bits each before the jump to eight bits.
       for n in 2..16 {
         let common_values = build_random_values(random, n);
         let num_other_values = TestUtil::next_usize(random, 2, 256 - n);
@@ -424,6 +430,7 @@ pub trait BaseNormsFormatTestCase:
     Ok(())
   }
 
+  /// Exercises common norm values at each low bit width with sparse documents.
   #[cfg_attr(not(feature = "nightly"), allow(dead_code))]
   fn test_sparse_n_common_big<R>(&self, random: &mut R) -> Result<()>
   where
@@ -432,6 +439,7 @@ pub trait BaseNormsFormatTestCase:
     assert!(self.codec_supports_sparsity());
     let iterations = at_least(random, 1);
     for _ in 0..iterations {
+      // Sixteen distinct values fit in four bits each before the jump to eight bits.
       for n in 2..16 {
         let common_values = build_random_values(random, n);
         let num_other_values = TestUtil::next_usize(random, 2, 256 - n);
@@ -518,6 +526,7 @@ pub trait BaseNormsFormatTestCase:
         let value = norms[norm_ord];
         norm_ord += 1;
         doc.add(NumericDocValuesField::indexed_field("dv", value));
+        // Only an empty field may have a zero norm.
         doc.add(TextField::from_string(
           "indexed",
           if value == 0 { "" } else { "a" },
@@ -531,6 +540,7 @@ pub trait BaseNormsFormatTestCase:
       }
     }
 
+    // Delete a random sample of documents.
     let max_deletions = std::cmp::max(1, num_docs / 20);
     let num_deletions = random.random_range(0..max_deletions);
     for _ in 0..num_deletions {
@@ -540,12 +550,14 @@ pub trait BaseNormsFormatTestCase:
 
     writer.commit(random)?;
 
+    // Compare norms against the reference DocValues before merging.
     let reader = self.maybe_wrap_with_merging_reader(directory_reader::open(dir.clone())?)?;
     self.check_norms_vs_doc_values(&reader)?;
     reader.close()?;
 
     writer.force_merge(random, 1)?;
 
+    // Repeat the comparison after the forced merge.
     let reader = self.maybe_wrap_with_merging_reader(directory_reader::open(dir)?)?;
     self.check_norms_vs_doc_values(&reader)?;
     reader.close()?;
@@ -578,11 +590,15 @@ pub trait BaseNormsFormatTestCase:
     Ok(())
   }
 
+  // TODO: Let each norms format identify the extensions to check so that files created by the
+  // accompanying postings format can be ignored.
   #[allow(dead_code)]
   fn test_merge_stability(&self) -> Result<()> {
     Ok(())
   }
 
+  // TODO: Exercise concurrent access to norms explicitly, including across fields.
+  // Exercise norms left behind after deleting every document containing a field (LUCENE-6006).
   fn test_undead_norms<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -615,6 +631,8 @@ pub trait BaseNormsFormatTestCase:
     let reader = self.maybe_wrap_with_merging_reader(writer.get_reader(random)?)?;
     assert!(!reader.has_deletions()?);
 
+    // Norms metadata should survive even though no live document has the field. Sparse codecs have
+    // no entries left, while dense codecs expose a zero for every document.
     let mut norms = MultiDocValues::get_norm_values(&reader, "content")?
       .ok_or_else(|| LuceneError::illegal_state("norms should not be null"))?;
     if self.codec_supports_sparsity() {

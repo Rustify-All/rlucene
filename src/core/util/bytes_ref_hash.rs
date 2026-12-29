@@ -32,14 +32,14 @@ use crate::core::util::{
 };
 
 /// [`BytesRefHash`] is a special purpose hash-map like data structure optimized
-/// for [`BytesRef`] instances. [`BytesRefHash`] maintains mappings of byte sequences
+/// for [`BytesRef`] values. [`BytesRefHash`] maintains mappings of byte sequences
 /// to `i32` IDs, storing the hashed bytes efficiently in
 /// continuous storage. The mapping to the ID is encapsulated inside
 /// [`BytesRefHash`] and is guaranteed to be increased for each added [`BytesRef`].
 ///
 /// # Note
-/// - The maximum capacity [`BytesRef`] instance passed to
-///   [`add`](BytesRefHash::add) must not be longer than
+/// - The length of a [`BytesRef`] passed to [`add`](BytesRefHash::add)
+///   must not exceed
 ///   [`BYTE_BLOCK_SIZE`](crate::core::util::byte_block_pool::BYTE_BLOCK_SIZE) - 2.
 /// - The internal storage is limited to 2GB total byte storage.
 ///
@@ -64,6 +64,7 @@ static SINGLE_BYTE_HASHES: LazyLock<[i32; 256]> = LazyLock::new(|| {
   std::array::from_fn(|byte| StringHelper::murmurhash3_x86_32_with_byte(&[byte as u8], 0, 1, seed))
 });
 
+// TODO: Consider whether a wider hash would help. Most keys are short.
 pub fn do_hash(bytes: &[u8], offset: usize, length: usize) -> i32 {
   if length == 1 {
     SINGLE_BYTE_HASHES[bytes[offset] as usize]
@@ -135,8 +136,7 @@ where
   /// end at a limit of `size()` - 1.
   ///
   /// # Note
-  /// This is a destructive operation. `Clear()` must be called to reuse this
-  /// [`BytesRefHash`] instance.
+  /// This operation is destructive. Call [`Self::clear`] before reusing the hash.
   pub fn compact(&mut self) -> Result<&Vec<i32>> {
     debug_assert!(
       !self.bytes_start_array.need_init(),
@@ -196,7 +196,7 @@ where
     Ok(())
   }
   fn shrink(&mut self, target_size: usize) -> bool {
-    // Cannot use ArrayUtil.shrink because we require power of 2:
+    // Halve the table size so it stays a power of two and the slot mask remains valid.
     let old_hash_size = self.hash_mask.wrapping_add(1);
     let mut new_size = old_hash_size;
 
@@ -346,6 +346,7 @@ where
     let mut code = do_hash(bytes_slice, 0, bytes_slice.len());
 
     loop {
+      // Mask each candidate hash to get its slot, including after a collision wraps the probe.
       let hash_pos = (code as usize) & self.hash_mask;
       let e = self.ids[hash_pos];
       if e == -1
@@ -357,6 +358,8 @@ where
       {
         return Ok(hash_pos);
       }
+      // Probe the next slot on a collision. The mask wraps the probe around the table
+      // (LUCENE-5604).
       code = code.wrapping_add(1);
     }
   }
@@ -376,12 +379,13 @@ where
       "Bytesstart is null - not initialized"
     );
 
-    // Final position
+    // Use the offset itself as the initial hash.
     let mut code = offset;
     let mut hash_pos = (offset as usize) & self.hash_mask;
     let mut e = self.ids[hash_pos];
     let length = self.bytes_start_array.len()?;
-    // Resolve hash conflicts
+    // Probe consecutive slots until the offset matches or a free slot is found. The mask wraps
+    // the probe at the end of the table (LUCENE-5604).
     while e != -1 && self.bytes_start_array.get_value(e as usize)? != offset {
       code = code.wrapping_add(1);
       hash_pos = (code as usize) & self.hash_mask;
@@ -445,6 +449,8 @@ where
 
         let mut hash_pos = (code as usize) & new_mask;
         if new_hash[hash_pos] != -1 {
+          // Reinsert colliding entries with the same linear probe used for lookups
+          // (LUCENE-5604).
           loop {
             code = code.wrapping_add(1);
             hash_pos = (code as usize) & new_mask;
@@ -682,7 +688,7 @@ pub trait BytesStartArray {
   fn ram_bytes_used(&self) -> Result<i64>;
 }
 /// A simple [`BytesStartArray`] that tracks memory allocation using a private
-/// [`Counter`] instance.
+/// [`Counter`].
 pub struct DirectBytesStartArray {
   init_size: usize,
   pub(crate) bytes_start: Vec<i32>,

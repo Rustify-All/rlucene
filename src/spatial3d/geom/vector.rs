@@ -28,6 +28,8 @@ use std::hash::{Hash, Hasher};
 ///
 /// Equality compares the three coordinates exactly. Use
 /// [`is_numerically_identical`](Self::is_numerically_identical) to allow for rounding error.
+///
+/// This API is experimental.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Vector {
   /// The x component, along the equator at longitude 0° in planet coordinates.
@@ -86,6 +88,8 @@ impl Vector {
   ) -> Result<Self> {
     // Start with the cross product. For nearly parallel inputs, cancellation can
     // leave a normal whose plane misses one of the two points.
+    // For a × b, use (ay*bz - az*by, az*bx - ax*bz, ax*by - ay*bx).
+    // Refine the result with https://en.wikipedia.org/wiki/Gram%E2%80%93Schmidt_process
     let this_x = ay * bz - az * by;
     let this_y = az * bx - ax * bz;
     let this_z = ax * by - ay * bx;
@@ -279,10 +283,12 @@ impl Vector {
     bounds: &[Option<&B>],
     more_bounds: &[Option<&M>],
   ) -> Result<bool> {
+    // eprintln!("Checking bounds for {self:?}");
     for bound in bounds {
       if let Some(bound) = bound
         && !bound.is_within_vector(self)?
       {
+        // eprintln!("Outside bound {bound:p}");
         return Ok(false);
       }
     }
@@ -290,9 +296,11 @@ impl Vector {
       if let Some(bound) = bound
         && !bound.is_within_vector(self)?
       {
+        // eprintln!("Outside additional bound {bound:p}");
         return Ok(false);
       }
     }
+    // eprintln!("Within all bounds");
     Ok(true)
   }
 
@@ -355,6 +363,7 @@ impl Vector {
   }
 
   /// Returns the squared straight-line distance to the point `(x, y, z)`.
+  /// On a sphere this increases monotonically with angular separation up to π.
   pub fn linear_distance_squared_xyz(&self, x: f64, y: f64, z: f64) -> f64 {
     let delta_x = self.x - x;
     let delta_y = self.y - y;
@@ -366,11 +375,13 @@ impl Vector {
   ///
   /// On the unit sphere this is the chord length `2 sin(θ / 2)` for an angular
   /// separation of `θ` radians.
+  /// It increases monotonically up to π radians.
   pub fn linear_distance(&self, v: &Vector) -> f64 {
     self.linear_distance_squared(v).sqrt()
   }
 
   /// Returns the straight-line distance to `(x, y, z)` in the units of the coordinates.
+  /// On a sphere this increases monotonically with angular separation up to π.
   pub fn linear_distance_xyz(&self, x: f64, y: f64, z: f64) -> f64 {
     self.linear_distance_squared_xyz(x, y, z).sqrt()
   }
@@ -379,6 +390,7 @@ impl Vector {
   ///
   /// For a unit `self`, this is the squared perpendicular distance from `v` to
   /// the line through the origin in this vector's direction.
+  /// For two unit vectors this increases with angular separation up to π/2.
   pub fn normal_distance_squared(&self, v: &Vector) -> f64 {
     let t = self.dot_product(v);
     let delta_x = self.x * t - v.x;
@@ -388,6 +400,7 @@ impl Vector {
   }
 
   /// Computes [`Self::normal_distance_squared`] for the point `(x, y, z)`.
+  /// For two unit vectors the result increases with angular separation up to π/2.
   pub fn normal_distance_squared_xyz(&self, x: f64, y: f64, z: f64) -> f64 {
     let t = self.dot_product_xyz(x, y, z);
     let delta_x = self.x * t - x;
@@ -406,6 +419,7 @@ impl Vector {
   }
 
   /// Computes [`Self::normal_distance`] for the point `(x, y, z)`.
+  /// For two unit vectors the result increases with angular separation up to π/2.
   pub fn normal_distance_xyz(&self, x: f64, y: f64, z: f64) -> f64 {
     self.normal_distance_squared_xyz(x, y, z).sqrt()
   }

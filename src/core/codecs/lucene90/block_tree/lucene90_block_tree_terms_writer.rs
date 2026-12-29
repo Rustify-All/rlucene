@@ -67,119 +67,101 @@ use crate::core::util::{CoreHelper, StringHelper, TryIntoInt};
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
-/// Block-based terms index and dictionary writer.
+// TODO: Index extra terms and their offsets within blocks. A larger in-memory
+// index could avoid more disk seeks for primary-key lookups and fuzzy queries.
+//
+// TODO: Consider a second pass to write blocks in traversal order. A child such
+// as `foo*` finishes before its parent `f*`, so sequential iteration sometimes
+// seeks backward. This can defeat OS read-ahead on a cold terms dictionary.
+//
+// TODO: Try packing suffix offsets in bulk. Direct access to the nth suffix
+// would let the reader binary-search variable-length suffixes as well as fixed
+// ones, avoiding a linear scan through individual variable-length integers.
+
+/// Writes a block-based term dictionary and an index of term prefixes.
 ///
-/// Writes terms dict and index, block-encoding (column stride) each term's
-/// metadata for each set of terms between two index terms.
+/// Terms arrive in sorted order. Each block stores the suffixes, statistics
+/// and postings metadata in separate streams so a reader can scan terms
+/// without decoding the postings information. The writer creates three files.
 ///
-/// Files:
+/// - `.tim` holds the term dictionary.
+/// - `.tmd` holds field statistics, root codes and index metadata.
+/// - `.tip` holds the term index.
 ///
-/// - `.tim`: Term Dictionary
-/// - `.tmd`: Term Metadata
-/// - `.tip`: Term Index
+/// All three files start with an index header written by
+/// [`CodecUtil::write_index_header`] and end with a checksum footer written by
+/// [`CodecUtil::write_footer`]. The header identifies the BlockTree format
+/// version, segment and suffix.
 ///
-/// ---
+/// ## Term dictionary (`.tim`)
 ///
-/// ## Term Dictionary (.tim)
+/// Between the header and footer, the dictionary stores a sequence of blocks
+/// for each field. A block normally holds 25 to 48 entries by default. Each
+/// entry is a term or a reference to a child block. A leaf contains only terms.
+/// The sections of a block appear in the following order.
 ///
-/// The `.tim` file contains the list of terms in each field along with per-term
-/// statistics (such as docFreq) and per-term metadata (typically pointers to
-/// the postings list for that term in the inverted index).
+/// 1. A variable-length integer stores the entry count shifted left by one.
+///    Its low bit marks the last block for the prefix.
+/// 2. A variable-length long gives the uncompressed suffix byte count shifted
+///    left by three. The next bit below the count marks a leaf. The two low
+///    bits select the compression algorithm. The suffix bytes follow.
+/// 3. The suffix-length stream starts with its byte count shifted left by one.
+///    A set low bit means a single repeated byte encodes the entire stream.
+///    Leaf entries use an untagged variable-length suffix length. In an inner
+///    block, the low bit of each length code marks a child reference, followed
+///    by a variable-length backward offset to that child.
+/// 4. A variable-length byte count precedes the term statistics. `DocFreq`
+///    counts documents containing the term. `TotalTermFreq` counts occurrences
+///    and is stored as a variable-length long giving the excess over `DocFreq`
+///    when frequencies are indexed. A statistics token is a variable-length
+///    integer containing either `DocFreq << 1` or a run of singleton terms
+///    encoded as `((run_length - 1) << 1) | 1`.
+/// 5. A variable-length byte count precedes the postings metadata. The selected
+///    postings writer and reader define its encoding, typically including
+///    pointers to the term's postings in the inverted index.
 ///
-/// The `.tim` file is arranged in blocks: each block contains a variable number
-/// of entries (by default 25–48), where each entry is either a term or a
-/// reference to a sub-block.
+/// Child references have neither term statistics nor postings metadata.
 ///
-/// **NOTE:** The term dictionary can plug into different postings
-/// implementations: the postings writer/reader are responsible for encoding and
-/// decoding the postings metadata and term metadata.
+/// ## Term metadata (`.tmd`)
 ///
-/// Structure:
+/// After the index header, the postings writer supplies its format-specific
+/// header, such as parameters and version information. A variable-length field
+/// count precedes one record per nonempty field. Each record contains the
+/// following values in order.
 ///
-/// - TermsDict (.tim) → Header, FieldDict<sup>NumFields</sup>, Footer
-/// - FieldDict → PostingsHeader, NodeBlock<sup>NumBlocks</sup>
-/// - NodeBlock → OuterNode | InnerNode
-/// - OuterNode → EntryCount, SuffixLength, Bytes<sup>SuffixLength</sup>,
-///   StatsLength, TermStats<sup>EntryCount</sup>, MetaLength,
-///   TermMetadata<sup>EntryCount</sup>
-/// - InnerNode → EntryCount, SuffixLength`[, Sub?]`,
-///   Bytes<sup>SuffixLength</sup>, StatsLength,
-///   TermStats?<sup>EntryCount</sup>, MetaLength,
-///   TermMetadata?<sup>EntryCount</sup>
-/// - TermStats → DocFreq, TotalTermFreq
-/// - Header → [`CodecUtil::write_header`](crate::core::codecs::codec_util::CodecUtil::write_header)
-/// - EntryCount, SuffixLength, StatsLength, DocFreq, MetaLength → `write_vint`
-/// - TotalTermFreq → `write_vlong`
-/// - Footer → [`CodecUtil::write_footer`](crate::core::codecs::codec_util::CodecUtil::write_footer)
+/// - `FieldNumber` from [`FieldInfos`] in `.fnm`, followed by `NumTerms`, the
+///   number of distinct terms in the field.
+/// - `RootCode`, a length-prefixed byte sequence identifying the root block.
+/// - `SumTotalTermFreq`, the total number of occurrences, when frequencies
+///   are indexed. For a documents-only field this equals `SumDocFreq` and
+///   the writer stores only one value.
+/// - `SumDocFreq`, the number of term-document pairs, then `DocCount`, the
+///   number of documents with at least one posting for the field.
+/// - `MinTerm` and `MaxTerm`, the lexicographically first and last terms,
+///   each written as a length followed by its bytes.
+/// - `IndexStartFP`, the file pointer to the field's finite-state transducer
+///   (FST) in `.tip`, followed by its [header](CodecUtil::write_header) and metadata.
 ///
-/// Notes:
+/// The writer uses `write_vint` for the field count, field numbers, byte lengths
+/// and document counts. It uses `write_vlong` for term counts, frequency sums
+/// and index start pointers. After the field records, two fixed-width `write_long`
+/// values give the lengths of `.tip` and `.tim`, including their footers.
 ///
-/// - Header stores version information for the BlockTree implementation.
-/// - `DocFreq` is the number of documents that contain the term.
-/// - `TotalTermFreq` is the total number of occurrences of the term, encoded as
-///   the delta from `DocFreq`.
-/// - `PostingsHeader` and `TermMetadata` are pluggable and format-specific.
-/// - Inner node entries use a bit to mark sub-blocks; in that case, TermStats
-///   and TermMetadata are omitted.
+/// ## Term index (`.tip`)
 ///
-/// ---
+/// Between the header and footer, a separate FST for each field maps term
+/// prefixes to byte sequences (`BytesRef`) identifying blocks in `.tim`. This
+/// enables random access and can rule out a missing term without a disk seek.
 ///
-/// ## Term Metadata (.tmd)
+/// When too many entries share a prefix, the writer divides them into floor
+/// blocks. The FST output identifies the first block and records whether it
+/// contains terms and whether other floor blocks follow. For a floor group,
+/// a count of the remaining blocks follows. For each of these blocks the
+/// output stores its first suffix byte, the file pointer relative to the
+/// first block and a flag indicating whether it contains terms.
+/// A seek can use the next byte of the target to choose a block directly.
 ///
-/// The `.tmd` file contains term metadata (e.g. FST index metadata) and
-/// field-level statistics (e.g. `sum_total_term_freq`).
-///
-/// Structure:
-///
-/// - TermsMeta (.tmd) → Header, NumFields, FieldStats<sup>NumFields</sup>,
-///   TermIndexLength, TermDictLength, Footer
-/// - FieldStats → FieldNumber, NumTerms, RootCodeLength,
-///   Bytes<sup>RootCodeLength</sup>, SumTotalTermFreq?, SumDocFreq, DocCount,
-///   MinTerm, MaxTerm, IndexStartFP, FSTHeader, FSTMetadata
-///
-/// Encoding:
-///
-/// - Header, FSTHeader → [`CodecUtil::write_header`](CodecUtil::write_header)
-/// - TermIndexLength, TermDictLength → `write_long`
-/// - MinTerm, MaxTerm → `write_vint` + Bytes
-/// - NumFields, FieldNumber, RootCodeLength, DocCount → `write_vint`
-/// - NumTerms, SumTotalTermFreq, SumDocFreq, IndexStartFP → `write_vlong`
-/// - Footer → [`CodecUtil::write_footer`](crate::core::codecs::codec_util::CodecUtil::write_footer)
-///
-/// Notes:
-///
-/// - `FieldNumber` comes from `.fnm` ([`FieldInfos`])
-/// - `NumTerms` is the number of unique terms for the field
-/// - `RootCode` points to the root block of the field
-/// - `SumDocFreq` counts the number of term-document pairs
-/// - `DocCount` is the number of documents that have at least one term in the
-///   field
-/// - `MinTerm` / `MaxTerm` are the smallest/largest lexicographic terms
-///
-/// ---
-///
-/// ## Term Index (.tip)
-///
-/// The `.tip` file contains an index into the term dictionary, allowing
-/// efficient random access. The index also helps determine when a term does not
-/// exist on disk.
-///
-/// Structure:
-///
-/// - TermsIndex (.tip) → Header, FSTIndex<sup>NumFields</sup>, Footer
-/// - Header → [`CodecUtil::write_header`](crate::core::codecs::codec_util::CodecUtil::write_header)
-/// - FSTIndex → `FST<BytesRef>`
-/// - Footer → [`CodecUtil::write_footer`](crate::core::codecs::codec_util::CodecUtil::write_footer)
-///
-/// Notes:
-/// - The .tip file contains a separate FST for each field. The FST maps a term
-///   prefix to the on-disk block that holds all terms starting with that
-///   prefix. Each field's IndexStartFP points to its FST.
-/// - It's possible that an on-disk block would contain too many terms (more than
-///   the allowed maximum (default: 48)). When this happens, the block is
-///   subdivided into new blocks (called "floor blocks"), and then the output
-///   in the FST for the block's prefix encodes the leading byte of each
-///   subblock,and its file pointer.
+/// This API is experimental.
 ///
 /// See also [`Lucene90BlockTreeTermsReader`](crate::core::codecs::lucene90::block_tree::lucene90_block_tree_terms_reader::Lucene90BlockTreeTermsReader).
 pub struct Lucene90BlockTreeTermsWriter<O, PW>
@@ -205,9 +187,9 @@ where
   O: IndexOutput,
   PW: PostingsWriterBase,
 {
-  /// Create a new writer. The number of items (terms or sub-blocks) per block will aim to be between
-  /// `min_items_per_block` and `max_items_per_block`, though in some cases the blocks may be smaller than the
-  /// min.
+  /// Creates a writer targeting `min_items_in_block` to `max_items_in_block`
+  /// entries per block, counting both terms and child blocks. Some blocks may
+  /// contain fewer than `min_items_in_block` entries.
   pub fn new<D1, D2>(
     state: &SegmentWriteState<D1>,
     postings_writer: &mut Option<PW>,
@@ -281,6 +263,7 @@ where
         &state.segment_suffix,
       )?;
 
+      // Let the postings writer emit its own format header.
       postings_writer
         .as_mut()
         .ok_or_else(|| LuceneError::illegal_state("postings writer is missing"))?
@@ -328,7 +311,12 @@ where
       closed: false,
     })
   }
-  /// Returns [`IllegalArgumentError`](crate::core::util::error::IllegalArgumentError) if any setting is invalid.
+  /// Checks the target block sizes.
+  ///
+  /// # Errors
+  ///
+  /// Returns an invalid argument error if the minimum is below two or if the
+  /// maximum is below either the minimum or `2 * (min_items_in_block - 1)`.
   pub fn validate_settings(min_items_in_block: i32, max_items_in_block: i32) -> Result<()> {
     if min_items_in_block <= 1 {
       return Err(LuceneError::illegal_argument(format!(
@@ -435,6 +423,7 @@ where
 
     let mut success = false;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+      // Write the collected field statistics and metadata before the file lengths.
       self.meta_out.write_vint(self.field_count as i32)?;
       self.field_metadata.copy_to(&mut self.meta_out)?;
       CodecUtil::write_footer(&mut self.index_out)?;
@@ -483,6 +472,7 @@ where
 }
 pub struct PendingTerm<S = TermStateEnum> {
   pub term_bytes: Arc<Vec<u8>>,
+  // Retain both term statistics and the postings metadata until this block is written.
   pub state: S,
 }
 impl Default for PendingTerm<TermStateEnum> {
@@ -571,6 +561,8 @@ impl PendingBlock {
       let first_block = &mut blocks[0];
       let output = encode_output(first_block.fp, first_block.has_terms, first_block.is_floor);
       if version >= VERSION_MSB_VLONG_OUTPUT {
+        // Write the leading variable-length integer most significant byte
+        // first so the FST can share output prefixes.
         write_msb_vlong(scratch_bytes, output)?;
       } else {
         scratch_bytes.write_vlong(output)?;
@@ -583,6 +575,8 @@ impl PendingBlock {
     };
 
     if is_floor {
+      // Use one FST output for the entire floor group. Every subsequent block
+      // stores a leading label and a pointer relative to the first block.
       debug_assert!((blocks.len() - 1) <= i32::MAX as usize);
       scratch_bytes.write_vint((blocks.len() - 1) as i32)?;
       for block in &blocks[1..] {
@@ -612,8 +606,8 @@ impl PendingBlock {
     };
 
     let mut builder = Builder::new(InputType::Byte1, outputs.clone());
-    // Disable suffixes sharing for block tree index because suffixes are mostly
-    // dropped from the FST index and left in the term blocks.
+    // Most suffixes stay in the term blocks, leaving little to gain by
+    // sharing suffixes in the FST for the block index.
     builder.suffix_ram_limit_mb(0.0)?;
     builder.data_output(DataOutputEnum::ReadWriter(get_on_heap_reader_writer(
       page_bits,
@@ -632,6 +626,7 @@ impl PendingBlock {
     )?;
     scratch_bytes.set_position(0)?;
 
+    // Merge the index entries of every sub-block into this block’s FST.
     for block in blocks.iter_mut() {
       for sub_index in std::mem::take(&mut block.sub_indices) {
         block.append(&mut fst_compiler, sub_index, scratch_ints_ref)?;
@@ -647,8 +642,8 @@ impl PendingBlock {
     );
 
     debug_assert!(first_block.sub_indices.is_empty());
-    // The remaining blocks are discarded; draining avoids shifting them first
-    // and keeps this Vec's allocation available to the caller.
+    // Draining discards the remaining blocks without shifting them and keeps
+    // the vector allocation available for the next group.
     let first_block = blocks
       .drain(..)
       .next()
@@ -661,6 +656,8 @@ impl PendingBlock {
     sub_index: FST<ByteSequenceOutputs, DataOutputEnum<DummyIndexOutput>>,
     scratch_ints_ref: &mut IntsRefBuilder<Vec<i32>>,
   ) -> Result<()> {
+    // TODO: A bulk union operation on the compiler could add the whole child
+    // FST without enumerating every entry.
     let mut sub_index_enum = BytesRefFSTEnum::new(sub_index)?;
 
     while let Some(index_ent) = sub_index_enum.next_value()? {
@@ -693,6 +690,8 @@ where
   DO: DataOutput,
 {
   fn add(&mut self, df: i32, ttf: i64) -> Result<()> {
+    // Run-length encode singleton terms. With frequencies enabled, a
+    // singleton also needs a total term frequency of one.
     if df == 1 && (!self.has_freqs || ttf == 1) {
       self.singleton_count += 1;
     } else {
@@ -707,6 +706,8 @@ where
 
   fn finish(&mut self) -> Result<()> {
     if self.singleton_count > 0 {
+      // The low bit distinguishes a run from an ordinary document frequency.
+      // The reader consumes the first singleton when it reads this token.
       self.out.write_vint(((self.singleton_count - 1) << 1) | 1)?;
       self.singleton_count = 0;
     }
@@ -724,19 +725,16 @@ where
   docs_seen: Option<FixedBitSet>,
   sum_total_term_freq: i64,
   sum_doc_freq: i64,
-  // Records index into pending where the current prefix at that
-  // length "started"; for example, if current term starts with 't',
-  // `prefix_starts[0]` is the index into `pending` for the first
-  // term/sub-block starting with 't'.  We use this to figure out when
-  // to write a new block:
+  // The previous term supplies the prefix bytes when closing a block.
   last_term: BytesRefBuilder<Vec<u8>>,
+  // For each prefix length, record the first matching entry in `pending`.
+  // If the current term begins with `t`, `prefix_starts[0]` points to the
+  // first pending term or child block beginning with `t`.
   prefix_starts: smallvec::SmallVec<i32, 8>,
-  // Pending stack of terms and blocks.  As terms arrive (in sorted order)
-  // we append to this stack, and once the top of the stack has enough
-  // terms starting with a common prefix, we write a new block with
-  // those terms and replace those terms in the stack with a new block:
+  // Append terms in sorted order. When a prefix ends, replace a sufficiently
+  // large group of matching entries at the top of the stack with its new block.
   pending: Vec<PendingEntryEnum<PW::TermState>>,
-  // Reused in write_blocks:
+  // Reuse the allocation across calls to `write_blocks`.
   new_blocks: Vec<PendingBlock>,
   suffix_lengths_writer: ByteBuffersDataOutput,
   suffix_writer: BytesRefBuilder<Vec<u8>>,
@@ -801,15 +799,16 @@ where
     };
     Ok(v)
   }
+  /// Writes the last `count` pending entries as one or more blocks. The first
+  /// `prefix_length` bytes of the previous term supply their common prefix.
   pub fn write_blocks(&mut self, prefix_length: usize, count: usize) -> Result<()> {
     debug_assert!(count > 0);
-    // Root block better write all remaining pending entries:
+    // The root must consume every remaining pending entry.
     debug_assert!(prefix_length > 0 || count == self.pending.len());
 
     let mut last_suffix_lead_label = -1;
-    // True if we saw at least one term in this block (we record if a block
-    // only points to sub-blocks in the terms index so we can avoid seeking
-    // to it when we are looking for a term):
+    // Record whether the block contains a term. An exact seek can skip a
+    // block consisting entirely of child pointers if no indexed child matched.
     let mut has_terms = false;
     let mut has_sub_blocks = false;
 
@@ -823,9 +822,8 @@ where
         match &self.pending[i] {
           PendingEntryEnum::Term(term) => {
             let v = if term.term_bytes.len() == prefix_length {
-              // Suffix is 0, i.e. prefix 'foo' and term is
-              // 'foo' so the term has empty string suffix
-              // in this block
+              // When both the prefix and the term are `foo`, the suffix is
+              // empty. Its label sorts before all possible first bytes.
               debug_assert_eq!(
                 last_suffix_lead_label, -1,
                 "i={i} last_suffix_lead_label={last_suffix_lead_label}"
@@ -851,15 +849,10 @@ where
         if items_in_block >= self.min_items_in_block as usize
           && end - next_block_start > self.max_items_in_block as usize
         {
-          // The count is too large for one block, so we must break it into "floor"
-          // blocks, where we record
-          // the leading label of the suffix of the first term in each floor block, so at
-          // search time we can
-          // jump to the right floor block.  We just use a naive greedy segmenter here:
-          // make a new floor
-          // block as soon as we have at least min_items_in_block.  This is not always best:
-          // it often produces
-          // a too-small block as the final block:
+          // The remaining entries exceed the maximum. Split greedily at the
+          // first label change after reaching the minimum. Entries with the
+          // same leading suffix byte must stay together so a seek can choose
+          // a floor block by that byte. The final block may be undersized.
           let is_floor = items_in_block < count;
           let block = self.write_block(
             prefix_length,
@@ -886,6 +879,7 @@ where
       }
     }
 
+    // The remainder is either the last floor block or a single ordinary block.
     if next_block_start < end {
       let items_in_block = end - next_block_start;
       let is_floor = items_in_block < count;
@@ -913,6 +907,7 @@ where
     )?;
     self.new_blocks = blocks;
 
+    // Replace all entries written in this group with the block that indexes them.
     let remove_start = self.pending.len() - count;
     self.pending.drain(remove_start..);
     self.pending.push(PendingEntryEnum::Block(first_block));
@@ -924,13 +919,10 @@ where
     CoreHelper::check_from_to_index(start_offset, end_offset, b.len())?;
     Ok(b[start_offset..end_offset].iter().all(|&x| x == value))
   }
-  /// Writes the specified slice (start is inclusive, end is exclusive) from
-  /// the pending stack as a new block.
-  ///
-  /// If `is_floor` is `true`, it means there were too many (more than
-  /// `max_items_in_block`) entries sharing the same prefix, so we broke
-  /// it into multiple floor blocks. In that case, we record the starting
-  /// label of the suffix of each floor block.
+  /// Writes `pending[start..end]` as a block. If too many entries share a
+  /// prefix, `is_floor` indicates that this block is one of several. The first
+  /// block uses the shared prefix. Each later block also records the first
+  /// byte of its first suffix.
   #[allow(clippy::too_many_arguments)]
   pub fn write_block(
     &mut self,
@@ -952,12 +944,16 @@ where
     let mut prefix = BytesRef::from_bytes(prefix_bytes);
 
     let num_entries = end - start;
+    // The block header stores the entry count and a low bit marking the
+    // last block for this prefix.
     let mut code = (num_entries << 1) as i32;
     if end == self.pending.len() {
       code |= 1;
     }
     self.terms_out.write_vint(code)?;
 
+    // First collect suffix bytes. A leaf contains only terms, so it can
+    // use a compact encoding with no tags for child blocks.
     let is_leaf_block = !has_sub_blocks;
     let mut sub_indices = Vec::with_capacity(if has_sub_blocks {
       self.pending[start..end]
@@ -986,6 +982,7 @@ where
         let state = &term.state;
         let suffix = term.term_bytes.len() - prefix_length;
 
+        // A leaf stores the suffix length directly.
         self.suffix_lengths_writer.write_vint(suffix as i32)?;
         self
           .suffix_writer
@@ -995,8 +992,10 @@ where
         );
 
         let base = state.as_ref();
+        // Write term statistics to a separate stream.
         stats_writer.add(base.doc_freq, base.total_term_freq)?;
 
+        // The first term carries absolute postings metadata, followed by deltas.
         self.postings_writer.encode_term(
           &mut self.meta_writer,
           self.field_info,
@@ -1007,6 +1006,7 @@ where
       }
       stats_writer.finish()?;
     } else {
+      // In a mixed block, only terms contribute statistics and postings metadata.
       let mut stats_writer = StatsWriter::new(
         &mut self.stats_writer,
         *self.field_info.get_index_options() != IndexOptions::Docs,
@@ -1019,6 +1019,8 @@ where
               &prefix
             ));
             let state = &term.state;
+            // In a non-leaf block, zero in the low bit of a suffix length marks
+            // a term. The term length limit leaves ample space for this tag.
             let suffix_len = term.term_bytes.len() - prefix_length;
 
             self
@@ -1029,7 +1031,9 @@ where
               .append_with_range(&term.term_bytes, prefix_length, suffix_len)?;
             let base = state.as_ref();
             stats_writer.add(base.doc_freq, base.total_term_freq)?;
-            // meta
+            // Encode postings metadata separately from term statistics.
+            // TODO: Try bulk encoding each column of numeric metadata across the
+            // block, or interleave each term's statistics with its metadata.
             self.postings_writer.encode_term(
               &mut self.meta_writer,
               self.field_info,
@@ -1043,7 +1047,7 @@ where
             let suffix = block.prefix.length - prefix_length;
             debug_assert!(suffix > 0);
 
-            // write block suffix
+            // Set the low bit to mark a child block and record its backward pointer.
             self
               .suffix_lengths_writer
               .write_vint(((suffix << 1) | 1) as i32)?;
@@ -1072,20 +1076,16 @@ where
       stats_writer.finish()?;
       debug_assert!(!sub_indices.is_empty());
     }
-    // Write the suffix byte blob to the terms dictionary output, either uncompressed,
-    // compressed with LZ4 or with LowercaseAsciiCompression.
+    // Store suffixes verbatim or compress them with LZ4 or the lowercase ASCII codec.
     let mut compression_alg = CompressionAlgorithm::NoCompression;
     let suffix_len = self.suffix_writer.length();
-    // If there are 2 suffix bytes or less per term, then we don't bother
-    // compressing as suffix are unlikely what
-    // makes the terms dictionary large, and it also tends to be frequently the case
-    // for dense IDs like
-    // auto-increment IDs, so not compressing in that case helps not hurt ID lookups
-    // by too much. We also only start compressing when the prefix length is
-    // greater than 2 since blocks whose prefix length is
-    // 1 or 2 always all get visited when running a fuzzy query whose max number of
-    // edits is 2.
+    // Suffixes averaging at most two bytes contribute little to dictionary
+    // size. They are common for dense, sequential IDs, where decompression
+    // would slow down lookups. Also leave prefixes of at most two bytes
+    // uncompressed because fuzzy searches allowing two edits visit them all.
     if suffix_len > 2 * num_entries && prefix_length > 2 {
+      // LZ4 needs repeats of four or more bytes. Only try it when the
+      // average suffix is longer than six bytes.
       if suffix_len > 6 * num_entries {
         if self.compression_hash_table.is_none() {
           self.compression_hash_table =
@@ -1102,6 +1102,7 @@ where
             .ok_or_else(|| LuceneError::illegal_state("compression hash table is missing"))?,
         )?;
 
+        // Use LZ4 only when it saves more than a quarter of the bytes.
         if self.spare_writer.size() < (suffix_len - (suffix_len >> 2)) {
           compression_alg = CompressionAlgorithm::Lz4;
         }
@@ -1125,6 +1126,7 @@ where
       }
     }
 
+    // Pack the leaf flag and compression code below the uncompressed byte count.
     let mut token = (suffix_len as u64) << 3;
     if is_leaf_block {
       token |= 0x04;
@@ -1142,7 +1144,7 @@ where
     self.suffix_writer.set_length(0);
     self.spare_writer.reset();
 
-    // suffix lengths
+    // Write the suffix lengths and any child pointers after the suffix bytes.
     let num_suffix_bytes = self.suffix_lengths_writer.size();
     ArrayUtil::grow_no_copy(&mut self.spare_bytes, num_suffix_bytes, || 0)?;
     {
@@ -1151,6 +1153,7 @@ where
     }
     self.suffix_lengths_writer.reset();
 
+    // Structured values such as IDs often have identical suffix lengths.
     if Self::all_equal(&self.spare_bytes, 1, num_suffix_bytes, self.spare_bytes[0])? {
       debug_assert!(num_suffix_bytes <= i32::MAX as usize);
       self
@@ -1165,17 +1168,18 @@ where
         .write_bytes_with_len(&self.spare_bytes, num_suffix_bytes)?;
     }
 
-    // stats
+    // Prefix the encoded term statistics with their byte count.
     let num_stats_bytes = self.stats_writer.size() as i32;
     self.terms_out.write_vint(num_stats_bytes)?;
     self.stats_writer.copy_to(self.terms_out)?;
     self.stats_writer.reset();
 
-    // meta
+    // Write the encoded postings metadata for this block.
     self.terms_out.write_vint(self.meta_writer.size() as i32)?;
     self.meta_writer.copy_to(self.terms_out)?;
     self.meta_writer.reset();
 
+    // The prefix buffer already reserved one byte for the floor label.
     if has_floor_lead {
       prefix.bytes.push(floor_lead_label as u8);
       prefix.length += 1;
@@ -1190,6 +1194,7 @@ where
       sub_indices,
     ))
   }
+  /// Writes postings for one term and keeps its state for the pending block.
   pub fn write<N, PE, T>(
     &mut self,
     text: BytesRef<Vec<u8>>,
@@ -1243,19 +1248,26 @@ where
 
     Ok(reuse)
   }
+  /// Updates the prefix stack for the next term, writing any completed
+  /// prefixes that have accumulated enough entries to form blocks.
   fn push_term(&mut self, text: &BytesRef<Vec<u8>>) -> Result<()> {
+    // Find the prefix shared by the preceding term and the incoming term.
     let last_bytes = self.last_term.get_bytes_ref();
     let mut prefix_length = CoreHelper::miss_match_u8(
       &last_bytes.bytes[..self.last_term.length()],
       &text.bytes[text.offset..text.offset + text.length],
     );
+    // Equal terms can occur here for an empty initial term or when
+    // flushing the final prefixes with an empty key.
     if prefix_length == -1 {
       debug_assert!(self.last_term.length() == 0);
       prefix_length = 0;
     }
 
     let prefix_length = prefix_length as usize;
+    // Close abandoned prefixes from longest to shortest.
     for i in (prefix_length..last_bytes.length).rev() {
+      // Count the pending entries sharing the prefix being closed.
       let prefix_top_size = self.pending.len() as i32 - self.prefix_starts[i];
       if prefix_top_size >= self.min_items_in_block {
         self.write_blocks(i + 1, prefix_top_size as usize)?;
@@ -1263,6 +1275,7 @@ where
       }
     }
 
+    // Initialize the suffix of the new term beyond the shared prefix.
     let old_length = self.prefix_starts.len();
     let pending_count = self.pending.len() as i32;
     if old_length < text.length {
@@ -1278,6 +1291,8 @@ where
       self.prefix_starts.resize(text.length, pending_count);
     }
 
+    // Reset the reused part of the new suffix. Newly allocated entries already start at the
+    // pending term count.
     for i in prefix_length..text.length.min(old_length) {
       self.prefix_starts[i] = pending_count;
     }
@@ -1310,6 +1325,7 @@ where
     Ok(())
   }
 
+  /// Finishes the pending blocks for one field and writes its metadata and terms index.
   fn finish_field<DO: DataOutput>(&mut self, meta_out: &mut DO, index_out: &mut O) -> Result<bool>
   where
     O: IndexOutput,
@@ -1320,12 +1336,17 @@ where
         Some(PendingEntryEnum::Term(term)) => Some(term.term_bytes.clone()),
         _ => None,
       };
+      // An empty key forces the remaining nonempty prefixes to close.
       self.push_term(&BytesRef::new())?;
       self.push_term(&BytesRef::new())?;
 
       let pending_len = self.pending.len();
+      // Readers expect an empty root prefix. Even a single remaining block
+      // needs a parent when its prefix is nonempty.
+      // TODO: Relax that assumption to avoid writing a root with just one child.
       self.write_blocks(0, pending_len)?;
 
+      // Finishing the field must leave exactly one root block on the pending stack.
       debug_assert!(
         self.pending.len() == 1
           && match self.pending[0] {
@@ -1375,6 +1396,8 @@ where
       let last_term_bytes = last_pending_term_bytes
         .ok_or_else(|| LuceneError::illegal_state("last pending term is missing"))?;
       self.write_bytes_ref(meta_out, &BytesRef::from_bytes(last_term_bytes))?;
+      // Record the FST start in `.tip`, then write its metadata to `.tmd`
+      // and its bytes to `.tip`.
       meta_out.write_vlong(index_out.get_file_pointer()? as i64)?;
       root
         .index
@@ -1432,7 +1455,9 @@ use crate::core::codecs::block_tree::lucene90_block_tree_terms_reader::{
 };
 use crate::core::util::iterator::IteratorExt;
 
+/// Recommended minimum number of entries per block for the block tree terms writer.
 pub(crate) const DEFAULT_MIN_BLOCK_SIZE: i32 = 25;
+/// Recommended maximum number of entries per block for the block tree terms writer.
 pub(crate) const DEFAULT_MAX_BLOCK_SIZE: i32 = 48;
 
 pub fn encode_output(fp: i64, has_terms: bool, is_floor: bool) -> i64 {
@@ -1449,15 +1474,16 @@ pub fn encode_output(fp: i64, has_terms: bool, is_floor: bool) -> i64 {
       0
     }
 }
-/// Encodes an `i64` value into variable-length bytes in MSB order.
+/// Writes a nonnegative `i64` in variable-length form, most significant
+/// seven-bit group first. `field_reader::read_msb_vlong` reverses the encoding.
+/// Crate visibility allows the encoding to be tested directly.
 pub(crate) fn write_msb_vlong<DO>(out: &mut DO, mut l: i64) -> Result<()>
 where
   DO: DataOutput,
 {
   debug_assert!(l >= 0);
-  // Keep zero bits on most significant byte to have more chance to get prefix
-  // bytes shared. e.g. we expect 0x7FFF stored as [0x81, 0xFF, 0x7F] but
-  // not [0xFF, 0xFF, 0x40]
+  // Keep padding zeros in the leading group to increase output-prefix sharing.
+  // For example, 0x7FFF becomes [0x81, 0xFF, 0x7F] instead of [0xFF, 0xFF, 0x40].
   let bits = 64 - l.leading_zeros();
   let bytes_needed = ((bits.saturating_sub(1)) / 7 + 1) as usize;
   l <<= 64 - bytes_needed * 7;

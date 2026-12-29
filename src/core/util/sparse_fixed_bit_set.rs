@@ -71,6 +71,7 @@ pub struct SparseFixedBitSet {
 }
 
 impl SparseFixedBitSet {
+  /// Creates a bit set with valid indices in `0..length`.
   pub fn new(length: usize) -> Result<SparseFixedBitSet> {
     if length < 1 {
       return Err(LuceneError::illegal_argument("length needs to be >= 1"));
@@ -100,6 +101,7 @@ impl SparseFixedBitSet {
   fn insert_block(&mut self, i4096: usize, i64bit: u64, i: usize) {
     self.indices[i4096] = i64bit;
     debug_assert!(self.bits[i4096].is_empty());
+    // The low six bits of the absolute index select the bit in this first stored word.
     let block = SmallVec::from([1_u64 << (i % 64)]);
     self.ram_bytes_used = self.ram_bytes_used.saturating_add(block_heap_bytes(&block));
     self.bits[i4096] = block;
@@ -119,6 +121,8 @@ impl SparseFixedBitSet {
       bit_array.copy_within(o..big_array_length - 1, o + 1);
       bit_array[o] = 1_u64 << (i % 64);
     } else {
+      // Every slot is occupied. Grow the packed block and copy the two ranges around the
+      // new word.
       let old_bytes = block_heap_bytes(bit_array);
       let new_size = oversize(bit_array.len() + 1);
       let mut new_bit_array = SmallVec::from_iter(std::iter::repeat_n(0, new_size));
@@ -154,6 +158,7 @@ impl SparseFixedBitSet {
     index &= mask;
     self.indices[i4096] = index;
     if index == 0 {
+      // Dropping the last occupied word releases any heap allocation for this block.
       let bit_array = std::mem::take(&mut self.bits[i4096]);
       self.ram_bytes_used = self
         .ram_bytes_used
@@ -292,6 +297,8 @@ impl SparseFixedBitSet {
       // call OR on an empty set
       self.indices[i4096] = index;
       let new_bits = SmallVec::from(&bits[0..non_zero_long_count]);
+      // A short copy fits inline. Charge the block separately only if it spills to the
+      // heap.
       self.ram_bytes_used = self
         .ram_bytes_used
         .saturating_add(block_heap_bytes(&new_bits));
@@ -330,6 +337,7 @@ impl SparseFixedBitSet {
       let new_size = oversize(required_capacity);
       new_bits.reserve_exact(new_size - new_bits.len());
       new_bits.resize(new_size, 0);
+      // Replace the old heap charge with the new capacity, including spare slots.
       self.ram_bytes_used = self
         .ram_bytes_used
         .saturating_sub(current_bytes)
@@ -343,6 +351,8 @@ impl SparseFixedBitSet {
     let mut right = non_zero_long_count;
     let mut remaining = new_index;
     for output in (0..required_capacity).rev() {
+      // Take the highest remaining index bit. The number of set bits below it is its
+      // output slot in the packed union.
       let bit = (1_u64 << 63) >> remaining.leading_zeros();
       let left_word = if current_index & bit != 0 {
         left -= 1;
@@ -369,9 +379,8 @@ impl SparseFixedBitSet {
     I: DocIdSetIterator,
   {
     check_unpositioned(&it)?;
-    // The goal here is to try to take advantage of the ordering of
-    // documents to build the data-structure more efficiently
-    // NOTE: this heavily relies on the fact that shifts are mod 64
+    // Ordered document IDs let us build one block at a time. Reduce each shift count modulo 64
+    // explicitly, both for bits in a word and for words in the block index.
     let first_doc = it.next_doc()?.try_convert()?;
     if first_doc == NO_MORE_DOCS as usize {
       return Ok(());
@@ -380,8 +389,7 @@ impl SparseFixedBitSet {
     let mut i64 = first_doc >> 6;
     let mut index = 1_u64 << (i64 % 64);
     let mut current_long = 1_u64 << (first_doc % 64);
-    // we store at most 64 longs per block so preallocate in order never to
-    // have to resize
+    // A 4,096-bit block needs at most 64 words. Reserve them all to avoid resizing.
     let mut longs = [0; 64];
     let mut num_longs = 0;
 
@@ -432,6 +440,8 @@ impl SparseFixedBitSet {
 }
 
 fn mask(from: usize, to: usize) -> u64 {
+  // Select both endpoints and every bit between them in the same word. Wrapping
+  // subtraction also handles a full 64-bit mask.
   let shift = (to as isize - from as isize).rem_euclid(64) as u32;
   (1_u64 << shift << 1).wrapping_sub(1) << (from % 64)
 }
@@ -492,6 +502,7 @@ impl BitSet for SparseFixedBitSet {
     Ok(())
   }
 
+  /// Sets the bit at index `i`.
   fn set(&mut self, i: usize) -> Result<()> {
     debug_assert!(self.consistent(i));
     let i4096 = i >> 12;
@@ -593,9 +604,8 @@ impl BitSet for SparseFixedBitSet {
   }
 
   fn approximate_cardinality(&self) -> usize {
-    // we are assuming that bits are uniformly set and use the linear
-    // counting algorithm to estimate the number of bits that are
-    // set based on the number of longs that are different from zero
+    // Assume set bits are uniformly distributed. Use linear counting to estimate cardinality from
+    // the fraction of 64-bit words that are still zero.
     let total_longs = (self.length + 63) >> 6; //  total number of longs in the space
     debug_assert!(total_longs >= self.non_zero_long_count);
     let zero_longs = total_longs - self.non_zero_long_count; // number of longs that are zero
@@ -636,6 +646,8 @@ impl BitSet for SparseFixedBitSet {
   }
 
   fn next_set_bit(&self, index: usize) -> usize {
+    // No stored bit can lie beyond the logical length, so a full scan needs no final range
+    // check.
     self.next_set_bit_in_range_impl(index, self.length)
   }
 
@@ -657,11 +669,15 @@ impl BitSet for SparseFixedBitSet {
   where
     T: DocIdSetIterator,
   {
+    // Another sparse set can be merged a block at a time. A dense fixed bit set is a poor
+    // fit for this representation, so it has no dedicated union path.
     if let Some(other) = iter.get_sparse_fixed_bit_set() {
       check_unpositioned(iter)?;
       self.or_sparse(other);
       return Ok(());
     }
+    // For fewer than one estimated match per block on average, setting individual bits
+    // avoids the dense path’s buffering.
     if iter.cost()? < self.indices.len() as i64 {
       self.default_or(iter)
     } else {

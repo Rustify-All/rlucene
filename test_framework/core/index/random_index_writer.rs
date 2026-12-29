@@ -200,6 +200,7 @@ where
 
     // Make sure we sometimes test indices that don't get any forced merges.
     let do_random_force_merge = can_randomly_force_merge && r.random();
+    // Save a seed so later work can use its own random sequence.
     let seed = r.random();
     Self {
       w,
@@ -224,6 +225,8 @@ where
     R: Rng + ?Sized,
     DF: IndexingDocument,
   {
+    // TODO: Explore buffering owned copies of documents and submitting them in batches before a
+    // reader is opened or a commit is made.
     self.add_document_with_similarity(
       r,
       doc,
@@ -601,6 +604,8 @@ where
             commit_error = Some(err);
           },
         }
+        // Join even after a failed commit. The flush worker may still be processing events needed
+        // to finish closing a writer after a fatal error.
         thread.join()
       });
       if let Some(mut primary) = commit_error {
@@ -674,7 +679,7 @@ where
         }
         self.w.force_merge(1)?;
       } else if r.random() {
-        // partial force_merge
+        // Choose a random target between one and the current segment count.
         let limit = TestUtil::next_usize(r, 1, seg_count);
         if cfg!(feature = "test_log_verbose") {
           println!("RIW: doRandomForceMerge({})", limit);
@@ -719,7 +724,7 @@ where
       self.do_random_force_merge(r)?;
     }
     if !apply_deletions || r.random() {
-      // if we have soft deletes we can't open from a directory
+      // Use the writer's NRT view when deletions need not be applied or by random choice.
       if cfg!(feature = "test_log_verbose") {
         println!("RIW.getReader: use NRT reader");
       }
@@ -732,7 +737,8 @@ where
         println!("RIW.getReader: open new reader");
       }
       self.w.commit()?;
-      // TODO SoftDeletesDirectoryReaderWrapper未实现，暂时统一走 NRT reader。
+      // After committing, still use the writer's NRT view because this path has no
+      // directory reader wrapper for soft deletes.
       INDEX_WRITER_ACCESS.get_reader(&self.w, apply_deletions, write_all_deletes)
     }
   }
@@ -875,6 +881,7 @@ impl YieldTestPoint {
 
 impl TestPoint for YieldTestPoint {
   fn apply(&self, _message: &str) -> Result<()> {
+    // Occasionally yield at a test point to vary worker scheduling.
     if self.random.lock().random_range(0..4) == 2 {
       thread::yield_now();
     }

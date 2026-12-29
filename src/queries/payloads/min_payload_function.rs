@@ -35,7 +35,7 @@ impl PayloadFunction for MinPayloadFunction {
     if num_payloads_seen == 0 || current_payload_score.is_nan() {
       return current_payload_score;
     }
-    // Java's Math.min propagates NaN and treats negative zero as smaller.
+    // Propagate NaN and order negative zero before positive zero.
     if current_payload_score == 0.0 && current_score == 0.0 && current_score.is_sign_negative() {
       return current_score;
     }

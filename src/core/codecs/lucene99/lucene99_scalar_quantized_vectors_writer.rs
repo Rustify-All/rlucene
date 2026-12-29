@@ -591,9 +591,8 @@ where
     self
       .raw_vector_delegate
       .merge_one_field(field_info, merge_state, segment_write_state)?;
-    // Since we know we will not be searching for additional indexing, we can just write the
-    // the vectors directly to the new segment.
-    // No need to use temporary file as we don't have to re-open for reading
+    // Write directly to the merged segment. This path needs no temporary file
+    // because indexing will not reopen the vectors for searching.
     if *field_info.get_vector_encoding() == VectorEncoding::FLOAT32(BitUtil::FLOAT_BYTES) {
       let merged_quantization_state = merge_and_recalculate_quantiles(
         merge_state,
@@ -801,6 +800,8 @@ where
     D2: Directory<IndexOutput = Self::IndexOutput>,
     CR: CodecReader,
   {
+    // Only floating-point vectors support scalar quantization. Merge byte vectors with the raw
+    // delegate alone.
     self.raw_vector_delegate.merge_one_field_to_index_byte(
       field_info,
       merge_state,
@@ -1002,11 +1003,8 @@ fn should_recompute_quantiles(
   merged_quantization_state: &ScalarQuantizer,
   quantization_states: &[(Option<ScalarQuantizer>, usize)],
 ) -> bool {
-  // calculate the limit for the quantiles to be considered too far apart
-  // We utilize upper & lower here to determine if the new upper and merged upper would
-  // drastically
-  // change the quantization buckets for floats
-  // This is a fairly conservative check.
+  // Use a conservative fraction of the merged range as the drift limit.
+  // Recompute if either endpoint of any segment moves farther than this.
   let limit = (merged_quantization_state.get_upper_quantile()
     - merged_quantization_state.get_lower_quantile())
     / QUANTILE_RECOMPUTE_LIMIT;
@@ -1069,11 +1067,8 @@ where
     }
   }
   let merged_quantiles = merge_quantiles(&quantization_states, bits)?;
-  // Segments no providing quantization state indicates that their quantiles were never
-  // calculated.
-  // To be safe, we should always recalculate given a sample set over all the float vectors in the
-  // merged
-  // segment view
+  // If an input lacks quantization state, sample the merged float vectors
+  // to recalculate the quantiles across all participating segments.
   let should_recalculate = match merged_quantiles.as_ref() {
     None => true,
     Some(merged_quantiles) => {
@@ -1297,6 +1292,8 @@ impl ScalarQuantizedFieldWriter {
 
 impl Accountable for ScalarQuantizedFieldWriter {
   fn ram_bytes_used(&self) -> Result<i64> {
+    // The raw vector delegate already accounts for the backing vectors. This field refers to
+    // them by index.
     Ok(0)
   }
 }
@@ -1655,6 +1652,7 @@ where
   }
 }
 
+/// A merged view of quantized byte vector values from the source segments.
 struct MergedQuantizedVectorValues<V, LiveBits>
 where
   V: QuantizedByteVectorValues,
@@ -1709,9 +1707,10 @@ where
       {
         debug_assert!(scalar_quantizer.get_bits() > 0);
         let old_scalar_quantizer = knn_vectors_reader.get_quantization_state(&field_info.name)?;
-        // Either our quantization parameters are way different than the merged ones
-        // or we have never been quantized. For smaller `bits` values, always
-        // recalculate the quantiles.
+        // Reuse a segment's bytes only when its quantizer is close enough to the merged
+        // one and uses more than four bits. Otherwise requantize from the float values.
+        // TODO: Check whether four-bit quantization can reuse existing segment data. For now
+        // only larger bit widths qualify.
         let existing_values = match old_scalar_quantizer.as_ref() {
           Some(old_scalar_quantizer)
             if scalar_quantizer.get_bits() > 4

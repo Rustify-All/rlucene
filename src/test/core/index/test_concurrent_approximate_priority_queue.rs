@@ -86,6 +86,7 @@ fn test_poll_from_different_thread() -> Result<()> {
 #[test]
 fn test_current_lock_is_busy() -> Result<()> {
   let mut random = random();
+  // At least two queues are needed to exercise contention on the current one.
   let concurrency = TestUtil::next_usize(&mut random, 2, MAX_CONCURRENCY);
   let pq = Arc::new(ConcurrentApproximatePriorityQueue::<i32>::with_concurrency(
     concurrency,
@@ -117,6 +118,7 @@ fn test_current_lock_is_busy() -> Result<()> {
 
   take_lock_rx.recv().unwrap();
 
+  // With the current queue locked, this insertion must choose another queue.
   pq.add(1, 1);
   assert_eq!(Some(1), pq.poll(|_| true));
 

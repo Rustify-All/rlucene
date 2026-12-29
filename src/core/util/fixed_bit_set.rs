@@ -49,6 +49,7 @@ impl Hash for FixedBitSet {
   where
     H: Hasher,
   {
+    // Keep unused bits clear because the hash includes every backing word.
     self.bits.hash(state);
     self.num_bits.hash(state);
     self.num_words.hash(state);
@@ -57,6 +58,7 @@ impl Hash for FixedBitSet {
 
 impl PartialEq for FixedBitSet {
   fn eq(&self, other: &Self) -> bool {
+    // Compare all backing words, so unused bits must stay clear.
     self.num_bits == other.num_bits && self.num_words == other.num_words && self.bits == other.bits
   }
 }
@@ -79,6 +81,8 @@ impl Clone for FixedBitSet {
 impl FixedBitSet {
   /// Returns the number of 64-bit words needed to hold `num_bits` bits.
   pub fn bits2words(num_bits: usize) -> usize {
+    // Round up for a partially occupied last word. This also gives zero words for an empty
+    // set.
     num_bits.div_ceil(64)
   }
 
@@ -121,6 +125,8 @@ impl FixedBitSet {
   /// Returns the popcount or cardinality of "a and not b" or "intersection(a
   /// not(b))". Neither set is modified.
   pub fn and_not_count(a: &FixedBitSet, b: &FixedBitSet) -> i64 {
+    // Both sets must have clear padding bits. We count whole words, including the last partial
+    // word in either set.
     let mut tot = 0;
     let num_common_words = std::cmp::min(a.num_words, b.num_words);
     for i in 0..num_common_words {
@@ -218,6 +224,7 @@ impl FixedBitSet {
     (fixed_bit_set.bits[fixed_bit_set.num_words - 1] & mask) == 0
   }
 
+  /// Exposes the underlying 64-bit words for low-level bit operations.
   pub fn get_bits(&self) -> &[i64] {
     &self.bits
   }
@@ -423,6 +430,8 @@ impl FixedBitSet {
       return;
     }
     let start_word = start_index >> 6;
+    // Base the last word on the final included bit. At a word boundary the shift is zero
+    // and the mask covers that entire preceding word.
     let end_word = (end_index - 1) >> 6;
 
     let start_mask = -1_i64 << (start_index % 64);
@@ -479,6 +488,7 @@ impl FixedBitSet {
     let end_word = (end_index - 1) >> 6;
 
     let start_mask = -1_i64 << (start_index % 64);
+    // Reduce the distance to the next word boundary modulo 64.
     let shift = 0usize.wrapping_sub(end_index) & 63;
     let end_mask = (u64::MAX >> shift) as i64;
 
@@ -515,7 +525,7 @@ impl FixedBitSet {
       self.num_bits
     );
     let mut i = start >> 6;
-    let mut word = self.bits[i] >> (start % 64); //skip all the bits to the right of index
+    let mut word = self.bits[i] >> (start % 64); // Discard bits before start.
 
     if word != 0 {
       return start + word.trailing_zeros() as usize;
@@ -537,10 +547,9 @@ impl FixedBitSet {
     NO_MORE_DOCS as usize
   }
 
-  /// Converts this instance to a read-only [`Bits`].
-  /// This is useful in cases where this [`FixedBitSet`]
-  /// is returned as a [`Bits`] instance, to ensure that consumers cannot
-  /// get write access by casting to a [`FixedBitSet`].
+  /// Consumes the bit set and wraps it in a read-only [`Bits`] implementation.
+  /// Use this wrapper when callers must not have access to the mutation methods
+  /// of [`FixedBitSet`].
   pub fn to_read_only_bits(self) -> FixedBit {
     FixedBit::new(self)
   }
@@ -561,9 +570,8 @@ impl Bits for FixedBitSet {
       self.num_bits
     );
     let i = index >> 6;
-    // signed shift will keep a negative index and force an
-    // array-index-out-of-bounds-error, removing the need for an
-    // explicit check.
+    // The unsigned index selects a word by division by 64 and a bit within it by the
+    // remainder.
     let bit_mask = 1_i64 << (index % 64);
     Ok((bit_mask & self.bits[i]) != 0)
   }
@@ -659,6 +667,7 @@ impl BitSet for FixedBitSet {
     let shift = 0usize.wrapping_sub(end_index) & 63;
     let mut end_mask = (u64::MAX >> shift) as i64;
 
+    // Invert both masks to preserve the bits outside the cleared range.
     start_mask = !start_mask;
     end_mask = !end_mask;
     if start_word == end_word {
@@ -692,10 +701,8 @@ impl BitSet for FixedBitSet {
   }
 
   fn approximate_cardinality(&self) -> usize {
-    // Naive sampling: compute the number of bits that are set on the first
-    // 16 longs every 1024 longs and scale the result by 1024/16.
-    // This computes the pop count on ranges instead of single longs in
-    // order to take advantage of vectorization.
+    // Count the first 16 words of each 1,024-word interval and scale by 1,024 / 16. Sampling
+    // contiguous ranges lets the compiler vectorize the population count.
     let range_length = 16;
     let interval = 1024;
 
@@ -727,6 +734,8 @@ impl BitSet for FixedBitSet {
     let i = index >> 6;
     let sub_index = index & 0x3f; //  index within the word
 
+    // Discard positions after index and align index with the high bit before counting
+    // leading zeros (LUCENE-3197).
     let mut word = self.bits[i] << (63 - (sub_index % 64));
 
     if word != 0 {
@@ -778,6 +787,8 @@ impl BitSet for FixedBitSet {
     self.default_or(iter)
   }
 
+  /// Ensures that bit index `num_bits` fits, reusing the backing vector when
+  /// possible. After growth the logical length can exceed `num_bits + 1`.
   #[inline]
   fn ensure_capacity(&mut self, num_bits: usize) -> Result<()> {
     if num_bits < self.num_bits {
@@ -788,6 +799,7 @@ impl BitSet for FixedBitSet {
         ArrayUtil::grow_with(&mut self.bits, num_words + 1, || 0)?;
       }
       debug_assert!(self.bits.len() <= i32::MAX as usize);
+      // Unused bits must be clear because extending the logical length makes them visible.
       self.num_bits = (self.bits.len()) << 6;
       self.num_words = Self::bits2words(self.num_bits);
     }
@@ -835,6 +847,8 @@ impl Bits for FixedBit {
   }
 
   fn copy_of(&self) -> Result<FixedBitSet> {
+    // Copy the original bit set held by the read-only view directly, without testing each
+    // bit.
     self.fix_bit_set.copy_of()
   }
 }

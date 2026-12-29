@@ -66,17 +66,27 @@ impl From<Arc<String>> for AnalyzerText<'_> {
   }
 }
 
+/// Stores each thread's reusable analysis components and input buffers.
+///
+/// Choose [global](Self::global) reuse if every field uses the same chain.
+/// Use [per-field](Self::per_field) reuse when the analyzer selects different
+/// components for different fields.
 pub struct AnalyzerStoredValue {
+  // Closing the analyzer clears the caches and disables further access by reuse strategies.
   reuse_strategy: Option<ReuseStrategyFactory>,
   stored_value: ThreadLocal<RefCell<ReuseStrategyEnum>>,
+  /// Internal reader storage used only by [`Analyzer::token_stream_from_text`].
   text_buffers: ThreadLocal<RefCell<Arc<String>>>,
 }
 
 impl AnalyzerStoredValue {
+  /// Creates the default state, reusing one set of components per thread across
+  /// calls to [`Analyzer::token_stream`].
   pub fn new() -> Self {
     Self::global()
   }
 
+  /// Reuses the same components for every field on the current thread.
   pub fn global() -> Self {
     Self {
       reuse_strategy: Some(ReuseStrategyFactory::Global),
@@ -85,6 +95,7 @@ impl AnalyzerStoredValue {
     }
   }
 
+  /// Maintains a separate set of components for each field name on each thread.
   pub fn per_field() -> Self {
     Self {
       reuse_strategy: Some(ReuseStrategyFactory::PerField),
@@ -93,6 +104,8 @@ impl AnalyzerStoredValue {
     }
   }
 
+  /// Gets or initializes the current thread's strategy. Access after close
+  /// returns an already-closed error.
   fn get(&self) -> Result<&RefCell<ReuseStrategyEnum>> {
     let reuse_strategy = self
       .reuse_strategy
@@ -151,6 +164,7 @@ impl AnalyzerStoredValue {
     Ok(ReaderEnum::from(Arc::clone(&buffer)))
   }
 
+  /// Frees the persistent resources used by this analyzer.
   pub fn close(&mut self) -> Result<()> {
     if self.reuse_strategy.is_some() {
       self.stored_value.clear();
@@ -200,8 +214,35 @@ impl ReuseStrategyFactory {
   }
 }
 
+/// Builds token streams to analyze text, defining how to extract index terms.
+///
+/// Implement [`Self::create_components`] to define the analysis pipeline.
+/// [`Self::token_stream`] reuses these [`TokenStreamComponents`] across calls
+/// according to the analyzer's [`ReuseStrategy`].
+///
+/// For example, consider an analyzer that normalizes text with `FooFilter`
+/// and stems the result with `BarFilter`. Its two pipelines would be
+///
+/// ```text
+/// create_components   FooTokenizer → FooFilter → BarFilter
+/// normalize_from_ts   input stream → FooFilter
+/// ```
+///
+/// Only the normalizing filter is appropriate for partial query terms.
+/// See the [analysis module](crate::core::analysis) for more examples.
+///
+/// An analysis chain can specialize in a language or domain. Examples include
+/// morphological analysis of Japanese, word segmentation for Simplified
+/// Chinese, dictionary-based lemmatization or algorithmic stemming for Polish,
+/// and phonetic encoding for searches by sound.
+///
+/// Introduced in Lucene 3.1.
 pub trait Analyzer: Closeable + Send + Sync {
+  /// Creates the components for `field`, whose contents a reader supplies
+  /// to the analysis chain.
   fn create_components(&self, field: &str) -> Result<TokenStreamComponents>;
+  /// Wraps the input stream with the normalization filters used by
+  /// [`Self::normalize`]. The default returns the stream unchanged.
   fn normalize_from_ts(
     &self,
     _field_name: &str,
@@ -210,6 +251,15 @@ pub trait Analyzer: Closeable + Send + Sync {
     Ok(in_)
   }
 
+  /// Tokenizes `input` for `field_name` and returns the stream at the end of the chain.
+  ///
+  /// The first call creates and caches the components with [`Self::create_components`].
+  /// Later calls under the same reuse key supply a new reader to the existing source.
+  /// Consume the result using the [`TokenStream`] workflow. Calling this method on
+  /// a closed analyzer returns an already-closed error.
+  ///
+  /// For string input, [`Self::token_stream_from_text`] can reuse reader storage.
+  ///
   /// Returns exclusive access to the selected component, independently of the reuse cache.
   /// Drop the returned guard before requesting that same component again.
   fn token_stream(
@@ -218,8 +268,8 @@ pub trait Analyzer: Closeable + Send + Sync {
     input: ReaderEnum,
   ) -> Result<ArcMutexGuard<RawMutex, AnalyzerTokenStreams>> {
     let reuse_strategy = self.stored_value().get()?;
-    // Retain the component selected before init_reader: a callback can replace
-    // the cache, but Java still uses the previously selected component here.
+    // Retain the component selected before init_reader. A callback can
+    // replace the cached entry while this request is in progress.
     let components = reuse_strategy
       .borrow_mut()
       .get_reusable_components(field_name)?
@@ -250,6 +300,11 @@ pub trait Analyzer: Closeable + Send + Sync {
   /// up to 64 KiB is copied into a reusable thread-local buffer; larger borrowed
   /// input uses independent reader storage. A retained reader keeps its own
   /// immutable snapshot in either case.
+  ///
+  /// The returned stream iterates over the analyzed text for `field_name`.
+  /// As in [`Self::token_stream`], the components are cached and reset with
+  /// the new reader, and a closed analyzer returns an already-closed error.
+  /// Follow the [`TokenStream`] workflow and drop the guard before reuse.
   fn token_stream_from_text(
     &self,
     field_name: &str,
@@ -258,8 +313,16 @@ pub trait Analyzer: Closeable + Send + Sync {
     self.token_stream(field_name, self.stored_value().reader_for_text(text)?)
   }
 
+  /// Normalizes `text` to the bytes that would represent it in the index.
+  ///
+  /// Query parsers use this for partial words in wildcard or fuzzy queries,
+  /// where tokenization and stemming would be undesirable. First,
+  /// [`Self::init_reader_for_normalization`] applies character-level normalization.
+  /// Then [`Self::normalize_from_ts`] applies normalizing token filters.
+  /// The resulting stream must produce exactly one token.
   fn normalize(&self, field_name: &str, text: &str) -> Result<BytesRef<Vec<u8>>> {
     let result = (|| -> Result<BytesRef<Vec<u8>>> {
+      // Apply character filters.
       let mut str_reader = ReusableStringReader::new();
       str_reader.set_value(text);
       let mut reader =
@@ -342,24 +405,41 @@ pub trait Analyzer: Closeable + Send + Sync {
     }
   }
 
+  /// Wraps the original reader in any character filters needed for the field
+  /// being indexed. The default returns the reader unchanged.
   fn init_reader(&self, _filed_name: &str, reader: ReaderEnum) -> ReaderEnum {
     reader
   }
 
+  /// Wraps the reader in character filters appropriate for [`Self::normalize`],
+  /// typically a subset of those used by [`Self::init_reader`].
   fn init_reader_for_normalization(&self, _filed_name: &str, reader: ReaderEnum) -> ReaderEnum {
     reader
   }
 
+  /// Supplies attributes for analysis and normalization of the given field.
+  /// The default uses the standard token attributes.
   fn attribute_factory(&self, _field_name: &str) -> Attributes {
     Attributes::default()
   }
+  /// Returns the nonnegative position gap added to the first token of a new
+  /// value when terms have already been indexed under the same field name.
+  ///
+  /// With the default gap of zero and the usual token position increment of one,
+  /// successive values occupy consecutive positions. An exact phrase query can
+  /// therefore match across field values.
   fn get_position_increment_gap(&self, _field_name: &str) -> i32 {
     DEFAULT_POSITION_INCREMENT_GAP
   }
+  /// Returns the nonnegative offset gap added to the next token for this field.
+  /// Like [`Self::get_position_increment_gap`], this separates successive values,
+  /// but in offsets. The indexing chain adds it after each analyzed value,
+  /// so the next indexed token includes the gap. The default gap is one.
   fn get_offset_gap(&self, _field_name: &str) -> i32 {
     DEFAULT_OFFSET_GAP
   }
 
+  /// Returns the analyzer's storage for the active reuse strategy.
   fn stored_value(&self) -> &AnalyzerStoredValue;
 }
 pub const DEFAULT_OFFSET_GAP: i32 = 1;
@@ -599,17 +679,22 @@ impl ReuseStrategy for ReuseStrategyEnum {
   }
 }
 
+/// Defines how [`Analyzer::token_stream`] reuses components between calls.
 pub trait ReuseStrategy {
+  /// Looks up the current thread's components for `field_name` in the analyzer's
+  /// reuse state. Returns `None` if there are no previous components for the field.
   fn get_reusable_components(
     &mut self,
     field_name: &str,
   ) -> Result<Option<&mut TokenStreamComponents>>;
+  /// Stores `components` for reuse when this thread analyzes `field_name` again.
   fn set_reusable_components(
     &mut self,
     field_name: &str,
     components: TokenStreamComponents,
   ) -> Result<()>;
 }
+/// Reuses one set of components across all fields.
 pub struct GlobalReuseStrategy {
   store_value: Option<TokenStreamComponents>,
   first: bool,
@@ -652,6 +737,7 @@ impl ReuseStrategy for GlobalReuseStrategy {
   }
 }
 
+/// Reuses components per field by mapping each field name to its components.
 pub struct PerFieldReuseStrategy {
   store_value: Option<HashMap<String, TokenStreamComponents>>,
 }
@@ -692,11 +778,17 @@ impl ReuseStrategy for PerFieldReuseStrategy {
   }
 }
 
+/// Holds both ends of an analysis chain. The source accepts a reader and
+/// the sink is the stream returned by [`Analyzer::token_stream`]. The sink
+/// owns the chain through which the source tokenizer is reached.
 pub struct TokenStreamComponents {
+  /// The outermost filter, or the tokenizer itself when there are no filters.
   sink: Arc<Mutex<AnalyzerTokenStreams>>,
   max_token_length: Option<usize>,
 }
 impl TokenStreamComponents {
+  /// Creates components from the analyzer's final stream, which may be a bare
+  /// tokenizer, and an optional token length limit for the source.
   pub fn new<T>(sink: T, max_token_length: Option<usize>) -> Self
   where
     T: Into<AnalyzerTokenStreams>,
@@ -706,6 +798,8 @@ impl TokenStreamComponents {
       max_token_length,
     }
   }
+  /// Resets the source with `reader` and returns the sink, or an error if
+  /// the components cannot be reset.
   fn set_reader(
     &mut self,
     reader: ReaderEnum,

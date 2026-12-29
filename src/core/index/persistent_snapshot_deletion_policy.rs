@@ -51,11 +51,12 @@ use crate::test_framework::core::util::failure_context::{
 pub struct PersistentSnapshotDeletionPolicy<D> {
   /// Wrapped in-memory snapshot deletion policy.
   pub base: SnapshotDeletionPolicy<D>,
-  // Writes are serialized by the base policy monitor; reads of the last saved file are not.
+  // The base policy mutex serializes writes. Reading the last saved file needs no such lock.
   next_write_gen: Arc<AtomicI64>,
   dir: Arc<D>,
 }
 
+/// Prefix of files that persist the snapshot generations.
 pub const SNAPSHOTS_PREFIX: &str = "snapshots_";
 const VERSION_START: i32 = 0;
 const VERSION_CURRENT: i32 = VERSION_START;
@@ -143,6 +144,7 @@ where
       Ok(())
     }));
     if !success {
+      // Ignore rollback errors to preserve the original persistence failure.
       let _ = self.base.release(&index_commit);
     }
     unwrap_caught_result!(result)?;
@@ -161,6 +163,7 @@ where
       Ok(())
     }));
     if !success {
+      // Restore the in-memory reference before propagating the persistence failure.
       self.base.inc_ref(commit);
     }
     unwrap_caught_result!(result)
@@ -305,6 +308,7 @@ where
               })();
               match result {
                 Err(error) if error.is_io_error() => {
+                  // Finish reading the candidates before reporting the first I/O error.
                   if io_error.is_none() {
                     io_error = Some(error);
                   }

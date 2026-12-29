@@ -125,8 +125,8 @@ fn test_remove_for_new_document() -> Result<()> {
   doc.remove_fields("keyword");
   assert_eq!(8, doc.get_fields().len());
 
-  doc.remove_fields("doesnotexists"); // removing non-existing fields is
-  doc.remove_fields("keyword"); // removing a field more than once
+  doc.remove_fields("doesnotexists"); // A missing field is ignored.
+  doc.remove_fields("keyword"); // Both keyword fields were already removed.
   assert_eq!(8, doc.get_fields().len());
 
   doc.remove_field("text");
@@ -138,7 +138,7 @@ fn test_remove_for_new_document() -> Result<()> {
   doc.remove_field("text");
   assert_eq!(6, doc.get_fields().len());
 
-  doc.remove_field("doesnotexists"); // removing non-existing fields is
+  doc.remove_field("doesnotexists"); // A missing field is ignored.
   assert_eq!(6, doc.get_fields().len());
 
   doc.remove_fields("unindexed");
@@ -147,7 +147,7 @@ fn test_remove_for_new_document() -> Result<()> {
   doc.remove_fields("unstored");
   assert_eq!(2, doc.get_fields().len());
 
-  doc.remove_fields("doesnotexists"); // removing non-existing fields is
+  doc.remove_fields("doesnotexists"); // A missing field is ignored.
   assert_eq!(2, doc.get_fields().len());
 
   doc.remove_fields("indexed_not_tokenized");
@@ -159,6 +159,7 @@ fn test_remove_for_new_document() -> Result<()> {
 fn test_constructor_exceptions() -> Result<()> {
   let mut ft = FieldType::new();
   ft.set_stored(true)?;
+  // A stored field and an indexed string are both valid, even when the latter is not stored.
   Field::from_string("name", "value", ft.clone())?;
 
   StringField::from_string("name", "value", Store::No)?;
@@ -174,6 +175,7 @@ fn test_constructor_exceptions() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let writer = RandomIndexWriter::new(&mut random, dir.clone())?;
 
+  // The original stored field type is still valid.
   Field::from_string("name", "value", ft.clone())?;
 
   let mut doc = Document::new();
@@ -201,16 +203,19 @@ fn test_clear_document() -> Result<()> {
   Ok(())
 }
 
+// Lucene checks at runtime that callers cannot modify the returned field list.
 #[test]
 #[ignore = "Java-only: Document::get_fields returns an immutable Rust slice by type"]
 fn test_get_fields_immutable() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+/// Checks `get_values` on a new document before indexing.
 #[test]
 fn test_get_values_for_new_document() -> Result<()> {
   do_assert(&make_document_with_fields()?, false)
 }
+/// Checks `get_values` after retrieving a stored document from the index.
 #[test]
 fn test_get_values_for_indexed_document() -> Result<()> {
   let mut random = random();
@@ -225,7 +230,7 @@ fn test_get_values_for_indexed_document() -> Result<()> {
   // search for something that does exist
   let query = TermQuery::new(Term::from_text("keyword", "test1"));
 
-  // ensure that queries return expected results without DateFilter first
+  // The unfiltered keyword query should match one document.
   let top_docs = searcher.search(query, 1000)?;
   let hits = top_docs.score_docs();
   assert_eq!(hits.len(), 1);
@@ -409,7 +414,7 @@ fn test_field_set_value() -> Result<()> {
   let searcher = index_searcher::from_reader(reader)?;
 
   let query = TermQuery::new(Term::from_text("keyword", "test"));
-  // ensure that queries return expected results without DateFilter first
+  // The unfiltered keyword query should match all three documents.
   let top_docs = searcher.search(query, 1000)?;
   let hits = top_docs.score_docs();
   assert_eq!(hits.len(), 3);

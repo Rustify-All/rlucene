@@ -79,6 +79,7 @@ use std::time::Duration;
 
 #[allow(dead_code)] // for quick search
 struct TestIndexWriterDelete;
+// Check a single delete on a small index.
 #[test]
 fn test_simple_case() -> Result<()> {
   let mut random = random();
@@ -122,6 +123,7 @@ fn test_simple_case() -> Result<()> {
   modifier.close()?;
   Ok(())
 }
+// All segments affected by the delete have already been flushed.
 #[test]
 fn test_non_ram_delete() -> Result<()> {
   let mut random = random();
@@ -223,6 +225,7 @@ fn test_ram_deletes() -> Result<()> {
 
   Ok(())
 }
+// Apply the same delete to flushed segments and buffered documents.
 #[test]
 fn test_both_deletes() -> Result<()> {
   let mut random = random();
@@ -269,6 +272,7 @@ fn test_both_deletes() -> Result<()> {
   writer.close()?;
   Ok(())
 }
+// Check that batched delete terms flush together.
 #[test]
 fn test_batch_deletes() -> Result<()> {
   let mut random = random();
@@ -328,6 +332,7 @@ fn test_batch_deletes() -> Result<()> {
   modifier.close()?;
   Ok(())
 }
+// Check what a directory reader sees across a delete-all commit.
 #[test]
 fn test_delete_all_simple() -> Result<()> {
   let mut random = random();
@@ -354,19 +359,25 @@ fn test_delete_all_simple() -> Result<()> {
   assert_eq!(7, reader.num_docs()?);
   reader.close()?;
 
+  // Leave one document in the writer's buffer.
   add_doc(&mut random, &modifier, 99, value, &mut field_types)?;
 
+  // Discard both buffered and indexed documents.
   modifier.delete_all()?;
 
+  // A directory reader should still see the last commit.
   let reader = directory_reader::open(dir.clone())?;
   assert_eq!(7, reader.num_docs()?);
   reader.close()?;
 
+  // Add and update documents after delete_all but before the next commit.
   add_doc(&mut random, &modifier, 101, value, &mut field_types)?;
   update_doc(&mut random, &modifier, 102, value, &mut field_types)?;
 
+  // Publish the deletion and both subsequent operations together.
   modifier.commit()?;
 
+  // Only the two documents written after delete_all should remain.
   let reader = directory_reader::open(dir.clone())?;
   assert_eq!(2, reader.num_docs()?);
   reader.close()?;
@@ -459,6 +470,7 @@ fn test_delete_all_no_dead_lock() -> Result<()> {
 
   Ok(())
 }
+// Roll back a pending delete_all.
 #[test]
 fn test_delete_all_rollback() -> Result<()> {
   let mut random = random();
@@ -488,16 +500,20 @@ fn test_delete_all_rollback() -> Result<()> {
   assert_eq!(7, reader.num_docs()?);
   reader.close()?;
 
+  // Delete every document, including those still in memory.
   modifier.delete_all()?;
 
+  // Roll back without publishing the deletion.
   modifier.rollback()?;
 
+  // Reopening the directory must recover all committed documents.
   let reader = directory_reader::open(dir.clone())?;
   assert_eq!(7, reader.num_docs()?);
   reader.close()?;
 
   Ok(())
 }
+// Check visibility of delete_all through a near-real-time reader.
 #[test]
 fn test_delete_all_nrt() -> Result<()> {
   let mut random = random();
@@ -529,20 +545,25 @@ fn test_delete_all_nrt() -> Result<()> {
   id += 1;
   add_doc(&mut random, &modifier, id, value, &mut field_types)?;
 
+  // Delete every document, including those still in memory.
   modifier.delete_all()?;
 
   let reader = directory_reader::open_from_writer(&modifier)?;
   assert_eq!(0, reader.num_docs()?);
   reader.close()?;
 
+  // Roll back without publishing the deletion.
   modifier.rollback()?;
 
+  // Reopening the directory must recover all committed documents.
   let reader = directory_reader::open(dir.clone())?;
   assert_eq!(7, reader.num_docs()?);
   reader.close()?;
 
   Ok(())
 }
+// This long-running test repeats delete_all enough times to expose leaked field numbers. Building
+// FieldInfos would then exhaust memory (LUCENE-9617).
 #[cfg(feature = "nightly")]
 #[test]
 #[ignore = "nightly"]
@@ -551,6 +572,7 @@ fn test_delete_all_repeated() -> Result<()> {
   let mut random = random();
 
   let dir = new_directory_shared(&mut random)?;
+  // Avoid intermediate flushes to keep this test affordable.
   let mut conf = new_index_writer_config(&mut random)?;
   conf.set_max_buffered_docs(1000);
   conf.set_ram_buffer_size_mb(1000.0);
@@ -590,6 +612,7 @@ fn test_delete_all_repeated() -> Result<()> {
   for i in 0..fields_per_doc {
     document.add(StoredField::from_string(format!("field{i}"), "")?);
   }
+  // Flush one final document to exercise FieldInfos construction.
   modifier.add_document(document)?;
   modifier.flush()?;
   modifier.close()?;
@@ -707,6 +730,8 @@ fn test_updates_on_disk_full() -> Result<()> {
 /// remains consistent and usable. Similar to `test_disk_full` in the index-reader tests.
 #[cfg(feature = "nightly")]
 fn do_test_operations_on_disk_full(updates: bool) -> Result<()> {
+  // Simulating a full disk can be expensive when disk usage is recalculated on every write.
+  // TODO: Can the mock directory update the disk usage incrementally?
   let mut random = random();
   let search_term = Term::from_text("content", "aaa");
   const START_COUNT: i64 = 157;
@@ -802,6 +827,7 @@ fn do_test_operations_on_disk_full(updates: bool) -> Result<()> {
               modifier
                 .update_document_with_term(Term::from_text("id", doc_id.to_string()), document)?;
             } else {
+              // Exercise deletes separately from updates.
               modifier
                 .delete_documents_with_terms(vec![Term::from_text("id", doc_id.to_string())])?;
             }
@@ -852,8 +878,7 @@ fn do_test_operations_on_disk_full(updates: bool) -> Result<()> {
       dir.set_random_io_exception_rate_on_open(0.0);
       dir.set_max_size_in_bytes(0);
       if !success {
-        // Must force the close else the writer can have open files which cause
-        // exc in MockRAMDir.close
+        // Roll back a failed close so the mock directory does not report leaked files.
         modifier.rollback()?;
       }
 
@@ -932,7 +957,7 @@ fn test_error_after_apply_deletes() -> Result<()> {
   failure.reset();
   dir.as_mock().fail_on(failure);
 
-  // create a couple of files
+  // Index two documents with different field values.
   let keywords = ["1", "2"];
   let unindexed = ["Netherlands", "Italy"];
   let unstored = ["Amsterdam has lots of bridges", "Venice has lots of canals"];
@@ -970,13 +995,12 @@ fn test_error_after_apply_deletes() -> Result<()> {
   }
   modifier.commit()?;
 
-  // one of the two files hits
+  // Only one document matches the city term.
   let term = Term::from_text("city", "Amsterdam");
   let mut hit_count = get_hit_count(dir.clone(), term.clone())?;
   assert_eq!(1, hit_count);
 
-  // delete the doc
-  // max buf del terms is two, so this is buffered
+  // Queue the matching term for deletion before committing.
   if cfg!(feature = "test_log_verbose") {
     println!("TEST: delete term={term}");
   }
@@ -991,16 +1015,12 @@ fn test_error_after_apply_deletes() -> Result<()> {
 
   // commit the changes, the buffered deletes, and the new doc
 
-  // The failure object will fail on the first write after the del
-  // file gets created when processing the buffered delete
+  // Fail the first write after processing the buffered delete creates the deletion file.
 
-  // in the ac case, this will be when writing the new segments
-  // files so we really don't need the new doc, but it's harmless
+  // A commit can fail while publishing the next segments file.
 
-  // a new segments file won't be created but in this
-  // case, creation of the cfs file happens next so we
-  // need the doc (to test that it's okay that we don't
-  // lose deletes if failing while creating the cfs file)
+  // With the extra document, writing a compound file can fail before the new commit is published.
+  // The buffered deletion must survive that failure path.
   if cfg!(feature = "test_log_verbose") {
     println!("TEST: now commit for failure");
   }
@@ -1016,6 +1036,7 @@ fn test_error_after_apply_deletes() -> Result<()> {
   // succeed, because the failure is a one-shot)
   let writer_closed = match modifier.commit() {
     Ok(_) => false,
+    // A failure during a merge may have closed the writer.
     Err(error) if error.is_illegal_state_error() => true,
     Err(error) => return Err(error),
   };
@@ -1057,7 +1078,7 @@ where
     context: &FailureContext,
   ) -> Result<()> {
     if thread::current().id() != self.thread {
-      // don't fail during merging
+      // Ignore operations on other threads, including background merges.
       return Ok(());
     }
     if cfg!(feature = "test_log_verbose") {
@@ -1067,7 +1088,7 @@ where
       let seen = context.contains_method(ExecutionMethod::ApplyAllDeletesAndUpdates)
         || context.contains_method(ExecutionMethod::SlowFileExists);
       if !seen {
-        // Only fail once we are no longer in applyDeletes
+        // Fail once after leaving delete application and any file-existence check.
         self.failed = true;
         if cfg!(feature = "test_log_verbose") {
           println!("TEST: mock failure: now fail");
@@ -1123,6 +1144,7 @@ where
   }
 }
 
+// Clean up files created by the documents writer if I/O fails before the segment is written.
 #[test]
 fn test_error_in_docs_writer_add() -> Result<()> {
   let mut failure: Box<dyn Failure<_>> = Box::new(FailInDocsWriterAdd {
@@ -1246,6 +1268,7 @@ fn test_delete_all_slowly() -> Result<()> {
 
   Ok(())
 }
+// Some combinations of writer settings can make this flush loop very slow.
 #[cfg(feature = "nightly")]
 #[test]
 #[ignore = "nightly"]
@@ -1259,6 +1282,7 @@ fn test_indexing_then_deleting() -> Result<()> {
 
   impl Analyzer for IndexingThenDeletingAnalyzer {
     fn create_components(&self, _field_name: &str) -> Result<TokenStreamComponents> {
+      // Use the tokenizer directly so no payloads are added.
       let tokenizer = MockTokenizer::with_default_max_token_length(
         random_from_seed(self.seed),
         mock_tokenizer::WHITESPACE.clone(),
@@ -1304,12 +1328,14 @@ fn test_indexing_then_deleting() -> Result<()> {
 
     let do_indexing = random.random_bool(0.5);
     if do_indexing {
+      // Add documents until the next flush.
       let start_flush_count = writer.get_flush_count();
       while writer.get_flush_count() == start_flush_count {
         writer.add_document(&mut doc)?;
         count += 1;
       }
     } else {
+      // Now trigger another flush with deletes.
       let start_flush_count = writer.get_flush_count();
       while writer.get_flush_count() == start_flush_count {
         writer.delete_documents_with_terms(vec![Term::from_text("foo", count.to_string())])?;
@@ -1327,6 +1353,8 @@ fn test_indexing_then_deleting() -> Result<()> {
   Ok(())
 }
 
+// Deletes pushed into the stream without being applied at flush time must still count towards the
+// RAM limit and eventually be applied (LUCENE-3340).
 #[test]
 fn test_flush_pushed_deletes_by_ram() -> Result<()> {
   use crate::core::index::no_merge_policy::NoMergePolicy;
@@ -1338,6 +1366,8 @@ fn test_flush_pushed_deletes_by_ram() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let mock = MockAnalyzer::new(&mut random);
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, mock)?;
+  // Use a small RAM buffer and a plain writer so memory pressure triggers the flush without an
+  // intervening random commit.
   iwc
     .set_ram_buffer_size_mb(0.5)
     .set_max_buffered_docs(1000)
@@ -1354,15 +1384,19 @@ fn test_flush_pushed_deletes_by_ram() -> Result<()> {
       Store::No,
     )?);
     let del_term = if count == 1010 {
+      // Only this term matches a document.
       Term::from_text("id", "0")
     } else {
+      // The other terms consume buffer space without matching anything.
       Term::from_text("id", format!("x{}", count))
     };
     w.update_document_with_term(del_term, doc)?;
+    // The first segment should eventually acquire a live-docs file.
     if slow_file_exists(dir.as_ref(), "_0_1.del")? || slow_file_exists(dir.as_ref(), "_0_1.liv")? {
       break;
     }
     count += 1;
+    // Leave ample headroom for improvements in the memory cost per delete term.
     if count > 100000 {
       unreachable!("delete's were not applied");
     }
@@ -1371,6 +1405,7 @@ fn test_flush_pushed_deletes_by_ram() -> Result<()> {
 
   Ok(())
 }
+// Buffered deletes must leave enough RAM for indexing to avoid a long tail of tiny segments.
 #[cfg(feature = "nightly")]
 #[test]
 #[ignore = "nightly"]
@@ -1419,7 +1454,9 @@ fn test_apply_deletes_on_flush() -> Result<()> {
     .set_max_buffered_docs(DISABLE_AUTO_FLUSH)
     .set_merge_policy(NoMergePolicy::default())
     .set_reader_pooling(false)
+    // Compound files keep the number of open handles manageable.
     .set_use_compound_file(true);
+  // Keep random commits out of this test so only flushes can apply the deletes.
   let writer =
     IndexWriter::with_hooks(dir.clone(), iwc, Some(IndexWriterHooksEnum::custom(hooks)))?;
 
@@ -1451,6 +1488,7 @@ fn test_apply_deletes_on_flush() -> Result<()> {
     )?);
     writer.update_document_with_term(Term::from_text("id", id.to_string()), doc)?;
     docs_in_segment.fetch_add(1, Ordering::SeqCst);
+    // Wait for the first segment's deletion file before closing.
     if slow_file_exists(dir.as_ref(), "_0_1.del")? || slow_file_exists(dir.as_ref(), "_0_1.liv")? {
       break;
     }
@@ -1463,6 +1501,7 @@ fn test_apply_deletes_on_flush() -> Result<()> {
   Ok(())
 }
 
+// Check how index verification reports deletions (LUCENE-4455).
 #[test]
 fn test_deletes_check_index_output() -> Result<()> {
   let mut random = random();
@@ -1769,6 +1808,7 @@ fn test_only_deletes_delete_all_docs() -> Result<()> {
   w.close()?;
   Ok(())
 }
+// Merges should still run after delete_all.
 #[test]
 fn test_merging_after_delete_all() -> Result<()> {
   let mut random = random();

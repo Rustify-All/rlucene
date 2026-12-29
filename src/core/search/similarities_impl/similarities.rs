@@ -25,14 +25,12 @@ use crate::core::util::small_float::SmallFloat;
 use std::fmt::Display;
 use std::sync::Arc;
 
-/// Similarity defines the components of Lucene scoring.
+/// Experimental low-level scoring API for implementing a retrieval model.
 ///
-/// *Expert: Scoring API.*
-///
-/// This is a low-level API—only implement this trait if you want to provide a custom
-/// information retrieval *model*. If you merely wish to tweak Lucene’s scoring, consider
-/// using or extending [`BM25Similarity`](crate::core::search::similarities_impl::bm25_similarity::BM25Similarity) or [`SimilarityBase`](crate::core::search::similarities_impl::similarity_base::SimilarityBase), which simplify score computation
-/// from index statistics.
+/// For adjustments to an existing model, first consider tuning
+/// [`BM25Similarity`](super::bm25_similarity::BM25Similarity).
+/// A custom scorer can retain the statistics it needs and expose its
+/// parameters through the model's [`Display`] implementation.
 ///
 /// Similarity determines how Lucene weights terms at both indexing-time and query-time.
 ///
@@ -42,7 +40,7 @@ use std::sync::Arc;
 /// [`compute_norm(field_state: &FieldInvertState)`](Self::compute_norm)
 /// to allow your implementation to set a per-document normalization value. This norm byte
 /// is later accessible via
-/// [`LeafReader::get_norm_values(field: &str)`](crate::core::index::leaf_reader::LeafReader).
+/// [`LeafReader::get_norm_values`](crate::core::index::leaf_reader::LeafReader::get_norm_values).
 /// Lucene makes no assumption about its contents, but it’s most commonly used for length
 /// normalization. Implementations should carefully choose how to encode this value—Lucene’s
 /// default uses [`SmallFloat`] to pack length norms into a single byte, but other schemes
@@ -53,7 +51,7 @@ use std::sync::Arc;
 ///
 /// Additional, field-custom scoring factors can be stored in named
 /// [`NumericDocValuesField`](crate::core::document::numeric_doc_values_field::NumericDocValuesField)s and accessed at query time via
-/// [`LeafReader::get_numeric_doc_values(field: &str)`](crate::core::index::leaf_reader::LeafReader), though such logic should live
+/// [`LeafReader::get_numeric_doc_values`](crate::core::index::leaf_reader::LeafReader::get_numeric_doc_values), though such logic should live
 /// outside of this trait (e.g. in a `FunctionScoreQuery`).
 ///
 /// Instead of using index-time boosts (folded into the norm byte or DocValues) for
@@ -61,33 +59,35 @@ use std::sync::Arc;
 /// in your implementation and use [`PerFieldSimilarityWrapper`](crate::core::search::similarities_impl::per_field_similarity_wrapper::PerFieldSimilarityWrapper) to return
 /// different [`Similarity`] instances per field name.
 ///
-/// ## Query Time
+/// ## Query time
 ///
-/// At query time, the following steps occur:
-///
-/// 1. The method
-///    [`scorer(boost: f32, stats: &CollectionStatistics, terms: &[TermStatistics])`](Self::scorer)
-///    is called once, allowing you to compute any global statistics (IDF, avg. length, etc.)
-///    from the provided raw statistics without additional I/O. Return a
-///    [`Similarity::SimScorer`] instance that encapsulates your scoring logic.
-/// 2. For each matching document,
-///    [`SimScorer::score(freq: f32, doc_len: i64)`](SimScorer::score)
-///    is invoked to compute that document’s final score.
+/// 1. [`Self::scorer`] receives the boost and raw collection and term
+///    statistics once. Compute collection-wide quantities such as inverse
+///    document frequency and average field length without additional I/O.
+///    The associated [`Self::SimScorer`] can store any needed statistics.
+/// 2. [`SimScorer::score`] computes the score of each matching document
+///    from its term frequency and encoded norm.
 ///
 /// ## Explanations
 ///
-/// When [`IndexSearcher::explain(query: &Query, doc: i32)`](crate::core::search::index_searcher::IndexSearcher) is invoked, Lucene consults
-/// your scorer’s explanation method to detail how the score was computed, passing in the
-/// document ID and a frequency explanation.
+/// [`IndexSearcher::explain`](crate::core::search::index_searcher::IndexSearcher::explain)
+/// requests an explanation for a document. The query passes the frequency
+/// explanation and encoded norm to [`SimScorer::explain`].
+///
+/// Use a compatible model when
+/// [indexing](crate::core::index::index_writer::IndexWriter::add_document_with_similarity)
+/// and [searching](crate::core::search::index_searcher::IndexSearcher::set_similarity).
 pub trait Similarity: Display + Send + Sync + 'static {
-  /// Resolves the TF-IDF similarity for a field, as in Lucene's IDFValueSource.asTFIDF.
+  /// Resolves the TF-IDF similarity used to compute inverse document frequency for a field.
   /// Per-field wrappers delegate to the similarity selected for this field.
   fn as_tfidf(&self, _field: &str) -> Option<TFIDFSimilarity> {
     None
   }
 
   /// Returns `true` if overlap tokens (tokens with a position increment of `0`) are
-  /// discounted from the document’s length.
+  /// discounted from the document’s length. Synonyms often overlap this way.
+  /// Changing this setting affects [`Self::compute_norm`] at indexing time,
+  /// so reindex existing documents for the change to take effect.
   fn get_discount_overlaps(&self) -> bool {
     true
   }
@@ -100,8 +100,9 @@ pub trait Similarity: Display + Send + Sync + 'static {
   /// allowing you to swap in a different [`Similarity`] at runtime without reindexing. If you
   /// provide a different implementation, you **must** reindex documents for the change to take effect.
   ///
-  /// Matches in longer fields are less precise, so implementations typically emit smaller norm
-  /// values when `state.length()` is large, and larger values when `state.length()` is small.
+  /// Matches in longer fields generally contribute less to the score. For
+  /// `IndexOptions::Docs`, the default norm encodes the number of unique terms.
+  /// Other fields use the token count, discounting overlaps if configured.
   ///
   /// For a given term-document frequency, greater unsigned norms must produce scores that are
   /// lower or equal. That is, for two encoded norms `n1` and `n2` (treated as unsigned) where
@@ -123,7 +124,7 @@ pub trait Similarity: Display + Send + Sync + 'static {
   ///
   /// # Returns
   ///
-  /// An encoded norm byte, sign-extended to `i64` as in Java.
+  /// The default encoding sign-extends the norm byte from `i8` to `i64`.
   fn compute_norm(&self, state: &FieldInvertState) -> Result<i64> {
     let num_terms = if state.get_index_options() == IndexOptions::Docs {
       state.get_unique_term_count()
@@ -149,7 +150,7 @@ pub trait Similarity: Display + Send + Sync + 'static {
   ///
   /// # Returns
   ///
-  /// A `SimWeight` instance containing all information this [`Similarity`] needs to score the query.
+  /// A [`Self::SimScorer`] containing the statistics needed to score the query.
   fn scorer(
     &self,
     boost: f32,
@@ -187,22 +188,16 @@ impl<T: ?Sized + Similarity> Similarity for Box<T> {
   }
 }
 
-/// Stores the weight for a query across the indexed collection.
+/// Scores documents using the query's collection-wide weights.
 ///
-/// This trait is a marker for query‐weight implementations. The base implementation is empty;
-/// your [`Similarity`] should define a concrete `SimWeight` type that captures whatever statistics
-/// it needs (e.g., IDF, average field length, etc.).
-///
-/// # Usage
-///
-/// Implement this trait for your weight struct and return it from
+/// Implement this trait for the scorer returned by [`Similarity::scorer`].
+/// It can store, for example, inverse document frequency and average field length.
 pub trait SimScorer {
   /// Scores a single document.
   ///
-  /// - `freq` is the sloppy term frequency for this document; it must be finite and positive.
-  /// - `norm` is the encoded normalization factor (as returned by
-  ///   [`Similarity::compute_norm`]
-  ///   or `1` if norms are disabled; it is never `0`.
+  /// `freq` is the document's sloppy term frequency and must be finite and
+  /// positive. `norm` is the encoded `i64` returned by [`Similarity::compute_norm`],
+  /// or `1` when norms are disabled. It must never be zero.
   ///
   /// # Scoring Guarantees
   ///
@@ -213,26 +208,13 @@ pub trait SimScorer {
   ///   `score(freq, n1) <= score(freq, n2)` for any valid `freq`.
   /// - Consequently, the maximum possible score is bound by `score(f32::MAX, 1)`.
   ///
-  /// # Arguments
-  ///
-  /// - `freq`: sloppy term frequency (`f32`), finite and > 0.
-  /// - `norm`: normalization byte (`u8`), never `0`.
-  ///
-  /// # Returns
-  ///
-  /// A `f32` score for this document.
   fn score(&self, freq: f32, norm: i64) -> f32;
 
-  /// Explains the score for a single document.
-  ///
-  /// # Arguments
-  ///
-  /// - `freq`: Explanation of how the sloppy term frequency was computed (`&Explanation`).
-  /// - `norm`: Encoded normalization factor (as returned by [`Similarity::compute_norm`]), or `1` if norms are disabled (`u8`).
-  ///
-  /// # Returns
-  ///
-  /// A `Result<Explanation>` detailing how the document’s score was derived.
+  /// Explains the score for a document. Takes ownership of `freq`, which
+  /// describes how the sloppy term frequency was computed. Pass the encoded
+  /// norm from [`Similarity::compute_norm`] or `1` when norms are disabled.
+  /// The default implementation reports the score and frequency. Models can
+  /// provide more detail about the factors in their formula.
   fn explain(&self, freq: Explanation, norm: i64) -> Result<Explanation> {
     let freq_value = freq.get_value().to_f32().ok_or_else(|| {
       LuceneError::illegal_argument(format!("cannot convert to f32: {}", freq.get_value()))

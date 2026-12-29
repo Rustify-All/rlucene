@@ -20,18 +20,21 @@ use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Resul
 #[allow(dead_code)] // for quick search
 struct TestPolygon;
 
+// Lucene rejects a missing latitude array when constructing a polygon.
 #[test]
 #[ignore = "Java-only: Rust coordinate vectors cannot be null"]
 fn test_polygon_null_poly_lats() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// Lucene rejects a missing longitude array when constructing a polygon.
 #[test]
 #[ignore = "Java-only: Rust coordinate vectors cannot be null"]
 fn test_polygon_null_poly_lons() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+/// Even a closed ring needs at least four points, including the repeated endpoint.
 #[test]
 fn test_polygon_line() {
   let err = Polygon::new(vec![18.0, 18.0, 18.0], vec![-66.0, -65.0, -66.0], vec![]);
@@ -44,6 +47,7 @@ fn test_polygon_line() {
   }
 }
 
+/// Rejects coordinate vectors of different lengths.
 #[test]
 fn test_polygon_bogus() {
   let err = Polygon::new(
@@ -60,6 +64,7 @@ fn test_polygon_bogus() {
   }
 }
 
+/// Rejects a polygon whose last vertex does not close the ring.
 #[test]
 fn test_polygon_not_closed() {
   let err = Polygon::new(

@@ -316,7 +316,7 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
       let levels = Self::get_levels(index, total);
       // write the number of levels
       data.write_byte(levels as u8)?;
-      // write intervals in reverse order. This is done so we don't
+      // Write the highest level first so a skip can bypass the lower levels.
       // need to read all of them in case of slipping
       for level in (0..levels).rev() {
         let idx = index >> (Lucene90DocValuesFormat::SKIP_INDEX_LEVEL_SHIFT * level);
@@ -352,6 +352,8 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
 
   fn get_levels(index: usize, size: usize) -> usize {
     if index.trailing_zeros() >= Lucene90DocValuesFormat::SKIP_INDEX_LEVEL_SHIFT as u32 {
+      // TODO: Can the highest aligned level that fits in the remaining intervals be found in
+      // constant time?
       let left = size - index;
       for level in (1..Lucene90DocValuesFormat::SKIP_INDEX_MAX_LEVEL).rev() {
         let intervals = 1 << (Lucene90DocValuesFormat::SKIP_INDEX_LEVEL_SHIFT * level);
@@ -409,11 +411,8 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
 
         if gcd != 1 {
           if !(i64::MIN / 2..=i64::MAX / 2).contains(&v) {
-            // in that case v - min_value might overflow and make the
-            // GCD computation return
-            // wrong results. Since these extreme values are
-            // unlikely, we just discard GCD
-            // computation for them
+            // An extreme value can make the difference from first_value overflow.
+            // Disable GCD compression in that case to avoid a wrapped difference.
             gcd = 1;
           } else {
             gcd = MathUtil::gcd(gcd, v.wrapping_sub(first_value));
@@ -478,13 +477,13 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
       self.meta.write_short(-1)?; // jumpTableEntryCount
       self.meta.write_byte(-1i8 as u8)?; // denseRankPower
     } else if num_docs_with_value == self.max_doc {
-      // meta[-1, 0]: All documents has values
+      // All documents have values. The -1 offset and zero length omit the document bitset.
       self.meta.write_long(-1)?; // docsWithFieldOffset
       self.meta.write_long(0)?; // docsWithFieldLength
       self.meta.write_short(-1)?; // jumpTableEntryCount
       self.meta.write_byte(-1i8 as u8)?; // denseRankPower
     } else {
-      // meta[data.offset, data.length]: IndexedDISI structure
+      // Write the IndexedDISI offset, then its byte length measured from that offset.
       let offset = self.data.get_file_pointer()?;
       self.meta.write_long(offset as i64)?; // docsWithFieldOffset
 
@@ -508,6 +507,7 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
     if min >= max {
       // meta[-1]: All values are 0
       num_bits_per_value = 0;
+      // A constant value needs no lookup table. Store -1 in the table-size slot.
       self.meta.write_int(-1)?;
     } else {
       let use_table = unique_values.as_ref().is_some_and(|set| {
@@ -536,6 +536,7 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
         debug_assert!(sorted.len() <= i32::MAX as usize);
         let set_len = sorted.len() as i32;
         num_bits_per_value = unsigned_bits_required(set_len as i64 - 1);
+        // Write the table size followed by each distinct value in ordinal order.
         self.meta.write_int(set_len)?;
         for v in &sorted {
           self.meta.write_long(*v)?;
@@ -555,6 +556,8 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
           && (block_min_max.space_in_bits as f64 / min_max.space_in_bits as f64) <= 0.9;
         if do_blocks {
           num_bits_per_value = 0xFF;
+          // Encode the block shift in the table-size slot. Values below -1 distinguish this
+          // case from a single packed stream.
           self
             .meta
             .write_int(-2 - Lucene90DocValuesFormat::NUMERIC_BLOCK_SHIFT)?;
@@ -566,6 +569,7 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
           {
             min = 0;
           }
+          // No lookup table and a single bit width for the entire field.
           self.meta.write_int(-1)?;
         }
       }
@@ -575,6 +579,8 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
     self.meta.write_long(min)?;
     self.meta.write_long(gcd)?;
 
+    // Record the start before writing values so their final byte length can be derived from the
+    // file pointer.
     let start_offset = self.data.get_file_pointer()?;
     self.meta.write_long(start_offset as i64)?;
     let mut jump_table_offset = -1;
@@ -713,7 +719,8 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
         &mut self.numeric_packed_scratch,
       )?;
     }
-    // All blocks has been written. Flush the offset jump-table
+    // All value blocks are complete. Write their offset jump table.
+    // The returned offset locates the jump table for blocks with different bit widths.
     let offsets_origo = self.data.get_file_pointer()?.try_convert()?;
     for &offset in &offsets {
       self.data.write_long(offset)?;
@@ -846,6 +853,7 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
         if (ord & block_mask) == 0 {
           prefix_length = 0;
           if ord != 0 {
+            // Flush the preceding dictionary block before starting the next one.
             let uncompressed_length = Self::compress_and_get_terms_dict_block_length(
               buffered_output,
               dict_length,
@@ -911,6 +919,7 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
     meta.write_long(start as i64)?;
     meta.write_long((data.get_file_pointer()? - start) as i64)?;
     address_output.delegate_mut()?.reset();
+    // Write the reverse index that maps term prefixes back to dictionary blocks.
     Self::write_terms_index(data, meta, values, address_output, previous)?;
     Ok(())
   }
@@ -988,6 +997,8 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
         if (ord & Lucene90DocValuesFormat::TERMS_DICT_REVERSE_INDEX_MASK as i64) == 0 {
           writer.add(offset)?;
           let sort_key_length = if ord == 0 {
+            // The first term has no predecessor to distinguish it from, so its sort key needs
+            // no bytes.
             0
           } else {
             StringHelper::sort_key_length(previous.get_bytes_mut_ref(), &term)?
@@ -1129,6 +1140,7 @@ where
     let mut success = false;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
       self.meta.write_int(-1)?; // write EOF marker
+      // Finish the metadata and data files with separate checksums.
       CodecUtil::write_footer(&mut self.meta)?;
       CodecUtil::write_footer(&mut self.data)?;
       success = true;

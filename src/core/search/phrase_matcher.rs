@@ -29,6 +29,10 @@ use crate::core::search::scorer_types::ScoringImpacts;
 use crate::core::search::similarities_impl::similarities::SimScorer;
 use crate::core::search::sloppy_phrase_matcher::SloppyPhraseMatcher;
 use crate::core::util::error::lucene_error::Result;
+/// Internal operations shared by exact and sloppy phrase matchers.
+///
+/// Advance the approximation to the desired document and call [`Self::reset`].
+/// Then call [`Self::next_match`] repeatedly to visit each occurrence.
 pub trait PhraseMatcher {
   /// An upper bound on the number of possible matches on this document.
   fn max_freq(&mut self) -> Result<f32>;

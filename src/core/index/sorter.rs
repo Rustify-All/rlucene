@@ -100,9 +100,8 @@ impl Sorter {
     // that case timSort can save a lot of time
     sorter.sort(0, doc_count)?; // docs is now the newToOld mapping
 
-    // The reason why we use MonotonicAppendingLongBuffer here is that it
-    // wastes very little memory if the index is in random order but can save
-    // a lot of memory if the index is already "almost" sorted
+    // Monotonic packing has little overhead for a random permutation and saves
+    // space when most documents are already nearly in order.
     let mut new_to_old_builder =
       PackedLongValues::monotonic_long_values_builder_default(PackedInts::COMPACT)?;
     for &doc in &docs {
@@ -238,6 +237,8 @@ impl Display for Sorter {
   }
 }
 
+/// A permutation of document IDs. For every ID in `0..max_doc`, applying
+/// `new_to_old` and then `old_to_new` must recover the original ID.
 pub trait DocMap {
   /// Given a doc ID from the original index, return its ordinal in the sorted
   /// index.

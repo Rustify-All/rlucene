@@ -51,8 +51,12 @@ impl Util {
     F: FstReader,
     AV: SharedAccessVec<i32>,
   {
+    // Each lookup needs a traversal arc and a reader with an independent cursor.
+    // TODO: Consider reusing the traversal arc to avoid cloning the initial final output on
+    // every lookup.
     let mut arc = fst.get_first_arc_owned();
     let mut fst_reader = fst.get_bytes_reader()?;
+    // Accumulate the output of each arc while following the input labels.
     let mut output = None;
 
     for i in 0..input.length {
@@ -84,10 +88,13 @@ impl Util {
     F: FstReader,
     AV: SharedAccessVec<u8>,
   {
+    // TODO: Consider a corresponding lookup over UTF-16 code units for Byte2 inputs.
     debug_assert_eq!(fst.metadata.input_type, InputType::Byte1);
 
     let mut fst_reader = fst.get_bytes_reader()?;
+    // TODO: As with integer labels, consider reusing the traversal arc between lookups.
     let mut arc = fst.get_first_arc_owned();
+    // Accumulate outputs along the path, including the final output on a match.
     let mut output = None;
 
     for i in 0..input.length {
@@ -123,7 +130,9 @@ impl Util {
     F: FstReader,
     C: Comparator<Option<O::V>> + Clone,
   {
+    // All complete paths are eligible, so pruning the queue to top_n is safe.
     let mut searcher = TopNSearcher::new(fst, top_n, top_n, comparator)?;
+    // A single starting node needs no input prefix.
     searcher.add_start_paths(
       from_node,
       start_output,
@@ -168,20 +177,26 @@ impl Util {
   {
     let expanded_node_color = "blue";
 
+    // The virtual first arc leads from the initial state to the FST root.
     let mut start_arc = Arc::default();
     fst.get_first_arc(&mut start_arc);
 
+    // Process one breadth-first level while collecting targets for the next.
     let mut this_level_queue = smallvec::SmallVec::<i64, 4>::new();
     let mut next_level_queue = smallvec::SmallVec::<i64, 4>::new();
     next_level_queue.push(start_arc.target());
 
+    // Record states at this level so Graphviz can give them equal rank.
     let mut same_level_states = smallvec::SmallVec::<i64, 4>::new();
+    // Deduplicate states by their target addresses.
     let mut seen = HashSet::new();
     seen.insert(start_arc.target());
 
+    // Use a double outline to distinguish final states.
     let state_shape = "circle";
     let final_state_shape = "doublecircle";
 
+    // Write the DOT graph header and layout options.
     out.write_all(b"digraph FST {\n")?;
     out.write_all(
       b"  rankdir = LR; splines=true; concentrate=true; ordering=out; ranksep=2.5; \n",
@@ -232,6 +247,8 @@ impl Util {
     let mut level = 0;
 
     while !next_level_queue.is_empty() {
+      // Move the queued nodes into the current level, leaving the next-level queue empty for
+      // their children.
       this_level_queue.append(&mut next_level_queue);
 
       level += 1;
@@ -240,8 +257,10 @@ impl Util {
         if node > 0 {
           fst.read_first_real_target_arc(node, &mut arc, &mut r)?;
 
+          // Visit every outgoing arc of this state.
           loop {
             if arc.target() >= 0 && !seen.contains(&arc.target()) {
+              // Emit each newly discovered state once and queue it for the next level.
               let state_color = if fst.is_expanded_target(&arc, &mut r)? {
                 Some(expanded_node_color)
               } else {
@@ -273,6 +292,8 @@ impl Util {
               String::new()
             };
 
+            // After pruning, an arc into the final sink may still carry a final
+            // output. Display that output on the incoming arc.
             if !target_has_arcs(&arc) && arc.is_final() && arc.next_final_output.is_some() {
               write!(
                 outs,
@@ -305,6 +326,7 @@ impl Util {
               .as_bytes(),
             )?;
 
+            // The last flag ends this node’s list of arcs.
             if arc.is_last() {
               break;
             }
@@ -313,6 +335,7 @@ impl Util {
         }
       }
 
+      // Keep all states on this level together when ranking is requested.
       if same_rank && same_level_states.len() > 1 {
         out.write_all(b"  {rank=same; ")?;
         for state in &same_level_states {
@@ -323,6 +346,7 @@ impl Util {
       same_level_states.clear();
     }
 
+    // Always draw the terminal sink, even when no arc explicitly targets it.
     out.write_all(b"  -1 [style=filled, color=black, shape=doublecircle, label=\"\"]\n\n")?;
     out.write_all(b"  {rank=sink; -1 }\n")?;
 
@@ -372,6 +396,8 @@ impl Util {
 
   /// Ensures an arc's label is indeed printable (dot uses US-ASCII).
   fn printable_label(label: i32) -> String {
+    // Print ordinary ASCII labels directly, except for double quotes and
+    // backslashes, which have special meaning in DOT.
     if (0x20..=0x7d).contains(&label) && label != 0x22 && label != 0x5c {
       (label as u8 as char).to_string()
     } else {
@@ -444,6 +470,7 @@ impl Util {
     for i in 0..input.length {
       input.ints.access(|v| {
         let value = v[i + input.offset];
+        // Each integer label must fit in an unsigned byte.
         debug_assert!(value >= u8::MIN as i32 && value <= u8::MAX as i32);
         scratch.set_byte_at(i, value as u8);
       })
@@ -484,6 +511,7 @@ impl Util {
     if arc.bytes_per_arc() != 0 && arc.label() != END_LABEL {
       match arc.node_flags() {
         ARCS_FOR_DIRECT_ADDRESSING => {
+          // Direct addressing uses a presence bit per possible label.
           let target_index = label - arc.label();
           if target_index >= arc.num_arcs() {
             return Ok(None);
@@ -504,6 +532,7 @@ impl Util {
         },
 
         ARCS_FOR_CONTINUOUS => {
+          // A continuous node has one fixed-size arc for every label in range.
           let target_index = label - arc.label();
           return if target_index >= arc.num_arcs() {
             Ok(None)
@@ -603,8 +632,8 @@ pub struct FSTPath<T> {
   pub input: IntsRefBuilder<Vec<i32>>,
   pub boost: f32,
   pub context: String,
-  // Custom int payload for consumers; the NRT suggester uses this to record
-  // if this path has already enumerated a surface form
+  // Consumers can use this payload to record path-specific state, such as whether a suggestion
+  // path has already yielded a surface form.
   pub payload: i32,
 }
 
@@ -813,16 +842,19 @@ where
     Ok(())
   }
 
-  // If back plus this arc is competitive then add to queue:
+  // Queue the extended path if its accumulated output is competitive.
   pub fn add_if_competitive(&mut self, path: &mut FSTPath<O::V>) -> Result<()> {
     debug_assert!(self.queue.is_some());
 
+    // Evaluate the complete prefix, including the current arc, before
+    // allocating space for a competing path.
     let output = self
       .fst
       .outputs
       .add(&path.output, &path.arc.output)
       .map(std::borrow::Cow::into_owned);
 
+    // Only a full queue needs a competitive threshold.
     if let Some(queue) = self.queue.as_ref()
       && queue.len() == self.max_queue_depth
       && self.max_queue_depth > 0
@@ -832,20 +864,26 @@ where
         .ok_or_else(|| LuceneError::illegal_state("queue must have a bottom path"))?;
       let comp = self.path_comparator.compare(path, bottom)?;
       if comp > 0 {
+        // The prefix already ranks below the worst queued path.
         return Ok(());
       } else if comp == 0 {
+        // Break ties in lexicographic input order. Include the pending label
+        // in the comparison, then restore the original input length.
         path.input.append(path.arc.label())?;
         let cmp = bottom.input.get().cmp(path.input.get()).to_int();
         path.input.set_length(path.input.length() - 1);
 
+        // The same input must never be queued twice at equal priority.
         debug_assert_ne!(cmp, 0);
 
         if cmp < 0 {
+          // The queued input wins the tie because it sorts first.
           return Ok(());
         }
       }
     }
 
+    // Copy the input prefix and append the current label for the new path.
     let mut new_input = IntsRefBuilder::new();
     new_input.copy_ints_ref(path.input.get())?;
     new_input.append(path.arc.label())?;
@@ -889,6 +927,8 @@ where
   where
     T: Into<String>,
   {
+    // None already represents the unique empty output. Seed the queue with eligible
+    // outgoing arcs so the cheapest start is considered first.
     let mut path = FSTPath::new(start_output, node, input, boost, context, payload);
     self
       .fst
@@ -914,15 +954,18 @@ where
     let mut fst_reader = self.fst.get_bytes_reader()?;
     let mut reject_count = 0;
 
+    // Take the best queued path for each requested result.
     while results.len() < self.top_n {
       let Some(queue) = self.queue.as_mut() else {
         break;
       };
 
+      // There may be fewer than top_n completions.
       if queue.is_empty() {
         break;
       }
 
+      // Remove the winning path before following its cheapest completion.
       let mut path = expect_invariant!(
         queue.pop_front(),
         "the queue was checked to be non-empty immediately above"
@@ -933,6 +976,7 @@ where
       }
 
       if path.arc.label() == END_LABEL {
+        // The start node accepts the empty suffix. Strip the synthetic end label.
         path.input.set_length(path.input.length() - 1);
         let mut input = path.input.get_owner();
         input.ints.truncate(input.length);
@@ -940,18 +984,25 @@ where
         continue;
       }
 
+      // For the final result with no spare queue depth, alternatives can be discarded.
       if results.len() == self.top_n - 1 && self.max_queue_depth == self.top_n {
         self.queue = None;
       }
 
+      // Follow the first zero-cost arc at each depth to obtain the cheapest
+      // completion. Queue competitive alternatives for later results.
       loop {
         self
           .fst
           .read_first_target_arc_impl(None, &mut path.arc, &mut fst_reader)?;
 
+        // TODO: Consider indexing outgoing arcs by weight during compilation to find the
+        // cheapest completion without scanning all siblings in label order.
         let mut found_zero = false;
         let mut arc_copy_is_pending = false;
         loop {
+          // Use the comparator to recognize zero output. Distinct representations
+          // can compare equal to the identity output.
           if self.comparator.compare(&None, &path.arc.output)? == 0 {
             if self.queue.is_none() {
               found_zero = true;
@@ -969,6 +1020,7 @@ where
             break;
           }
           if arc_copy_is_pending {
+            // Save the zero-cost arc before continuing the scan of sibling arcs.
             self.scratch_arc.copy_from(&path.arc);
             arc_copy_is_pending = false;
           }
@@ -982,6 +1034,7 @@ where
         }
 
         if path.arc.label() == END_LABEL {
+          // Include the final output before testing the completed path.
           path.output = self
             .fst
             .outputs

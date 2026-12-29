@@ -14,6 +14,36 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+/*
+ * dk.brics.automaton
+ *
+ * Copyright (c) 2001-2009 Anders Moeller
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ * 3. The name of the author may not be used to endorse or promote products
+ *    derived from this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+ * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
 use bit_set::BitSet;
 use smallvec::SmallVec;
 use std::borrow::Borrow;
@@ -101,6 +131,8 @@ impl Operations {
 
           loop {
             if let Some(fa) = follow_a {
+              // Model an epsilon edge by copying the next initial state's
+              // outgoing transitions onto this accept state.
               let num_transitions = fa.init_transition(0, &mut t);
               for _ in 0..num_transitions {
                 fa.get_next_transition(&mut t)?;
@@ -111,6 +143,7 @@ impl Operations {
                   t.max,
                 )?;
               }
+              // Keep linking subsequent automata while each accepts the empty string.
               if fa.is_accept(0) {
                 follow_offset += fa.get_num_states();
                 if upto + 1 < l.len() {
@@ -190,17 +223,18 @@ impl Operations {
   /// Complexity: linear in the number of states.
   pub fn repeat(a: &Automaton) -> Result<Cow<'_, Automaton>> {
     if a.get_num_states() == 0 {
-      // Repeating the empty automata will still only accept the empty automata.
+      // Preserve the empty automaton when there are no states to repeat.
       return Ok(Cow::Borrowed(a));
     }
 
-    // If state 0 is the only accept state, and it already repeats itself
+    // If only state 0 accepts, every accepted path already returns to the start.
     if a.is_accept(0) && a.get_accept_states().count() == 1 {
       return Ok(Cow::Borrowed(a));
     }
 
     let mut builder = Builder::new();
-    builder.create_state(); // initial state
+    // Accept the empty string at the new initial state for zero repetitions.
+    builder.create_state();
     builder.set_accept(0, true);
 
     let num_states = a.get_num_states();
@@ -209,7 +243,8 @@ impl Operations {
       let mapped = if !a.is_accept(state) {
         builder.create_state()
       } else if a.get_num_transitions_with_state(state) == 0 {
-        0 // merge into initial state
+        // An accepting state with no outgoing edges can merge into state 0.
+        0
       } else {
         let new_state = builder.create_state();
         builder.set_accept(new_state, true);
@@ -471,6 +506,8 @@ impl Operations {
       Cow::Owned(o) => Ok(Cow::Owned(o)),
     }
   }
+  // TODO: Consider moving dead-state checks used only by tests to the test framework.
+  // The common-prefix algorithm still needs the check from the initial state.
   /// Returns `true` if this automaton has any states that cannot be reached
   /// from the initial state or cannot reach an accept state.
   ///
@@ -485,7 +522,7 @@ impl Operations {
     );
     Ok(num_live < num_states)
   }
-  ///  Returns true if there are dead states reachable from an initial state.
+  /// Returns `true` if any state reachable from the initial state cannot reach acceptance.
   pub fn has_dead_states_from_initial(a: &Automaton) -> Result<bool> {
     let mut reachable_from_initial = Operations::get_live_states_from_initial(a)?;
     let reachable_from_accept = Operations::get_live_states_to_accept(a)?;
@@ -494,7 +531,7 @@ impl Operations {
 
     Ok(!reachable_from_initial.is_empty())
   }
-  /// Returns true if there are dead states that reach an accept state.
+  /// Returns `true` if a state unreachable from state 0 can reach an accept state.
   pub fn has_dead_states_to_accept(a: &Automaton) -> Result<bool> {
     let reachable_from_initial = Operations::get_live_states_from_initial(a)?;
     let mut reachable_from_accept = Operations::get_live_states_to_accept(a)?;
@@ -539,28 +576,28 @@ impl Operations {
       Cow::Owned(o) => Ok(o),
     }
   }
-  /// Determinizes the given automaton.
+  /// Determinizes the given automaton using subset construction. In the worst
+  /// case the number of output states is exponential in the input state count.
   ///
-  /// Worst case complexity: exponential in the number of states.
+  /// A larger `work_limit` permits more complex automata at the cost of more CPU
+  /// time and memory. Start with [`Self::DEFAULT_DETERMINIZE_WORK_LIMIT`] if the
+  /// required limit is unknown.
   ///
-  /// Parameters:
-  /// - `work_limit`: Maximum amount of "work" that the powerset construction
-  ///   will spend before returning an error. Higher numbers allow this
-  ///   operation to consume more memory and CPU but allow more complex
-  ///   automata. [`DEFAULT_DETERMINIZE_WORK_LIMIT`](Self::DEFAULT_DETERMINIZE_WORK_LIMIT)
-  ///   is a good starting default if you don't otherwise know what to
-  ///   specify.
+  /// # Errors
   ///
-  /// Errors:
-  /// - Returns [`TooComplexToDeterminizeError`](crate::core::util::error::TooComplexToDeterminizeError) if determinizing requires
-  ///   more than `work_limit` units of effort.
+  /// Returns a [`TooComplexToDeterminizeError`](crate::core::util::error::TooComplexToDeterminizeError)
+  /// when the cumulative number of input states in processed subsets reaches
+  /// `10 * work_limit`.
   pub fn determinize(a: &'_ Automaton, work_limit: usize) -> Result<Cow<'_, Automaton>> {
+    // An automaton with at most one state also needs no subset construction.
     if a.is_deterministic() || a.get_num_states() <= 1 {
       return Ok(Cow::Borrowed(a));
     }
 
     let mut b = Builder::new();
 
+    // Each deterministic state represents a subset of input states. State 0
+    // starts with just the original initial state.
     b.create_state();
 
     // All frozen sets belong to this determinization. State ordinals index their ranges;
@@ -570,20 +607,27 @@ impl Operations {
     let mut worklist = VecDeque::new();
     let mut newstate = HashMap::new();
 
+    // The initial subset always has the same hash as a StateSet containing only 0.
     newstate.insert(BitMixer::mix_i32(0) as i64 + 1, 0);
     worklist.push_back(0);
     b.set_accept(0, a.is_accept(0));
 
+    // Group transitions by the label at which they start or cease to apply.
     let mut points = PointTransitionSet::new();
+    // Count active transitions per destination so closing one of several
+    // overlapping intervals keeps that destination in the subset.
     let mut states_set = StateSet::with_owned_array(5);
 
     let mut t = Transition::default();
 
     let mut effort_spent: u64 = 0;
+    // LUCENE-9981 approximates the former state limit in units of work.
     let effort_limit: u64 = (work_limit as u64) * 10;
 
     while let Some(r) = worklist.pop_front() {
       let range = state_sets[r as usize].0.clone();
+      // Charge for every input state in this subset. Counting only output
+      // states would give large and small subsets the same cost.
       effort_spent += range.len() as u64;
       if effort_spent >= effort_limit {
         return Err(LuceneError::too_complex_to_determinize(format!(
@@ -594,7 +638,8 @@ impl Operations {
         )));
       }
 
-      // Collate outgoing transitions:
+      // Group the outgoing transitions by their inclusive start and exclusive
+      // end, `min` and `max + 1`.
       for &s0 in &state_values[range] {
         let num_transitions = a.get_num_transitions_with_state(s0);
         a.init_transition(s0, &mut t);
@@ -604,6 +649,7 @@ impl Operations {
         }
       }
 
+      // No outgoing transitions means there are no label intervals to process.
       if points.count == 0 {
         continue;
       }
@@ -618,6 +664,9 @@ impl Operations {
         if states_set.size() > 0 {
           debug_assert!(last_point != -1);
           let hash = states_set.long_hash_code();
+          // TODO (LUCENE-9983): Comparing only the keys of a compact map could
+          // avoid sorting state IDs for complex automata. Reference counts affect
+          // interval tracking but play no part in subset identity.
           let values = states_set.get_array();
           let head = newstate.get(&hash).copied();
           let mut existing = head;
@@ -651,9 +700,11 @@ impl Operations {
             },
           };
 
+          // The active destinations were constant throughout this interval.
           b.add_transition(r, q, last_point, point - 1)?;
         }
         {
+          // Close intervals whose last accepted label was `point - 1`.
           let ends = &mut points.points[i].ends;
           let transitions = &ends.transitions;
           let limit = ends.next;
@@ -668,6 +719,7 @@ impl Operations {
         }
 
         {
+          // Open intervals whose first accepted label is `point`.
           let start = &mut points.points[i].starts;
           let transitions = &start.transitions;
           let limit = start.next;
@@ -691,16 +743,17 @@ impl Operations {
   }
   /// Returns true if the given automaton accepts no strings.
   pub fn is_empty(a: &Automaton) -> Result<bool> {
+    // With no states there can be no accepting path.
     if a.get_num_states() == 0 {
       return Ok(true);
     }
     if !a.is_accept(0) && a.get_num_transitions_with_state(0) == 0 {
-      // Common case: just one initial state
+      // A rejecting initial state with no outgoing transitions accepts nothing.
       return Ok(true);
     }
 
     if a.is_accept(0) {
-      // Apparently common case: it accepts the damned empty string
+      // Accepting the empty string already proves the language is nonempty.
       return Ok(false);
     }
 
@@ -755,12 +808,15 @@ impl Operations {
 
     let mut state = states.next_set_bit(0);
     while state >= 0 {
+      // Every live state must accept the string that reaches it.
       if !a.is_accept(state) {
         return Ok(false);
       }
+      // Each such state must cover the entire inclusive alphabet.
       let mut previous_label = min_alphabet - 1;
       for t_index in 0..a.get_num_transitions_with_state(state) {
         a.get_transition(state, t_index, &mut spare);
+        // A gap would leave at least one label without a transition.
         if spare.min > previous_label + 1 {
           return Ok(false);
         }
@@ -771,6 +827,7 @@ impl Operations {
         return Ok(false);
       }
 
+      // Stop before advancing beyond the largest representable state ID.
       if state == i32::MAX {
         break;
       }
@@ -778,6 +835,7 @@ impl Operations {
       seen_states += 1;
       state = states.next_set_bit(state as usize + 1);
     }
+    // After all checks pass, distinguish a total automaton from an empty one.
     Ok(seen_states > 0)
   }
   /// Returns `true` if the given string is accepted by the automaton. The
@@ -934,6 +992,7 @@ impl Operations {
         for _ in 0..num_transitions {
           a.get_next_transition(&mut t)?;
           let d = t.dest as usize;
+          // Discard transitions leading to dead states.
           if live_set.contains(d) {
             result.add_transition(map[i], map[d], t.min, t.max)?;
           }
@@ -992,6 +1051,7 @@ impl Operations {
       // do a pass, stepping all current paths forward once
       while state != NO_MORE_DOCS as usize {
         let state_id = state as i32;
+        // An accepted string can end here, so no longer prefix is common.
         if a.is_accept(state_id) {
           break 'algorithm;
         }
@@ -1006,6 +1066,7 @@ impl Operations {
           if scratch.min != scratch.max || scratch.min != label {
             break 'algorithm;
           }
+          // Follow this destination in the next round.
           next.set(scratch.dest as usize)?;
         }
 
@@ -1027,7 +1088,7 @@ impl Operations {
       })?;
       visit(label)?;
 
-      // swap current and next
+      // Reuse the previous frontier as the empty buffer for the next round.
       std::mem::swap(&mut current, &mut next);
       next.clear()?;
     }
@@ -1104,6 +1165,7 @@ impl Operations {
   /// - The common suffix, which can be an empty (length 0) [`BytesRef`]
   ///   (never `None`).
   pub fn get_common_suffix_bytes_ref(a: &Automaton) -> Result<BytesRef<Vec<u8>>> {
+    // Reverse the language, find its common prefix and reverse that prefix.
     let v = Operations::reverse(a)?;
     let r = Operations::remove_dead_states(&v)?;
     let mut bytes_ref = Self::common_prefix_bytes_from_live_states(&r)?;
@@ -1129,7 +1191,8 @@ impl Operations {
   pub fn reverse(a: &Automaton) -> Result<Automaton> {
     Operations::reverse_with_initial_states(a, None)
   }
-  /// Reverses the automaton, returning the new initial states.
+  /// Returns the reversed automaton. If supplied, `initial_states` receives
+  /// the IDs of the former accept states in the reversed graph.
   pub fn reverse_with_initial_states(
     a: &Automaton,
     mut initial_states: Option<&mut BTreeSet<i32>>,
@@ -1148,7 +1211,8 @@ impl Operations {
         Builder::new()
       };
 
-    builder.create_state(); // New initial state
+    // Reserve state 0 for the epsilon edges added after reversing the graph.
+    builder.create_state();
 
     for _ in 0..num_states {
       builder.create_state();
@@ -1163,6 +1227,7 @@ impl Operations {
       a.init_transition(s, &mut t);
       for _ in 0..num_transitions {
         a.get_next_transition(&mut t)?;
+        // Reverse every edge, shifting both endpoints past the new initial state.
         builder.add_transition(t.dest + 1, s + 1, t.min, t.max)?;
       }
     }
@@ -1172,6 +1237,7 @@ impl Operations {
     let accept_states = a.get_accept_states();
     let mut s = accept_states.next_set_bit(0);
     while s < num_states && s != -1 {
+      // Join the new initial state to each former accept state by epsilon.
       result.add_epsilon(0, s + 1)?;
       if let Some(states) = initial_states.as_mut() {
         states.insert(s + 1);
@@ -1225,31 +1291,16 @@ impl Operations {
     result.finish_state()?;
     Ok(result)
   }
-  /// Returns the topological sort of all states reachable from the initial
-  /// state.
+  /// Returns the IDs of states reachable from state 0 in topological order.
+  /// Unreachable states are omitted. A cycle reachable from the initial state
+  /// causes an error.
   ///
-  /// This method assumes that the automaton does not contain cycles, and will
-  /// return an error if a cycle is detected. The CPU cost is
-  /// O(num_transitions), and the implementation is non-recursive, so it
-  /// will not exhaust the stack for automatons matching long strings.
-  /// If there are dead states in the automaton, they will be removed from the
-  /// returned array.
-  ///
-  /// Note: This method uses a deque to iterate the states, which could
-  /// potentially consume a lot of heap space for some automatons.
-  /// Specifically, automatons with a deep level of states (i.e., a large
-  /// number of transitions from the initial state to the final state) may
-  /// particularly contribute to high memory usage. The memory consumption
-  /// of this method can be considered as O(N), where N is the depth of the
-  /// automaton (the maximum number of transitions from the initial state to
-  /// any state). However, as this method detects cycles, it will never
-  /// attempt to use infinite RAM.
-  ///
-  /// Parameters:
-  /// - `a`: The automaton to be sorted
-  ///
-  /// Returns:
-  /// - The topologically sorted array of state IDs.
+  /// An explicit stack avoids recursive calls even for automata matching long
+  /// strings. It can grow with the depth of the automaton, the longest path
+  /// from state 0. Deep automata may therefore require substantial heap space.
+  /// The visited and active sets also use space proportional to the state count.
+  /// Traversal is linear in the transitions for bounded out-degree. A state
+  /// with many successors may have its transitions scanned several times.
   pub fn topo_sort_states(a: &Automaton) -> Result<Vec<i32>> {
     if a.get_num_states() == 0 {
       return Ok(Vec::new());
@@ -1260,22 +1311,17 @@ impl Operations {
     let upto = Operations::topo_sort_states_with_state(a, &mut states)?;
 
     if upto < states.len() {
+      // Discard the unused slots for states unreachable from state 0.
       states.truncate(upto);
     }
+    // Reverse DFS finishing order to obtain topological order.
     states.reverse();
     Ok(states)
   }
-  /// Performs a topological sort on the states of the given automaton.
-  ///
-  /// Parameters:
-  /// - `a`: The automaton whose states are to be topologically sorted
-  /// - `states`: An array (`&mut [i32]`) which stores the states
-  ///
-  /// Returns:
-  /// - The number of states in the final sorted list.
-  ///
-  /// Errors:
-  /// - Returns an error if the input automaton has a cycle.
+  /// Writes reachable state IDs to `states` in depth-first finishing order
+  /// and returns the number written. Reverse that prefix to get topological
+  /// order. The input must have an initial state and `states` must have
+  /// room for every reachable state. Returns an error on a reachable cycle.
   pub fn topo_sort_states_with_state(a: &Automaton, states: &mut [i32]) -> Result<usize> {
     let num_states = a.get_num_states() as usize;
     if num_states != 0 && a.get_num_transitions_with_state(0) == 0 {
@@ -1289,6 +1335,7 @@ impl Operations {
     let mut upto = 0;
     let mut t = Transition::default();
 
+    // Keep the current state on the stack until all its successors are finished.
     while let Some(&state) = stack.last() {
       let state_index = state as usize;
       let count = a.init_transition(state, &mut t);
@@ -1298,11 +1345,14 @@ impl Operations {
         a.get_next_transition(&mut t)?;
         let dest_index = t.dest as usize;
         if visited.insert(dest_index) {
+          // Descend to the first unvisited successor. Resume the parent
+          // after this branch finishes.
           stack.push(t.dest);
           on_stack.insert(state_index);
           pushed = true;
           break;
         } else if on_stack.contains(dest_index) {
+          // An edge back to the current path closes a cycle.
           return Err(LuceneError::illegal_argument("input automaton has a cycle"));
         }
       }
@@ -1318,9 +1368,10 @@ impl Operations {
     Ok(upto)
   }
 }
+/// Compact list of transitions stored as consecutive triples.
 #[derive(Default, Clone)]
 pub(crate) struct TransitionList {
-  // dest, min, max
+  // Each triple stores the destination and inclusive minimum and maximum labels.
   pub(crate) transitions: Vec<i32>,
   pub(crate) next: usize,
 }
@@ -1337,6 +1388,7 @@ impl TransitionList {
   }
 }
 
+/// Transitions starting at `point` or ending at `point - 1`.
 #[derive(Default, Clone)]
 pub(crate) struct PointTransitions {
   pub(crate) point: i32,
@@ -1398,6 +1450,7 @@ impl PointTransitionSet {
       use_hash: false,
     }
   }
+  // This boundary is new for the current subset. Reuse a slot if available.
   fn next(&mut self, point: i32) -> Result<usize> {
     if self.count == self.points.len() {
       ArrayUtil::grow_capacity(&mut self.points, 1 + self.count)?;
@@ -1434,6 +1487,7 @@ impl PointTransitionSet {
       }
 
       let p = self.next(point)?;
+      // Switch from a linear scan to hashing as the number of boundaries grows.
       if self.count == HASHMAP_CUTOVER {
         debug_assert!(self.map.is_empty());
         self.map.reserve(self.count);
@@ -1456,6 +1510,8 @@ impl PointTransitionSet {
 
   pub fn sort(&mut self) -> Result<()> {
     if self.count > 1 {
+      // Sort only the active boundaries. Each label occurs once, so ties
+      // need no stable ordering.
       self.points[0..self.count].sort_unstable_by_key(|p| p.point);
     }
     Ok(())

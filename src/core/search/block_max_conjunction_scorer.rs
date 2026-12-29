@@ -450,6 +450,7 @@ where
         }
         debug_assert_eq!(other.approx_doc_id(), doc);
       }
+      // All approximations agree on a document in a potentially competitive block.
       return Ok(doc);
     }
   }

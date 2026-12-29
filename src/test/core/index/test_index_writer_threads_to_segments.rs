@@ -55,6 +55,8 @@ use std::time::Duration;
 #[allow(dead_code)] // for quick
 pub struct TestIndexWriterThreadsToSegments;
 
+// Two simultaneous additions may need separate segments. After a flush, sequential additions from
+// those same threads should share a segment (LUCENE-5644).
 #[test]
 fn test_segment_count_on_flush_basic() -> Result<()> {
   let mut random = random();
@@ -165,6 +167,7 @@ impl CheckSegmentCount {
     self.r = r2;
     let max_expected_segments =
       old_segment_count + self.max_thread_count_per_iter.load(Ordering::SeqCst);
+    // Fewer segments are possible if some threads never overlapped.
     assert!((&self.r).get_context()?.leaves()?.len() <= max_expected_segments);
     self.set_next_iter_thread_count(random);
     Ok(())
@@ -186,6 +189,8 @@ impl CheckSegmentCount {
   }
 }
 
+// Limit the number of active indexing threads between flushes. The number of flushed segments must
+// not exceed that limit (LUCENE-5644).
 #[test]
 fn test_segment_count_on_flush_random() -> Result<()> {
   let mut random = random();
@@ -193,7 +198,8 @@ fn test_segment_count_on_flush_random() -> Result<()> {
   let analyzer = MockAnalyzer::new(&mut random);
   let mut iwc = IndexWriterConfig::with_analyzer(analyzer)?;
 
-  // Never trigger flushes (so we only flush on getReader).
+  // Disable RAM-based flushing and set a high document threshold so reader refreshes drive the
+  // flushes.
   iwc.set_max_buffered_docs(100000000);
   iwc.set_ram_buffer_size_mb(-1.0);
 
@@ -238,6 +244,7 @@ fn test_segment_count_on_flush_random() -> Result<()> {
         for _ in 0..iter {
           if indexing_count.fetch_add(1, Ordering::SeqCst) < max_thread_count.load(Ordering::SeqCst)
           {
+            // This worker won an indexing slot for the current round.
             let mut doc = Document::new();
             doc.add(TextField::from_string(
               "field",
@@ -248,6 +255,7 @@ fn test_segment_count_on_flush_random() -> Result<()> {
               w.add_document(&mut doc)?;
             }
           }
+          // Workers without a slot still join the barrier before the leader checks this round.
           if barrier.wait().is_leader() {
             checker.lock().unwrap().run(&mut *random.lock().unwrap())?;
           }
@@ -299,6 +307,7 @@ fn test_many_threads_close() -> Result<()> {
         for _ in 0..1000 {
           match w.add_document(&mut thread_random, &mut doc) {
             Ok(_) => {},
+            // Closing the writer can end this worker's loop.
             Err(error) if matches!(error.kind(), LuceneErrorKind::AlreadyClosed(_)) => break,
             Err(e) => return Err(e),
           }
@@ -309,6 +318,7 @@ fn test_many_threads_close() -> Result<()> {
 
     starting_gun.wait();
     thread::sleep(Duration::from_millis(100));
+    // The writer may already be closed when the main thread attempts to close it.
     if let Err(e) = w.close(&mut random)
       && !e.is_illegal_state_error()
     {
@@ -323,6 +333,7 @@ fn test_many_threads_close() -> Result<()> {
   w.close(&mut random)?;
   Ok(())
 }
+// TODO: Reduce this workload enough to run it outside the nightly suite.
 #[test]
 fn test_docs_stuck_in_ram_forever() -> Result<()> {
   let mut random = random();
@@ -367,8 +378,8 @@ fn test_docs_stuck_in_ram_forever() -> Result<()> {
   let mut thread0_count = 0;
   let mut thread1_count = 0;
 
-  // At this point the writer should have 2 thread states w/ docs; now we index with only 1 thread
-  // until we see all 1000 thread0 & thread1 docs flushed.
+  // Continue indexing on one thread until both workers' ten-document batches have been flushed.
+  // The loop would never finish if the writer held on to either worker's documents indefinitely.
   let mut counter = 0;
   let mut check_at = 10;
   while thread0_count < 10 || thread1_count < 10 {
@@ -415,6 +426,7 @@ fn test_docs_stuck_in_ram_forever() -> Result<()> {
   w.close()?;
   Ok(())
 }
+// TODO: Remove this helper's dependence on the default codec.
 fn read_segment_info_id<D>(dir: &D, file: &str) -> Result<[u8; StringHelper::ID_LENGTH]>
 where
   D: Directory,

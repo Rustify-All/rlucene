@@ -523,7 +523,7 @@ fn test_reset_on_update() -> Result<()> {
   assert!(live_docs.get(2)?);
   let live_docs = deletes.get_live_docs().unwrap();
   deletes.on_new_reader(segment_reader, &segment_info)?;
-  // no changes we keep this update
+  // Reopening the reader preserves the current live-docs bit set.
   let same_live_docs = deletes.get_live_docs().unwrap();
   assert_eq!(live_docs.identity(), same_live_docs.identity());
   let live_docs = deletes.get_live_docs().unwrap();
@@ -557,7 +557,7 @@ fn test_reset_on_update() -> Result<()> {
   for update in updates {
     deletes.on_doc_values_update(&field_info, update, &mut segment_info)?;
   }
-  // no changes we keep this update
+  // Applying the soft delete replaces the live-docs bit set and clears the bit for document 1.
   let same_live_docs = deletes.get_live_docs().unwrap();
   assert_ne!(live_docs.identity(), same_live_docs.identity());
   let live_docs = deletes.get_live_docs().unwrap();

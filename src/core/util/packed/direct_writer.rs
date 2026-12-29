@@ -81,6 +81,8 @@ where
     }
     let empty = num_values == 0 && SUPPORTED_BITS_PER_VALUE.contains(&bits_per_value);
     let next_values_len = if empty { 0 } else { buffer_size as usize };
+    // Leave seven spare bytes after the encoded data so the final value can be written
+    // with an eight-byte store.
     let next_blocks_size =
       (buffer_size * bits_per_value) as usize / i8::BITS as usize + BitUtil::LONG_BYTES - 1;
     let next_blocks_len = if empty { 0 } else { next_blocks_size };
@@ -242,11 +244,8 @@ where
     debug_assert!(!self.finished);
     self.flush()?;
 
-    // add padding bytes for fast io
-    // for every number of bits per value, we want to be able to read the
-    // entire value in a single read e.g. for 20 bits per value, we
-    // want to be able to read values using ints so we need
-    // 32 - 20 = 12 bits of padding
+    // Pad the stream so a single fixed-width read can fetch the last value. For example, a 20-bit
+    // value read as a 32-bit word needs 12 extra bits, rounded up to two bytes.
     let padding_bytes_needed = padding_bytes(self.bits_per_value);
 
     for _ in 0..padding_bytes_needed {
@@ -335,19 +334,12 @@ fn round_bits(bits_required: i32) -> i32 {
 pub fn bits_required(max_value: i64) -> Result<i32> {
   Ok(round_bits(PackedInts::bits_required(max_value)?))
 }
+/// Returns the smallest supported width for all values from zero through
+/// `max_value` inclusive, interpreting its bits as unsigned. Rounds the
+/// result of [`PackedInts::unsigned_bits_required`] up to a supported width.
 pub fn unsigned_bits_required(max_value: i64) -> i32 {
   round_bits(PackedInts::unsigned_bits_required(max_value))
 }
-/// Returns how many bits are required to hold values up to and including
-/// `max_value`, interpreted as an unsigned value.
-///
-/// # Parameters
-/// - `max_value`: The maximum value that should be representable.
-///
-/// # Returns
-/// The amount of bits needed to represent values from 0 to `max_value`.
-///
-/// # See also
-/// [`PackedInts::unsigned_bits_required`]
+/// Bit widths supported by the direct reader and writer, in ascending order.
 pub(crate) const SUPPORTED_BITS_PER_VALUE: [i32; 14] =
   [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64];

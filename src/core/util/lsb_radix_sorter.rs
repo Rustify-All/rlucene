@@ -128,6 +128,8 @@ impl LSBRadixSorter {
 
     for shift in (0..num_bits).step_by(8) {
       if Self::sort_pass(arr, len, &mut self.histogram, shift, buf) {
+        // Swap the input and output slices only if this pass actually redistributed the
+        // values.
         std::mem::swap(&mut arr, &mut buf);
         swapped = !swapped;
       }

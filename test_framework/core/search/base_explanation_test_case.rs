@@ -148,9 +148,9 @@ pub trait BaseExplanationTestCase {
 }
 
 pub const KEY: &str = "KEY";
-// boost on this field is the same as the iterator for the doc
+// The primary field indexes the text selected by the document index.
 pub const FIELD: &str = "field";
-// same contents, but no field boost
+// Index the same text under a second name for cross-field queries. Neither field has a boost.
 pub const ALTFIELD: &str = "alt";
 
 pub(crate) const DOC_FIELDS: [&str; 4] = [

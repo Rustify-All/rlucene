@@ -41,7 +41,7 @@ use std::collections::HashMap;
 // Test for sorting using a feature from a FeatureField.
 //
 // THE RULES
-// 1. Avoid keywords like 'abstract' and 'static' in this file.
+// 1. Avoid shared abstractions and static state in these tests.
 // 2. Each test method should be self-contained and understandable.
 // 3. No test methods should share code with other test methods.
 // 4. No testing of things unrelated to sorting.

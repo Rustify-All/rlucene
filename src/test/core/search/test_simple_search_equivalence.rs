@@ -31,6 +31,7 @@ use rand::RngExt;
 use rand_chacha::rand_core::Rng;
 use std::sync::LazyLock;
 
+/// Basic equivalence tests for core queries.
 pub struct TestSimpleSearchEquivalence {
   meta: SearchEquivalenceTestBaseMeta,
 }
@@ -57,6 +58,12 @@ impl SearchEquivalenceTestBase for TestSimpleSearchEquivalence {
     &self.meta
   }
 }
+
+// TODO: Keep these cases minimal so they catch major regressions. More
+// intensive variants of these tests belong elsewhere.
+
+/// `A ⊆ (A B)`.
+// Keep these equivalence checks minimal and reserve more intensive coverage for dedicated tests.
 #[test]
 fn test_term_versus_boolean_or() -> Result<()> {
   let mut random = random();
@@ -70,6 +77,7 @@ fn test_term_versus_boolean_or() -> Result<()> {
   case.assert_subset_of(&mut random, &q1.into(), &q2.build().into())
 }
 
+/// `A ⊆ (+A B)`.
 #[test]
 fn test_term_versus_boolean_req_opt() -> Result<()> {
   let mut random = random();
@@ -83,6 +91,7 @@ fn test_term_versus_boolean_req_opt() -> Result<()> {
   case.assert_subset_of(&mut random, &q1.into(), &q2.build().into())
 }
 
+/// `(A -B) ⊆ A`.
 #[test]
 fn test_boolean_req_excl_versus_term() -> Result<()> {
   let mut random = random();
@@ -96,6 +105,7 @@ fn test_boolean_req_excl_versus_term() -> Result<()> {
   case.assert_subset_of(&mut random, &q1.build().into(), &q2.into())
 }
 
+/// `(+A +B) ⊆ (A B)`.
 #[test]
 fn test_boolean_and_versus_boolean_or() -> Result<()> {
   let mut random = random();
@@ -110,6 +120,7 @@ fn test_boolean_and_versus_boolean_or() -> Result<()> {
   q2.add(TermQuery::new(t2), Occur::Should)?;
   case.assert_subset_of(&mut random, &q1.build().into(), &q2.build().into())
 }
+/// `(A B) = (A | B)` as sets of matching documents.
 #[test]
 fn test_disjunction_sum_versus_disjunction_max() -> Result<()> {
   let mut random = random();
@@ -125,6 +136,7 @@ fn test_disjunction_sum_versus_disjunction_max() -> Result<()> {
   )?;
   case.assert_same_set(&mut random, &q1.build().into(), &q2.into())
 }
+/// `"A B" ⊆ (+A +B)`.
 #[test]
 fn test_exact_phrase_versus_boolean_and() -> Result<()> {
   let mut random = random();
@@ -137,6 +149,7 @@ fn test_exact_phrase_versus_boolean_and() -> Result<()> {
   q2.add(TermQuery::new(t2), Occur::Must)?;
   case.assert_subset_of(&mut random, &q1.into(), &q2.build().into())
 }
+/// An exact phrase with a position gap also matches the Boolean conjunction.
 #[test]
 fn test_exact_phrase_versus_boolean_and_with_holes() -> Result<()> {
   let mut random = random();
@@ -152,6 +165,7 @@ fn test_exact_phrase_versus_boolean_and_with_holes() -> Result<()> {
   q2.add(TermQuery::new(t2), Occur::Must)?;
   case.assert_subset_of(&mut random, &q1.into(), &q2.build().into())
 }
+/// `"A B" ⊆ "A B"~1`.
 #[test]
 fn test_phrase_versus_sloppy_phrase() -> Result<()> {
   let mut random = random();
@@ -162,6 +176,7 @@ fn test_phrase_versus_sloppy_phrase() -> Result<()> {
   let q2 = PhraseQuery::from_bytes(1, t1.field(), [t1.bytes().clone(), t2.bytes().clone()])?;
   case.assert_subset_of(&mut random, &q1.into(), &q2.into())
 }
+/// The same inclusion holds when the phrase has a position gap.
 #[test]
 fn test_phrase_versus_sloppy_phrase_with_holes() -> Result<()> {
   let mut random = random();
@@ -176,6 +191,7 @@ fn test_phrase_versus_sloppy_phrase_with_holes() -> Result<()> {
   let q2 = builder.build()?;
   case.assert_subset_of(&mut random, &q1.into(), &q2.into())
 }
+/// `"A B" ⊆ "A (B C)"`.
 #[test]
 fn test_exact_phrase_versus_multi_phrase() -> Result<()> {
   let mut random = random();
@@ -192,6 +208,7 @@ fn test_exact_phrase_versus_multi_phrase() -> Result<()> {
   case.assert_subset_of(&mut random, &q1.into(), &q2b.build().into())
 }
 
+/// The same inclusion holds for a multi-phrase query with a position gap.
 #[test]
 fn test_exact_phrase_versus_multi_phrase_with_holes() -> Result<()> {
   let mut random = random();
@@ -214,6 +231,7 @@ fn test_exact_phrase_versus_multi_phrase_with_holes() -> Result<()> {
   case.assert_subset_of(&mut random, &q1.into(), &q2b.build().into())
 }
 
+/// `"A B"~∞ = +A +B` when `A != B`.
 #[test]
 fn test_sloppy_phrase_versus_boolean_and() -> Result<()> {
   let mut random = random();
@@ -221,6 +239,8 @@ fn test_sloppy_phrase_versus_boolean_and() -> Result<()> {
 
   let t1 = case.random_term(&mut random);
 
+  // Sloppy phrases handle repeated terms differently from SpanNearQuery.
+  // Make sure t1 and t2 are distinct.
   let mut t2;
   loop {
     t2 = case.random_term(&mut random);
@@ -242,6 +262,7 @@ fn test_sloppy_phrase_versus_boolean_and() -> Result<()> {
   case.assert_same_set(&mut random, &q1.into(), &q2.build().into())
 }
 
+/// Phrase positions are relative.
 #[test]
 fn test_phrase_relative_positions() -> Result<()> {
   let mut random = random();
@@ -261,6 +282,7 @@ fn test_phrase_relative_positions() -> Result<()> {
   case.assert_same_scores(&mut random, &q1.into(), &q2.into())
 }
 
+/// Sloppy phrase positions are relative.
 #[test]
 fn test_sloppy_phrase_relative_positions() -> Result<()> {
   let mut random = random();
@@ -291,6 +313,8 @@ fn test_boost_query_simplification() -> Result<()> {
   let term = case.random_term(&mut random);
 
   let q1 = BoostQuery::new(BoostQuery::new(TermQuery::new(term.clone()), b2)?, b1)?;
+  // Lucene puts AssertingQuery between the boosts to prevent them from merging.
+  // Here it wraps both boosts, so the inner pair can still be rewritten together.
   let q2 = AssertingQuery::new(
     &mut random,
     BoostQuery::new(BoostQuery::new(TermQuery::new(term), b2)?, b1)?,
@@ -309,6 +333,7 @@ fn test_boolean_boost_propagation() -> Result<()> {
 
   let boost2 = random.random::<f32>();
 
+  // Applying boost2 to the term or to the Boolean query should have the same effect.
   let q1 = BoostQuery::new(tq.clone(), boost2)?;
 
   let mut builder = BooleanQueryBuilder::new();

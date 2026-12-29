@@ -54,6 +54,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[allow(dead_code)] // for quick search
 struct TestIndexWriterOnDiskFull;
 
+// Check cleanup when adding a document exhausts the available disk space.
+// TODO: Check how to exercise this case with a filesystem directory on Windows.
 #[test]
 fn test_add_document_on_disk_full() -> Result<()> {
   let mut random = random();
@@ -90,6 +92,8 @@ fn test_add_document_on_disk_full() -> Result<()> {
         Ok(())
       })();
       match add_result {
+        // A fatal background merge failure may close the writer during commit. Depending on the
+        // timing, commit can report an I/O error or a closed writer.
         Ok(()) => match writer.commit() {
           Ok(_) => index_exists = true,
           Err(error) if error.is_io_error() || error.is_illegal_state_error() => {
@@ -113,6 +117,7 @@ fn test_add_document_on_disk_full() -> Result<()> {
               dir.set_max_size_in_bytes(0);
               match writer.close() {
                 Ok(()) => {},
+                // The first close may have already finished despite the error.
                 Err(error) if matches!(error.kind(), LuceneErrorKind::AlreadyClosed(_)) => {},
                 Err(error) => return Err(error),
               }
@@ -145,9 +150,9 @@ fn test_add_document_on_disk_full() -> Result<()> {
   Ok(())
 }
 
-// fulls
+// TODO: Exercise more disk-full failures in a nightly test.
 
-// iter there was not a single IOE hit
+// TODO: Require at least one I/O error in each outer iteration.
 
 /*
 Test: make sure when we run out of disk space or hit
@@ -159,11 +164,8 @@ fact added.
  */
 #[test]
 fn test_add_index_on_disk_full() -> Result<()> {
-  // MemoryCodec, since it uses FST, is not necessarily
-  // "additive", ie if you add up N small FSTs, then merge
-  // them, the merged result can easily be larger than the
-  // sum because the merged FST may use array encoding for
-  // some arcs (which uses more space):
+  // FST sizes need not be additive. A merged FST can switch some arcs to a larger fixed-width
+  // layout and occupy more space than its inputs combined.
 
   const START_COUNT: i32 = 57;
   let num_dir = if is_night_mode() { 50 } else { 5 };
@@ -191,8 +193,7 @@ fn test_add_index_on_disk_full() -> Result<()> {
     dirs.push(dir);
   }
 
-  // Now, build a starting index that has START_COUNT docs.  We
-  // will then try to addIndexes into a copy of this:
+  // Build a base index with START_COUNT documents and test each import on a fresh copy.
   let start_dir = new_mock_directory_shared(&mut random)?;
   let analyzer = MockAnalyzer::new(&mut random);
   let writer = IndexWriter::new(
@@ -217,16 +218,10 @@ fn test_add_index_on_disk_full() -> Result<()> {
   searcher.get_index_reader().close()?;
   drop(searcher);
 
-  // Iterate with larger and larger amounts of free
-  // disk space.  With little free disk space,
-  // addIndexes will certainly run out of space &
-  // fail.  Verify that when this happens, index is
-  // not corrupt and index in fact has added no
-  // documents.  Then, we increase disk space by 2000
-  // bytes each iteration.  At some point there is
-  // enough free disk space and addIndexes should
-  // succeed and index should show all documents were
-  // added.
+  // Retry each import with progressively more disk space until it succeeds under the limit. After
+  // each attempt, check that the committed index remains readable and never exposes a partial
+  // import. Raise the limit by 4,000 to 8,000 bytes in nightly runs or 40,000 to 80,000 bytes
+  // otherwise.
 
   let disk_usage = start_dir.as_mock().size_in_bytes()?;
 
@@ -236,7 +231,7 @@ fn test_add_index_on_disk_full() -> Result<()> {
   }
 
   for iter in 0..3 {
-    // Start with 100 bytes more than we are currently using:
+    // Start with 50 to 200 bytes more than the current disk usage.
     let mut disk_free = disk_usage + TestUtil::next_int(&mut random, 50, 200) as i64;
     let method = iter;
     let mut done = false;
@@ -353,7 +348,7 @@ fn test_add_index_on_disk_full() -> Result<()> {
         }
 
         if x == 1 {
-          // Make sure all threads from ConcurrentMergeScheduler are done
+          // Wait for outstanding merges before checking the index.
           writer.wait_for_merges()?;
         } else {
           dir.set_random_io_exception_rate_on_open(0.0);
@@ -365,10 +360,9 @@ fn test_add_index_on_disk_full() -> Result<()> {
           writer = IndexWriter::new(directory.clone(), iwc)?;
         }
 
-        // Finally, verify index is not corrupt, and, if
-        // we succeeded, we see all docs added, and if we
-        // failed, we see either all docs or no docs added
-        // (transactional semantics):
+        // The first attempt was rolled back and the retry has not committed. After a successful
+        // call the directory reader must still see START_COUNT documents. After an error, accept
+        // either the original count or the complete import.
         dir.set_random_io_exception_rate_on_open(0.0);
         let reader = directory_reader::open(directory.clone()).map_err(|error| {
           LuceneError::illegal_state(format!(
@@ -376,6 +370,8 @@ fn test_add_index_on_disk_full() -> Result<()> {
           ))
         })?;
         let result = reader.doc_freq(&search_term)?;
+        // An I/O error can occur after all incoming documents have been added. A partial import is
+        // never acceptable.
         if success {
           if result != START_COUNT {
             return Err(LuceneError::illegal_state(format!(
@@ -396,6 +392,7 @@ fn test_add_index_on_disk_full() -> Result<()> {
           })?
           .score_docs
           .len() as i32;
+        // Even after a failed import, the hit count must agree with the document frequency.
         if success {
           if result2 != result {
             return Err(LuceneError::illegal_state(format!(
@@ -527,6 +524,7 @@ fn test_corruption_after_disk_full_during_merge() -> Result<()> {
   let mut config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   config.set_merge_scheduler(SerialMergeScheduler::new());
   config.set_reader_pooling(true);
+  // Keep fully deleted segments so the add-delete-add sequence cannot merge away the entire index.
   config.set_merge_policy(KeepFullyDeletedSegmentsMergePolicy::new(mp));
   let w = IndexWriter::new(dir.clone(), config)?;
   let mut field_types = HashMap::new();

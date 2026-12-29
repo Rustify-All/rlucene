@@ -84,6 +84,7 @@ fn test_field_infos() -> Result<()> {
   let fis2 = read_field_infos(sis.info(1).unwrap())?;
   let fis3 = read_field_infos(sis.info(2).unwrap())?;
 
+  // Exercise a densely numbered set of fields.
   let iter = fis1.iter();
   for (i, fi) in iter.enumerate() {
     assert_eq!(i, fi.number as usize);
@@ -99,6 +100,7 @@ fn test_field_infos() -> Result<()> {
   }
 
   // testing sparse FieldInfos
+  // Check lookup by both field number and name.
   assert_eq!("f0", fis2.field_info_by_number(0)?.unwrap().name);
   assert_eq!("f0", fis2.field_info_by_name("f0")?.unwrap().name);
   assert!(fis2.field_info_by_number(1)?.is_none());
@@ -109,6 +111,7 @@ fn test_field_infos() -> Result<()> {
   assert_eq!("f16", fis2.field_info_by_name("f16")?.unwrap().name);
 
   // testing empty FieldInfos
+  // Both lookups should agree when the field is missing.
   assert!(fis3.field_info_by_number(0)?.is_none());
   assert!(fis3.field_info_by_name("f0")?.is_none());
   assert_eq!(0, fis3.size());
@@ -134,6 +137,7 @@ fn test_field_attributes() -> Result<()> {
   let mut d1 = Document::new();
   d1.add(Field::new("f1", "v1", type1.clone()));
   let mut type2 = type1.clone();
+  // Changing the copied type's attributes must leave the original unchanged.
   type2.put_attribute("testKey1", "testValue2")?;
 
   writer.add_document(d1)?;
@@ -155,8 +159,8 @@ fn test_field_attributes() -> Result<()> {
 
   for fi in fis.iter() {
     match fi.name.as_str() {
-      // testKey1 can point to either testValue1 or testValueX based on the order
-      // of merge, but we see textValueX winning here since segment_2 is merged on segment_1.
+      // Merge order determines which value wins for testKey1. Here the second segment overwrites
+      // testValue1 with testValueX.
       "f1" => {
         assert_eq!(Some("testValueX".to_string()), fi.get_attribute("testKey1"));
         assert_eq!(Some("testValue2".to_string()), fi.get_attribute("testKey2"));
@@ -190,6 +194,7 @@ fn test_field_attributes_single_segment() -> Result<()> {
   type1.put_attribute("att1", "attdoc1")?;
   d1.add(Field::new("f1", "v1", type1.clone()));
 
+  // Add another field of the same name with an additional attribute.
   type1.put_attribute("att2", "attdoc1")?;
   d1.add(Field::new("f1", "v1", type1.clone()));
 
@@ -213,11 +218,13 @@ fn test_field_attributes_single_segment() -> Result<()> {
   let reader = directory_reader::open_from_writer(&writer)?;
   let fis = get_merged_field_infos(&reader)?;
 
+  // The second document must preserve the attributes introduced for f1 by the first.
   let fi1 = fis.field_info_by_name("f1")?.unwrap();
   assert_eq!(Some("attdoc1".to_string()), fi1.get_attribute("att1"));
   assert_eq!(Some("attdoc1".to_string()), fi1.get_attribute("att2"));
   assert_eq!(None, fi1.get_attribute("att3"));
 
+  // The second document supplies the initial attributes for f2.
   let fi2 = fis.field_info_by_name("f2")?.unwrap();
   assert_eq!(Some("attdoc2".to_string()), fi2.get_attribute("att4"));
 

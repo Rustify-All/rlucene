@@ -90,6 +90,8 @@ where
   let mut prev_point: Option<&Point> = None;
   for (sorted_point, reader_point) in sorted_points.iter().zip(reader.points.iter()) {
     assert_eq!(sorted_point.packed_value, reader_point.packed_value);
+    // Equal packed values must be ordered by document ID. When the input IDs already
+    // increase, a stable sort can preserve that order directly.
     if let Some(prev) = prev_point
       && reader_point.packed_value == prev.packed_value
     {
@@ -314,6 +316,8 @@ where
       }
     }
   } else {
+    // Keep indexed dimensions equal and vary only the data dimensions to exercise
+    // tie-breaking.
     let num_data_dims = config.num_dims - config.num_index_dims;
     let mut index_dims = vec![0u8; config.packed_index_bytes_length()];
     random.fill_bytes(&mut index_dims);
@@ -376,6 +380,8 @@ impl Point {
   where
     R: Rng + ?Sized,
   {
+    // Put a random byte before the packed value to catch readers that ignore its nonzero
+    // offset.
     let mut vec = vec![0u8; packed_value.len() + 1];
     vec[0] = random.random_range(0..255u8);
     vec[1..][..packed_value.len()].copy_from_slice(packed_value);

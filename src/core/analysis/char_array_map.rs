@@ -19,17 +19,18 @@ use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 
 /// A map that stores string keys as character arrays in a hash table.
+///
+/// Optimized for looking up character slices without first converting them
+/// to strings. This specialized map supports clearing for reuse, but offers
+/// no individual removal or table shrinking operation. Cloning the map
+/// preserves its case sensitivity.
 #[derive(Clone)]
 pub struct CharArrayMap<T> {
   ignore: bool,
   map: HashMap<Vec<char>, T>,
 }
 impl<T> CharArrayMap<T> {
-  /// Creates a map with enough capacity to hold `start_size` terms.
-  ///
-  /// # Arguments
-  ///
-  /// * `ignore_case` — `false` if and only if the set should be case-sensitive, otherwise `true`.
+  /// Creates an empty map. Keys are case-sensitive unless `ignore` is true.
   pub fn new(ignore: bool) -> Self {
     CharArrayMap {
       ignore,
@@ -64,6 +65,7 @@ impl<T> CharArrayMap<T> {
     self.put_all_with(v, |k| k.as_ref().chars().collect());
   }
 
+  /// Copies mappings using the string representation of each key.
   pub fn put_all_any<I, V>(&mut self, v: I)
   where
     I: IntoIterator<Item = (V, T)>,
@@ -71,19 +73,23 @@ impl<T> CharArrayMap<T> {
   {
     self.put_all_with(v, |k| k.to_string().chars().collect());
   }
+  /// Clears all entries so the map can be reused.
   pub fn clear(&mut self) {
     self.map.clear();
   }
+  /// Returns whether the `len` characters of `key` starting at `off` form a key.
   pub fn contains_key(&self, key: &[char], off: usize, len: usize) -> bool {
     let slice = &key[off..off + len];
     self.with_lookup_key(slice, |key| self.map.contains_key(key))
   }
+  /// Returns whether the string is a key in the map.
   pub fn contains_key_str(&self, key: &str) -> bool {
     self.with_str_key(key, |chars| {
       debug_assert!(chars.len() <= i32::MAX as usize);
       self.map.contains_key(chars)
     })
   }
+  /// Checks for the string representation of `key`.
   pub fn contains_key_any<V>(&self, key: &V) -> bool
   where
     V: Display,
@@ -92,6 +98,9 @@ impl<T> CharArrayMap<T> {
     self.contains_key_str(&chars)
   }
 
+  /// Adds the mapping. Case-insensitive insertion may lowercase an owned
+  /// buffer in place. The map takes ownership of the stored key so callers
+  /// cannot subsequently modify it. Borrowed keys are copied.
   pub fn put<'a, K>(&mut self, key: K, val: T) -> Option<T>
   where
     K: Into<Cow<'a, [char]>>,
@@ -103,10 +112,12 @@ impl<T> CharArrayMap<T> {
     };
     self.map.insert(chars, val)
   }
+  /// Adds a mapping for the given string.
   pub fn put_str(&mut self, key: &str, val: T) -> Option<T> {
     let key: Vec<char> = key.chars().collect();
     self.put(key, val)
   }
+  /// Adds a mapping for the string representation of `key`.
   pub fn put_any<V>(&mut self, key: &V, val: T) -> Option<T>
   where
     V: Display,
@@ -114,10 +125,12 @@ impl<T> CharArrayMap<T> {
     let key: Vec<char> = key.to_string().chars().collect();
     self.put(key, val)
   }
+  /// Returns the value mapped to the `len` characters starting at `off`.
   pub fn get(&self, key: &[char], off: usize, len: usize) -> Option<&T> {
     let slice = &key[off..off + len];
     self.with_lookup_key(slice, |key| self.map.get(key))
   }
+  /// Returns the value mapped to the characters of `key`.
   pub fn get_str(&self, key: &str) -> Option<&T> {
     self.with_str_key(key, |chars| self.map.get(chars))
   }
@@ -169,9 +182,13 @@ impl<T> CharArrayMap<T> {
   pub fn size(&self) -> usize {
     self.map.len()
   }
+  /// Gives `CharArraySet` direct access to the keys to avoid recursive iteration.
   pub(crate) fn original_keys(&self) -> impl Iterator<Item = &[char]> {
     self.map.keys().map(Vec::as_slice)
   }
+  /// Iterates efficiently over character buffers and their associated values.
+  /// Keys must remain immutable, but the value for each key can be replaced.
+  /// Copy a key before inserting it into a map with different case sensitivity.
   pub fn entry_iter(&mut self) -> impl Iterator<Item = (&Vec<char>, &mut T)> {
     self.map.iter_mut()
   }
@@ -232,6 +249,7 @@ fn norm(ignore: bool, s: &[char]) -> Cow<'_, [char]> {
     Cow::Borrowed(s)
   }
 }
+/// Returns an empty, case-sensitive map. Borrow it immutably for read-only use.
 pub fn empty_map() -> CharArrayMap<()> {
   CharArrayMap::new(false)
 }

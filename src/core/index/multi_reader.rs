@@ -40,10 +40,9 @@ use std::sync::Arc;
 /// to and deleted from an index. Clients should thus not rely on a given document
 /// having the same number between sessions.
 ///
-/// **NOTE**: [`IndexReader`] instances are completely thread safe, meaning multiple
-/// threads can call any of its methods concurrently. If your application requires
-/// external synchronization, you should **not** synchronize on the [`IndexReader`]
-/// instance; instead, use your own (non-Lucene) objects.
+/// Multiple threads can call shared methods concurrently when the concrete
+/// reader is `Sync`. If operations need additional coordination, use a
+/// separate application lock and keep it independent of reader internals.
 pub struct MultiReader<R> {
   base_composite_reader_base: BaseCompositeReaderBase<R>,
   index_reader_base: IndexReaderBase,
@@ -191,6 +190,7 @@ where
 
       match result {
         Err(error) if error.is_io_error() => {
+          // Keep closing the remaining readers and report the first I/O failure.
           if first_err.is_none() {
             first_err = Some(error);
           }
@@ -210,6 +210,8 @@ where
 
   fn get_reader_cache_helper(&self) -> Result<Option<Self::ReaderCacheHelper>> {
     let readers = self.get_sequential_sub_readers();
+    // A short-lived composite makes a poor cache key. A single sub-reader can supply its own
+    // stable key.
     if readers.len() == 1 {
       readers[0].get_reader_cache_helper()
     } else {

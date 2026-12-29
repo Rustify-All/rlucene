@@ -71,6 +71,7 @@ impl LatLonDocValuesBoxQuery {
     GeoUtils::check_longitude(min_longitude)?;
     GeoUtils::check_longitude(max_longitude)?;
 
+    // Determine whether the interval wraps before rounding can make its endpoints equal.
     let crosses_dateline = min_longitude > max_longitude;
 
     Ok(Self {
@@ -346,11 +347,13 @@ where
     for _ in 0..count {
       let value = self.values.next_value()? as u64;
       let lat = (value >> 32) as i32;
+      // Reject by latitude before unpacking the longitude.
       if lat < self.min_latitude || lat > self.max_latitude {
         continue;
       }
 
       let lon = value as u32 as i32;
+      // A wrapped box excludes only the gap between its two longitude intervals.
       if self.crosses_dateline {
         if lon > self.max_longitude && lon < self.min_longitude {
           continue;
@@ -366,6 +369,7 @@ where
   }
 
   fn match_cost(&self) -> f32 {
+    // Two latitude checks, the dateline branch and two longitude checks.
     5.0
   }
 }

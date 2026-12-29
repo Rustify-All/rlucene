@@ -76,6 +76,7 @@ where
       .ok_or_else(|| LuceneError::illegal_state("Current sub PostingsEnum is not set"))
   }
 
+  /// Creates a postings iterator that maps document IDs during a merge.
   pub(crate) fn new(
     field: Arc<str>,
     doc_maps: &Rc<Vec<DM>>,

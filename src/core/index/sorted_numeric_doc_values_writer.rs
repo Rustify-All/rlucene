@@ -174,7 +174,7 @@ pub(crate) struct SortedNumericDocValuesWriter {
   counts: Option<SortedNumericCounts>, // count of values per doc
   docs_with_field: DocsWithFieldSet,
   iw_bytes_used: SharedCounter,
-  bytes_used: i64, // this only tracks differences in 'pending' and 'pendingCounts'
+  bytes_used: i64, // RAM baseline for values, counts, doc IDs and buffered numeric values.
   field_info: Arc<FieldInfo>,
   current_doc: i32,
   current_values: smallvec::SmallVec<i64, 4>,
@@ -806,6 +806,7 @@ impl LongValues {
     let mut offsets = vec![0; max_doc];
     let mut value_builder =
       PackedLongValues::packed_long_values_builder_default(acceptable_overhead_ratio)?;
+    // Reserve offset zero for documents without values.
     let mut offset_index = 1;
     let mut doc_id;
     loop {

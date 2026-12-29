@@ -19,4 +19,6 @@ use crate::spatial3d::geom::geo_shape::GeoShape;
 
 /// A shape that supports geohashing, tests point membership and measures
 /// the distance from an exterior point to its nearest edge.
+///
+/// This API is experimental.
 pub trait GeoMembershipShape: GeoShape + GeoOutsideDistance {}

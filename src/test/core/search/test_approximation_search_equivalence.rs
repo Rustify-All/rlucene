@@ -344,6 +344,7 @@ fn test_nested_exclusion() -> Result<()> {
   bq2.add(q3.clone(), Occur::Must)?;
   let expected: Query = bq2.build().into();
 
+  // Approximate both the required and the excluded clauses.
   let mut bq3 = BooleanQueryBuilder::new();
   bq3.add(
     case.random_approximation_query(q1.clone(), &mut random),
@@ -358,6 +359,7 @@ fn test_nested_exclusion() -> Result<()> {
   bq4.add(q3.clone(), Occur::Must)?;
   case.assert_same_scores(&mut random, &expected, &bq4.build().into())?;
 
+  // Only the required clause has an approximation.
   let mut bq3 = BooleanQueryBuilder::new();
   bq3.add(
     case.random_approximation_query(q1.clone(), &mut random),
@@ -369,6 +371,7 @@ fn test_nested_exclusion() -> Result<()> {
   bq4.add(q3.clone(), Occur::Must)?;
   case.assert_same_scores(&mut random, &expected, &bq4.build().into())?;
 
+  // Only the excluded clause has an approximation.
   let mut bq3 = BooleanQueryBuilder::new();
   bq3.add(q1, Occur::Must)?;
   bq3.add(

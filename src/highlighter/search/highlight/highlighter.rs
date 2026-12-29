@@ -61,6 +61,8 @@ impl<S: Scorer, F: Formatter> Highlighter<S, F> {
 }
 
 impl<S: Scorer, F: Formatter, E: Encoder> Highlighter<S, F, E> {
+  /// Creates a highlighter with the supplied formatter, encoder and fragment scorer.
+  /// All three components are required at construction.
   pub fn with_formatter_and_encoder(formatter: F, encoder: E, fragment_scorer: S) -> Self {
     Self {
       formatter,
@@ -74,8 +76,8 @@ impl<S: Scorer, F: Formatter, E: Encoder> Highlighter<S, F, E> {
 
 impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E, G> {
   /// Highlights chosen terms in the most relevant section of the text.
-  /// Uses the field name to select the analyzer's tokenization policy, then
-  /// calls [`get_best_fragment`](Self::get_best_fragment).
+  /// Uses `analyzer` to split `text` into tokens according to the tokenization policy
+  /// for `field_name`, then calls [`get_best_fragment`](Self::get_best_fragment).
   ///
   /// Returns `None` when no terms are found. An end offset beyond the text's
   /// length causes an [`InvalidTokenOffsetsError`](super::InvalidTokenOffsetsError).
@@ -110,9 +112,9 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
   }
 
   /// Highlights chosen terms in the most relevant sections of the text.
-  /// The analyzer uses the field name to split the text into chunks.
-  /// Calls [`get_best_fragments`](Self::get_best_fragments) to return up to
-  /// `max_num_fragments` highlighted fragments.
+  /// Uses `analyzer` to split `text` into chunks for `field_name`, then calls
+  /// [`get_best_fragments`](Self::get_best_fragments). Returns zero to
+  /// `max_num_fragments` highlighted fragments, treating limits below one as one.
   ///
   /// An end offset beyond the text's length causes an
   /// [`InvalidTokenOffsetsError`](super::InvalidTokenOffsetsError).
@@ -130,7 +132,8 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
   /// Highlights chosen terms in the most relevant sections of the text.
   /// After accumulating hit statistics across chunks, returns the highest-scoring
   /// fragments in score order. Contiguous fragments are merged in their original
-  /// order to improve readability. Returns up to `max_num_fragments` fragments.
+  /// order to improve readability. Returns zero to `max_num_fragments` fragments,
+  /// treating limits below one as one.
   ///
   /// An end offset beyond the text's length causes an
   /// [`InvalidTokenOffsetsError`](super::InvalidTokenOffsetsError).
@@ -156,7 +159,7 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
 
   /// Low-level API for the most relevant formatted sections of the document.
   /// This is public to expose score information held in [`TextFragment`]s.
-  /// Thanks to Jason Calabrese for helping redefine the interface.
+  /// Thanks to Jason Calabrese for helping redesign this API.
   ///
   /// Accepts either a stream or a mutable borrow of one. The highlighter ends
   /// and closes the stream selected by the scorer after processing.
@@ -164,8 +167,8 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
   /// [`HighlighterInput::from_term_vector`](super::highlighter_input::HighlighterInput::from_term_vector)
   /// to let the scorer query the full term vector.
   ///
-  /// An end offset beyond the text's length causes an
-  /// [`InvalidTokenOffsetsError`](super::InvalidTokenOffsetsError).
+  /// Returns an error for low-level I/O failures. A token end offset beyond
+  /// the text's length causes an [`InvalidTokenOffsetsError`](super::InvalidTokenOffsetsError).
   pub fn get_best_text_fragments<TS: HighlighterStream>(
     &mut self,
     token_stream: TS,
@@ -194,7 +197,7 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
     let mut frag_queue = FragmentQueue::with_size(max_num_fragments)?;
 
     let (original_stream, mut token_stream) = streams;
-    // Java keeps termAtt and offsetAtt from before init. A replay filter
+    // Keep the term and offset attributes from before initialization. A replay filter
     // exposes those same attributes. An independent stream keeps the original
     // attributes available separately for the offset checks.
     let original_attributes = original_stream
@@ -300,6 +303,8 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
           self.fragment_scorer.get_token_score(attributes)?,
           attributes,
         )?;
+        // Earlier byte-based stopping condition, left disabled.
+        // if last_end_offset > max_doc_bytes_to_analyze { break; }
         next = token_stream.increment_token()?;
       }
       doc_frags[current_frag].set_score(self.fragment_scorer.get_fragment_score());
@@ -340,9 +345,12 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
 
       // Sort the most relevant sections of the text.
       for current_frag in doc_frags {
-        // Before Christoph Goller's 11 September 2003 fix to PriorityQueue,
-        // put/pop maintained a minimum score manually. Use insert_with_overflow
-        // for the corrected queue.
+        // Lucene versions before 11 September 2003 lacked queue insertion with
+        // overflow. For those versions only, the fallback was to put each fragment
+        // scoring at least min_score into the queue. If it exceeded max_num_fragments,
+        // pop the lowest score and reset min_score from the new top.
+        // Christoph Goller's PriorityQueue fix on that date made this workaround
+        // incorrect. Use insert_with_overflow with the corrected queue.
         frag_queue.insert_with_overflow(current_frag.with_marked_up_text(Rc::clone(&new_text)))?;
       }
 
@@ -368,19 +376,19 @@ impl<S: Scorer, F: Formatter, E: Encoder, G: Fragmenter<S>> Highlighter<S, F, E,
       Ok(frag.into_iter().flatten().collect())
     }));
 
-    // The original finally ignores exceptions from end and close. If end
+    // Ignore errors from ending and closing the stream. If end
     // fails, close is skipped. A panic still propagates.
     let _ = token_stream.end().and_then(|()| token_stream.close());
     unwrap_caught_result!(result)
   }
 
-  /// Merges score-sorted fragments that were contiguous in the original
+  /// Takes `frag` in descending score order and merges fragments contiguous in the original
   /// text, preserving their original text order for readability. The lower
   /// scoring fragment's slot becomes `None`.
   fn merge_contiguous_fragments(frag: &mut [Option<TextFragment>]) -> Result<()> {
     if frag.len() > 1 {
       loop {
-        let mut merging_still_being_done = false;
+        let mut merging_still_being_done = false; // Reset the loop control flag.
         // For each fragment scan the others for contiguous blocks.
         for i in 0..frag.len() {
           if frag[i].is_none() {

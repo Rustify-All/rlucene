@@ -19,7 +19,7 @@ use crate::core::util::error::lucene_error::Result;
 use crate::core::util::intro_sorter::IntroSorter;
 use crate::core::util::sorter::Sorter;
 
-/// An [`IntroSorter`] for object arrays.
+/// An [`IntroSorter`] for mutable slices.
 ///
 /// # Note
 /// This is an internal API.
@@ -30,6 +30,7 @@ pub(crate) struct ArrayIntroSorter<'a, T, C> {
 }
 
 impl<'a, T, C> ArrayIntroSorter<'a, T, C> {
+  /// Creates an introsort adapter for the given slice and comparator.
   pub fn new(arr: &'a mut [T], comparator: C) -> ArrayIntroSorter<'a, T, C> {
     ArrayIntroSorter {
       arr,

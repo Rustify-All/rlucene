@@ -35,7 +35,9 @@ use crate::core::util::fixed_bit_set::FixedBitSet;
 use crate::core::util::{HasIdentity, LATEST, StringHelper};
 use crate::test_framework::core::util::test_util::TestUtil;
 
+/// Shared checks for a codec’s live documents format.
 pub trait BaseLiveDocsFormatTestCase {
+  /// Returns the codec under test.
   fn get_codec(&self) -> Result<Codecs> {
     Ok(codec::get_default())
   }
@@ -88,6 +90,7 @@ pub trait BaseLiveDocsFormatTestCase {
   where
     R: Rng + ?Sized,
   {
+    // Get the format directly from the test codec without replacing the global default.
     let codec = self.get_codec()?;
     let format = codec.live_docs_format();
     let mut live_docs = FixedBitSet::new(max_doc);
@@ -115,6 +118,7 @@ pub trait BaseLiveDocsFormatTestCase {
         live_docs.set(set_bit)?;
       }
     }
+    // Also exercise a live-docs implementation other than FixedBitSet.
     let bits = if fixed_bit_set {
       TestBitsEnum::Fixed(live_docs)
     } else {

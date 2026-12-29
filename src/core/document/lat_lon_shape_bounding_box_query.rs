@@ -66,7 +66,7 @@ impl LatLonShapeBoundingBoxQuery {
   }
 
   fn create_component2d(geometries: &[Rectangle]) -> Result<QueryComponent2D<Rectangle>> {
-    // TODO: this isn't actually used by the query so maybe we can just return null?
+    // TODO: Could the query skip constructing this unused component?
     lat_lon_geometry::create(std::slice::from_ref(&geometries[0]))
   }
 }

@@ -91,8 +91,8 @@ struct TestIntervals {
 }
 
 impl TestIntervals {
-  // Rust's test harness has no class teardown hook. Scope the Java fixture to
-  // one test so filtered runs also close their reader and directory.
+  // Scope the fixture to one test so even a filtered run closes its
+  // reader and directory without depending on a shared teardown hook.
   fn setup_index() -> Result<Self> {
     let analyzer = StandardAnalyzer::new();
     let mut field_type = FieldType::from_ref(&*TYPE_STORED)?;
@@ -135,7 +135,8 @@ impl TestIntervals {
     )
   }
 
-  /// Each document has an array of (start, end) pairs for its expected intervals.
+  /// `expected_intervals` is indexed by document ID. Each inner slice lists
+  /// alternating start and end positions for that document's expected intervals.
   fn check_intervals<S: IntervalsSource + std::fmt::Display>(
     &self,
     source: &S,
@@ -210,8 +211,8 @@ impl TestIntervals {
             assert!(mi.is_none(), "Expected null matches iterator on doc {id}");
           }
         } else {
-          // Assume empty matches if the expected array of IDs is shorter
-          // than the number of docs.
+          // If the expected array is shorter than the document count, treat
+          // omitted trailing documents as having no matches.
           if expected_intervals.len() > id {
             assert_eq!(0, expected_intervals[id].len());
           }
@@ -234,8 +235,7 @@ fn check_visits<S: IntervalsSource>(
     actual_terms: HashSet<String>,
     visited_sources: usize,
   }
-  // Keep dispatching get_sub_visitor through the same visitor at every depth,
-  // as Java's default implementation returns this for positive clauses.
+  // Forward positive clauses to the same visitor state at every depth.
   struct Visitor<'a>(Option<&'a mut Visits>);
   impl QueryVisitor for Visitor<'_> {
     type SubVisitor<'a>
@@ -375,9 +375,8 @@ fn test_extends() -> Result<()> {
     .get_matches(&source, 6, "field2")?
     .expect("expected mi");
 
-  // LUCENE-10229: we can't report offsets for the "extended" position range because this
-  // information
-  // is not available from term positions index alone. Report the truth (-1 - not available).
+  // LUCENE-10229. Indexed term positions alone cannot determine offsets
+  // for the extended range. Report both offsets as unavailable (-1).
   assert_match(&mut mi, 2, 5, -1, -1)?;
   test.teardown_index()
 }
@@ -636,9 +635,8 @@ fn test_unordered_with_repeats_and_max_gaps() -> Result<()> {
 #[test]
 fn test_interval_disjunction_to_string_stability() -> Result<()> {
   let test = TestIntervals::setup_index()?;
-  // Sanity check that the subclauses of a disjunction are presented in sorted
-  // order via toString(). The exact order is irrelevant, but stability makes
-  // the output more useful for external comparisons across runs.
+  // Check that to_string() sorts the clauses of a disjunction. Any stable
+  // order would allow external comparisons across runs and platforms.
   let mut rng = random();
   let size = rng.random_range(0..22u8) + 4; // ensure a reasonably large minimum number of clauses
   let mut terms = (0..size)
@@ -646,9 +644,9 @@ fn test_interval_disjunction_to_string_stability() -> Result<()> {
     .collect::<Vec<_>>();
   let expected = format!("or({})", terms.join(","));
 
-  // Shuffling should not matter in Java because the disjunction subSources
-  // are destined for a HashMap and will be reordered anyway. It might matter
-  // if the internal implementation of DisjunctionIntervalsSource changes.
+  // Shuffle the input to verify that the display order stays independent
+  // of insertion order. This should hold for both the current vector of
+  // sub-sources and an unordered collection.
   terms.shuffle(&mut rng);
   let source = Intervals::or(terms.into_iter().map(Intervals::term));
   assert_eq!(expected, source.to_string());
@@ -1202,7 +1200,7 @@ fn test_min_should_match2() -> Result<()> {
   assert_match(&mut subs, 0, 0, 0, 5)?;
   assert_match(&mut subs, 4, 4, 22, 27)?;
   assert!(!subs.next()?);
-  assert_match(&mut mi, 1, 5, 6, 31)?; // contains "river" and unordered("alph", "run")
+  assert_match(&mut mi, 1, 5, 6, 31)?; // contains "river" and unordered("alph", "ran")
   let mut subs = mi.get_sub_matches()?.expect("expected subs");
   assert_match(&mut subs, 1, 1, 6, 10)?;
   assert_match(&mut subs, 4, 4, 22, 27)?;
@@ -1523,7 +1521,7 @@ fn test_regexp() -> Result<()> {
 #[test]
 fn test_fuzzy_term() -> Result<()> {
   let test = TestIntervals::setup_index()?;
-  let source = Intervals::fuzzy_term("kot", 1)?; // matches 'pot'
+  let source = Intervals::fuzzy_term("kot", 1)?; // matches both "hot" and "pot"
   test.check_intervals(
     &source,
     "field1",

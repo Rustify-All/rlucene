@@ -46,6 +46,8 @@ struct TestGeoExactCircle;
 /// Construct a variety of circles to see how many actual planes are involved.
 #[test]
 fn test_exact_circle() -> Result<()> {
+  // Vary the latitude to exercise the plane construction. Check containment at the equator and the
+  // north pole.
   let c = GeoExactCircle::new(Arc::clone(&WGS84), 0.0, 0.0, 0.1, 1e-6)?;
   let mut gp = GeoPoint::new(&WGS84, 0.0, 0.2)?;
   assert!(!c.is_within_vector(&gp)?);
@@ -166,7 +168,7 @@ fn check_bearing_point(
 #[test]
 fn test_exact_circle_bounds() -> Result<()> {
   let center = GeoPoint::new(&WGS84, 0.0, 0.0)?;
-  // Construct four cardinal points, and then we'll build the first two planes.
+  // Use the points at the four cardinal bearings as reference bounds for the exact circle.
   let north_point = WGS84.surface_point_on_bearing(&center, 1.0, 0.0)?;
   let south_point = WGS84.surface_point_on_bearing(&center, 1.0, PI)?;
   let east_point = WGS84.surface_point_on_bearing(&center, 1.0, PI * 0.5)?;
@@ -201,7 +203,7 @@ fn test_exact_circle_bounds() -> Result<()> {
 /// Check a large valid circle before trying a radius beyond the WGS84 limit.
 #[test]
 fn exact_circle_large_test() -> Result<()> {
-  // Should not throw an exception.
+  // Construction should succeed.
   GeoCircleFactory::make_exact_geo_circle(
     Arc::new(PlanetModel::new(0.99, 1.05)?),
     0.25 * PI,
@@ -209,7 +211,7 @@ fn exact_circle_large_test() -> Result<()> {
     0.35 * PI,
     1e-12,
   )?;
-  // Should throw an exception.
+  // Construction should return an error.
   let error =
     GeoCircleFactory::make_exact_geo_circle(Arc::clone(&WGS84), 0.25 * PI, 0.0, 0.9996 * PI, 1e-12)
       .unwrap_err();
@@ -262,7 +264,7 @@ fn test_random_lucene_8054() -> Result<()> {
       GeoAreaShapeEnum::GeoExactCircle(circle) => GeoCircleEnum::GeoExactCircle(circle),
       _ => panic!("expected a circle"),
     };
-    // New radius, a bit smaller than the generated one!
+    // Shrink the radius by a random fraction of up to one percent.
     let radius = circle1.get_radius() * (1.0 - 0.01 * random.random::<f64>());
     // Circle with the same center and new radius.
     let circle2 = GeoCircleFactory::make_exact_geo_circle(
@@ -330,11 +332,11 @@ fn test_lucene_8056() -> Result<()> {
 /// Regression case for concentric circles with nearby edges.
 #[test]
 fn test_exact_circle_lucene_8054() -> Result<()> {
-  // [junit4]    > Throwable #1: java.lang.AssertionError: circle1: GeoExactCircle:
+  // Failing pair of exact circles on WGS84. First circle
   // {planetmodel=PlanetModel.WGS84, center=[lat=-1.2097332228999564,
   // lon=0.749061883738567([X=0.25823775418663625, Y=0.2401212674846636, Z=-0.9338185278804293])],
   //  radius=0.20785254459485322(11.909073566339822), accuracy=6.710701666727661E-9}
-  // [junit4]    > circle2: GeoExactCircle: {planetmodel=PlanetModel.WGS84,
+  // Second circle {planetmodel=PlanetModel.WGS84,
   // center=[lat=-1.2097332228999564, lon=0.749061883738567([X=0.25823775418663625,
   // Y=0.2401212674846636, Z=-0.9338185278804293])],
   // radius=0.20701584142315682(11.861134005896407), accuracy=1.0E-5}
@@ -359,6 +361,7 @@ fn test_exact_circle_lucene_8054() -> Result<()> {
 /// Circle planes are convex.
 #[test]
 fn test_lucene_8065() -> Result<()> {
+  // Check that the convex plane approximation preserves the overlap between these circles.
   let circle1 = GeoCircleFactory::make_exact_geo_circle(
     Arc::clone(&WGS84),
     0.03186456479560385,

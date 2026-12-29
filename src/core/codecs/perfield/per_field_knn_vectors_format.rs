@@ -374,6 +374,7 @@ where
           })?;
           let segment_suffix =
             get_full_segment_suffix(&read_state.segment_suffix, format_name, suffix);
+          // Open each format and suffix combination once and share it across its fields.
           let reader = match formats.entry(segment_suffix) {
             Entry::Occupied(entry) => Arc::clone(entry.get()),
             Entry::Vacant(entry) => {

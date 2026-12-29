@@ -39,6 +39,10 @@ use std::sync::Arc;
 ///
 /// Each member supplies its own distance to an exterior point. A point within
 /// any member belongs to the composite, even if it lies outside all the others.
+///
+/// The type `T` determines which membership shapes the composite can hold.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct GeoBaseCompositeMembershipShape<T: GeoMembershipShape> {
   /// The planet model and the ordered members used for both tests.
@@ -53,7 +57,7 @@ impl<T: GeoMembershipShape> GeoBaseCompositeMembershipShape<T> {
     }
   }
 
-  /// Reads the members on the supplied planet, checking each against `T`.
+  /// Reads the members from `input_stream` on the supplied planet, checking each against `T`.
   pub fn read<R: Read + ?Sized>(
     planet_model: Arc<PlanetModel>,
     input_stream: &mut R,

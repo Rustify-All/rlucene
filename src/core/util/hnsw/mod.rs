@@ -14,6 +14,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Hierarchical navigable small-world graphs for efficient approximate
+//! nearest-neighbor searches over high-dimensional vectors.
+//!
+//! The original single-layer graph is a special case of the hierarchy.
+//! Layer zero contains every node. Higher layers contain subsets of the nodes.
+
 pub mod blocking_float_heap;
 pub mod closeable_random_vector_scorer_supplier;
 pub(crate) mod dummy;

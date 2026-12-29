@@ -49,7 +49,7 @@ static FIELD_TYPES: [OnceLock<FieldType>; MAX_INDEX_DIMENSIONS] =
 /// Finding all documents within an N-dimensional shape or range at search time is efficient.
 /// Multiple values for the same field in one document is allowed.
 ///
-/// This field defines static factory methods for creating common queries:
+/// Use the following associated functions to build queries.
 ///
 /// * [`new_exact_query`](Self::new_exact_query) for matching an exact 1D point.
 /// * [`new_set_query`](Self::new_set_query) for matching a set of 1D values.
@@ -230,6 +230,7 @@ impl IntPoint {
     T: Into<String>,
     V: Into<Vec<i32>>,
   {
+    // Sort the owned vector so a borrowed input slice retains its original order.
     let mut sorted_values = values.into();
     sorted_values.sort_unstable();
 

@@ -31,10 +31,10 @@ use crate::test_framework::core::analysis::mock_tokenizer::MockTokenizer;
 use crate::test_framework::core::search::asserting_query::AssertingQuery;
 use crate::test_framework::core::util::lucene_test_case::random;
 
+/// Tests how `QueryParser` handles analyzers that return more than one token
+/// per position or tokens with a position increment greater than one.
 #[allow(dead_code)] // for quick search
 struct TestMultiAnalyzer;
-// Tests how QueryParser handles analyzers that return more than one token per
-// position or tokens with a position increment greater than one.
 
 #[test]
 fn test_multi_analyzer() -> Result<()> {
@@ -426,8 +426,8 @@ impl ClassicQueryParser for DumbQueryParser {
     input.top_level_query(self, field)
   }
 
-  /// Wraps the base version to hide the concrete query type while preserving
-  /// its string representation, as Java's DumbQueryWrapper does.
+  /// Wraps the result in an `AssertingQuery` to hide its concrete query type
+  /// while preserving its string representation.
   fn get_field_query(
     &self,
     field: Option<&str>,

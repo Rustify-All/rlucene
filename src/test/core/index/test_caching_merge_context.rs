@@ -60,6 +60,7 @@ fn test_num_deletes_to_merge() -> Result<()> {
     1
   );
 
+  // Increment the underlying mock's counter directly.
   MergeContext::<crate::core::store::dummy::dummy_directory::DummyDirectory>::num_deletes_to_merge(
     &merge_context,
     &dummy_commit_info,
@@ -72,6 +73,7 @@ fn test_num_deletes_to_merge() -> Result<()> {
   );
 
   let v2 = MergeContext::<crate::core::store::dummy::dummy_directory::DummyDirectory>::num_deletes_to_merge(&caching_merge_context, &dummy_commit_info)?;
+  // The cached context must still return the original value.
   assert_eq!(v2, 1);
 
   {

@@ -85,9 +85,10 @@ fn test_max_byte_norms() -> Result<()> {
   dir.close()?;
   Ok(())
 }
+// TODO: Exercise missing norms by adding, deleting and merging documents.
 pub fn build_index(dir: Arc<DirEnum>, random: &mut StdRng) -> Result<()> {
   let mut analyzer = MockAnalyzer::new(random);
-  // we need at least 3 for maxTokenLength otherwise norms are messed up
+  // Keep even three-digit values in one token so the token count used for norms stays correct.
   analyzer.set_max_token_length(TestUtil::next_int(random, 3, MAX_TERM_LENGTH));
 
   let provider = MySimProvider;

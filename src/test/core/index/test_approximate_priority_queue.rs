@@ -93,6 +93,7 @@ fn test_collision() {
   pq.add(2, 2);
   pq.add(1, 1);
   pq.add(0, 0);
+  // Three has the same number of leading zero bits as two, so both share a bucket.
   pq.add(3, 3);
 
   assert!(!pq.is_empty());
@@ -125,6 +126,7 @@ fn test_collision_poll_with_predicate() {
   pq.add(2, 2);
   pq.add(1, 1);
   pq.add(0, 0);
+  // Three has the same number of leading zero bits as two, so both share a bucket.
   pq.add(3, 3);
 
   assert_eq!(Some(1), pq.poll(|x| *x % 2 == 1));

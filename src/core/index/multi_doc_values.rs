@@ -210,6 +210,8 @@ impl MultiDocValues {
       field.to_string(),
     ))))
   }
+  /// Returns sorted numeric values across a reader, merging leaves on demand.
+  /// For faster access, read each leaf with `LeafReader::get_sorted_numeric_doc_values`.
   pub fn get_sorted_numeric_values<IR>(
     reader: IR,
     field: &str,

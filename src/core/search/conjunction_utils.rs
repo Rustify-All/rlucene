@@ -14,4 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Conjunctions of document iterators are built by ConjunctionDISI.
+// ConjunctionTwoPhaseIterator checks candidates against the individual
+// two-phase predicates.
 pub struct ConjunctionUtils;

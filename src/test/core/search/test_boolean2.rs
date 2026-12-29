@@ -61,6 +61,8 @@ use parking_lot::RwLock;
 #[allow(dead_code)] // for quick search
 pub struct TestBoolean2;
 const FIELD: &str = "field";
+/// Number of extra documents with a value in `field2` in the larger copy
+/// of the index.
 const NUM_EXTRA_DOCS: usize = 6000;
 const DOC_FIELDS: [&str; 4] = [
   "w1 w2 w3 w4 w5",
@@ -74,7 +76,9 @@ pub struct TestBoolean2Context {
     crate::test_framework::core::util::DefaultIndexSearchCRShared<SearchSimilarity>,
   pub big_searcher: DefaultIndexSearchCR,
   pub mul_factor: usize,
+  /// Empty documents inserted before the first test document in the main index.
   pub pre_filler_docs: usize,
+  /// Empty documents inserted after each test document in the main index.
   pub num_filler_docs: usize,
 }
 static CONTEXT: LazyLock<RwLock<TestBoolean2Context>> = LazyLock::new(|| {
@@ -94,6 +98,7 @@ fn set_up<R>(random: &mut R) -> Result<TestBoolean2Context>
 where
   R: Rng + ?Sized,
 {
+  // Alternate between adjacent matches and a full Boolean scorer window of filler documents.
   let num_filler_docs = if random.random_bool(0.5) { 0 } else { SIZE };
   let pre_filler_docs = TestUtil::next_usize(random, 0, num_filler_docs / 2);
 
@@ -112,9 +117,11 @@ where
 
   let analyzer = MockAnalyzer::new(random);
   let mut iwc = new_index_writer_config_with_analyzer(random, analyzer)?;
+  // Use the default codec to keep this large randomized test affordable.
   iwc.set_codec(TestUtil::get_default_codec());
   iwc.set_merge_policy(new_log_merge_policy(random)?);
   let writer = RandomIndexWriter::with_config(random, directory.clone(), iwc);
+  // Keep the large index small by omitting stored text, norms and term vectors.
   let mut ft = FieldType::from_ref(&*crate::core::document::text_field::TYPE_NOT_STORED)?;
   ft.set_omit_norms(true)?;
 
@@ -150,6 +157,7 @@ where
     new_directory_shared(random)?
   };
 
+  // TODO: Simplify the file-by-file copy used to build the single-segment index.
   for file_name in directory.list_all()? {
     if file_name.starts_with("extra") {
       continue;
@@ -183,6 +191,7 @@ where
       searcher.get_similarity(),
     )?;
 
+  // Start the large index from another copy of the original.
   let dir2 = copy_of(random, directory.as_ref())?;
 
   // First multiply small test index:
@@ -274,6 +283,7 @@ where
 {
   let mut exp_doc_nrs = std::borrow::Cow::Borrowed(exp_doc_nrs);
 
+  // Account for leading fillers and the gap between each pair of expected hits.
   if ctx.num_filler_docs > 0 {
     for doc in exp_doc_nrs.to_mut() {
       *doc = ctx.pre_filler_docs as i32 + ((ctx.num_filler_docs as i32 + 1) * *doc);
@@ -282,6 +292,8 @@ where
   let top_docs_to_check = at_least_usize(random, 1000);
   let total_hits_threshold = i32::MAX as usize;
 
+  // An asserting searcher may pick the native bulk scorer or wrap an ordinary scorer. Run twice
+  // to check both paths agree.
   let collector_manager =
     TopScoreDocCollectorManager::new(top_docs_to_check, total_hits_threshold)?;
   let hits1 = ctx
@@ -298,6 +310,7 @@ where
 
   CheckHits::check_hits_query(&query, &hits1, &hits2, &exp_doc_nrs)?;
 
+  // With no deletions, merging to one segment should preserve both doc IDs and scores.
   let collector_manager =
     TopScoreDocCollectorManager::new(top_docs_to_check, total_hits_threshold)?;
   let top_docs = ctx
@@ -307,11 +320,13 @@ where
 
   CheckHits::check_hits_query(&query, &hits1, hits2, &exp_doc_nrs)?;
 
+  // The number of matches should scale with the number of copies.
   assert_eq!(
     ctx.mul_factor * top_docs.total_hits.value(),
     ctx.big_searcher.count(query.clone())? as usize
   );
 
+  // Repeat the scorer comparison on the large index.
   let collector_manager =
     TopScoreDocCollectorManager::new(top_docs_to_check, total_hits_threshold)?;
   let hits1 = ctx
@@ -326,6 +341,8 @@ where
     .search_with_collector_manager(query.clone(), &collector_manager)?
     .score_docs;
 
+  // The large index contains duplicates, so compare the runs directly without using the small
+  // index's expected IDs.
   CheckHits::check_equal(&query, &hits1, &hits2)?;
   Ok(())
 }
@@ -466,6 +483,7 @@ fn test_random_queries() -> Result<()> {
   let mut q1: Option<Query> = None;
 
   let result = (|| -> Result<()> {
+    // Increase the number of random queries for more thorough coverage.
     let num = at_least_usize(&mut random, 3);
     for _ in 0..num {
       let level = random.random_range(0..3);
@@ -482,9 +500,12 @@ fn test_random_queries() -> Result<()> {
       let query: Query = built.into();
       q1 = Some(query.clone());
 
+      // Sort by doc ID so small differences in floating-point scores cannot reorder the hits.
       let sort = Sort::get_index_order()?;
 
       QueryUtils::check_from_searcher(&mut random, query.clone(), &ctx.searcher)?;
+      // Run the costly query checks on the small reader with the large searcher's random
+      // similarity. A separate searcher leaves the original similarity intact.
       let random_similarity = ctx.big_searcher.get_similarity();
       let random_searcher = crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(ctx.searcher.get_index_reader().clone(), random_similarity)?;
       let random_check_result = catch_unwind(AssertUnwindSafe(|| {
@@ -495,6 +516,7 @@ fn test_random_queries() -> Result<()> {
         Err(payload) => resume_unwind(payload),
       }
 
+      // Compare successive runs that may use different randomized scorers.
       let cm = TopFieldCollectorManager::new(sort.clone(), 1000, 1)?;
       let hits1 = ctx
         .searcher
@@ -518,6 +540,7 @@ fn test_random_queries() -> Result<()> {
         ctx.big_searcher.count(q3.build())? as usize
       );
 
+      // Repeat the agreement check with the large searcher.
       let cm = TopFieldCollectorManager::new(sort.clone(), mul_factor, 1)?;
       let hits1 = ctx
         .big_searcher
@@ -533,6 +556,7 @@ fn test_random_queries() -> Result<()> {
 
   if let Err(e) = result {
     if let Some(query) = q1 {
+      // Include the failing random query for reproduction.
       println!("failed query: {:?}", query);
     }
     return Err(e);

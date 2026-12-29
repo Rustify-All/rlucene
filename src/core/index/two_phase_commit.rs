@@ -32,9 +32,8 @@ pub trait TwoPhaseCommit {
   /// storage.
   fn commit(&self) -> Result<i64>;
 
-  /// Discards any changes that have occurred since the last commit. In a
-  /// 2-phase commit algorithm, where one of the objects failed to
-  /// [`TwoPhaseCommit::commit`] or [`TwoPhaseCommit::prepare_commit`], this
-  /// method is used to roll all other objects back to their previous state.
+  /// Discards all changes since the last commit. When a participant fails
+  /// during [`Self::prepare_commit`] or [`Self::commit`], the coordinator calls
+  /// this method to restore the other participants to their previous state.
   fn rollback(&self) -> Result<()>;
 }

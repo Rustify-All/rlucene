@@ -203,6 +203,7 @@ fn test_basics() -> Result<()> {
 }
 
 #[derive(Clone)]
+/// Reference range used to validate queries on `FloatRange` fields.
 pub(crate) struct FloatTestRange {
   pub(crate) base: RangeBase,
   pub(crate) min: Vec<f32>,
@@ -283,6 +284,7 @@ impl Range for FloatTestRange {
 
   fn is_within(&self, other: &Self) -> bool {
     for d in 0..self.min.len() {
+      // A single outlying endpoint in any dimension rules out being within the other range.
       if !(self.min[d] >= other.min[d] && self.max[d] <= other.max[d]) {
         return false;
       }
@@ -292,6 +294,7 @@ impl Range for FloatTestRange {
 
   fn contains(&self, other: &Self) -> bool {
     for d in 0..self.min.len() {
+      // The other range must fit inside this one along every dimension.
       if !(self.min[d] <= other.min[d] && self.max[d] >= other.max[d]) {
         return false;
       }

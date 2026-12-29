@@ -39,8 +39,11 @@ use std::sync::Arc;
 
 /// Writes dimensional values
 pub struct Lucene90PointsWriter<O> {
+  /// Output for the packed points in BKD leaf blocks.
   data_out: O,
+  /// Output for field numbers and BKD tree metadata.
   meta_out: O,
+  /// Output for the packed BKD tree index.
   index_out: O,
   max_points_in_leaf_node: usize,
   max_mb_sort_in_heap: f64,
@@ -109,6 +112,8 @@ where
               self.meta_out.write_int(field_info.number)?;
               writer.write_index(&mut self.meta_out, Some(&mut self.index_out), &finalizer)
             },
+            // All points may have been deleted during the merge. In that case there is no index
+            // to write for the field.
             None => Ok(()),
           }
         },
@@ -396,6 +401,8 @@ where
 
       // Worst case total maximum size (if none of the points are deleted).
       let mut total_max_size = 0usize;
+      // Resolve by name in each source. The merged field number may identify a different field
+      // in that segment.
       for (i, reader) in merge_state.points_readers.iter().enumerate() {
         if let Some(reader) = reader.as_ref()
           && let Some(reader_field_info) =

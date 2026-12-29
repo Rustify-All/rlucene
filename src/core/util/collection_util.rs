@@ -23,6 +23,7 @@ use std::collections::HashMap;
 pub struct CollectionUtil;
 
 impl CollectionUtil {
+  /// Creates a hash map with capacity for at least `size` entries without resizing.
   #[allow(dead_code)]
   pub fn new_hashmap<K, V>(size: usize) -> HashMap<K, V> {
     let capacity = ((size as f32) / 0.75f32 + 1f32) as usize;

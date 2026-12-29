@@ -52,6 +52,8 @@ use std::sync::atomic::AtomicI32;
 /// - Instances of this structure are accessed either via a private instance on
 ///   `DocumentWriterPerThread`, or while holding the `DocumentsWriterDeleteQueue` lock.
 pub(crate) struct BufferedUpdates {
+  // Mutations are either local to one indexing thread or serialized by the delete queue for its
+  // global buffer.
   pub(crate) num_field_updates: AtomicI32,
   pub delete_terms: DeletedTerms,
   pub(crate) delete_queries: HashMap<Query, i32>,
@@ -182,15 +184,8 @@ impl BufferedUpdates {
   pub(crate) fn add_term(&mut self, term: &Term, doc_id_upto: i32) -> Result<()> {
     let current = self.delete_terms.get(term)?;
     if current != -1 && doc_id_upto < current {
-      // Only record the new number if it's greater than the
-      // current one.
-      // This is important because if multiple
-      // threads are replacing the same doc at nearly the
-      // same time, it's possible that one thread that got a
-      // higher docID is scheduled before the other
-      // threads.
-      // If we blindly replace than we can
-      // incorrectly get both docs indexed.
+      // Concurrent replacements of one term may arrive out of document ID order.
+      // Keep the highest delete limit. Lowering it could leave both versions indexed.
       return Ok(());
     }
     self.delete_terms.put(term, doc_id_upto)
@@ -202,6 +197,8 @@ impl BufferedUpdates {
       return Ok(());
     }
     let old_size = size_of_hash_map(&self.delete_queries);
+    // An existing query only changes its limit. Charge for the query itself on the first
+    // insertion.
     self.delete_queries.insert(query.clone(), doc_id_upto);
     self.bytes_used.add_and_get(
       size_of_hash_map(&self.delete_queries)
@@ -402,6 +399,7 @@ impl DeletedTerms {
     }
     Ok(())
   }
+  /// Exposes the backing pool for tests.
   #[cfg(test)]
   pub(crate) fn get_pool(&self) -> &ByteBlockPool {
     &self.pool

@@ -77,6 +77,7 @@ impl BaseMergePolicyTestCase for TestNoMergePolicy {
     D: Directory,
     CR: CodecReader,
   {
+    // A policy that disables merges should never produce a merge to inspect.
     Err(LuceneError::unreachable("should never happen"))
   }
 }
@@ -123,6 +124,8 @@ fn test_no_merge_policy() -> Result<()> {
 fn test_final_singleton() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
+// The Java test checks for inherited merge-policy methods that could silently
+// re-enable merging. Its reflection checks omit unrelated root-type methods.
 #[test]
 #[ignore = "Java-only: Rust trait implementation completeness is checked statically"]
 fn test_methods_overridden() -> Result<()> {
@@ -143,6 +146,7 @@ mod base_merge_policy_test_case_tests {
   fn test_simulate_append_only() -> Result<()> {
     run_case(|case, random| {
       let mp = case.merge_policy::<FakeDirectory, _>(random);
+      // Limit the workload because the policy never consolidates flushed segments.
       case.do_test_simulate_append_only(
         random,
         &mp,
@@ -156,6 +160,7 @@ mod base_merge_policy_test_case_tests {
   fn test_simulate_updates() -> Result<()> {
     run_case(|case, random| {
       let mp = case.merge_policy::<FakeDirectory, _>(random);
+      // Use a smaller update workload for the same reason. No merges reclaim deletions.
       case.do_test_simulate_updates(random, &mp, Arc::new(FakeDirectory::new()), 100_000, 10_000)
     })
   }

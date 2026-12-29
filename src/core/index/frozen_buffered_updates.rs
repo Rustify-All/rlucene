@@ -88,7 +88,7 @@ pub(crate) struct FrozenBufferedUpdates {
   pub(crate) bytes_used: i32,
   // assigned by BufferedUpdatesStream once pushed
   del_gen: i64,
-  // SegmentInfo ID in SegmentCommitInfo
+  // A segment-private packet names the only segment it targets. Global packets use None.
   pub(crate) private_segment: Option<Arc<str>>,
 }
 
@@ -110,6 +110,8 @@ impl FrozenBufferedUpdates {
     let delete_terms = builder.finish();
 
     let mut delete_queries = Vec::with_capacity(updates.delete_queries.len());
+    // TODO: Group changes to multiple fields by their identifying term so a single lookup can
+    // serve all of those fields.
     for value in updates.field_updates.values_mut() {
       value.finish()?
     }
@@ -185,6 +187,7 @@ impl FrozenBufferedUpdates {
     );
 
     if self.del_gen == -1 {
+      // No deletion generation has been assigned until this packet is pushed.
       return Err(LuceneError::illegal_argument(
         "gen is not yet set; call BufferedUpdatesStream.push first",
       ));
@@ -241,9 +244,8 @@ impl FrozenBufferedUpdates {
         continue;
       }
       if seg_state.rld.ref_count() == 1 {
-        // This means we are the only remaining reference to this segment, meaning
-        // it was merged away while we were running, so we can safely skip running
-        // because we will run on the newly merged segment next:
+        // Our reader holds the last reference to a segment merged away during resolution.
+        // Skip this input and apply the packet to the merge output on the next pass.
         continue;
       }
 
@@ -284,8 +286,13 @@ impl FrozenBufferedUpdates {
   where
     D: Directory,
   {
+    // TODO: For each field, process updates in reverse order and mark updated documents in a
+    // bit set. The newest change would win on the first visit, and earlier terms could skip
+    // those documents altogether.
     let mut update_count: i64 = 0;
 
+    // Stage updates privately. A failure while resolving another field must not expose a
+    // partially resolved set to readers.
     let mut resolved_updates = Vec::new();
 
     for (update_field, value) in updates.iter() {
@@ -297,6 +304,11 @@ impl FrozenBufferedUpdates {
       );
       let mut field_update = None;
 
+      // When two terms update the same document, the last update wins. Reordering such terms
+      // would require an explicit update generation. The document limit alone cannot break ties
+      // between successive updates.
+      // TODO: Can updates at least be grouped by field while preserving their order within each
+      // field?
       while let Some(buffered_update) = iterator.next_value()? {
         let term_value = buffered_update.term_value.ok_or_else(|| {
           LuceneError::illegal_state(format!(
@@ -419,7 +431,7 @@ impl FrozenBufferedUpdates {
     if let Some(sort_map) = seg_state.rld.sort_map.as_ref()
       && segment_private_deletes
     {
-      // This segment was sorted on flush; we must apply seg-private deletes carefully in this case:
+      // Flush-time sorting changed the order. Check every match against its original doc ID.
       loop {
         let doc = doc_id_set_iterator.next_doc()?;
         if doc == NO_MORE_DOCS {
@@ -511,11 +523,13 @@ impl FrozenBufferedUpdates {
             if let (Some(sort_map), true) = (seg_state.rld.sort_map.as_ref(), limit != i32::MAX) {
               debug_assert!(self.private_segment.is_some());
 
+              // Sorting at flush can put matches on both sides of the original limit.
               loop {
                 let doc_id = it.next_doc()?;
                 if doc_id == NO_MORE_DOCS {
                   break;
                 }
+                // Check the original document ID before deleting the sorted document.
                 if sort_map.new_to_old(doc_id)? < limit
                   && seg_state.rld.delete(doc_id, info, None)?
                 {
@@ -570,11 +584,13 @@ impl FrozenBufferedUpdates {
         seg_state.del_gen,
         self.del_gen()
       );
+      // A newer segment is beyond the scope of this delete packet.
       if seg_state.del_gen > self.del_gen() {
         continue;
       }
 
       if seg_state.rld.ref_count() == 1 {
+        // We hold the last reference to a merged input. Retry deletes on the merge output.
         continue;
       }
 
@@ -593,6 +609,8 @@ impl FrozenBufferedUpdates {
               if doc_id == NO_MORE_DOCS {
                 break;
               }
+              // No document ID cutoff is needed here. Term deletes were already applied on
+              // flush, so only earlier segments remain to be visited.
               if seg_state.rld.delete(doc_id, info, Some(&mut inner))? {
                 del_count += 1;
               }
@@ -749,6 +767,7 @@ where
             SeekStatus::Found => self.get_docs().map(Some),
             SeekStatus::NotFound => Ok(None),
             SeekStatus::End => {
+              // No further terms in this segment can match the ordered requests.
               self.terms_enum = None;
               Ok(None)
             },

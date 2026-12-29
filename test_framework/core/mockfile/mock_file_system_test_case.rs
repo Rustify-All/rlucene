@@ -19,12 +19,14 @@ use crate::core::util::error::lucene_error::Result;
 #[allow(dead_code)] // for quick search
 struct MockFileSystemTestCase;
 
+// Equal paths must retain matching hashes through the wrapper.
 #[test]
 #[ignore = "Java-only: Rust paths do not use Java NIO FileSystemProvider wrappers"]
 fn test_hash_code_equals() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// Converting a path to a URI must preserve the original address.
 #[test]
 #[ignore = "Java-only: Rust paths do not use Java NIO FileSystemProvider wrappers"]
 fn test_uri() -> Result<()> {
@@ -43,12 +45,14 @@ fn test_urichinese() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// A directory listing must respect the supplied entry filter.
 #[test]
 #[ignore = "Java-only: Rust has no Java NIO DirectoryStream wrapper"]
 fn test_directory_stream_filtered() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// A directory listing must include only entries matching the glob.
 #[test]
 #[ignore = "Java-only: Rust has no Java NIO DirectoryStream glob wrapper"]
 fn test_directory_stream_glob_filtered() -> Result<()> {

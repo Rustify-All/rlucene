@@ -127,6 +127,7 @@ impl OnHeapFSTStore {
     }
 
     if num_bytes > (1_i64 << max_block_bits) {
+      // An FST larger than the configured block size requires multiple pages.
       let mut data_output = ReadWriteDataOutput::new(max_block_bits, false)?;
       data_output.copy_bytes(input, num_bytes as usize)?;
       data_output.freeze()?;
@@ -135,6 +136,7 @@ impl OnHeapFSTStore {
         bytes_array: None,
       })
     } else {
+      // A single contiguous block lets the reverse reader avoid page lookups.
       let bytes_array = input.get_bytes(num_bytes as usize)?.into_owned();
       Ok(Self {
         data_output: None,

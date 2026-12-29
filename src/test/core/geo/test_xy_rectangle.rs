@@ -49,6 +49,7 @@ fn test_invalid_min_max_y() {
   assert!(err.unwrap_err().to_string().contains("5.0 > 4.0"));
 }
 
+/// Rejects NaN coordinates.
 #[test]
 fn test_nan() {
   let err = XYRectangle::new(f32::NAN, 4.0, 3.0, 4.0);
@@ -80,6 +81,7 @@ fn test_nan() {
   assert!(err.unwrap_err().to_string().contains("invalid value NaN"));
 }
 
+/// Rejects positive infinite coordinates.
 #[test]
 fn test_positive_inf() {
   let err = XYRectangle::new(3.0, f32::INFINITY, 3.0, 4.0);
@@ -97,6 +99,7 @@ fn test_positive_inf() {
   assert!(err.unwrap_err().to_string().contains("invalid value Inf"));
 }
 
+/// Rejects negative infinite coordinates.
 #[test]
 fn test_negative_inf() {
   let err = XYRectangle::new(f32::NEG_INFINITY, 4.0, 3.0, 4.0);
@@ -114,6 +117,7 @@ fn test_negative_inf() {
   assert!(err.unwrap_err().to_string().contains("invalid value -Inf"));
 }
 
+/// Checks equality and hash consistency for copies and distinct geometries.
 #[test]
 fn test_equals_and_hash_code() -> Result<()> {
   let mut rng = random();
@@ -159,6 +163,7 @@ fn test_equals_and_hash_code() -> Result<()> {
   Ok(())
 }
 
+/// Checks the bounding boxes of random circles against their geometry.
 #[test]
 fn test_random_circle_to_bbox() -> Result<()> {
   let mut rng = random();

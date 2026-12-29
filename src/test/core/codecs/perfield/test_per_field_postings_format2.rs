@@ -64,8 +64,7 @@ fn new_writer(
   <LogMergePolicy<LogDocMergePolicy> as MergePolicy<DirEnum>>::get_base_mut(
     &mut log_byte_size_merge_policy,
   )
-  .set_no_cfs_ratio(0.0)?; // make sure we use plain
-  // files
+  .set_no_cfs_ratio(0.0)?; // Keep merged segments non-compound.
   conf.set_merge_policy(log_byte_size_merge_policy);
 
   IndexWriter::new(dir, conf)
@@ -147,9 +146,7 @@ where
   Ok(())
 }
 
-/*
- * Test that heterogeneous index segments are merge successfully
- */
+// Check that segments written with different postings formats can merge.
 #[test]
 fn test_merge_unused_per_field_codec() -> Result<()> {
   let mut random = random();
@@ -179,6 +176,8 @@ fn test_merge_unused_per_field_codec() -> Result<()> {
 
 #[test]
 fn test_change_codec_and_merge() -> Result<()> {
+  // TODO: Check which per-field formats actually participate in the merge of segments
+  // written by different codecs.
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   if cfg!(feature = "test_log_verbose") {
@@ -219,9 +218,9 @@ fn test_change_codec_and_merge() -> Result<()> {
 
   iwconf.set_codec(AssertingCodec::with_hook(AssertingCodecHook::MockPostings(
     MockAssertingCodec::new(),
-  ))); // uses standard for field content
+  ))); // Use the default postings format for content.
   let writer = new_writer(dir.clone(), iwconf)?;
-  // swap in new codec for currently written segments
+  // The new writer changes the format for subsequent segments only.
   if cfg!(feature = "test_log_verbose") {
     println!("TEST: add docs w/ Standard codec for content field");
   }
@@ -255,6 +254,8 @@ fn test_change_codec_and_merge() -> Result<()> {
   dir.close()
 }
 
+// TODO: Inspect the term enumerators directly to verify format selection as well as query
+// results.
 fn assert_query(t: Term, dir: Arc<DirEnum>, num: usize) -> Result<()> {
   if cfg!(feature = "test_log_verbose") {
     println!("\nTEST: assertQuery {t}");
@@ -354,7 +355,7 @@ fn do_test_mixed_postings(codec: AssertingCodec) -> Result<()> {
     iw.add_document(&mut random, &mut doc)?;
   }
   iw.close(&mut random)?;
-  dir.close() // checkindex
+  dir.close() // Closing the test directory runs the index check.
 }
 
 #[test]

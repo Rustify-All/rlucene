@@ -104,6 +104,7 @@ impl CompetitiveImpactAccumulator {
       }
     }
 
+    // Byte-sized norms are the common case and need no merge with the ordered set.
     if self.other_freq_norm_pairs.is_empty() {
       return impacts;
     }
@@ -116,6 +117,8 @@ impl CompetitiveImpactAccumulator {
     let mut impacts = smallvec::SmallVec::<Impact, 8>::new();
     let mut lowest_norm = None;
     loop {
+      // Visit larger frequencies first. At equal frequencies the smaller unsigned norm sorts
+      // last in Impact ordering and is therefore visited first here.
       let next = if let Some(custom) = custom_impacts.peek()
         && byte_impacts.peek().is_none_or(|byte| *custom > byte)
       {
@@ -138,6 +141,8 @@ impl CompetitiveImpactAccumulator {
   }
 
   fn add_entry(new_entry: Impact, freq_norm_pairs: &mut BTreeSet<Impact>) {
+    // The first entry with at least this frequency already dominates the candidate if its
+    // unsigned norm is no larger.
     if let Some(next) = freq_norm_pairs.range(&new_entry..).next()
       && (next.norm as u64) <= (new_entry.norm as u64)
     {
@@ -145,10 +150,13 @@ impl CompetitiveImpactAccumulator {
     }
     freq_norm_pairs.insert(new_entry.clone());
     let mut first_to_remove = None;
+    // Walk backwards over the contiguous run of lower frequencies whose norms are no better
+    // than the new entry's.
     for e in freq_norm_pairs.range(..&new_entry).rev() {
       if (e.norm as u64) >= (new_entry.norm as u64) {
         first_to_remove = Some(e.clone());
       } else {
+        // Earlier entries have even better norms and must be retained.
         break;
       }
     }
@@ -157,6 +165,7 @@ impl CompetitiveImpactAccumulator {
     }
   }
 
+  // Only debug assertions check the ordering of the retained pairs.
   fn assert_consistent(&self) -> bool {
     let mut prev_freq = 0;
     let mut prev_norm = 0u64;

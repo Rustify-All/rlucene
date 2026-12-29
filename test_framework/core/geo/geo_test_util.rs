@@ -30,7 +30,7 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
-/// static methods for testing geo
+/// Generates random coordinates and geometries for spatial tests.
 pub struct GeoTestUtil;
 impl GeoTestUtil {
   /// returns next pseudorandom latitude (anywhere)
@@ -62,12 +62,15 @@ impl GeoTestUtil {
     assert!(high.is_finite());
     assert!(high >= low, "low={low} high={high}");
 
+    // A singleton interval has no alternative sample.
     if low == high {
       return low;
     }
 
+    // Mix boundary cases and special values into the base distribution before perturbing it.
     let surprise_me = random.random_range(0..17);
     let base_value = if surprise_me == 0 {
+      // Sample representable bit patterns so tiny intervals and extreme exponents get coverage.
       let low_bits = NumericUtils::double_to_sortable_long(low);
       let high_bits = NumericUtils::double_to_sortable_long(high);
       NumericUtils::sortable_long_to_double(TestUtil::next_long(random, low_bits, high_bits))
@@ -76,12 +79,15 @@ impl GeoTestUtil {
     } else if surprise_me == 2 {
       high
     } else if surprise_me == 3 && low <= 0.0 && high >= 0.0 {
+      // Exercise divisions by zero in geometric predicates.
       0.0
     } else if surprise_me == 4 {
+      // Pick a boundary on a grid of 360 equal intervals.
       let delta = (high - low) / 360.0;
       let block = random.random_range(0..360) as f64;
       low + delta * block
     } else {
+      // Otherwise sample roughly uniformly in coordinate space.
       low + (high - low) * random.random::<f64>()
     };
 
@@ -90,6 +96,8 @@ impl GeoTestUtil {
 
     // Java selects Math.nextAfter(float, double) for the int adjustMe.
     let adjust_me = random.random_range(0..17);
+    // Usually return the base value. The two exceptions step from 0 or 1 toward the
+    // corresponding bound in f32 precision.
     if adjust_me == 0 {
       f64::from(Self::next_after(adjust_me as f32, high))
     } else if adjust_me == 1 {
@@ -115,6 +123,8 @@ impl GeoTestUtil {
     delta = delta.abs();
     GeoUtils::check_latitude(other_latitude)?;
     let surprise_me = random.random_range(0..97);
+    // Occasionally ignore the target. Otherwise sample above or below it separately so the
+    // shared endpoint is a candidate on either side.
     if surprise_me == 0 {
       Ok(GeoTestUtil::next_latitude(random))
     } else if surprise_me < 49 {
@@ -139,6 +149,8 @@ impl GeoTestUtil {
     delta = delta.abs();
     GeoUtils::check_longitude(other_longitude)?;
     let surprise_me = random.random_range(0..97);
+    // Mix unrestricted longitudes with samples from either side of the target, clipping each
+    // side at the dateline.
     if surprise_me == 0 {
       Ok(GeoTestUtil::next_longitude(random))
     } else if surprise_me < 49 {
@@ -169,8 +181,10 @@ impl GeoTestUtil {
     GeoUtils::check_latitude(min_latitude)?;
     GeoUtils::check_latitude(max_latitude)?;
     if random.random_range(0..47) == 0 {
+      // Occasionally sample outside the target region altogether.
       Ok(GeoTestUtil::next_latitude(random))
     } else {
+      // Extend both ends by one percent to exercise near misses as well as hits.
       let difference = (max_latitude - min_latitude) / 100.0;
       let lower = CoreHelper::max_f64(-90.0, min_latitude - difference);
       let upper = CoreHelper::min_f64(90.0, max_latitude + difference);
@@ -191,8 +205,10 @@ impl GeoTestUtil {
     GeoUtils::check_longitude(min_longitude)?;
     GeoUtils::check_longitude(max_longitude)?;
     if random.random_range(0..47) == 0 {
+      // Occasionally sample anywhere on the globe.
       Ok(GeoTestUtil::next_longitude(random))
     } else {
+      // Extend both ends by one percent without crossing the dateline.
       let difference = (max_longitude - min_longitude) / 100.0;
       let lower = CoreHelper::max_f64(-180.0, min_longitude - difference);
       let upper = CoreHelper::min_f64(180.0, max_longitude + difference);
@@ -232,10 +248,12 @@ impl GeoTestUtil {
     } else {
       let x = Self::next_longitude_between(random, min_x, max_x)?;
       let mut y = (y1 - y2) / (x1 - x2) * (x - x1) + y1;
+      // A tiny difference in longitude can underflow or produce a non-finite slope.
       if !y.is_finite() {
         y = 90.0f64.copysign(x1);
       }
       let delta = (max_y - min_y) * 0.01;
+      // Rounding in the line equation can put the target beyond a pole.
       y = CoreHelper::min_f64(90.0, y);
       y = CoreHelper::max_f64(-90.0, y);
       Ok([Self::next_latitude_near(random, y, delta)?, x])
@@ -246,6 +264,7 @@ impl GeoTestUtil {
     R: Rng + ?Sized,
   {
     if rectangle.crosses_dateline() {
+      // A dateline-crossing rectangle represents two longitude intervals. Pick one of them.
       if random.random_bool(0.5) {
         Self::next_point_near(
           random,
@@ -275,10 +294,13 @@ impl GeoTestUtil {
   where
     R: Rng + ?Sized,
   {
+    // For related point sampling strategies see
+    // http://www-ma2.upc.es/geoc/Schirra-pointPolygon.pdf.
     let poly_lats = polygon.get_poly_lats();
     let poly_lons = polygon.get_poly_lons();
     let holes = polygon.get_holes();
 
+    // Target holes explicitly since uniform sampling rarely lands in a small hole.
     if !holes.is_empty() && random.random_range(0..3) == 0 {
       let idx = random.random_range(0..holes.len());
       return Self::next_point_near_polygon(random, &holes[idx]);
@@ -286,13 +308,16 @@ impl GeoTestUtil {
 
     let surprise_me = random.random_range(0..97);
     if surprise_me == 0 {
+      // Include unconstrained points as controls.
       Ok([Self::next_latitude(random), Self::next_longitude(random)])
     } else if surprise_me < 5 {
+      // Also sample across the entire bounding box, including areas outside the polygon.
       Ok([
         Self::next_latitude_between(random, polygon.min_lat, polygon.max_lat)?,
         Self::next_longitude_between(random, polygon.min_lon, polygon.max_lon)?,
       ])
     } else if surprise_me < 20 {
+      // Probe the neighborhood of a vertex.
       let vertex = random.random_range(0..poly_lats.len() - 1);
       Ok([
         Self::next_latitude_near(
@@ -307,6 +332,7 @@ impl GeoTestUtil {
         )?,
       ])
     } else if surprise_me < 30 {
+      // Exercise points close to the bounding box edges.
       let container = Self::box_polygon(&Rectangle::new(
         polygon.min_lat,
         polygon.max_lat,
@@ -324,6 +350,8 @@ impl GeoTestUtil {
         container_lons[start_vertex + 1],
       )
     } else {
+      // Include arbitrary diagonals, but favor adjacent vertices to hit the actual edges more
+      // often.
       let start_vertex = random.random_range(0..poly_lats.len() - 1);
       let end_vertex = if random.random_bool(0.5) {
         start_vertex + 1
@@ -348,6 +376,7 @@ impl GeoTestUtil {
     let point2: [f64; 2];
 
     let holes = polygon.get_holes();
+    // Aim some boxes at holes so small interior rings are exercised too.
     if !holes.is_empty() && random.random_range(0..3) == 0 {
       let idx = random.random_range(0..holes.len());
       return Self::next_box_near(random, &holes[idx]);
@@ -355,9 +384,12 @@ impl GeoTestUtil {
 
     let surprise_me = random.random_range(0..97);
     if surprise_me == 0 {
+      // Use two independently chosen points near the polygon as opposite corners.
       point1 = Self::next_point_near_polygon(random, polygon)?;
       point2 = Self::next_point_near_polygon(random, polygon)?;
     } else {
+      // Anchor one corner near the polygon and use a random edge length as a rough scale for
+      // the displacement of the other.
       point1 = Self::next_point_near_polygon(random, polygon)?;
       let poly_lats = polygon.get_poly_lats();
       let poly_lons = polygon.get_poly_lons();
@@ -371,6 +403,7 @@ impl GeoTestUtil {
       ];
     }
 
+    // Order the corners independently along each axis.
     let min_lat = CoreHelper::min_f64(point1[0], point2[0]);
     let max_lat = CoreHelper::max_f64(point1[0], point2[0]);
     let min_lon = CoreHelper::min_f64(point1[1], point2[1]);
@@ -412,18 +445,23 @@ impl GeoTestUtil {
       let mut last = 0i32;
 
       loop {
+        // Reject a trial that would wrap across a pole or the dateline.
+        // TODO: Can we wrap coordinates across a pole instead of rejecting the polygon?
         let lat = center_lat + y * factor;
         GeoUtils::check_latitude(lat)?;
         let lon = center_lon + x * factor;
         GeoUtils::check_longitude(lon)?;
         let distance_meters = SloppyMath::haversin_meters(center_lat, center_lon, lat, lon);
 
+        // Accept a vertex within ten centimeters of the requested radius.
         if (distance_meters - radius_meters).abs() < 0.1 {
           result[0][i] = lat;
           result[1][i] = lon;
           break;
         }
 
+        // Move inward on overshoot and outward on undershoot. Halve the step each time the
+        // direction changes.
         if distance_meters > radius_meters {
           factor -= step;
           if last == 1 {
@@ -440,6 +478,7 @@ impl GeoTestUtil {
       }
     }
 
+    // Repeat the first vertex to close the ring.
     result[0][gons] = result[0][0];
     result[1][gons] = result[1][0];
 
@@ -490,8 +529,11 @@ impl GeoTestUtil {
     if random.random_bool(0.5) {
       return Self::surprise_me_polygon(random);
     } else if random.random_range(0..10) == 1 {
+      // Finding regular vertices is expensive, so use this branch infrequently.
       loop {
         let gons = TestUtil::next_usize(random, 4, 500);
+        // Limit the radius to roughly a quarter circumference so the cap covers at most about a
+        // hemisphere.
         let radius_meters =
           random.random::<f64>() * GeoUtils::EARTH_MEAN_RADIUS_METERS * std::f64::consts::PI / 2.0
             + 1.0;
@@ -502,12 +544,14 @@ impl GeoTestUtil {
           gons,
         ) {
           Ok(polygon) => return Ok(polygon),
+          // Retry if a vertex would cross the dateline or a pole.
           Err(error) if matches!(error.kind(), LuceneErrorKind::IllegalArgument(_)) => {},
           Err(err) => return Err(err),
         }
       }
     }
 
+    // Derive either a box or a triangle from a non-wrapping rectangle.
     let box_ = Self::next_box_internal(random, false)?;
     if random.random_bool(0.5) {
       Self::box_polygon(&box_)
@@ -520,6 +564,7 @@ impl GeoTestUtil {
   where
     R: Rng + ?Sized,
   {
+    // Require two distinct values on each axis to avoid collapsing the box into a line.
     let mut lat0 = Self::next_latitude(random);
     let mut lat1 = Self::next_latitude(random);
     while lat0 == lat1 {
@@ -572,6 +617,7 @@ impl GeoTestUtil {
   where
     R: Rng + ?Sized,
   {
+    // Discard the entire ring if any vertex would require wrapping a coordinate.
     'new_poly: loop {
       let center_lat = Self::next_latitude(random);
       let center_lon = Self::next_longitude(random);
@@ -600,6 +646,7 @@ impl GeoTestUtil {
         lons.push(lon);
       }
 
+      // Close the ring with an exact copy of the first vertex.
       lats.push(lats[0]);
       lons.push(lons[0]);
 
@@ -647,6 +694,8 @@ impl GeoTestUtil {
     }
     let poly_lats = polygon.get_poly_lats();
     let poly_lons = polygon.get_poly_lons();
+    // Reject points outside the bounding box before rounding in the crossing test can
+    // misclassify them.
     if latitude < polygon.min_lat
       || latitude > polygon.max_lat
       || longitude < polygon.min_lon
@@ -671,6 +720,7 @@ impl GeoTestUtil {
           || ((testx <= vertx[j] && testx >= vertx[i]) != (testx >= vertx[j] && testx <= vertx[i])
             && GeoUtils::orient(vertx[i], verty[i], vertx[j], verty[j], testx, testy) == 0)
         {
+          // The polygon includes its boundary.
           return true;
         } else if ((verty[i] > testy) != (verty[j] > testy))
           && (testx < (vertx[j] - vertx[i]) * (testy - verty[i]) / (verty[j] - verty[i]) + vertx[i])

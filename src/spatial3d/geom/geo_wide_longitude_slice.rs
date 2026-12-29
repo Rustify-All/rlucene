@@ -52,6 +52,8 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 
 /// A pole-to-pole slice spanning at least half a turn within the angular tolerance.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct GeoWideLongitudeSlice {
   base: BasePlanetObject,
@@ -230,6 +232,8 @@ impl GeoShape for GeoWideLongitudeSlice {
     notable_points: &[P],
     bounds: &[&M],
   ) -> Result<bool> {
+    // The accepted hemispheres overlap. Crossing out of one puts the point
+    // in the other, so neither meridian has to clip the other.
     let plane_points = [
       &self.base.planet_model.north_pole,
       &self.base.planet_model.south_pole,
@@ -257,6 +261,8 @@ impl GeoShape for GeoWideLongitudeSlice {
 impl GeoAreaShape for GeoWideLongitudeSlice {
   /// Tests the boundary of `geo_shape` for a crossing. Containment alone need not give a crossing.
   fn intersects_shape<S: GeoShape>(&self, geo_shape: &S) -> Result<bool> {
+    // The accepted hemispheres overlap. Crossing out of one puts the point
+    // in the other, so neither meridian has to clip the other.
     let plane_points = [
       &self.base.planet_model.north_pole,
       &self.base.planet_model.south_pole,

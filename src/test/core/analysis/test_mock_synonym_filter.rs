@@ -14,11 +14,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Tests for the mock synonym filter.
+
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::analysis::base_token_stream_test_case::assert_analyzes_to4;
 use crate::test_framework::core::analysis::mock_synonym_analyzer::MockSynonymAnalyzer;
 use crate::test_framework::core::util::lucene_test_case::random;
 
+/// Checks the mock synonym filter's output.
 #[test]
 fn test_mock_synonym_filter() -> Result<()> {
   let mut random = random();

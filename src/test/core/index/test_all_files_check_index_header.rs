@@ -50,8 +50,8 @@ fn test() -> Result<()> {
   let mut conf = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   conf.set_codec(TestUtil::get_default_codec());
 
-  // Disable CFS 80% of the time so we can truncate individual files, but the other 20% of the
-  // time we test truncation of .cfs/.cfe too:
+  // Disable compound files in four out of five runs to corrupt individual file headers. Otherwise
+  // leave the codec configuration free to use .cfs and .cfe files.
   if random.random_range(0..5) != 1 {
     conf.set_use_compound_file(false);
     conf
@@ -61,8 +61,7 @@ fn test() -> Result<()> {
   }
 
   let riw = RandomIndexWriter::with_config(&mut random, dir.clone(), conf);
-  // Use LineFileDocs so we (hopefully) get most Lucene features
-  // tested, e.g. IntPoint was recently added to it:
+  // Use LineFileDocs to exercise multiple file formats, including points and DocValues.
   let mut docs = LineFileDocs::new(&mut random)?;
   for i in 0..100 {
     riw.add_document(&mut random, docs.next_doc()?)?;
@@ -106,8 +105,8 @@ fn check_one_file<R>(random: &mut R, dir: &Arc<DirEnum>, victim: &str) -> Result
 where
   R: Rng + ?Sized,
 {
-  // use ramdir explicit, as we do evil things like try to generate broken files, deletes must
-  // work.
+  // Corrupt files in an isolated mock directory where failed attempts can be deleted. Skip the
+  // automatic check on close because the copy is intentionally invalid.
   let dir_copy = new_mock_directory_shared(random)?;
   dir_copy.set_check_index_on_close(false);
 
@@ -167,8 +166,8 @@ where
       dir_copy.sync(std::slice::from_ref(&name))?;
     }
 
-    // NOTE: we .close so that if the test fails (truncation not detected) we don't also get all
-    // these confusing errors about open files:
+    // Close any unexpectedly successful reader so a leaked handle cannot obscure the undetected
+    // header corruption.
     let open_result = directory_reader::open(dir_copy.clone()).and_then(|reader| reader.close());
     match open_result.map_err(LuceneError::into_kind) {
       Err(
@@ -184,7 +183,7 @@ where
       },
     }
 
-    // CheckIndex should also fail:
+    // Repeat the reader-open check on the corrupt copy. This path does not invoke CheckIndex.
     let open_result = directory_reader::open(dir_copy.clone()).and_then(|reader| reader.close());
     match open_result.map_err(LuceneError::into_kind) {
       Err(

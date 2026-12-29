@@ -54,6 +54,31 @@ use std::fmt::Debug;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+/// Matches documents containing a particular sequence of terms. The query
+/// parser builds a phrase query for input such as `"new york"`. Combine it
+/// with other queries using a `BooleanQuery`.
+///
+/// All terms must match, including terms at the same position. To accept
+/// alternatives such as synonyms at a position, use `MultiPhraseQuery`.
+/// Leading gaps are ignored, so the following two queries match the same
+/// documents.
+///
+/// ```rust
+/// use rlucene::core::index::term::Term;
+/// use rlucene::core::search::phrase_query::Builder;
+///
+/// let mut shifted = Builder::new();
+/// shifted.add(Term::from_text("body", "one"), 4)?;
+/// shifted.add(Term::from_text("body", "two"), 5)?;
+/// let first = shifted.build()?;
+///
+/// let mut adjacent = Builder::new();
+/// adjacent.add(Term::from_text("body", "one"), 0)?;
+/// adjacent.add(Term::from_text("body", "two"), 1)?;
+/// let second = adjacent.build()?;
+/// # let _ = (first, second);
+/// # Ok::<(), rlucene::core::util::error::lucene_error::LuceneError>(())
+/// ```
 #[derive(Debug, Clone)]
 pub struct PhraseQuery {
   id: Identity,
@@ -216,6 +241,7 @@ impl PhraseQuery {
 }
 
 impl Hash for PhraseQuery {
+  /// Hashes the slop, terms, and their relative positions.
   fn hash<H>(&self, state: &mut H)
   where
     H: Hasher,
@@ -227,6 +253,7 @@ impl Hash for PhraseQuery {
 }
 impl Eq for PhraseQuery {}
 impl PartialEq for PhraseQuery {
+  /// Compares the slop, terms, and their relative positions.
   fn eq(&self, other: &Self) -> bool {
     self.slop == other.slop && self.terms == other.terms && self.positions == other.positions
   }
@@ -245,6 +272,7 @@ impl QueryBase for PhraseQuery {
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
+  /// Returns a human-readable representation relative to field `f`.
   fn to_string(&self, f: &str) -> Result<String> {
     let mut buffer = String::new();
 
@@ -391,6 +419,7 @@ impl Default for Builder {
   }
 }
 impl Builder {
+  /// Starts an empty phrase with zero slop.
   pub fn new() -> Self {
     Self {
       slop: 0,
@@ -407,6 +436,8 @@ impl Builder {
     }
   }
 
+  /// Sets the allowed distance between the query positions and a match.
+  /// See [`PhraseQuery::get_slop`].
   pub fn set_slop(&mut self, slop: usize) -> &mut Self {
     self.slop = slop;
     self
@@ -511,6 +542,9 @@ pub(crate) const TERM_POSNS_SEEK_OPS_PER_DOC: i32 = 128;
 /// when no seek or buffer refill is done.
 pub(crate) const TERM_OPS_PER_POS: i32 = 7;
 
+/// Estimates the cost in simple operations of processing all occurrences
+/// of the current term in a document containing it. The estimate is used
+/// for two-phase match costs. Position `terms_enum` on the term first.
 pub fn term_positions_cost<TE>(terms_enum: &mut TE) -> Result<f32>
 where
   TE: TermsEnum,
@@ -546,6 +580,7 @@ where
       base,
     }
   }
+  // Used only by the assertion that checks a missing term state.
   #[cfg(debug_assertions)]
   fn term_not_in_reader<LR>(reader: &LR, term: &Term) -> Result<bool>
   where
@@ -648,6 +683,7 @@ where
       )));
     }
 
+    // Reuse one dictionary cursor to seek each term in the phrase.
     let mut te = field_terms.iterator()?;
     let mut total_match_cost: f32 = 0.0;
 
@@ -664,6 +700,7 @@ where
 
       let state = match state {
         None => {
+          // One missing term rules out the entire phrase on this leaf.
           #[cfg(debug_assertions)]
           {
             debug_assert!(
@@ -742,6 +779,7 @@ where
   }
 }
 
+/// Internal postings and position information for phrase matching.
 pub struct PostingsAndFreq<'a, IE> {
   pub(crate) postings: IE,
   pub(crate) position: i32,
@@ -749,6 +787,8 @@ pub struct PostingsAndFreq<'a, IE> {
   pub(crate) n_terms: usize, // for faster comparisons
 }
 impl<'a, IE> PostingsAndFreq<'a, IE> {
+  /// Associates the postings with the phrase position and stores the
+  /// corresponding terms in sorted order for comparison.
   pub fn new(postings: IE, position: i32, terms: &'a [Term]) -> Self {
     let n_terms = terms.len();
 

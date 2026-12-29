@@ -73,6 +73,7 @@ impl Lucene90LiveDocsFormat {
 
   pub const VERSION_CURRENT: i32 = Lucene90LiveDocsFormat::VERSION_START;
 
+  /// Creates the Lucene 9.0 live documents format.
   pub fn new() -> Lucene90LiveDocsFormat {
     Lucene90LiveDocsFormat {}
   }
@@ -118,6 +119,8 @@ impl Lucene90LiveDocsFormat {
 
       for j in start..=end {
         if bits.get(j)? {
+          // Use the low six bits of the document ID as the bit position within this 64-bit
+          // word.
           current_bits |= 1i64 << (j % 64);
         } else {
           del_count += 1;

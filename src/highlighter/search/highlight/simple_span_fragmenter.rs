@@ -23,10 +23,11 @@ use crate::core::util::error::lucene_error::Result;
 
 const DEFAULT_FRAGMENT_SIZE: i32 = 100;
 
-/// Breaks text into equal-sized fragments without splitting spans.
+/// An example [`Fragmenter`] that breaks text into equal-sized fragments without splitting
+/// matching spans.
 ///
-/// Java holds a reference to the same QueryScorer as the highlighter. Here
-/// the highlighter owns that scorer and lends it to each fragment check.
+/// The highlighter owns the [`QueryScorer`] and lends the same scorer
+/// to the fragmenter for each fragment check.
 pub struct SimpleSpanFragmenter {
   fragment_size: i32,
   current_num_frags: i32,
@@ -51,6 +52,8 @@ impl SimpleSpanFragmenter {
     }
   }
 
+  /// Checks the current token with the same `query_scorer` that scored the hits.
+  /// See [`Fragmenter::is_new_fragment`].
   pub fn is_new_fragment<A: TokenStreamAttributes + ?Sized, R: IndexReader, H: QueryScorerBase>(
     &mut self,
     attributes: &A,
@@ -93,6 +96,7 @@ impl SimpleSpanFragmenter {
     Ok(is_new_frag)
   }
 
+  /// Initializes the fragmenter for the supplied text and stream. See [`Fragmenter::start`].
   pub fn start<TS: TokenStream + ?Sized>(&mut self, original_text: &str, token_stream: &mut TS) {
     self.position = -1;
     self.current_num_frags = 1;

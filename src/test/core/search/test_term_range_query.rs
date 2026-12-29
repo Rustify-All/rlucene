@@ -237,6 +237,7 @@ where
       "invalid term: {}",
       term
     );
+    // Remove each accepted term so another occurrence fails the membership check.
     allowed_terms.remove(term.as_ref());
   }
 
@@ -393,6 +394,7 @@ where
   R: Rng + ?Sized,
   D: Directory + 'static,
 {
+  // TODO: Consider reusing the analyzer across calls that append one document.
   let a = MockAnalyzer::with_automaton(random, mock_tokenizer::WHITESPACE.clone(), false);
   let mut config = new_index_writer_config_with_analyzer(random, a)?;
   config.set_open_mode(OpenMode::Append);
@@ -440,6 +442,8 @@ fn test_exclusive_lower_null() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let mut field_types = HashMap::new();
   let mut doc_count = 0;
+  // LUCENE-38. An absent lower bound includes the empty term even when the upper endpoint C is
+  // excluded.
   let query = TermRangeQuery::new_string_range("content", None::<String>, Some("C"), false, false)?;
 
   initialize_index_with_analyzer(
@@ -466,6 +470,7 @@ fn test_exclusive_lower_null() -> Result<()> {
   )?;
   let reader = directory_reader::open(dir.clone())?;
   let searcher = new_searcher_with_reader(reader)?;
+  // Removing C from the index does not change the exclusive range's count.
   assert_eq!(
     3,
     searcher.search(query.clone(), 1000)?.total_hits.value(),
@@ -481,6 +486,7 @@ fn test_exclusive_lower_null() -> Result<()> {
   )?;
   let reader = directory_reader::open(dir.clone())?;
   let searcher = new_searcher_with_reader(reader)?;
+  // Adding C back still leaves it outside the exclusive range.
   assert_eq!(
     3,
     searcher.search(query, 1000)?.total_hits.value(),
@@ -494,6 +500,7 @@ fn test_inclusive_lower_null() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let mut field_types = HashMap::new();
   let mut doc_count = 0;
+  // LUCENE-38. With an inclusive upper bound, both the empty term and C belong to the range.
   let query = TermRangeQuery::new_string_range("content", None::<String>, Some("C"), true, true)?;
 
   initialize_index_with_analyzer(
@@ -520,6 +527,7 @@ fn test_inclusive_lower_null() -> Result<()> {
   )?;
   let reader = directory_reader::open(dir.clone())?;
   let searcher = new_searcher_with_reader(reader)?;
+  // Without C only the empty term, A and B remain.
   assert_eq!(
     3,
     searcher.search(query.clone(), 1000)?.total_hits.value(),
@@ -535,6 +543,7 @@ fn test_inclusive_lower_null() -> Result<()> {
   )?;
   let reader = directory_reader::open(dir.clone())?;
   let searcher = new_searcher_with_reader(reader)?;
+  // Adding C back increases the count because this upper bound is inclusive.
   assert_eq!(
     4,
     searcher.search(query, 1000)?.total_hits.value(),

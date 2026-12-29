@@ -46,6 +46,7 @@ fn test_basic_dot_product() {
 fn test_self_dot_product() {
   let mut random = random();
   let v = random_vector(&mut random);
+  // The dot product of a vector with itself is the sum of its squared components.
   assert_approx_eq(
     l2_f32(&v),
     VECTOR_UTIL.dot_product_f32(&v, &v).unwrap(),
@@ -60,6 +61,7 @@ fn test_orthogonal_dot_product() {
     rng.random_range(0..100) as f32,
     rng.random_range(0..100) as f32,
   ];
+  // A quarter turn gives a perpendicular vector, so the dot product is zero.
   let u = [v[1], -v[0]];
   assert_approx_eq(0.0, VECTOR_UTIL.dot_product_f32(&u, &v).unwrap(), DELTA);
 }
@@ -80,6 +82,7 @@ fn test_dot_product_throws_for_dimension_mismatch() {
 fn test_self_square_distance() {
   let mut random = random();
   let v = random_vector(&mut random);
+  // The squared L2 distance from a vector to itself is zero.
   assert_approx_eq(0.0, VECTOR_UTIL.square_distance_f32(&v, &v).unwrap(), DELTA);
 }
 
@@ -109,6 +112,7 @@ fn test_square_distance_throws_for_dimension_mismatch() {
 fn test_random_square_distance() {
   let mut random = random();
   let v = random_vector(&mut random);
+  // The squared distance from v to -v is four times the sum of squares.
   let u = negative_f32(&v);
   assert_approx_eq(
     4.0 * l2_f32(&v),
@@ -132,6 +136,7 @@ fn test_basic_cosine() {
 fn test_self_cosine() {
   let mut random = random();
   let mut v = random_vector(&mut random);
+  // Make the vector nonzero so its cosine with itself is defined and equals one.
   v[0] = random.random_range(0.01..1.01);
   assert_approx_eq(1.0, VECTOR_UTIL.cosine_f32(&v, &v).unwrap(), DELTA);
 }
@@ -143,6 +148,7 @@ fn test_orthogonal_cosine() {
     rng.random_range(0..100) as f32,
     rng.random_range(1..100) as f32,
   ];
+  // Both vectors are nonzero and perpendicular, so their cosine is zero.
   let u = [v[1], -v[0]];
   assert_approx_eq(0.0, VECTOR_UTIL.cosine_f32(&u, &v).unwrap(), DELTA);
 }
@@ -163,6 +169,7 @@ fn test_cosine_throws_for_dimension_mismatch() {
 fn test_normalize() {
   let mut random = random();
   let mut v = random_vector(&mut random);
+  // Ensure the vector is nonzero before normalizing it.
   let idx = random.random_range(0..v.len());
   v[idx] = 1.0;
   VectorUtil::l2normalize(&mut v).unwrap();
@@ -208,6 +215,7 @@ fn test_basic_dot_product_bytes() {
     DELTA,
   );
 
+  // A zero dot product maps to a score of 0.5.
   let zero = bytes(&[0, 0, 0]);
   assert_approx_eq(
     0.5,
@@ -226,11 +234,13 @@ fn test_basic_dot_product_bytes() {
 
   let min = bytes(&[-128, -128]);
   let max = bytes(&[127, 127]);
+  // The minimum score is slightly above zero because 127 is smaller than 128.
   assert_approx_eq(
     0.0039,
     VECTOR_UTIL.dot_product_score(&min, &max).unwrap(),
     DELTA,
   );
+  // Two vectors filled with -128 attain the maximum score.
   assert_approx_eq(
     1.0,
     VECTOR_UTIL.dot_product_score(&min, &min).unwrap(),
@@ -242,6 +252,7 @@ fn test_basic_dot_product_bytes() {
 fn test_self_dot_product_bytes() {
   let mut random = random();
   let v = random_vector_bytes(&mut random);
+  // The self dot product sums the squares of signed byte components.
   assert_approx_eq(
     l2_u8(&v),
     VECTOR_UTIL.dot_product_u8(&v, &v).unwrap() as f32,
@@ -255,6 +266,7 @@ fn test_orthogonal_dot_product_bytes() {
   let a0 = rng.random_range(0..100) as i8;
   let a1 = rng.random_range(0..100) as i8;
   let a = [a0 as u8, a1 as u8];
+  // Perpendicular vectors have a zero dot product.
   let b = [a1 as u8, (-a0) as u8];
   assert_eq!(0, VECTOR_UTIL.dot_product_u8(&a, &b).unwrap());
 }
@@ -263,6 +275,7 @@ fn test_orthogonal_dot_product_bytes() {
 fn test_self_square_distance_bytes() {
   let mut random = random();
   let v = random_vector_bytes(&mut random);
+  // The squared L2 distance from a vector to itself is zero.
   assert_eq!(0, VECTOR_UTIL.square_distance_u8(&v, &v).unwrap());
 }
 
@@ -280,6 +293,7 @@ fn test_basic_square_distance_bytes() {
 fn test_random_square_distance_bytes() {
   let mut random = random();
   let v = random_vector_bytes(&mut random);
+  // Negating every component makes the squared distance four times the squared norm.
   let u = negative_u8(&v);
   assert_approx_eq(
     4.0 * l2_u8(&v),
@@ -303,23 +317,29 @@ fn test_basic_cosine_bytes() {
 fn test_self_cosine_bytes() {
   let mut random = random();
   let mut v = random_vector_bytes(&mut random);
+  // A nonzero vector has cosine one with itself.
   v[0] = (random.random_range(1..127) as i8) as u8;
   assert_approx_eq(1.0, VECTOR_UTIL.cosine_u8(&v, &v).unwrap(), DELTA);
 }
 
+// Like the upstream test, this case uses floating-point vectors despite its name.
 #[test]
 fn test_orthogonal_cosine_bytes() {
   let mut rng = random();
   let v = [
     rng.random_range(0..100) as f32,
+    // Keep this component nonzero so the vector and its quarter turn have defined cosines.
     rng.random_range(1..100) as f32,
   ];
+  // A quarter turn gives perpendicular vectors with cosine zero.
   let u = [v[1], -v[0]];
   assert_approx_eq(0.0, VECTOR_UTIL.cosine_f32(&u, &v).unwrap(), DELTA);
 }
 
 #[test]
 fn test_basic_xor_bit_count() {
+  // Apply the same basic XOR checks to both word sizes, the selected implementation and
+  // the scalar reference.
   test_basic_xor_bit_count_impl(|a, b| VECTOR_UTIL.xor_bit_count(a, b).unwrap());
   test_basic_xor_bit_count_impl(|a, b| VECTOR_UTIL.xor_bit_count_int(a, b));
   test_basic_xor_bit_count_impl(|a, b| VECTOR_UTIL.xor_bit_count_long(a, b));
@@ -360,6 +380,7 @@ fn test_find_next_geq() {
     *value = v;
   }
 
+  // Compare randomized searches against a linear scan restricted to the first 128 entries.
   for _ in 0..1000 {
     let from = rng.random_range(0..128);
     let target = rng.random_range(values[from]..=values[127]) + rng.random_range(-5..=4);
@@ -381,11 +402,13 @@ where
   assert_eq!(3, xor_bit_count(&[1, 2, 3], &[0, 6, 7]));
   assert_eq!(4, xor_bit_count(&[1, 2, 3], &[2, 6, 7]));
 
+  // Exercise a complete 32-bit word and a one-byte tail.
   assert_eq!(0, xor_bit_count(&[1, 2, 3, 4], &[1, 2, 3, 4]));
   assert_eq!(1, xor_bit_count(&[1, 2, 3, 4], &[0, 2, 3, 4]));
   assert_eq!(0, xor_bit_count(&[1, 2, 3, 4, 5], &[1, 2, 3, 4, 5]));
   assert_eq!(1, xor_bit_count(&[1, 2, 3, 4, 5], &[0, 2, 3, 4, 5]));
 
+  // Repeat at the 64-bit boundary, with and without a trailing byte.
   assert_eq!(
     0,
     xor_bit_count(&[1, 2, 3, 4, 5, 6, 7, 8], &[1, 2, 3, 4, 5, 6, 7, 8])
@@ -442,6 +465,7 @@ where
   let mut v: BytesRef<Vec<u8>> = TestUtil::random_binary_term_with_len(random, len);
   for i in v.offset..(v.offset + v.length) {
     if v.bytes[i] == i8::MIN as u8 {
+      // Clip -128 to -127 so the signed byte can be negated without overflow.
       v.bytes[i] = (-127i8) as u8;
     }
   }

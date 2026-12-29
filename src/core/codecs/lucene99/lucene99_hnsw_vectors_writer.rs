@@ -186,6 +186,7 @@ where
       .cardinality();
     let (field_info, mut graph) =
       field_data.get_graph_and_field_info(flat_field_vectors_writers)?;
+    // Write the graph and collect the lengths of the encoded neighbor lists.
     Self::write_graph(&mut self.vector_index, graph.as_deref_mut(), offsets)?;
 
     let vector_index_length = self.vector_index.get_file_pointer()? - vector_index_offset;
@@ -225,6 +226,8 @@ where
     ordinal_maps.clear();
     ordinal_maps.reserve_exact(cardinality * 2);
     ordinal_maps.resize(cardinality * 2, 0);
+    // Keep both directions. Find each source node by its new ordinal, then translate its old
+    // neighbor IDs into the new ordering.
     let (old_ord_map, ord_map) = ordinal_maps.split_at_mut(cardinality);
 
     map_old_ord_to_new_ord(
@@ -242,6 +245,7 @@ where
       .cardinality();
     let (field_info, graph) = field_data.get_graph_and_field_info(flat_field_vectors_writers)?;
 
+    // Write the reordered graph using the same ordinal remapping as the vectors.
     let mut mock_graph = Self::reconstruct_and_write_graph(
       &mut self.vector_index,
       graph,
@@ -355,12 +359,14 @@ where
     let size = neighbors.size();
     vector_index.write_vint(size as i32)?;
 
+    // Remap in place since the original graph will be discarded after writing.
     let nnodes = neighbors.nodes_mut();
 
     for node in nnodes.iter_mut().take(size) {
       *node = old_to_new_map[*node as usize].try_convert()?;
     }
 
+    // Sort the new IDs before delta encoding so the gaps are nonnegative.
     nnodes[..size].sort_unstable();
 
     Self::write_neighbor_deltas(vector_index, &nnodes[..size], max_ord)?;
@@ -396,6 +402,7 @@ where
     let num_levels = graph.num_levels()?;
     offsets.reserve_exact(count_on_level0 + *graph.non_zero_level_size.get_mut());
 
+    // Write each level's neighbor lists to the vector index.
     for level in 0..num_levels {
       let nodes = graph.get_nodes_on_level(level)?;
       // This private writer only accepts OnHeapHnswGraph. Level 0 is 0..size,
@@ -407,12 +414,14 @@ where
 
         let offset_start = vector_index.get_file_pointer()?;
 
+        // Prefix each variable-length neighbor list with its count.
         vector_index.write_vint(size as i32)?;
 
         // This is the final graph write: neighbors are discarded after encoding.
         let nnodes = &mut neighbors.nodes_mut()[..size];
         nnodes.sort_unstable();
 
+        // Delta-encode the sorted ordinals to keep the gaps small.
         Self::write_neighbor_deltas(vector_index, nnodes, count_on_level0)?;
 
         let offset = (vector_index.get_file_pointer()? - offset_start).try_convert()?;
@@ -454,11 +463,13 @@ where
 
     meta.write_vint(graph.num_levels()? as i32)?;
     let mut value_count: i64 = 0;
+    // Write the node directory for each level to the metadata stream.
     for level in 0..graph.num_levels()? {
       let nodes_on_level = graph.get_nodes_on_level(level)?;
       value_count += nodes_on_level.size() as i64;
 
       if level > 0 {
+        // Store the number of nodes before the upper level's delta-encoded ordinals.
         meta.write_vint(nodes_on_level.size() as i32)?;
 
         // Completed on-heap graphs and the sorted flush view both yield nodes in order.
@@ -555,6 +566,8 @@ where
       .flat_vector_writer
       .ram_bytes_used()?
       .saturating_add(size_of_vec(&self.fields));
+    // Each field adds the graph and the vector buffers retained by its scorer to the flat
+    // writer's accounting.
     for field in &self.fields {
       size = size.saturating_add(field.ram_bytes_used()?);
     }
@@ -1154,6 +1167,9 @@ impl<F: FlatVectorsWriter> Lucene99HnswVectorsWriter<F> {
       let mut graph = None;
       vector_index_node_offsets.clear();
 
+      // The scorer reads the temporary merged vectors by ordinal while the graph is built. An
+      // empty merge needs no graph.
+      // TODO: Separate random access by vector ordinal from iteration over document IDs.
       if scorer_supplier.total_vector_count()? > 0 {
         let mut merger = Self::create_graph_merger(
           field_info.clone(),

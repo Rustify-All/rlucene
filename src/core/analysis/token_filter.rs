@@ -19,13 +19,15 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 /// A [`TokenFilter`] is a [`TokenStream`] whose input is another [`TokenStream`].
-/// See also: [`TokenStream`].
+/// Filters must implement [`TokenStream::increment_token`].
 pub trait TokenFilter: TokenStream {}
 
 pub struct TokenFilterBase<T> {
+  /// The source of tokens for this filter.
   pub input: T,
 }
 impl<T> TokenFilterBase<T> {
+  /// Constructs a stream that filters the given input.
   pub fn new(input: T) -> Self {
     TokenFilterBase { input }
   }
@@ -35,6 +37,7 @@ impl<T> Closeable for TokenFilterBase<T>
 where
   T: TokenStream,
 {
+  /// Closes the input stream. Filters with their own cleanup must also forward this call.
   fn close(&mut self) -> Result<()> {
     self.input.close()
   }
@@ -46,10 +49,12 @@ where
 {
   type Attrs = T::Attrs;
 
+  /// Ends the input stream. Call this first before performing filter-specific end processing.
   fn end(&mut self) -> Result<()> {
     self.input.end()
   }
 
+  /// Resets the input stream. Stateful filters must also forward this call when resetting.
   fn reset(&mut self) -> Result<()> {
     self.input.reset()
   }

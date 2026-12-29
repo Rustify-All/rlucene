@@ -26,6 +26,7 @@ pub fn new(size: usize, pre_populate: bool) -> Result<PriorityQueue<ScoreDoc, Hi
     size,
     || {
       if pre_populate {
+        // Give sentinels the largest document ID so they lose score ties to real hits.
         Some(ScoreDoc::new(i32::MAX, f32::NEG_INFINITY))
       } else {
         None

@@ -207,8 +207,10 @@ impl BulkScorer for BulkScorerImpl {
   ) -> Result<i32> {
     let difference = max - min;
 
+    // Intervals must be contiguous and must not shrink due to integer overflow.
     assert!(difference >= self.last_interval, "Rate should only go up");
     assert_eq!(self.last_max, min, "Documents skipped");
+    // Only the final chunk may be shorter than the expected step.
     assert!(
       if max == self.max_docs {
         self.expected_interval >= difference
@@ -223,7 +225,7 @@ impl BulkScorer for BulkScorerImpl {
     // use integer sum since the exponential growth formula yields different result due to
     // rounding
     self.expected_interval += self.expected_interval / 2;
-    // overflow - stop at the previous one
+    // If the addition wraps to a negative interval, reuse the previous one.
     if self.expected_interval < 0 {
       self.expected_interval = self.last_interval;
     }

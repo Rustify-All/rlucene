@@ -24,6 +24,10 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 /// Caches the input's token attribute states for repeated consumption.
 /// The first call to [`TokenStream::increment_token`] fills the cache.
 /// A failed fill requires a successful reset before retrying.
+///
+/// Before the first fill, [`TokenStream::reset`] propagates to the input.
+/// Once cached, resets rewind the local list of token states. Before Lucene 5,
+/// resets never propagated to the input.
 pub struct CachingTokenFilter<T> {
   base: TokenFilterBase<T>,
   cache: Option<CachedStates>,
@@ -38,6 +42,7 @@ struct CachedStates {
 
 impl<T> CachingTokenFilter<T> {
   /// Wraps an input token stream. Reset the filter before consuming it.
+  /// Do not reset the input separately. This filter performs that step.
   pub fn new(input: T) -> Self {
     Self {
       base: TokenFilterBase::new(input),
@@ -59,6 +64,7 @@ impl<T: TokenStream<Attrs = Attributes>> TokenStream for CachingTokenFilter<T> {
     if let Some(cache) = &mut self.cache {
       cache.next = 0;
     } else {
+      // Before the first fill, reset the input itself.
       self.needs_reset = true;
       self.base.reset()?;
       self.needs_reset = false;
@@ -77,6 +83,7 @@ impl<T: TokenStream<Attrs = Attributes>> TokenStream for CachingTokenFilter<T> {
     let cache = match self.cache {
       Some(ref mut cache) => cache,
       None => {
+        // Fill the cache lazily on the first advance.
         // A failed fill may consume part of the input. Reset before retrying.
         self.needs_reset = true;
         let cache = Self::fill_cache(&mut self.base)?;
@@ -85,8 +92,10 @@ impl<T: TokenStream<Attrs = Attributes>> TokenStream for CachingTokenFilter<T> {
       },
     };
     let Some(state) = cache.states.get(cache.next) else {
+      // The cache is exhausted.
       return Ok(false);
     };
+    // Keep the cached tokens immutable so a reset can replay them.
     self
       .base
       .get_attribute_source_mut()
@@ -130,6 +139,7 @@ impl<T: TokenStream<Attrs = Attributes>> CachingTokenFilter<T> {
     while base.input.increment_token()? {
       states.push(base.get_attribute_source().capture_state()?);
     }
+    // Capture the final state after end-of-stream processing.
     base.end()?;
     let final_state = base.get_attribute_source().capture_state()?;
     Ok(CachedStates {

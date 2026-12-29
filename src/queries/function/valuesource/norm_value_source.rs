@@ -35,6 +35,8 @@ use std::sync::Arc;
 
 /// Returns the decoded norm for every document.
 ///
+/// This is an internal API.
+///
 /// The configured similarity for the field must be a `TFIDFSimilarity`.
 /// The TF contribution must be 1 when freq is 1, and the IDF contribution
 /// must be 1 when both `doc_freq` and `doc_count` are 1.

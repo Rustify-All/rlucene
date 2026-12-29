@@ -101,6 +101,7 @@ fn test_large_terms_nested_first() -> Result<()> {
 
   let query = builder.build();
 
+  // Even when nesting prevents flattening, rewriting must check the whole query's clause count.
   let err = searcher.rewrite(query);
   assert!(matches!(
     err.as_ref().map_err(LuceneError::kind),
@@ -136,6 +137,7 @@ fn test_large_terms_nested_last() -> Result<()> {
 
   let query = builder.build();
 
+  // The same limit applies with the large nested query last.
   let err = searcher.rewrite(query);
   assert!(matches!(
     err.as_ref().map_err(LuceneError::kind),
@@ -160,6 +162,7 @@ fn test_large_disjunction_max_query() -> Result<()> {
 
   let dmq = DisjunctionMaxQuery::new(clauses, 0.5f32)?;
 
+  // A disjunction-max query also counts toward the limit even though it cannot be flattened.
   let err = searcher.rewrite(dmq);
   assert!(matches!(
     err.as_ref().map_err(LuceneError::kind),
@@ -186,6 +189,7 @@ fn test_multi_exact_with_repeats() -> Result<()> {
   }
 
   let query = qb.build();
+  // Check the limit during rewrite even when the repeated terms remain nested.
   let err = searcher.rewrite(query);
   assert!(matches!(
     err.as_ref().map_err(LuceneError::kind),

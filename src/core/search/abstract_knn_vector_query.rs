@@ -92,7 +92,7 @@ impl AbstractKnnVectorQueryDefaults {
     let fi = match field_infos.field_info_by_name(&query.base().field)? {
       Some(fi) => fi,
       None => {
-        // The field does not exist or does not index vectors
+        // Missing field metadata yields no hits, as does a zero vector dimension below.
         return Ok(NO_RESULTS.clone());
       },
     };
@@ -126,6 +126,7 @@ impl AbstractKnnVectorQueryDefaults {
         break;
       }
 
+      // A timeout leaves only a lower bound on the hit count.
       if query_timeout.is_some_and(|qt| qt.should_exit()) {
         relation = GreaterThanOrEqualTo;
         break;
@@ -140,6 +141,7 @@ impl AbstractKnnVectorQueryDefaults {
       }
     }
 
+    // Remove any negative-score sentinels left in the queue.
     while queue.size() > 0
       && queue
         .top()
@@ -212,6 +214,7 @@ pub trait AbstractKnnVectorQuery: QueryBase + Sync {
     });
     let per_leaf_results = index_searcher.get_task_executor().invoke_all(tasks)?;
 
+    // Merge the sorted leaf results before retaining the global top k.
     let top_k = merge_leaf_results(self.base().k, per_leaf_results)?;
 
     if top_k.score_docs.is_empty() {
@@ -307,10 +310,12 @@ pub trait AbstractKnnVectorQuery: QueryBase + Sync {
       time_limiting_knn_collector_manager,
     )?;
 
+    // A timeout is the only reason to return partial results.
     if results.total_hits.relation() == EqualTo || query_timeout.is_some_and(|qt| qt.should_exit())
     {
       Ok(results)
     } else {
+      // The traversal hit its visit limit. Score all live filter matches exactly.
       self.exact_search(
         ctx,
         BitSetIterator::new(accept_docs, cost as i64)?,
@@ -365,6 +370,7 @@ pub trait AbstractKnnVectorQuery: QueryBase + Sync {
   ) -> Result<Option<Self::VectorScorer<LR>>>
   where
     LR: LeafReader;
+  // Tests can override this hook to observe which search strategy ran.
   fn exact_search<LR, T, Q>(
     &self,
     context: &LeafReaderContext<LR>,
@@ -381,8 +387,11 @@ pub trait AbstractKnnVectorQuery: QueryBase + Sync {
 }
 #[derive(Debug, Clone)]
 pub struct AbstractKnnVectorQueryBase {
+  /// The indexed vector field to search.
   pub(crate) field: String,
+  /// Maximum number of nearest neighbors to return.
   pub(crate) k: usize,
+  /// Only documents accepted by this filter participate in the vector search.
   pub(crate) filter: Option<Box<Query>>,
 }
 impl AbstractKnnVectorQueryBase {
@@ -427,6 +436,7 @@ where
   D: DocIdSetIterator,
   B: Bits,
 {
+  // Materialize the live filter matches even if the filter already uses a bit set.
   let mut filter_iterator = FilteredDocIdSetIteratorImpl::new(live_docs, iterator);
   of(&mut filter_iterator, max_doc as usize)
 }
@@ -623,12 +633,10 @@ impl DocAndScoreQuery {
   /// * `docs` - the global docids of documents that match, in ascending order
   /// * `scores` - the scores of the matching documents
   /// * `max_score` - the maximum score
-  /// * `segment_starts` - the indexes in docs and scores corresponding to the first matching
-  ///   document in each segment. If a segment has no matching documents, it should be assigned
-  ///   the index of the next segment that does. There should be a final entry that is always
-  ///   docs.length-1.
-  /// * `context_identity` - an object identifying the reader context that was used to build this
-  ///   query
+  /// * `segment_starts` - the offsets in `docs` and `scores` of the first match
+  ///   in each segment. A segment without matches uses the next segment's
+  ///   offset. The final entry is the exclusive end, `docs.len()`.
+  /// * `context_identity` - the identity of the reader context used to build the query.
   pub fn new(
     docs: Vec<i32>,
     scores: Vec<f32>,
@@ -872,6 +880,8 @@ impl<D: Borrow<Vec<i32>>> DocIdSetIterator for DocIdSetIteratorImpl<D> {
     Ok((self.upper - self.lower) as i64)
   }
 }
+/// Returns the current segment-relative document ID, `-1` before iteration
+/// and `NO_MORE_DOCS` after the segment's last match.
 fn doc_id_no_shadow(upto: Option<usize>, upper: usize, docs: &[i32], doc_base: usize) -> i32 {
   match upto {
     Some(v) => {

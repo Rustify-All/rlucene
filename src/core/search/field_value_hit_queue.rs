@@ -31,12 +31,16 @@ use crate::impl_from_for_enum;
 use std::fmt;
 use std::fmt::{Display, Formatter};
 
-/// A hit queue for sorting by hits by terms in more than one field
+/// A hit queue for sorting documents by one or more fields.
 pub struct FieldValueHitQueue;
+/// Constructs the comparators in sort order and preallocates room for
+/// `size` hits. Use [`create`] to check that `fields` is nonempty.
 pub fn new(
   fields: &[SortFieldEnum],
   size: usize,
 ) -> Result<PriorityQueue<Entry, FieldValueHitQueueComparator>> {
+  // Keep a comparator and direction per field even for a single sort field, so consumers can use
+  // the same slice-based interface.
   let num_comparators = fields.len();
   let mut comparators = Vec::with_capacity(num_comparators);
   let mut reverse_mul = Vec::with_capacity(num_comparators);
@@ -68,7 +72,7 @@ pub fn new(
 /// Creates a hit queue sorted by the given list of fields.
 ///
 /// **NOTE:**
-/// The instances returned by this method pre-allocate a full array of length `num_hits`.
+/// The queue preallocates storage for `size` hits.
 ///
 /// # Arguments
 ///
@@ -88,6 +92,7 @@ pub fn create(
   new(fields, size)
 }
 
+/// A [`ScoreDoc`] and the comparator slot holding its sort values.
 #[derive(Clone, Default, Debug)]
 pub struct Entry {
   pub base: ScoreDoc,
@@ -142,6 +147,8 @@ impl OneComparatorComparator {
   }
 }
 impl Compare<Entry> for OneComparatorComparator {
+  /// Returns whether `hit_a` ranks below `hit_b`. Larger document IDs
+  /// rank lower when the sort keys are equal.
   fn less_than(&self, hit_a: &Entry, hit_b: &Entry) -> Result<bool> {
     debug_assert!(self.one_comparator.len() == self.one_reverse_mul.len());
     debug_assert_ne!(hit_a.slot, hit_b.slot);
@@ -152,12 +159,15 @@ impl Compare<Entry> for OneComparatorComparator {
     if c != 0 {
       Ok(c > 0)
     } else {
+      // Break ties by document ID. Unstable ordering could return duplicates across pages (issue
+      // 31241).
       Ok(hit_a.base.doc > hit_b.base.doc)
     }
   }
 }
 /// An implementation of FieldValueHitQueue which is optimized in case there is more than one comparator.
 pub struct MultiComparatorsComparator {
+  /// Sort criteria in decreasing priority.
   pub(crate) comparators: Box<[FieldComparatorEnum]>,
   reverse_mul: Box<[i32]>,
 }
@@ -177,6 +187,7 @@ impl MultiComparatorsComparator {
 }
 
 impl Compare<Entry> for MultiComparatorsComparator {
+  /// Compares sort keys in order, breaking ties by document ID.
   fn less_than(&self, hit_a: &Entry, hit_b: &Entry) -> Result<bool> {
     debug_assert_eq!(
       self.comparators.len(),
@@ -191,10 +202,12 @@ impl Compare<Entry> for MultiComparatorsComparator {
       let cmp_result = self.comparators[i].compare(hit_a.slot, hit_b.slot);
       let c = self.reverse_mul[i] * cmp_result;
 
+      // Stop at the first sort field that distinguishes the hits.
       if c != 0 {
         return Ok(c > 0);
       }
     }
+    // Use the same deterministic document-ID tie-break as the single-comparator queue.
     Ok(hit_a.base.doc > hit_b.base.doc)
   }
 }

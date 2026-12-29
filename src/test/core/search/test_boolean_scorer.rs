@@ -96,6 +96,7 @@ fn test_method() -> Result<()> {
   Ok(())
 }
 #[test]
+/// Checks that a Boolean scorer can contain another Boolean scorer.
 fn test_embedded_boolean_scorer() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
@@ -133,6 +134,7 @@ fn test_embedded_boolean_scorer() -> Result<()> {
 #[test]
 fn test_optimize_top_level_clause_or_null() -> Result<()> {
   let mut random = random();
+  // With only one matching clause, bulk scoring should delegate directly to its term scorer.
   let dir = new_directory_shared(&mut random)?;
   let w = RandomIndexWriter::new(&mut random, dir.clone())?;
 
@@ -142,11 +144,14 @@ fn test_optimize_top_level_clause_or_null() -> Result<()> {
 
   let reader = w.get_reader(&mut random)?;
   let mut searcher = new_searcher_with_reader(reader)?;
+  // Disable caching so we can inspect the original weight's bulk scorer.
   searcher.set_query_cache(None);
   let leaves = searcher.get_top_reader_context().leaves()?;
   let ctx = &leaves[0];
 
   let mut query = Builder::new();
+  // Only bar exists. Without scores, the absent field leaves one term scorer behind the default
+  // bulk scorer.
   query.add(TermQuery::new(Term::from_text("foo", "bar")), Occur::Should)?;
   query.add(
     TermQuery::new(Term::from_text("missing_field", "baz")),
@@ -166,6 +171,7 @@ fn test_optimize_top_level_clause_or_null() -> Result<()> {
   let bs = scorer.boolean_scorer(ctx, &searcher)?.unwrap();
   assert!(matches!(bs.kind(), BulkScorerKind::Default));
 
+  // Repeat with scores required and a missing term in the same field.
   let mut query = Builder::new();
   query.add(TermQuery::new(Term::from_text("foo", "bar")), Occur::Should)?;
   query.add(TermQuery::new(Term::from_text("foo", "baz")), Occur::Should)?;
@@ -203,6 +209,7 @@ fn test_optimize_prohibited_clauses() -> Result<()> {
   w.force_merge(&mut random, 1)?;
   let reader = w.get_reader(&mut random)?;
   let mut searcher = new_searcher_with_reader(reader)?;
+  // Avoid wrapping the weight in the query cache.
   searcher.set_query_cache(None);
   let leaves = searcher.get_top_reader_context().leaves()?;
   let ctx = &leaves[0];
@@ -297,6 +304,8 @@ fn test_sparse_clause_optimization() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let w = RandomIndexWriter::new(&mut random, dir.clone())?;
 
+  // Separate hits with empty documents so some windows can forward a single scorer's hits
+  // directly to the collector.
   let mut empty_doc = Document::new();
   let num_docs = at_least(&mut random, 10);
   let mut num_empty_docs = at_least(&mut random, 200);
@@ -342,6 +351,7 @@ fn test_sparse_clause_optimization() -> Result<()> {
   )?;
   let query = query.build();
 
+  // Compare the bulk scorer with ordinary iteration.
   QueryUtils::check_from_searcher(&mut random, query, &searcher)?;
 
   w.close(&mut random)?;
@@ -367,6 +377,7 @@ fn test_filter_constant_score() -> Result<()> {
   searcher.set_query_cache(None);
 
   {
+    // A single filter rewrites to a constant-score query.
     let mut query = Builder::new();
     query.add(TermQuery::new(Term::from_text("foo", "bar")), Occur::Filter)?;
     let query = query.build();
@@ -390,6 +401,7 @@ fn test_filter_constant_score() -> Result<()> {
     {
       let mut query = Builder::new();
       query.add(TermQuery::new(Term::from_text("foo", "baz")), Occur::Filter)?;
+      // The missing optional term cannot contribute a score.
       query.add(TermQuery::new(Term::from_text("foo", "arf")), Occur::Should)?;
       query.build()
     },
@@ -397,6 +409,7 @@ fn test_filter_constant_score() -> Result<()> {
       let mut query = Builder::new();
       query.add(TermQuery::new(Term::from_text("foo", "baz")), Occur::Filter)?;
       query.add(TermQuery::new(Term::from_text("foo", "baz")), Occur::Filter)?;
+      // Neither optional term occurs in the segment.
       query.add(TermQuery::new(Term::from_text("foo", "arf")), Occur::Should)?;
       query.add(TermQuery::new(Term::from_text("foo", "arw")), Occur::Should)?;
       query.build()
@@ -431,6 +444,7 @@ fn test_filter_constant_score() -> Result<()> {
       let mut query = Builder::new();
       query.add(TermQuery::new(Term::from_text("foo", "bar")), Occur::Filter)?;
       query.add(TermQuery::new(Term::from_text("foo", "baz")), Occur::Must)?;
+      // This missing optional term leaves the required scoring term intact.
       query.add(TermQuery::new(Term::from_text("foo", "arf")), Occur::Should)?;
       query.build()
     },
@@ -438,6 +452,7 @@ fn test_filter_constant_score() -> Result<()> {
       let mut query = Builder::new();
       query.add(TermQuery::new(Term::from_text("foo", "bar")), Occur::Filter)?;
       query.add(TermQuery::new(Term::from_text("foo", "baz")), Occur::Should)?;
+      // The required term is absent, so the filter and optional term cannot produce a hit.
       query.add(TermQuery::new(Term::from_text("foo", "arf")), Occur::Must)?;
       query.build()
     },

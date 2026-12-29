@@ -69,7 +69,8 @@ pub struct MockAnalyzer {
   stored_value: AnalyzerStoredValue,
 }
 impl MockAnalyzer {
-  /// Create a Whitespace-lowercasing analyzer with no stopwords removal.
+  /// Creates a lowercasing whitespace analyzer that keeps stop words.
+  /// Calls [`Self::with_automaton`] with `WHITESPACE` and lowercasing enabled.
   pub fn new<R>(random: &mut R) -> MockAnalyzer
   where
     R: Rng + ?Sized,
@@ -77,6 +78,8 @@ impl MockAnalyzer {
     Self::with_automaton(random, WHITESPACE.clone(), true)
   }
 
+  /// Calls [`Self::with_filter`] with the given tokenizer automaton and
+  /// lowercasing option, using the empty stop set.
   pub fn with_automaton<R>(
     random: &mut R,
     run_automaton: CharacterRunAutomaton,
@@ -104,6 +107,8 @@ impl MockAnalyzer {
   where
     R: Rng + ?Sized,
   {
+    // Avoid sharing the caller's random generator. Seed independent
+    // generators for analyzer decisions and tokenizer reads.
     let analyzer_seed = random.random();
     let mut tokenizer_seed_source = StdRng::seed_from_u64(analyzer_seed);
     let tokenizer_seed = tokenizer_seed_source.random();

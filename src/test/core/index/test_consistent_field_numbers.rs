@@ -167,6 +167,7 @@ fn test_add_indexes() -> Result<()> {
   assert_eq!("f1", fis1.field_info_by_number(0)?.unwrap().name);
   assert_eq!("f2", fis1.field_info_by_number(1)?.unwrap().name);
 
+  // Preserve the field order of the imported segment.
   assert_eq!("f2", fis2.field_info_by_number(0)?.unwrap().name);
   assert_eq!("f1", fis2.field_info_by_number(1)?.unwrap().name);
   assert_eq!("f3", fis2.field_info_by_number(2)?.unwrap().name);

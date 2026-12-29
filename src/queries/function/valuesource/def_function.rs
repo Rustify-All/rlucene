@@ -142,11 +142,12 @@ impl<V: FunctionValues> FunctionValues for DefValues<V> {
     self.get(doc)?.object_val(doc)
   }
 
+  // Does any source have a value for this document?
   fn exists(&mut self, doc: i32) -> Result<bool> {
     multi_function::any_exists(doc, &mut self.values)
   }
 
-  // Use the default `FunctionValues` filler until the value source exposes its type.
+  // TODO: Use the default FunctionValues filler until the value source exposes its type.
   fn to_string(&mut self, doc: i32) -> Result<String> {
     multi_function::to_string(DefFunction::name(), &mut self.values, doc)
   }

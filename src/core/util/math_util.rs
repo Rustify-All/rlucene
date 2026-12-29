@@ -69,6 +69,8 @@ impl MathUtil {
   ///   although it is the GCD of `i64::MIN` and `0`, as well as `i64::MIN`
   ///   and `i64::MIN`. In these two cases, this method returns `i64::MIN`.
   pub fn gcd(a: i64, b: i64) -> i64 {
+    // Use the binary GCD algorithm. Remove powers of two before subtracting the smaller
+    // odd operand from the larger one.
     let a = a.wrapping_abs();
     let b = b.wrapping_abs();
     if a == 0 {
@@ -77,6 +79,8 @@ impl MathUtil {
       return a;
     }
 
+    // The wrapping absolute value of i64::MIN still has its sign bit set. Interpreted as
+    // u64 it represents the magnitude 2^63.
     let mut a = a as u64;
     let mut b = b as u64;
     let common_trailing_zeros = (a | b).trailing_zeros();
@@ -135,9 +139,13 @@ impl MathUtil {
   /// doubles, assuming one sum yielded `sum`.
   pub fn sum_upper_bound(sum: f64, num_values: i32) -> f64 {
     if num_values <= 2 {
+      // Changing the addition order cannot affect a sum of at most two values.
       return sum;
     }
 
+    // Two summation orders can err in opposite directions, each by a relative error of b.
+    // Even for conjunctions with predictable order, omitting this margin would usually
+    // make no difference after conversion to f32.
     let b = MathUtil::sum_relative_error_bound(num_values);
     (1.0 + 2.0 * b) * sum
   }

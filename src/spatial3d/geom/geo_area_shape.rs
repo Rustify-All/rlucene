@@ -20,6 +20,8 @@ use crate::spatial3d::geom::geo_membership_shape::GeoMembershipShape;
 use crate::spatial3d::geom::geo_shape::GeoShape;
 
 /// An area that can determine how another shape relates to it.
+///
+/// This API is experimental.
 pub trait GeoAreaShape: GeoMembershipShape + GeoArea {
   /// Tests whether `geo_shape` intersects any edge of this area.
   ///

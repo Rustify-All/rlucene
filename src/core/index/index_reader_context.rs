@@ -48,7 +48,7 @@ pub struct IndexReaderContextBase {
 
   /// The ord for this reader in the parent, `0` if parent is `None`.
   pub ord_in_parent: i32,
-  // An object that uniquely identifies this context without referencing segments.
+  // A unique context identity that keeps no segment references alive.
   pub identity: Identity,
 }
 
@@ -62,6 +62,8 @@ impl IndexReaderContextBase {
     }
   }
 
+  /// Borrows the unique identity of this context. Cloning the identity keeps
+  /// neither the context nor its index reader alive. This API is experimental.
   pub fn id(&self) -> &Identity {
     &self.identity
   }

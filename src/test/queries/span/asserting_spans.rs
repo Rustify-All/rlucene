@@ -36,17 +36,19 @@ pub(crate) struct AssertingSpans<S> {
 /// Tracks the current state of these spans.
 #[derive(Debug, PartialEq, Eq)]
 enum State {
-  /// Document iteration has not yet begun.
+  /// Document iteration has not yet begun. `doc_id()` is `-1`.
   DocStart,
-  /// The current candidate document has not been verified or did not match.
+  /// Two-phase iteration has moved to a candidate. Wait to use its positions
+  /// until `matches()` succeeds. It has either not run or returned `false`.
   DocUnverified,
-  /// The current document matches and position iteration has not yet begun.
+  /// The document ID is valid, but position iteration has not yet begun.
+  /// Both `start_position()` and `end_position()` are `-1`.
   PosStart,
-  /// The iterator is on a matching position in the current document.
+  /// The document ID is valid and `-1 < start_position() < NO_MORE_POSITIONS`.
   Iterating,
-  /// Positions in the current document are exhausted.
+  /// Positions in this document are exhausted. Both positions equal `NO_MORE_POSITIONS`.
   PosFinished,
-  /// Documents are exhausted.
+  /// Documents are exhausted. `doc_id()` equals `NO_MORE_DOCS`.
   DocFinished,
 }
 
@@ -133,18 +135,21 @@ impl<S: Spans> Spans for AssertingSpans<S> {
     );
     self.check_current_positions();
 
+    // Move to the next position.
     let prev = self.inner.start_position();
     let start = self.inner.next_start_position()?;
     assert!(
       start >= prev,
       "invalid start_position (positions went backwards from {prev} to {start})"
     );
+    // Switch states if the positions are exhausted.
     self.state = if start == NO_MORE_POSITIONS {
       State::PosFinished
     } else {
       State::Iterating
     };
 
+    // Check the new positions against the updated state.
     self.check_current_positions();
     Ok(start)
   }

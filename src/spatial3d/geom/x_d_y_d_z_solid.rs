@@ -37,20 +37,28 @@ use std::sync::Arc;
 
 /// A rectangular solid with fixed Y and Z coordinates. Its segment along
 /// the X axis can meet the planet at zero, one or two points.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct XdYdZSolid {
   base: BasePlanetObject,
+  /// Minimum X coordinate.
   min_x: f64,
+  /// Maximum X coordinate.
   max_x: f64,
+  /// Fixed Y coordinate.
   y: f64,
+  /// Fixed Z coordinate.
   z: f64,
 
-  // The points on the planet also serve as the edge points.
+  /// The points on the planet also serve as the edge points.
   surface_points: Vec<GeoPoint>,
 }
 
 impl XdYdZSolid {
   /// Intersects the fixed planes and clips the resulting points to the X interval.
+  ///
+  /// The coordinates on `planet_model` are `min_x`, `max_x`, `y`, `z`.
   ///
   /// # Errors
   ///
@@ -64,6 +72,7 @@ impl XdYdZSolid {
   ) -> Result<Self> {
     let base = BasePlanetObject::new(planet_model);
     let planet_model = base.get_planet_model();
+    // Check that each non-degenerate interval has a distinguishable extent.
     if max_x - min_x < Vector::MINIMUM_RESOLUTION {
       return Err(LuceneError::illegal_argument(
         "X values in wrong order or identical",
@@ -88,7 +97,8 @@ impl XdYdZSolid {
     })
   }
 
-  /// Reads the defining coordinates in X, Y, Z order and reconstructs the solid.
+  /// Reads the defining coordinates from `input` in X, Y, Z order and reconstructs
+  /// the solid on `planet_model`.
   pub fn read<R: Read + ?Sized>(planet_model: Arc<PlanetModel>, input: &mut R) -> Result<Self> {
     Self::new(
       planet_model,
@@ -140,8 +150,10 @@ impl Membership for XdYdZSolid {
 impl GeoArea for XdYdZSolid {
   /// Classifies the shape and the solid using their two sets of edge points.
   fn get_relationship<S: GeoShape>(&self, path: &S) -> Result<i32> {
+    // eprintln!("{self} relationship with shape {:p}", path);
     let inside_rectangle = base_xyz_solid::is_shape_inside_area(self, path)?;
     if inside_rectangle == SOME_INSIDE {
+      // eprintln!("Some shape points inside the solid");
       return Ok(OVERLAPS);
     }
 
@@ -152,6 +164,7 @@ impl GeoArea for XdYdZSolid {
     }
 
     if inside_rectangle == ALL_INSIDE && inside_shape == ALL_INSIDE {
+      // eprintln!("All samples inside each other");
       return Ok(OVERLAPS);
     }
 
@@ -160,9 +173,11 @@ impl GeoArea for XdYdZSolid {
     }
 
     if inside_shape == ALL_INSIDE {
+      // eprintln!("Shape contains all solid samples");
       return Ok(CONTAINS);
     }
 
+    // eprintln!("Disjoint");
     Ok(DISJOINT)
   }
 }

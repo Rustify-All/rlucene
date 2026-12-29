@@ -43,6 +43,7 @@ use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 use std::time::Duration;
 
+// These snapshot tests originated in Lucene in Action (http://lucenebook.com).
 #[allow(dead_code)] // for quick search
 struct TestSnapshotDeletionPolicy;
 
@@ -143,9 +144,7 @@ fn backup_index(
   let snapshot = dp.snapshot()?;
   let result = copy_files(dir.as_ref(), snapshot.as_ref(), buffer);
   let release_result = dp.release(&snapshot);
-  // Make sure to release the snapshot, otherwise these
-  // files will never be deleted during this IndexWriter
-  // session:
+  // Release the snapshot even if copying failed so the writer can eventually delete its files.
   release_result?;
   result
 }
@@ -155,9 +154,8 @@ where
   D: Directory,
   T: IndexCommit,
 {
-  // While we hold the snapshot, and nomatter how long
-  // we take to do the backup, the IndexWriter will
-  // never delete the files in the snapshot:
+  // Holding the snapshot keeps the writer from deleting its files for the entire backup, however
+  // long it takes.
   for file in cp.get_file_names()? {
     // NOTE: in a real backup you would not use
     // read_file; you would need to use something else
@@ -421,6 +419,7 @@ fn test_rollback_to_old_snapshot() -> Result<()> {
     1,
     false,
   )?;
+  // The remaining snapshot still protects its files until it is released.
   check_snapshot_exists(dir.as_ref(), snapshots[1].as_ref())?;
 
   writer.close()?;

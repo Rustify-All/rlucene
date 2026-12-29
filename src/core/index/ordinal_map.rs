@@ -156,12 +156,14 @@ impl OrdinalMap {
         "subs and weights must have the same length",
       ));
     }
-    // enums are not sorted, so let's sort to save memory
+    // Order segments by weight to reduce the space needed for ordinal deltas.
     let segment_map = SegmentMap::new(weights)?;
     OrdinalMap::new(owner, subs, segment_map, acceptable_overhead_ratio)
   }
 }
 
+// TODO: Consider a builder that takes per-segment terms and uses their sizes as weights.
+// Investigate more compact encodings for the ordinal tables.
 /// Maps per-segment ordinals to/from global ordinal space, using a
 /// compact packed-ints representation.
 ///
@@ -180,6 +182,7 @@ pub struct OrdinalMap {
   pub(crate) global_ord_deltas: LongValuesEnum2<PackedLongValues, Zeroes>,
   /// globalOrd -> first segment container
   pub(crate) first_segments: LongValuesEnum2<PackedLongValues, Zeroes>,
+  // Maps local ordinals to global ordinals for each segment.
   segment_to_global_ords: Box<[SegmentToGlobalOrds]>,
   /// the map from/to segment ids
   segment_map: SegmentMap,
@@ -213,7 +216,7 @@ impl OrdinalMap {
   ///    with the first term at the top of the PQ. We keep track of a global ord, and track the
   ///    difference between the global ord and [`TermsEnum::ord`] in `ordDeltas`, which maps:
   ///
-  ///    `(segmentIndex, TermsEnum::ord()) -> globalTermOrdinal - TermsEnum::ord()`
+  ///    `(segment_index, TermsEnum::ord()) -> global_term_ordinal - TermsEnum::ord()`
   ///
   ///    We then call [`BytesRefIterator::next`](crate::core::util::bytes_ref_iterator::BytesRefIterator::next) and update the PQ to iterate（remember the PQ maintains
   ///    an order based on [`TermsEnum::term`] which changes on the `next()` calls）。If the current
@@ -248,8 +251,8 @@ impl OrdinalMap {
   where
     TE: TermsEnum,
   {
-    // create the ordinal mappings by pulling a termsenum over each sub's
-    // unique terms, and walking a multitermsenum over those
+    // Merge the sorted term streams to assign global ordinals. Keep the reverse lookup
+    // tables compact regardless of the overhead budget for the per-segment mappings.
     let mut global_ord_deltas =
       PackedLongValues::monotonic_long_values_builder_default(PackedInts::COMPACT)?;
 
@@ -281,6 +284,7 @@ impl OrdinalMap {
       }
     }
     let len = terms_enum_indices.len();
+    // Merge the per-segment term streams in lexicographic order.
     let cmp = TermsEnumPriorityQueueCmp::new(terms_enum_indices);
     let queue_size = if sub_len < i32::MAX as usize {
       len
@@ -465,6 +469,8 @@ impl Accountable for OrdinalMap {
   }
 
   fn get_child_resources(&self) -> Vec<&dyn Accountable> {
+    // TODO: Include the ordinal tables in the resource breakdown when their storage can be
+    // reported separately.
     vec![&self.segment_map]
   }
 }
@@ -553,6 +559,7 @@ impl Accountable for SegmentMap {
   }
 }
 
+/// Maps each position in the sorted view of `weights` to its original index.
 fn map(weights: &[i64]) -> Result<Vec<i32>> {
   let ordinals = 0..weights.len() as i32;
   let len = ordinals.len();
@@ -584,6 +591,7 @@ impl<'a> InPlaceMergeSorterSorter<'a> {
 }
 impl<'a> Sorter for InPlaceMergeSorterSorter<'a> {
   fn compare(&mut self, i: usize, j: usize) -> Result<i32> {
+    // Compare in reverse order to assign the heaviest segments the lowest indices.
     let wi = self.weights[self.new_to_old[i] as usize];
     let wj = self.weights[self.new_to_old[j] as usize];
     Ok(wj.cmp(&wi).to_int())

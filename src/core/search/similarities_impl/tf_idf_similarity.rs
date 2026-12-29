@@ -27,6 +27,7 @@ use crate::core::util::small_float::SmallFloat;
 use std::fmt::{Display, Formatter};
 use std::sync::{Arc, LazyLock};
 
+/// Caches the decoded field length for every possible norm byte.
 static LENGTH_TABLE: LazyLock<[i32; 256]> = LazyLock::new(|| {
   let mut table = [0i32; 256];
   for (i, slot) in table.iter_mut().enumerate() {
@@ -120,7 +121,7 @@ static LENGTH_TABLE: LazyLock<[i32; 256]> = LazyLock::new(|| {
 ///
 /// # Scoring implementation
 ///
-/// Like Java Lucene 10.1, [`TFIDFScorer`] precomputes `query_weight = boost * idf` for the
+/// [`TFIDFScorer`] precomputes `query_weight = boost * idf` for the
 /// query and uses a norm table based on the stored field length. The scorer uses one IDF factor.
 /// When it receives multiple term statistics, the default [`TFIDFSimilarityBase::idf_explain_from_multi_ts`]
 /// sums their IDFs before computing the weight.
@@ -223,7 +224,11 @@ impl Similarity for TFIDFSimilarity {
   }
 }
 
+/// Scores documents using TF-IDF. Inverse document frequency is the only
+/// collection statistic required by this model. The scorer also retains the
+/// query boost and a lookup table for decoding norms.
 pub struct TFIDFScorer {
+  /// Inverse document frequency and its explanation.
   idf: Explanation,
   boost: f32,
   query_weight: f32,
@@ -297,6 +302,7 @@ impl TFIDFScorer {
 }
 impl SimScorer for TFIDFScorer {
   fn score(&self, freq: f32, norm: i64) -> f32 {
+    // Apply the query weight to term frequency before normalizing for field length.
     let raw = self.base.tf(freq) * self.query_weight;
     let norm_value = self.norm_table[(norm & 0xFF) as usize];
     raw * norm_value
@@ -457,6 +463,7 @@ pub trait TFIDFSimilarityBase {
           ));
         },
       };
+      // Accumulate IDFs in f64, then round the combined value to f32.
       idf += v as f64;
       subs.push(idf_explain);
     }

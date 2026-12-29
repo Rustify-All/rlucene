@@ -180,7 +180,7 @@ impl<TS: TokenStream<Attrs = Attributes>> Closeable for PayloadFilter<TS> {
 impl<TS: TokenStream<Attrs = Attributes>> TokenFilter for PayloadFilter<TS> {}
 
 impl TestPayloadTermQuery {
-  // Each Rust test owns its fixture so it can run the Java afterClass cleanup.
+  // Each test owns its fixture and closes its resources at the end.
   fn before_class() -> Result<Self> {
     let mut random = random();
     let similarity = TFIDFSimilarity::new(TFIDFSubEnum::custom(BoostingSimilarity));
@@ -190,7 +190,7 @@ impl TestPayloadTermQuery {
     config.set_merge_policy(new_log_merge_policy(&mut random)?);
     let writer = RandomIndexWriter::with_config(&mut random, directory.clone(), config);
 
-    // The Java fixture leaves `writer.infoStream = System.out` disabled.
+    // Leave writer diagnostics disabled.
     let mut field_to_type = HashMap::new();
     for i in 0..1000 {
       let mut doc = Document::new();
@@ -202,7 +202,7 @@ impl TestPayloadTermQuery {
         Store::Yes,
         &mut field_to_type,
       )?;
-      // The Java fixture leaves `noPayloadField.setBoost(0)` disabled.
+      // Use the default boost for the field without payloads.
       doc.add(no_payload_field);
       doc.add(new_text_field(
         &mut random,
@@ -321,7 +321,8 @@ fn test_multiple_matches_per_doc() -> Result<()> {
   let hits = searcher.search(query.clone(), 100)?;
   assert_eq!(100, hits.total_hits.value());
 
-  // All similarity factors other than the payload are 1.
+  // Each number contains "seventy" once, and multiField repeats it twice.
+  // All other similarity factors are 1, so only the payloads affect the score.
   // There should be exactly 10 items that score a 4, all the rest should score a 2.
   // The 10 items are 70 + i*100 where i in [0-9].
   let mut num_tens = 0;
@@ -386,7 +387,7 @@ fn test_no_payload() -> Result<()> {
   query.add_clause(c2)?;
   let hits = searcher.search(query.clone().build(), 100)?;
   assert_eq!(1, hits.total_hits.value());
-  let results = [0]; // hits.score_docs[0].doc
+  let results = [0]; // Only document 0 should match.
   CheckHits::check_hit_collector(
     &mut random(),
     query.build().into(),

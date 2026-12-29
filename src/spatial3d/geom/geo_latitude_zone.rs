@@ -50,6 +50,8 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 
 /// A band between two parallels extending through all longitudes.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct GeoLatitudeZone {
   base: BasePlanetObject,
@@ -98,6 +100,7 @@ impl GeoLatitudeZone {
       (1.0 - sin_middle_lat * sin_middle_lat).sqrt(),
       1.0,
     );
+    // The two parallels never intersect, so each needs its own representative edge point.
     let top_boundary_point = GeoPoint::from_sin_cos(
       planet_model,
       sin_top_lat,
@@ -194,7 +197,8 @@ impl Membership for GeoLatitudeZone {
 impl GeoSizeable for GeoLatitudeZone {
   type Center = GeoPoint;
 
-  /// Takes the full angular bound when the band straddles the equator.
+  /// Estimates the angular radius of a circle enclosing the zone about its center.
+  /// Uses the full angular bound when the band straddles the equator.
   fn get_radius(&self) -> f64 {
     if self.top_lat > 0.0 && self.bottom_lat < 0.0 {
       return PI;

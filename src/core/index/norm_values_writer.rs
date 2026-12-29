@@ -96,6 +96,8 @@ impl NormValuesWriter {
     N: NormsConsumer,
   {
     let values = self.pending.build()?;
+    // Iterate only documents that indexed this field, including when remapping norms after
+    // sorting.
     self.docs_with_field.finish();
     if let Some(sort_map) = sort_map {
       let dense = sort_map.size() == self.docs_with_field.cardinality();

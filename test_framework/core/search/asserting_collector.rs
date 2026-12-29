@@ -80,6 +80,7 @@ where
     assert!(self.weight_set.get(), "Set the weight first");
     assert!(context.doc_base <= i32::MAX as usize);
     let doc_base = context.doc_base as i32;
+    // Check global document order across leaf boundaries as well as order within each leaf.
     assert!(doc_base >= self.previous_leaf_max_doc);
     self.previous_leaf_max_doc = doc_base + context.reader().max_doc()?;
 

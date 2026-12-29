@@ -163,6 +163,7 @@ fn test_force_merge_fully_deleted() -> Result<()> {
     writer.force_merge_deletes()?; // Make sure we don't merge this.
     assert!(directory_reader::open_if_changed(&reader)?.is_none());
     let_it_go.store(true, SeqCst);
+    // Once retention is disabled, merging away the deleted documents must change the reader.
     writer.force_merge_deletes()?;
     let directory_reader = directory_reader::open_if_changed(&reader)?
       .expect("reader should change after retained documents are released");
@@ -543,6 +544,7 @@ fn test_force_merge_deletes() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let mut config = new_index_writer_config(&mut random)?;
   config.set_soft_deletes_field("soft_delete");
+  // Use a policy guaranteed to select segments for a forced merge.
   config.set_merge_policy(new_merge_policy_with_mock_mp(&mut random, false)?);
   if random.random_bool(0.5) {
     let merge_policy = config.get_merge_policy().as_ref().clone();
@@ -555,7 +557,7 @@ fn test_force_merge_deletes() -> Result<()> {
   let writer = IndexWriter::new(dir.clone(), config)?;
 
   let body_result = (|| -> Result<()> {
-    // The first segment includes d1 and d2.
+    // The first segment holds the documents with IDs 0 and 1.
     for i in 0..2 {
       let mut d = Document::new();
       d.add(StringField::from_string("id", i.to_string(), Store::Yes)?);
@@ -570,6 +572,8 @@ fn test_force_merge_deletes() -> Result<()> {
       tombstone,
       vec![NumericDocValuesField::new("soft_delete", 1).into()],
     )?;
+    // Flush pending updates without triggering a merge. The next call should select the merge that
+    // expunges deletes.
     writer.flush_with_apply_merge_deletes(false, true)?;
     // Now we have two segments, both having soft-deleted documents. We expect any merge policy to
     // merge these segments into one segment when calling forceMergeDeletes.
@@ -1125,6 +1129,7 @@ where
   F: FnMut() -> Result<Vec<Fields>>,
 {
   let mut seq_id = -1;
+  // A concurrent merge can invalidate the document ID. Refresh it and retry.
   while seq_id == -1 {
     let reader = Arc::new(directory_reader::open_from_writer(writer)?);
     let searcher = new_searcher_with_reader(IncludeSoftDeletesWrapper::new(reader.clone())?)?;
@@ -1145,6 +1150,7 @@ where
   D: Directory + 'static,
 {
   let mut seq_id = -1;
+  // A concurrent merge can invalidate the document ID. Refresh it and retry.
   while seq_id == -1 {
     let reader = Arc::new(directory_reader::open_from_writer(writer)?);
     let searcher = new_searcher_with_reader(IncludeSoftDeletesWrapper::new(reader.clone())?)?;

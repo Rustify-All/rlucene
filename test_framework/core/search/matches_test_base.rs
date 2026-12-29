@@ -66,6 +66,7 @@ pub trait MatchesTestBase {
       }
       let iterator = iterator.expect("expected matches iterator");
       self.check_field_matches(iterator, expected)?;
+      // Request a fresh iterator and check that the same matches can be read again.
       let iterator = matches
         .get_matches(field)?
         .expect("matches iterator should be repeatable");
@@ -382,8 +383,11 @@ impl MatchesTestContext {
 /// Encapsulates a term position, start offset and end offset.
 #[derive(Clone, Debug, Eq)]
 pub struct TermMatch {
+  /// The matched term's position.
   pub position: i32,
+  /// The start offset of the matched term.
   pub start_offset: i32,
+  /// The end offset of the matched term.
   pub end_offset: i32,
 }
 

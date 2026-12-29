@@ -24,11 +24,15 @@ use crate::spatial3d::geom::vector::Vector;
 use std::sync::Arc;
 
 /// Constructs circles on a planet model.
+///
+/// This API is experimental.
 pub struct GeoCircleFactory;
 impl GeoCircleFactory {
-  /// Creates a circle from its center and cutoff angle, all in radians.
+  /// Returns the circle on `planet_model` centered at `latitude`, `longitude` with
+  /// angular radius `cutoff_angle`. All three angles are in radians.
   ///
-  /// The boundary is a circle on a sphere and an ellipse on an ellipsoid.
+  /// This is the most efficient representation on a sphere, where the boundary
+  /// is a circle. On an ellipsoid the boundary is generally an ellipse.
   /// A cutoff below the angular resolution yields just the center point.
   pub fn make_geo_circle(
     planet_model: Arc<PlanetModel>,
@@ -42,10 +46,13 @@ impl GeoCircleFactory {
     Ok(GeoStandardCircle::new(planet_model, latitude, longitude, cutoff_angle)?.into())
   }
 
-  /// Approximates a circle of the given surface radius on an ellipsoid.
+  /// Returns the most accurate circle representation for a non-spherical `planet_model`.
+  /// The center is at `latitude`, `longitude` in radians. The `radius` is the surface
+  /// distance from that center.
   ///
   /// `accuracy` limits the linear distance from the surface circle computed
-  /// by the Vincenty formula to its approximating planes. On WGS84, 1e-6
+  /// by the Vincenty formula to its approximating planes. On WGS84, with a
+  /// mean Earth radius of about 6,371,000 meters, a tolerance of 1e-6
   /// corresponds to about 6.3 meters and 1.6e-7 to about one meter.
   /// The finest supported accuracy is 1e-12.
   ///

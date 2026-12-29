@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! General-purpose utilities.
+
 pub mod byte_block_pool;
 pub use byte_block_pool::*;
 pub(crate) mod array_intro_sorter;

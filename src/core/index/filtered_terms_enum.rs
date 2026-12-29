@@ -37,6 +37,7 @@ pub struct FilteredTermsEnum<T, F> {
   initial_seek_term: Option<BytesRef<Vec<u8>>>,
   do_seek: bool,
   has_actual_term: bool,
+  /// Underlying term iterator.
   pub tenum: T,
   hook: FilteredTermsEnumHook<F>,
 }
@@ -100,6 +101,9 @@ impl<T, F> FilteredTermsEnum<T, F> {
       hook: FilteredTermsEnumHook::Default,
     }
   }
+  /// Sets the first seek target for tests using the initial-term path.
+  /// Without an initial term that path has no starting point. A custom
+  /// `next_seek_term` implementation controls its own seek targets.
   #[cfg(test)]
   pub(crate) fn set_initial_seek_term(&mut self, term: BytesRef<Vec<u8>>) {
     self.initial_seek_term = Some(term);
@@ -124,6 +128,7 @@ where
         .map(|value| value.map(BytesRefValue::into_value));
     }
     loop {
+      // Either seek to a new target or advance from the current term.
       if self.do_seek {
         self.do_seek = false;
         let t = {
@@ -147,6 +152,7 @@ where
         };
         if self.tenum.seek_ceil(t.as_ref())? == SeekStatus::End {
           self.has_actual_term = false;
+          // No further target is available, or the underlying iterator is exhausted.
           return Ok(None);
         }
         self.has_actual_term = true;
@@ -162,6 +168,7 @@ where
         FilteredTermsEnumHook::Filtered(sub) => sub.need_ord(),
       };
       let ord = if need_ord { self.tenum.ord()? } else { 0 };
+      // Check whether the current term is accepted and how to find the next candidate.
       let accept_status = {
         let term = self.tenum.term()?;
         let term_ref = term.as_bytes_ref();
@@ -172,10 +179,11 @@ where
       };
       match accept_status {
         AcceptStatus::YesAndSeek => {
+          // Return this term and seek to a new target on the next call.
           self.do_seek = true;
           return self.tenum.term().map(|term| Some(term.into_value()));
         },
-        // term accepted, but we need to seek so fall-through
+        // Return this term and resume sequential iteration on the next call.
         AcceptStatus::Yes => {
           return self.tenum.term().map(|term| Some(term.into_value()));
         },
@@ -208,6 +216,7 @@ where
   where
     Self: 'a;
 
+  /// Borrows the attributes of the underlying term iterator.
   fn attributes(&self) -> Result<Self::AttributeSource<'_>> {
     self.tenum.attributes()
   }
@@ -229,6 +238,8 @@ where
     <T as TermsEnum>::PreparedSeek<BS>,
   >;
 
+  /// Forwards seek preparation in pass-through mode. A filtered iterator
+  /// rejects explicit seeks with an unsupported-operation error.
   fn prepare_seek_exact<BS: ByteSource>(
     &mut self,
     text: &BytesRef<BS>,
@@ -254,6 +265,8 @@ where
     }
   }
 
+  /// Seeks through the delegate in pass-through mode. A filtered iterator
+  /// does not support explicit seeks.
   fn seek_ceil<BS: ByteSource>(&mut self, term: &BytesRef<BS>) -> Result<SeekStatus> {
     match &self.hook {
       FilteredTermsEnumHook::Default => self.tenum.seek_ceil(term),
@@ -317,13 +330,14 @@ where
     self.tenum.impacts(flags)
   }
 
+  /// Returns the current state of the underlying term iterator.
   fn term_state(&mut self) -> Result<TermStateEnum> {
     self.tenum.term_state()
   }
 }
 
 /// Return value indicating whether the term should be accepted or the iteration
-/// should end. The `*_SEEK` values denote that after handling the current term,
+/// should end. With `YesAndSeek` or `NoAndSeek`, after handling the current term,
 /// the enum should call [`next_seek_term`](FilteredTermsEnumBase::next_seek_term)
 /// and step forward.
 ///
@@ -345,8 +359,7 @@ pub enum AcceptStatus {
   End,
 }
 pub trait FilteredTermsEnumBase {
-  /// Return if term is accepted, not accepted or the iteration should ended
-  /// (and possibly seek).
+  /// Decides whether to accept the term, seek forward or end iteration.
   fn accept(&mut self, term: &BytesRef<&[u8]>, ord: i64) -> Result<AcceptStatus>;
   fn next_seek_term(
     &mut self,

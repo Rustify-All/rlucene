@@ -120,8 +120,10 @@ impl IndexCommit for TestIndexCommit {
   }
 }
 
+// LUCENE-2417: equal commits must produce the same hash.
 #[test]
 fn test_equals_hash_code() -> Result<()> {
+  // Equality and hashing must agree for index commits (LUCENE-2417).
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
 

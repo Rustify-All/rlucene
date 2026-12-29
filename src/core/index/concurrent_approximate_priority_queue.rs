@@ -85,6 +85,7 @@ where
   T: IdentityId,
 {
   pub(crate) fn add(&self, entry: T, weight: i64) {
+    // Vary the first slot by thread to spread contention across the queue.
     let start = Self::thread_hash() % self.queues.len();
     let (before, after) = self.queues.split_at(start);
     for queue in after.iter().chain(before) {
@@ -119,6 +120,7 @@ where
     None
   }
 
+  // Used by assertions to check queue membership.
   pub(crate) fn contains(&self, o: &str) -> bool {
     for mutex in &self.queues {
       let queue = mutex.lock();

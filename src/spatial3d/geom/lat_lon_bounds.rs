@@ -30,6 +30,8 @@ use std::fmt;
 /// explicitly rule out a bound, for example when it contains a pole. In either case the
 /// corresponding getter returns `None`. The `check_no_*` methods distinguish the two cases.
 /// Once a limit has been ruled out, further points cannot restore it.
+///
+/// This API is experimental.
 #[derive(Clone, Debug, Default)]
 pub struct LatLonBounds {
   /// Set when the shape can no longer be confined to a longitude interval.

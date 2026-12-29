@@ -39,6 +39,7 @@ impl Default for DocsWithFieldSet {
 }
 
 impl DocsWithFieldSet {
+  /// Creates an empty set of documents with a value for the field.
   pub fn new() -> DocsWithFieldSet {
     DocsWithFieldSet {
       set: None,
@@ -70,6 +71,7 @@ impl DocsWithFieldSet {
       set.ensure_capacity(doc_index)?;
       set.set(doc_index)?;
     } else if doc_id != self.cardinality {
+      // The first gap ends the dense prefix. Seed a bit set with the documents already seen.
       let mut set = FixedBitSet::with_set_prefix((doc_id + 1) as usize, self.cardinality as usize);
       set.set(doc_index)?;
       self.set = Some(Arc::new(set));

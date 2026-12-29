@@ -29,8 +29,9 @@ use std::fmt::{self, Display};
 use std::hash::Hash;
 use std::marker::PhantomData;
 
-/// Applies a boolean function to one source, for example to check for a value
-/// or invert its boolean value.
+/// Defines the Boolean operation that [`SimpleBoolFunctionSource`] applies
+/// to a single wrapped source, for example to check whether a field has
+/// a value or to invert its Boolean value.
 pub trait SimpleBoolFunction: Eq + Hash + Clone {
   fn name() -> &'static str;
 

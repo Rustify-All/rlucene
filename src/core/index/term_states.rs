@@ -37,17 +37,17 @@ use std::sync::{Arc, LazyLock, OnceLock};
 static EMPTY_TERM_STATE: LazyLock<Arc<TermStateEnum>> =
   LazyLock::new(|| Arc::new(EmptyTermState.into()));
 
-/// Maintains an [`IndexReader`](crate::core::index::index_reader::IndexReader) [`TermState`] view over [`IndexReader`](crate::core::index::index_reader::IndexReader) instances
-/// containing a single term. The [`TermStates`] doesn't track if the given [`TermState`]
-/// objects are valid, neither if the [`TermState`] instances refer to the same terms in the
-/// associated readers.
+/// Experimental API. Tracks a single term's [`TermState`] in each leaf of an index reader.
+/// Callers must ensure that each state is valid for its reader and that
+/// all states refer to the same term.
 ///
-/// Share this object through `Arc<TermStates>` rather than cloning its state directory.
-/// Lazy leaf results are published independently; failed lookups leave the slot uninitialized.
+/// Share the state directory using `Arc<TermStates>`. Lazy leaf results are
+/// published independently. Failed lookups leave the slot uninitialized.
 /// Registration, statistics updates and clearing still require exclusive access.
 #[derive(Default)]
 pub struct TermStates {
   identity: Identity,
+  // Keep only the identity so cached states do not keep the index reader alive.
   pub(crate) top_reader_context_identity: Identity,
   states: smallvec::SmallVec<OnceLock<Arc<TermStateEnum>>, 1>,
   term: Option<Arc<Term>>,
@@ -55,6 +55,8 @@ pub struct TermStates {
   total_term_freq: i64,
 }
 impl TermStates {
+  /// Allocates one slot per leaf of a top-level context. With `Some(term)`,
+  /// lookups are lazy and aggregate statistics are unavailable.
   pub fn with_term<IRC>(term: Option<Arc<Term>>, context: &IRC) -> Result<Self>
   where
     IRC: IndexReaderContext,
@@ -81,6 +83,8 @@ impl TermStates {
     Self::with_term(None, context)
   }
 
+  /// Checks whether these states belong to the supplied top-level reader
+  /// context. Primarily intended for internal assertions.
   pub fn was_built_for(&self, meta: &TopParentMeta) -> bool {
     self.was_built_for_id(&meta.id)
   }
@@ -102,7 +106,7 @@ impl TermStates {
     Ok(ts)
   }
 
-  /// Clears the TermStates internal state and removes all registered TermStates
+  /// Clears all registered leaf states and accumulated statistics.
   pub fn clear(&mut self) {
     self.doc_freq = 0;
     self.total_term_freq = 0;
@@ -123,8 +127,8 @@ impl TermStates {
     Ok(())
   }
 
-  /// Registers and associates a TermState with an leaf ordinal.
-  /// The leaf ordinal should be derived from a IndexReaderContext's leaf ord.
+  /// Registers a term state under the ordinal from its leaf context and adds
+  /// this leaf's document and total term frequencies to the running totals.
   pub fn register_with_stats(
     &mut self,
     state: TermStateEnum,
@@ -137,7 +141,7 @@ impl TermStates {
   }
   /// Expert: Registers and associates a [`TermState`] with a leaf ordinal.
   /// The leaf ordinal should be derived from an [`IndexReaderContext`]'s leaf ord.
-  /// Unlike [`register`](Self::register_with_stats), this method does **not** update term statistics.
+  /// Unlike [`Self::register_with_stats`], this leaves the statistics unchanged.
   pub fn register<T>(&mut self, state: T, ord: usize)
   where
     T: Into<Arc<TermStateEnum>>,
@@ -160,21 +164,13 @@ impl TermStates {
     self.doc_freq = self.doc_freq.wrapping_add(doc_freq);
     self.total_term_freq = self.total_term_freq.wrapping_add(total_term_freq);
   }
-  /// Returns a [`PrepareState`] for a [`TermState`] for the given [`LeafReaderContext`].
-  /// This may return `None` if some cheap checks help figure out that this term
-  /// doesn't exist in this leaf. The [`Supplier`](crate::core::util::supplier::Supplier) may then also return `None`
-  /// if the term doesn't exist.
+  /// Prepares the term lookup for leaf `ctx`. Cheap checks can establish that
+  /// the term is absent and return `Ok(None)` immediately. Otherwise,
+  /// [`Self::resolve`] may still return `Ok(None)` after completing the lookup.
   ///
-  /// Calling this method typically schedules some I/O in the background, so it is
-  /// recommended to retrieve [`PrepareState`]s across all required terms first before
-  /// calling `resolve` on all [`PrepareState`]s so that the I/O for these terms
-  /// can be performed in parallel.
-  ///
-  /// # Arguments
-  /// * `ctx` - the [`LeafReaderContext`] to get the [`TermState`] for.
-  ///
-  /// # Returns
-  /// A [`PrepareState`] for a [`TermState`].
+  /// Preparing a lookup can schedule background I/O. Collect [`PrepareState`]
+  /// values for all the required terms before resolving them so the reads can
+  /// proceed in parallel.
   pub fn get<LR>(
     &self,
     ctx: &LeafReaderContext<LR>,
@@ -276,12 +272,9 @@ impl TermStates {
     }
   }
 
-  /// Returns the accumulated document frequency of all [`TermState`] instances
-  /// passed to [`register`](Self::register).
-  ///
-  /// # Returns
-  /// The accumulated document frequency of all [`TermState`] instances passed
-  /// to [`register`](Self::register).
+  /// Returns the document frequency accumulated by [`Self::register_with_stats`]
+  /// and [`Self::accumulate_statistics`]. Returns an `IllegalState` error
+  /// when [`build`] was called with `needs_stats = false`.
   pub fn doc_freq(&self) -> Result<i32> {
     if self.term.is_some() {
       return Err(LuceneError::illegal_state(
@@ -290,12 +283,9 @@ impl TermStates {
     }
     Ok(self.doc_freq)
   }
-  /// Returns the accumulated term frequency of all [`TermState`] instances
-  /// passed to [`register`](Self::register_with_stats).
-  ///
-  /// # Returns
-  /// The accumulated term frequency of all [`TermState`] instances passed
-  /// to [`register`](Self::register_with_stats).
+  /// Returns the total term frequency accumulated by [`Self::register_with_stats`]
+  /// and [`Self::accumulate_statistics`]. Returns an `IllegalState` error
+  /// when [`build`] was called with `needs_stats = false`.
   pub fn total_term_freq(&self) -> Result<i64> {
     if self.term.is_some() {
       return Err(LuceneError::illegal_state(
@@ -370,6 +360,10 @@ pub enum PrepareState<TE: TermsEnum> {
   Pending(Arc<Term>, usize, TE, TE::PreparedSeek<Vec<u8>>),
 }
 
+/// Looks up a term in the searcher's top-level reader context. Each matching
+/// leaf's state is stored at its ordinal. With `needs_stats = true`, visit
+/// every leaf up front and accumulate term statistics. Otherwise, defer the
+/// lookups until [`TermStates::get`] is called.
 pub fn build<IRC, T, SIM>(
   index_searcher: &IndexSearcher<IRC, SIM>,
   term: T,
@@ -411,6 +405,7 @@ where
       },
       Some(t) => {
         let mut terms_enum = t.iterator()?;
+        // Schedule dictionary reads before resolving any of the pending seeks.
         if let Some(seek) = terms_enum.prepare_seek_exact(term.bytes())? {
           if pending_term_lookups.capacity() == 0 {
             pending_term_lookups.reserve_exact(leaves.len());

@@ -55,6 +55,7 @@ fn test_missing_terms() -> Result<()> {
   let mut field_to_type = HashMap::new();
   for i in 0..100 {
     let mut doc = Document::new();
+    // Space indexed terms ten units apart to leave gaps for nonmatching query terms.
     let term = i * 10;
     let term = term.to_string();
     doc.add(new_string_field(
@@ -181,6 +182,7 @@ fn test_duel_terms_query() -> Result<()> {
     let searcher = new_searcher_with_reader(reader)?;
     iw.close(&mut random)?;
 
+    // Random deletions can leave no live documents to test.
     if searcher.get_top_reader_context().reader().num_docs()? == 0 {
       continue;
     }
@@ -250,6 +252,7 @@ fn test_approximation() -> Result<()> {
     let searcher = new_searcher_with_reader(reader)?;
     iw.close(&mut random)?;
 
+    // Random deletions can leave no live documents to test.
     if searcher.get_top_reader_context().reader().num_docs()? == 0 {
       continue;
     }

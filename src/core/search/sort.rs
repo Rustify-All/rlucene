@@ -32,6 +32,7 @@ use std::hash::Hash;
 /// See also: [`SortField`].
 #[derive(Clone)]
 pub struct Sort {
+  // Sort criteria in priority order.
   pub(crate) fields: Vec<SortFieldEnum>,
 }
 
@@ -96,10 +97,7 @@ impl Sort {
     }
   }
 
-  /// Representation of the sort criteria.
-  ///
-  /// # Returns
-  /// Array (Vec) of [`SortField`] objects used in this sort criteria.
+  /// Borrows the sort fields in order of precedence.
   pub fn get_sort(&self) -> &[SortFieldEnum] {
     &self.fields
   }
@@ -149,6 +147,7 @@ impl Display for Sort {
   }
 }
 impl PartialEq for Sort {
+  /// Compares sort fields in order of precedence.
   fn eq(&self, other: &Self) -> bool {
     self.fields == other.fields
   }
@@ -156,6 +155,7 @@ impl PartialEq for Sort {
 impl Eq for Sort {}
 
 impl Hash for Sort {
+  /// Hashes the ordered sort criteria.
   fn hash<H>(&self, state: &mut H)
   where
     H: std::hash::Hasher,

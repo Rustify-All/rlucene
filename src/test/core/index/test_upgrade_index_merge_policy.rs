@@ -50,11 +50,13 @@ impl BaseMergePolicyTestCase for TestUpgradeIndexMergePolicy {
   {
     let mut inner =
       new_tiered_merge_policy(random).expect("randomized TieredMergePolicy settings must be valid");
+    // Small merged-segment limits prevent the upgrade policy from scaling well.
     let size = TestUtil::next_int(random, 1024, 10 * 1024);
     inner.set_max_merged_segment_mb(size as f64).expect("");
     UpgradeIndexMergePolicy::new(inner).into()
   }
 
+  // Neither the resulting segment list nor individual merges need extra checks here.
   fn assert_segment_infos<D>(_policy: &Self::MergePolicy<D>, _infos: &SegmentInfos<D>) -> Result<()>
   where
     D: Directory,

@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Keep the bit layout in sync with Lucene's generated BulkOperationPacked2.
+//! Efficient sequential reads and writes of packed 2-bit integers.
+
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::packed::Decoder;
 use crate::core::util::packed::bulk_operation::BulkOperation;
@@ -25,7 +28,7 @@ use crate::core::util::packed::bulk_operation_packed::{
 define_bulk_operation_packed_specialized!(BulkOperationPacked2, 2);
 impl Decoder for BulkOperationPacked2 {
   delegate_bulk_operation_packed_decoder_counts!();
-  /// Decodes blocks of type `u64` into `u64` values.
+  /// Decodes blocks of type `u64` into `i64` values.
   fn decode_u64_to_i64(
     &self,
     blocks: &[u64],
@@ -75,7 +78,7 @@ impl Decoder for BulkOperationPacked2 {
     }
   }
 
-  /// Decodes blocks of type `u8` into `u64` values.
+  /// Decodes blocks of type `u8` into `i64` values.
   fn decode_u8_to_i64(
     &self,
     blocks: &[u8],

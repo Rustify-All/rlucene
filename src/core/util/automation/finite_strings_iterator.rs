@@ -70,6 +70,7 @@ impl<'a> FiniteStringsIterator<'a> {
 
     let emit_empty_string = a.is_accept(start_state);
 
+    // Seed the path with the requested start state if there are edges to explore.
     if num_states > start_state && a.get_num_transitions_with_state(start_state) > 0 {
       nodes.reserve_exact((num_states as usize).clamp(1, 16));
       let mut node = PathNode::new();
@@ -124,7 +125,7 @@ impl<'a> FiniteStringsIterator<'a> {
 
         let to = node.to;
         if self.a.get_num_transitions_with_state(to) != 0 && to != self.end_state {
-          // Now recurse: the destination of this transition has outgoing transitions:
+          // The destination has outgoing transitions. Check for a cycle before descending.
           if self.path_states.contains(to as usize) {
             return Err(LuceneError::illegal_argument("automaton has cycles"));
           }
@@ -136,7 +137,7 @@ impl<'a> FiniteStringsIterator<'a> {
           self.string.set_length(depth);
           self.string.grow(depth)?;
         } else if self.end_state == to || self.a.is_accept(to) {
-          // This transition leads to an accept state, so we save the current string:
+          // Yield the current string at the requested end state or an accepting leaf.
           return Ok(Some(Cow::Borrowed(self.string.get())));
         }
       } else {
@@ -149,7 +150,7 @@ impl<'a> FiniteStringsIterator<'a> {
         self.string.set_length(depth);
 
         if self.a.is_accept(state) {
-          // This transition leads to an accept state, so we save the current string:
+          // After exploring all extensions, yield this state's prefix if it is accepted.
           return Ok(Some(Cow::Borrowed(self.string.get())));
         }
       }
@@ -179,6 +180,7 @@ pub(crate) trait FiniteStringsIteratorBase {
   fn next(&mut self) -> Result<Option<Cow<'_, IntsRef<Vec<i32>>>>>;
 }
 
+/// An entry in the stack of states along the current path.
 #[derive(Debug)]
 pub(crate) struct PathNode {
   /// Which state the path node ends on, whose transitions we are enumerating.
@@ -221,8 +223,7 @@ impl PathNode {
   /// transition. If there are no more transitions, returns -1.
   pub fn next_label(&mut self, a: &Automaton) -> i32 {
     if self.label > self.t.max {
-      // We've exhaused the current transition's labels;
-      // move to next transitions:
+      // All labels on this transition have been used. Advance to the next transition.
       self.transition += 1;
       if self.transition >= a.get_num_transitions_with_state(self.state) {
         // We're done iterating transitions leaving this state

@@ -172,6 +172,8 @@ impl HnswUtil {
       size: total,
     });
 
+    // Any unmarked node belongs to a component unreachable from the entry points. Level
+    // zero is dense, while higher levels must be enumerated.
     if level == 0 {
       let mut next_clear = Self::next_clear_bit(&connected_nodes, 0);
       while next_clear != NO_MORE_DOCS as usize {
@@ -295,6 +297,8 @@ impl HnswUtil {
     );
 
     let mut i = index >> 6;
+    // Invert the word and skip positions below the requested index so trailing zeros count
+    // consecutive occupied positions.
     let mut word = !barray[i].wrapping_shr(index as u32);
     let mut next: usize = NO_MORE_DOCS as usize;
     if word != 0 {
@@ -311,6 +315,8 @@ impl HnswUtil {
       }
     }
 
+    // Clamping to the logical length makes the result independent of unused bits in the
+    // final word.
     if next >= bits.length() {
       NO_MORE_DOCS as usize
     } else {

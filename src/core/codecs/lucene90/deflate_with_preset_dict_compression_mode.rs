@@ -62,9 +62,8 @@ impl Clone for DeflateWithPresetDictCompressionMode {
 
 impl CompressionModeBase for DeflateWithPresetDictCompressionMode {
   fn new_compressor(&self) -> CompressorEnum {
-    // notes:
-    // 3 is the highest level that doesn't have lazy match evaluation
-    // 6 is the default, higher than that is just a waste of cpu
+    // Use the default DEFLATE level of 6. Lower levels through 3 trade lazy matching
+    // for speed in zlib, while higher levels require more compression work.
     CompressorEnum::DeflateDict(DeflateWithPresetDictCompressor::new(6))
   }
 
@@ -140,9 +139,8 @@ impl DeflateWithPresetDictDecompressor {
     if compressed_length == 0 {
       return Ok(());
     }
-    // Pad with an extra "dummy byte": see the documentation for using a raw
-    // DEFLATE decompressor. We do it for compliance, but it has been
-    // unnecessary in zlib for years.
+    // Allow for the extra byte some raw DEFLATE streams need at the end.
+    // Check the padded length before borrowing the compressed data.
     let padded_length = compressed_length + 1;
     // Preserve the original length error before reading the payload.
     ArrayUtil::oversize(padded_length, 1)?;
@@ -152,7 +150,7 @@ impl DeflateWithPresetDictDecompressor {
     {
       return Ok(());
     }
-    // Extra "dummy byte"
+    // Track decoder progress so we can detect when the extra byte is needed.
     let total_out = decompressor.total_out();
     let total_in = decompressor.total_in();
     let mut status = decompressor
@@ -165,6 +163,8 @@ impl DeflateWithPresetDictDecompressor {
     if status != Status::StreamEnd && decompressor.total_in() - total_in == compressed_length as u64
     {
       let produced = (decompressor.total_out() - total_out) as usize;
+      // Supply a single zero byte only if the raw decoder consumed the entire input without
+      // reaching the end of the stream.
       status = decompressor
         .decompress(
           &[0],

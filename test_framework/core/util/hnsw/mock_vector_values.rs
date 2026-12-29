@@ -128,6 +128,8 @@ impl FloatVectorValues for MockVectorValues {
     Self: 'v;
 
   fn vector_value(&self, ord: usize) -> Result<Self::VectorValue<'_>> {
+    // Both paths return owned floats. Reading this source twice in one computation
+    // cannot expose aliasing caused by a codec reusing a scratch buffer.
     let mut random = random_from_seed(self.seed);
     if random.random_bool(0.5) {
       Ok(

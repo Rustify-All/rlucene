@@ -131,6 +131,7 @@ pub struct Approximation<TPI, DVS> {
   lower_value: i64,
   upper_value: i64,
   pub(crate) doc: i32,
+  // The same decision applies from the current document through upto, inclusive.
   pub(crate) match_: Match,
   pub(crate) upto: i32,
   sub: ApproximationBaseEnum,

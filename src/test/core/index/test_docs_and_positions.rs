@@ -112,6 +112,7 @@ fn test_positions_simple() -> Result<()> {
       let advance_doc = docs_and_pos_enum.advance(target)?;
 
       loop {
+        // TODO: Include payload usage in the failure diagnostics.
         let msg = format!(
           "Advanced to {} current doc {}",
           advance_doc,
@@ -267,6 +268,7 @@ fn test_random_positions() -> Result<()> {
         for j in 0..how_many {
           let expected = pos[j];
           let actual = docs_and_pos_enum.next_position()?;
+          // TODO: Include payload usage in the failure diagnostics.
           assert_eq!(
             expected, actual,
             "iteration {i}, initDoc={init_doc}, doc={doc_id}, base={}, positions={:?}",
@@ -275,7 +277,7 @@ fn test_random_positions() -> Result<()> {
         }
 
         if random.random_range(0..10) == 0 {
-          // once is a while advance
+          // Occasionally skip ahead with advance.
           let advance_target = doc_id + 1 + random.random_range(0..(max_doc - doc_id));
           if docs_and_pos_enum.advance(advance_target)? == NO_MORE_DOCS {
             break;
@@ -468,6 +470,7 @@ fn test_large_number_of_positions() -> Result<()> {
         docs_and_pos_enum.advance(random.random_range(0..max_doc))?
       };
 
+      // TODO: Include payload usage in the failure diagnostics.
       let msg = format!("Iteration: {} initDoc: {}", i, init_doc);
 
       assert_eq!(how_many / 2, docs_and_pos_enum.freq()?, "{msg}");
@@ -518,6 +521,7 @@ fn test_docs_enum_start() -> Result<()> {
     PostingsEnumEnum2::B(_) => unreachable!(),
   };
 
+  // Reuse the postings iterator and repeat the initial position checks.
   let mut te = r.terms("foo")?.unwrap().iterator()?;
   assert!(te.seek_exact(&BytesRef::<Vec<u8>>::from_string("bar"))?);
   let mut disi = TestUtil::docs(&mut random, &mut te, Some(disi), NONE as i32)?;

@@ -45,8 +45,8 @@ struct SerialIOState {
   pending_fetch: ThreadLocal<Cell<bool>>,
 }
 
-/// A [`Directory`] wrapper that counts the number of times that Lucene may wait for I/O to
-/// return serially. Lower counts mean that Lucene better takes advantage of I/O parallelism.
+/// A [`Directory`] wrapper that estimates how often reads have to wait for I/O
+/// in sequence. Lower counts indicate more effective use of parallel I/O.
 pub struct SerialIOCountingDirectory<D> {
   in_: D,
   state: Arc<SerialIOState>,
@@ -57,7 +57,7 @@ impl<D> SerialIOCountingDirectory<D>
 where
   D: Directory,
 {
-  /// Sole constructor.
+  /// Wraps a directory with a fresh counter shared by its inputs.
   pub fn new(in_: D) -> Self {
     Self {
       in_,
@@ -424,8 +424,7 @@ where
     });
 
     if within_read_ahead {
-      // seeking within the current (or next page if ReadAdvice::Normal) doesn't increment the
-      // counter
+      // Prefetching the current page or pages covered by read-ahead is free.
     } else if !self.state.pending_fetch.get_or(|| Cell::new(false)).get() {
       // If multiple prefetch calls occur without an intervening read, count a
       // single increment as these I/O requests can be performed in parallel.

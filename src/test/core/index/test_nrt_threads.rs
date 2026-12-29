@@ -39,6 +39,7 @@ type TestDirectory = DirEnum;
 type TestDirectoryReader = StandardDirectoryReader<TestDirectory>;
 type TestIndexSearcher = ThreadedIndexSearcher<TestDirectoryReader>;
 
+// TODO: Mix in forced merges, imported indexes and documents with varying field layouts.
 #[allow(dead_code)] // for quick search
 struct TestNRTThreads {
   state: ThreadedIndexingAndSearchingTestCaseState<TestDirectory>,
@@ -153,6 +154,7 @@ impl ThreadedIndexingAndSearchingTestCase for TestNRTThreads {
     {
       Ok(())
     } else {
+      // Release the reader when this is not the shared searcher.
       searcher.get_index_reader().close()
     }
   }

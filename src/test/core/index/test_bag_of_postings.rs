@@ -47,6 +47,7 @@ use std::thread;
 #[allow(dead_code)] // for quick search
 pub struct TestBagOfPostings;
 
+// Nightly runs can generate hundreds of thousands of documents.
 #[test]
 fn test() -> Result<()> {
   let mut random = random();
@@ -114,6 +115,7 @@ fn test() -> Result<()> {
           };
 
           if !visited.insert(token.clone()) {
+            // Return the duplicate to the queue for use in a different document.
             let mut queue = postings.lock().unwrap();
             queue.push_back(token);
             break;
@@ -163,6 +165,7 @@ fn test() -> Result<()> {
     assert_eq!(value, terms_enum.doc_freq()?);
   }
 
+  // Index verification also checks the reported document frequency against the postings count.
   drop(ir);
   iw.close(&mut random)?;
 

@@ -34,14 +34,17 @@ struct Protocol<R, W> {
   output: W,
 }
 
-/// A lock factory that verifies lock acquisition and release against an
-/// external lock verification server.
+/// Verifies that no two processes hold the same lock at once. Every acquisition
+/// and release is reported to an external server, which must acknowledge the
+/// message. Connect all processes in the test to the same server.
 pub struct VerifyingLockFactory<LF, R, W> {
   lock_factory: LF,
   protocol: Arc<Mutex<Protocol<R, W>>>,
 }
 
 impl<LF, R, W> VerifyingLockFactory<LF, R, W> {
+  /// Wraps the `lock_factory` under test. Supply the server connection's
+  /// `input` for reading acknowledgments and `output` for sending lock events.
   pub fn new(lock_factory: LF, input: R, output: W) -> Result<Self> {
     Ok(Self {
       lock_factory,

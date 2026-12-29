@@ -14,4 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Standard configuration for query parsing.
+//!
+//! [`CommonQueryParserConfiguration`](common_query_parser_configuration::CommonQueryParserConfiguration)
+//! lets parsers share settings for syntax, analysis and query construction.
+
 pub mod common_query_parser_configuration;

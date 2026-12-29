@@ -78,6 +78,8 @@ where
     readers: &'a [CR],
     segment_info: &'a mut SegmentInfo<D1>,
     info_stream: InfoStreamMT,
+    // Merge output may use a wrapped directory distinct from the one recorded in the segment
+    // info.
     directory: &'a D2,
     field_numbers: FieldNumbersLock,
     context: &'a IOContext,
@@ -508,6 +510,7 @@ where
       }
     }
     if self.merge_state.merge_field_infos.has_term_vectors() {
+      // Write field metadata after merging the per-field data.
       Self::merge_with_logging(
         || self.merge_term_vectors(),
         "term vectors",

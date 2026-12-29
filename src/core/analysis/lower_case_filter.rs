@@ -30,7 +30,7 @@ impl<TS: TokenStream> LowerCaseFilter<TS> {
   ///
   /// # Parameters
   ///
-  /// - `in_`: [`TokenStream`] to filter.
+  /// - `input` is the [`TokenStream`] to filter.
   pub fn new(mut input: TS) -> Self {
     input
       .get_attribute_source_mut()

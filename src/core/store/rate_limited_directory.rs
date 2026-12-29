@@ -214,7 +214,10 @@ where
   }
 }
 
-/// A delegating [`Directory`] that rate-limits created outputs.
+/// Applies a rate limit to merge outputs. Temporary outputs use the delegate directly.
+///
+/// The concurrent merge scheduler supplies a separate limiter for each merge thread.
+/// Concurrent merges can therefore exceed the per-thread target in aggregate.
 pub struct RateLimitedDirectory<D, R> {
   in_: D,
   rate_limiter: R,
@@ -222,6 +225,7 @@ pub struct RateLimitedDirectory<D, R> {
 }
 
 impl<D, R> RateLimitedDirectory<D, R> {
+  /// Wraps the directory with the limiter supplied by the merge thread.
   pub fn new(in_: D, rate_limiter: R) -> Self {
     Self {
       in_,
@@ -276,6 +280,8 @@ where
 
   fn create_output(&self, name: &str, context: &IOContext) -> Result<Self::IndexOutput> {
     self.ensure_open()?;
+    // Only merges use this wrapper. Any other context means a caller failed
+    // to pass the merge's I/O context through to the directory.
     debug_assert!(
       matches!(context.get_context(), &Context::Merge),
       "got context={:?}",
@@ -299,6 +305,7 @@ where
     ))
   }
 
+  // Delegate file synchronization to the underlying directory.
   fn sync(&self, names: &[String]) -> Result<()> {
     self.in_.sync(names)
   }

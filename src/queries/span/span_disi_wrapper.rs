@@ -27,7 +27,8 @@ pub(crate) struct SpanDisiWrapper<S> {
   /// Index of the next entry in the list built by
   /// [`top_list`](super::span_disi_priority_queue::SpanDisiPriorityQueue::top_list).
   pub(crate) next: Option<usize>,
-  /// Whether the iterator provides a two-phase view.
+  /// Whether the iterator provides a two-phase view. The disjunction reads
+  /// the match cost from that view and counts zero for exact iterators.
   pub(crate) has_two_phase: bool,
   /// The owned span provides the iterator and any two-phase view. When two-phase
   /// iteration is unavailable, the iterator itself serves as the approximation.

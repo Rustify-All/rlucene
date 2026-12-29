@@ -14,6 +14,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Helpers for testing analyzers and token streams.
+//!
+//! Use these assertions for analysis components, especially in conjunction with
+//! [`MockAnalyzer`](super::mock_analyzer::MockAnalyzer) or
+//! [`MockTokenizer`](super::mock_tokenizer::MockTokenizer). They check the
+//! consumption protocol and token attributes to catch errors that checking
+//! term text alone would miss.
+
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerEnum, ReuseStrategy};
 use crate::core::analysis::reader::{ReaderEnum, StringReader};
 use crate::core::analysis::token_attributes::packed_token_attribute_impl::PackedTokenAttribute;
@@ -57,6 +65,8 @@ use std::thread;
 #[allow(dead_code)] // for quick search
 struct BaseTokenStreamTestCase;
 
+/// Records whether the attribute was cleared so tests can verify that
+/// `clear_attributes` was called correctly.
 pub trait CheckClearAttributesAttribute: AttributeImpl {
   const ATTRIBUTE_NAME: &'static str = NAME;
 
@@ -64,6 +74,7 @@ pub trait CheckClearAttributesAttribute: AttributeImpl {
 }
 
 pub const NAME: &str = "CheckClearAttributesAttribute";
+/// Tracks calls to `clear_attributes` for token stream assertions.
 pub struct CheckClearAttributesAttributeImpl {
   clear_called: bool,
 }
@@ -132,6 +143,8 @@ impl TestTokenStreamAttributes for PackedTokenAttribute {
   }
 }
 
+// With graph_offsets_are_correct, all tokens leaving position X must share
+// a start offset and all tokens arriving at position Y must share an end offset.
 #[allow(clippy::too_many_arguments)]
 fn assert_token_stream_contents<TS>(
   ts: &mut TS,
@@ -168,8 +181,12 @@ where
 
     if !output.is_empty() {
       assert!(attribute_names.contains(char_term_attribute::NAME));
+      // Character-based streams must provide term bytes through the same
+      // implementation that supplies the character term. This check verifies
+      // the presence of both attribute keys.
       assert!(attribute_names.contains(term_to_bytes_ref_attribute::NAME));
-      // TODO IMPORTANT BytesRefBuilderTermAttributeImpl未实现
+      // TODO: Check that both keys refer to the same implementation. A graph
+      // filter that builds separate term bytes would need a dedicated check.
     }
 
     let mut offset_att = false;
@@ -232,14 +249,19 @@ where
     )
   };
 
+  // Map each graph position to the corresponding start or end offset.
   let mut pos_to_start_offset: HashMap<i32, i32> = HashMap::new();
   let mut pos_to_end_offset: HashMap<i32, i32> = HashMap::new();
 
+  // TODO: Detect unintended duplicate tokens while allowing legitimate
+  // duplicates such as those in LUCENE-7622.
   ts.reset()?;
   let mut pos = -1;
   let mut last_start_offset = 0;
 
   for i in 0..output.len() {
+    // Clear the state and install bogus values to ensure the stream cannot
+    // rely on attributes preserved from the previous token.
     ts.get_attribute_source_mut().clear_attributes()?;
     {
       let attr = ts.get_attribute_source_mut();
@@ -270,6 +292,7 @@ where
         ])))?;
       }
       if flags_att {
+        // Set every bit.
         attr.set_flags(!0)?;
       }
       if boost_att {
@@ -278,6 +301,7 @@ where
     }
     {
       let attr = ts.get_attribute_source_mut();
+      // Reset the flag because this test called clear_attributes above.
       attr.get_and_reset_clear_called()?;
     }
     assert!(ts.increment_token()?, "token {} does not exist", i);
@@ -324,6 +348,7 @@ where
         &actual.bytes[actual.offset..actual.offset + actual.length]
       );
     }
+    // Check basic attribute invariants even when the caller did not assert them explicitly.
     if pos_incr_att {
       if i == 0 {
         assert!(attr.get_position_increment()? >= 1);
@@ -347,6 +372,8 @@ where
       assert!(attr.start_offset()? >= last_start_offset);
       last_start_offset = attr.start_offset()?;
 
+      // Validate graph offsets. Tokens leaving the same position agree on
+      // their start offset, and tokens arriving together agree on their end offset.
       if graph_offsets_are_correct && pos_length_att && pos_incr_att {
         let pos_inc = attr.get_position_increment()?;
         pos += pos_inc;
@@ -354,16 +381,20 @@ where
         let pos_length = attr.get_position_length()?;
 
         if let Some(expected_start_offset) = pos_to_start_offset.get(&pos) {
+          // Another token leaves this position. Verify its start offset.
           assert_eq!(*expected_start_offset, start_offset);
         } else {
+          // Record the first token leaving this position.
           pos_to_start_offset.insert(pos, start_offset);
         }
 
         let end_pos = pos + pos_length;
 
         if let Some(expected_end_offset) = pos_to_end_offset.get(&end_pos) {
+          // Another token arrives at this position. Verify its end offset.
           assert_eq!(*expected_end_offset, end_offset);
         } else {
+          // Record the first token arriving at this position.
           pos_to_end_offset.insert(end_pos, end_offset);
         }
       }
@@ -374,6 +405,7 @@ where
     unreachable!("")
   }
 
+  // Repeat the checks for stale state before end().
   {
     let attr = ts.get_attribute_source_mut();
     attr.clear_attributes()?;
@@ -405,11 +437,13 @@ where
       ])))?;
     }
     if flags_att {
+      // Set every bit.
       attr.set_flags(!0)?;
     }
     if boost_att {
       attr.set_boost(-1.0)?;
     }
+    // Reset the flag after the test's own clear_attributes call.
     attr.get_and_reset_clear_called()?;
   }
 
@@ -1272,6 +1306,7 @@ where
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ts.increment_token()));
     let finally_result =
       std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+        // After deliberately skipping reset, consume the stream correctly.
         ts.reset()?;
         while ts.increment_token()? {}
         ts.end()?;
@@ -1279,9 +1314,11 @@ where
       }));
     let result = IOUtils::finally_caught_result(result, finally_result);
     match result {
+      // An illegal state is the expected result when reset is missing.
       Err(error) if error.is_illegal_state_error() => {},
       Err(error) => unreachable!("got wrong error when reset() not called: {error}"),
       Ok(true) => {
+        // Inspect the stream's attributes when diagnosing an unexpected token.
         unreachable!("didn't get expected error when reset() not called")
       },
       Ok(false) => {},
@@ -1308,12 +1345,14 @@ where
   }));
   let result = IOUtils::finally_caught_result(result, finally_result);
   match result {
+    // Reusing a stream without closing it must fail with an illegal state.
     Err(error) if error.is_illegal_state_error() => {},
     Err(error) => unreachable!("didn't get expected error: {error}"),
     Ok(()) => unreachable!("didn't get expected error when close() not called"),
   }
   Ok(())
 }
+/// Checks that the input produces one expected term, useful for testing stemmers.
 pub fn check_one_term<A, R>(random: &mut R, a: &A, input: &str, expect: &str) -> Result<()>
 where
   A: Analyzer,
@@ -1333,6 +1372,8 @@ pub(crate) fn check_random_data<R: Rng + ?Sized, A: Analyzer + 'static>(
   check_random_data_with_options(random, a, iterations, max_word_length, false, true)
 }
 
+/// Exercises a token stream with randomized inputs to uncover unexpected behavior.
+/// Prefer varied Unicode input. Set `simple` to restrict the test to ASCII.
 fn check_random_data_with_options<R: Rng + ?Sized, A: Analyzer + 'static>(
   random: &mut R,
   a: &Arc<A>,
@@ -1379,6 +1420,8 @@ fn check_random_data_with_options<R: Rng + ?Sized, A: Analyzer + 'static>(
     )?;
 
     // Each worker replays exactly the same inputs and reader behavior.
+    // The single-threaded pass exercised the same input and reuse sequence.
+    // A failure limited to concurrent replay suggests a thread-safety problem.
     let num_threads = TestUtil::next_int(random, 2, 4) as usize;
     let starting_gun = Barrier::new(num_threads + 1);
     thread::scope(|scope| -> Result<()> {
@@ -1386,6 +1429,7 @@ fn check_random_data_with_options<R: Rng + ?Sized, A: Analyzer + 'static>(
         .map(|_| {
           scope.spawn(|| {
             starting_gun.wait();
+            // Replay the same text and verify reproducibility across repeated uses.
             check_random_data_with_writer(
               seed,
               a.as_ref(),
@@ -1400,6 +1444,8 @@ fn check_random_data_with_options<R: Rng + ?Sized, A: Analyzer + 'static>(
         })
         .collect();
       starting_gun.wait();
+      // Collect worker failures at join to avoid introducing extra memory
+      // barriers inside the loop under test.
       let results: Vec<_> = workers.into_iter().map(|worker| worker.join()).collect();
       for result in results {
         match result {
@@ -1415,6 +1461,8 @@ fn check_random_data_with_options<R: Rng + ?Sized, A: Analyzer + 'static>(
     }
     Ok(())
   }));
+  // Close the test directory even on failure, preserving the original error
+  // if close-time index checking also fails.
   let close_result = catch_unwind(AssertUnwindSafe(|| {
     dir.as_ref().map_or(Ok(()), CloseableRef::close)
   }));
@@ -1493,6 +1541,9 @@ fn check_random_data_with_writer<A: Analyzer>(
       Ok(())
     }));
     if !matches!(result, Ok(Ok(()))) {
+      // TODO: Pass a separate seed to check_analysis_consistency and log it here.
+      // Rust debug formatting escapes line breaks and carriage returns in the
+      // failed text while keeping ordinary ASCII readable.
       eprintln!("TEST FAIL: use_char_filter={use_char_filter} text={text:?}");
     }
     match result {
@@ -1548,7 +1599,7 @@ where
   R: Rng + ?Sized,
   A: Analyzer,
 {
-  // TODO IMPORTANT 未实现
+  // TODO: Implement this entry point for the consistency checks.
   Ok(())
 }
 
@@ -1611,14 +1662,18 @@ fn check_analysis_consistency<R: Rng + ?Sized, A: Analyzer>(
     stream.close()?;
   }
 
+  // Check reproducibility on reuse as well as the usual stream invariants.
   // Keyword tokenizers can produce a token even for an empty input.
   if !tokens.is_empty() && !text.is_empty() {
+    // Optionally interrupt a second pass before the clean replay.
     let evilness = random.random_range(0..50);
     if evilness == 17 {
-      // Throw an errant exception from the reader.
+      // Inject a read error at a random character boundary.
       let mut reader = MockReaderWrapper::new(random.random(), StringReader::new(text));
       reader.throw_exc_after_char(random.random_range(0..=text.chars().count()));
       // Some tokenizers read when set_reader is called, so token_stream can fail too.
+      // A pattern-based tokenizer might read during initialization.
+      // Allow that behavior even though tokenizers usually read on increment_token.
       match a.token_stream(
         "dummy",
         maybe_filter(ReaderEnum::MockReaderWrapper(reader))?,
@@ -1641,6 +1696,7 @@ fn check_analysis_consistency<R: Rng + ?Sized, A: Analyzer>(
           {
             return Err(error);
           }
+          // Only the expected wrong-state error is acceptable after interruption.
           stream.close()?;
         },
         Err(error) => assert!(MockReaderWrapper::is_my_evil_exception(&error), "{error}"),
@@ -1660,6 +1716,7 @@ fn check_analysis_consistency<R: Rng + ?Sized, A: Analyzer>(
       {
         return Err(error);
       }
+      // An early end is expected after partial consumption.
       stream.close()?;
     }
   }
@@ -1678,6 +1735,8 @@ fn check_analysis_consistency<R: Rng + ?Sized, A: Analyzer>(
   {
     let mut stream = a.token_stream("dummy", maybe_filter(replay_reader())?)?;
     // Both position and type expectations require offsets and position increments.
+    // Check offsets, increments, lengths and types where present. With only
+    // offsets, compare those and the terms. Without offsets, compare terms alone.
     let check_positions = has_offset && has_position_increment;
     let types: Vec<_> = types.iter().map(String::as_str).collect();
     assert_token_stream_contents6(
@@ -1692,6 +1751,7 @@ fn check_analysis_consistency<R: Rng + ?Sized, A: Analyzer>(
       graph_offsets_are_correct,
     )?;
   }
+  // TODO: Check more than successful completion of normalization.
   a.normalize("dummy", text)?;
 
   if let Some(field) = field {

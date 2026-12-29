@@ -14,6 +14,36 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+/*
+ * dk.brics.automaton
+ *
+ * Copyright (c) 2001-2009 Anders Moeller
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ * 3. The name of the author may not be used to endorse or promote products
+ *    derived from this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+ * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
@@ -41,7 +71,9 @@ pub(crate) struct RunAutomatonTables {
   pub(crate) sink_state: i32,
   accept: FixedBitSet,
   transitions: Box<[i32]>, // transitions[state * points.len() + get_char_class(c)]
+  // The start of each label interval identifies one transition column.
   points: Box<[i32]>,
+  // Each entry maps a low code point directly to its interval index.
   classmap: Box<[u16]>,
 }
 
@@ -89,6 +121,7 @@ impl RunAutomaton {
       }
     }
 
+    // Cache up to 256 entries so byte labels avoid a binary search over interval boundaries.
     let classmap_len = alphabet_size.min(256);
     let mut classmap = Vec::with_capacity(classmap_len);
     let mut i = 0;
@@ -152,6 +185,7 @@ impl RunAutomaton {
   }
   /// Gets character class of given codepoint
   fn get_char_class(&self, c: i32) -> usize {
+    // Binary-search for the last interval start at or below the input code point.
     let mut a = 0;
     let mut b = self.tables.points.len();
     while b - a > 1 {

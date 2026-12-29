@@ -56,6 +56,8 @@ pub static CLARKE_1866: LazyLock<Arc<PlanetModel>> = LazyLock::new(|| {
 /// The equatorial axes share the same scale. In units of the mean radius, the surface satisfies
 /// `(x² + y²) / xy_scaling² + z² / z_scaling² = 1`.
 /// Surface distances are expressed as angles in radians.
+///
+/// This API is experimental.
 #[derive(Clone, Debug)]
 pub struct PlanetModel {
   /// Semi-major axis of the ellipsoid.
@@ -79,12 +81,15 @@ pub struct PlanetModel {
   /// Ratio of the difference of the squared axes to the squared polar axis.
   pub square_ratio: f64,
   /// Mean radius `(2a + b) / 3`, as defined by H. Moritz in *Geodetic Reference System 1980*.
+  /// See <ftp://athena.fsv.cvut.cz/ZFG/grs80-Moritz.pdf>.
   pub mean_radius: f64,
   /// Mean radius of the scaled ellipsoid.
   pub scale: f64,
   /// Reciprocal of `scale`.
   pub inverse_scale: f64,
 
+  // Cache the poles, which are used frequently. Use scaled coordinates here,
+  // since surface distances are expressed as angles.
   /// North pole.
   pub north_pole: GeoPoint,
   /// South pole.
@@ -375,6 +380,7 @@ impl PlanetModel {
   pub fn create_surface_point_xyz(&self, x: f64, y: f64, z: f64) -> GeoPoint {
     // Substitute (tx, ty, tz) into the surface equation and solve for t.
     // t² ((x² + y²) / xy_scaling² + z² / z_scaling²) = 1.
+    // Take the positive root t = sqrt(1 / ((x² + y²) / xy_scaling² + z² / z_scaling²)).
     let t = (1.0
       / (x * x * self.inverse_xy_scaling_squared
         + y * y * self.inverse_xy_scaling_squared
@@ -484,6 +490,7 @@ impl PlanetModel {
   ///
   /// `dist` is the adjusted angle returned by [`Self::surface_distance`]. The bearing is
   /// measured clockwise in radians from north, with `π/2` pointing east at the equator.
+  /// A bearing of π points south and 3π/2 points west. A full turn returns to north.
   ///
   /// # Errors
   ///

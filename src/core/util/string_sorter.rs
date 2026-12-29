@@ -80,9 +80,9 @@ where
   }
 
   fn sort(&mut self, from: usize, to: usize) -> Result<()> {
-    // In fact, it is necessary to provide an instance that implements
-    // BytesRefComparator to simplify the code. However, the TYPE of
-    // this instance cannot be specified as "BytesRefComparator".
+    // Use radix sorting only when the comparator orders individual bytes.
+    // Comparators with different ordering semantics must specify a distinct
+    // TYPE so they use the comparison-based fallback.
     if C::TYPE.eq(BYTES_REF_COMPARATOR_TYPE) {
       self.delegate.radix_sorter(&mut self.cmp).sort(from, to)
     } else {
@@ -103,6 +103,7 @@ where
   }
 }
 
+/// A most-significant-byte radix sorter for `BytesRef` values.
 pub struct MSBStringRadixSorter<'a, T: StringSorterBase, C> {
   scratch1: BytesRefBuilder<Vec<u8>>,
   scratch_bytes1: BytesRef<T::Bytes>,

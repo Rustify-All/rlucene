@@ -57,6 +57,7 @@ where
         let excluded = self.excl.matches()?;
 
         if excluded {
+          // This document is excluded, so scoring can resume at the next ID.
           upto += 1;
         }
         excl_doc = self.excl.approx_next_doc()?;

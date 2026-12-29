@@ -26,7 +26,7 @@ use crate::core::util::packed::{Format, FormatBehavior, PackedImpl, PackedInts};
 use crate::core::util::ram_usage_estimator::size_of_slice;
 
 const BLOCK_SIZE: i32 = u8::BITS as i32; // #bits in a block
-const BLOCK_BITS: i32 = 3; //The #bits representing BLOCK_SIZE
+const BLOCK_BITS: i32 = 3; // Shift from a bit offset to an eight-bit block index.
 const MOD_MASK: i32 = BLOCK_SIZE - 1; //  x % BLOCK_SIZE
 /// Provides random access to a stream written with
 /// [`MonotonicBlockPackedWriter`](crate::core::util::packed::monotonic_block_packed_writer::MonotonicBlockPackedWriter).
@@ -46,6 +46,7 @@ pub struct MonotonicBlockPackedReader {
 }
 
 impl MonotonicBlockPackedReader {
+  /// Reads `value_count` monotonic values in blocks of the specified size from `input`.
   pub fn of<II>(
     input: &mut II,
     packed_ints_version: i32,
@@ -137,6 +138,7 @@ impl LongValues for MonotonicLongValues {
     let major_bit_pos = index as i64 * self.bits_per_values as i64;
     // The offset of the first block in the backing byte-array
     let mut block_offset = (major_bit_pos >> BLOCK_BITS) as usize;
+    // A positive value counts the bits that must be read from bytes after the first.
     let mut end_bits = (major_bit_pos & MOD_MASK as i64) + self.bpv_minus_block_size as i64;
     let first_block = *self.blocks.get(block_offset).ok_or_else(|| {
       LuceneError::array_index_out_of_bounds(format!("block offset: {block_offset}"))

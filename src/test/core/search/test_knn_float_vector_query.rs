@@ -305,6 +305,7 @@ fn test_to_string() -> Result<()> {
     let rewritten = searcher.rewrite(query)?;
     case.assert_doc_score_query_to_string(&rewritten)?;
 
+    // Repeat the search with a filter on the document ID.
     let filter: Query = TermQuery::new(Term::from_text("id", "text")).into();
     let query = case.get_knn_vector_query("field", vec![0.0, 1.0], 10, Some(filter))?;
     assert_eq!(
@@ -381,6 +382,7 @@ fn test_score_negative_dot_product() -> Result<()> {
     let mut scorer = weight.scorer(leaf, &searcher)?.unwrap();
 
     assert_eq!(2, DocIdSetIterator::cost(&scorer)?);
+    // Normalize dot products into [0, 1], including the negative one.
     assert_eq!(0, scorer.next_doc()?);
     assert!(scorer.score()? >= 0.0);
     assert_eq!(1, scorer.advance(1)?);
@@ -419,15 +421,19 @@ fn test_score_dot_product() -> Result<()> {
     let leaf = &searcher.get_leaf_contexts()?[0];
     let mut scorer = weight.scorer(leaf, &searcher)?.unwrap();
 
+    // There is no score before the first advance.
     assert_eq!(-1, (scorer).scoring_doc_id()?);
     assert!(matches!(
       (scorer.score()).as_ref().map_err(LuceneError::kind),
       Err(LuceneErrorKind::ArrayIndexOutOfBounds(_))
     ));
 
+    // With (2, 3) as the query, (1, 1) and (2, 4) have cosines 5 / sqrt(26) and 16 / sqrt(260).
+    // Map each cosine to (1 + cosine) / 2.
     let score0 = (1.0 + (2.0 * 1.0 + 3.0 * 1.0) / ((13.0_f32 * 2.0_f32).sqrt())) / 2.0;
     let score1 = (1.0 + (2.0 * 2.0 + 3.0 * 4.0) / ((13.0_f32 * 20.0_f32).sqrt())) / 2.0;
 
+    // Document 1 supplies the maximum for either bound.
     assert!((score1 - scorer.get_max_score(2)?).abs() <= 0.0001);
     assert!((score1 - scorer.get_max_score(i32::MAX)?).abs() <= 0.0001);
 
@@ -439,6 +445,7 @@ fn test_score_dot_product() -> Result<()> {
     assert!((score0 - scorer.score()?).abs() <= 0.0001);
     assert_eq!(1, scorer.advance(1)?);
     assert!((score1 - scorer.score()?).abs() <= 0.0001);
+    // The scorer only exposes the top three results.
     assert_eq!(NO_MORE_DOCS, scorer.advance(4)?);
     assert!(matches!(
       (scorer.score()).as_ref().map_err(LuceneError::kind),

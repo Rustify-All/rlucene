@@ -344,6 +344,8 @@ pub(crate) fn write_vlong<DO>(out: &mut DO, mut i: i64) -> Result<()>
 where
   DO: DataOutput,
 {
+  // This VLong variant also accepts negative bit patterns. After eight seven-bit groups
+  // the ninth byte carries all eight remaining bits.
   let mut k = 0;
   while (i & !0x7F) != 0 && k < 8 {
     out.write_byte(((i & 0x7F) | 0x80) as u8)?;

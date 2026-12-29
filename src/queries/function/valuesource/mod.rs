@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-//! A variety of functions to use with FunctionQuery.
+//! Functions to use with [`FunctionQuery`](super::function_query::FunctionQuery).
 
 pub mod bool_function;
 pub mod byte_knn_vector_field_source;

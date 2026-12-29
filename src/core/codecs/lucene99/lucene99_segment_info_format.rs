@@ -82,6 +82,7 @@ use crate::core::util::{IOUtils, StringHelper, Version};
 /// This API is experimental and may change in future versions.
 pub struct Lucene99SegmentInfoFormat;
 
+/// File extension for serialized `SegmentInfo` data.
 const SI_EXTENSION: &str = "si";
 
 impl Lucene99SegmentInfoFormat {
@@ -179,6 +180,8 @@ impl Lucene99SegmentInfoFormat {
   where
     DO: DataOutput,
   {
+    // Record the Lucene version that created this segment, independently of the oldest
+    // contributing version.
     let version = si
       .get_version_ref()
       .ok_or_else(|| LuceneError::illegal_state("segment version is missing"))?;
@@ -308,6 +311,7 @@ impl SegmentInfoFormat for Lucene99SegmentInfoFormat {
     let file_name = IndexFileNames::segment_file_name(&si.name, "", SI_EXTENSION);
     let mut output = dir.create_output(&file_name, io_context)?;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+      // Register the file only after creation succeeded.
       si.add_file(file_name)?;
       CodecUtil::write_index_header(
         &mut output,

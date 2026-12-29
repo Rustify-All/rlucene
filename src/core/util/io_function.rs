@@ -15,6 +15,10 @@
  * limitations under the License.
  */
 use crate::core::util::error::lucene_error::Result;
+/// A fallible function on an input of type `T`, with mutable context `C`.
+/// It can report I/O errors while producing its result of type `R`.
 pub trait IOFunction<T, C, R> {
+  /// Applies the function to `input` with the supplied context and propagates
+  /// any error encountered while producing the result.
   fn apply(&mut self, input: &T, context: &mut C) -> Result<R>;
 }

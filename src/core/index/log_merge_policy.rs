@@ -548,12 +548,9 @@ where
       ((self.min_merge_size as f64).ln() / norm as f64) as f32
     };
 
-    // Now, we quantize the log values into levels.  The
-    // first level is any segment whose log size is within
-    // LEVEL_LOG_SPAN of the max size, or, who has such as
-    // segment "to the right".  Then, we find the max of all
-    // other segments and use that to define the next level
-    // segment, etc.
+    // Group segments by log size. A level extends through the rightmost segment
+    // within the allowed span of the remaining maximum, including smaller segments
+    // in between. Repeat with the maximum of the unassigned suffix.
 
     let mut spec = None;
 
@@ -578,14 +575,11 @@ where
       // Now search backwards for the rightmost segment that
       // falls into this level:
       let level_bottom: f32 = if max_level > level_floor {
-        // With a merge factor of 10, this means that the biggest segment and the smallest segment
-        // that take part of a merge have a size difference of at most 5.6x.
+        // With a merge factor of 10 the cutoff is about 1/5.6 of the largest remaining size.
         (max_level as f64 - LEVEL_LOG_SPAN) as f32
       } else {
-        // For segments below the floor size, we allow more unbalanced merges, but still somewhat
-        // balanced to avoid running into O(n^2) merging.
-        // With a merge factor of 10, this means that the biggest segment and the smallest segment
-        // that take part of a merge have a size difference of at most 31.6x.
+        // Allow more imbalance below the floor but keep a finite span to avoid quadratic
+        // merging. A merge factor of 10 puts the cutoff at about 1/31.6 of the maximum.
         (max_level as f64 - 2.0 * LEVEL_LOG_SPAN) as f32
       };
 
@@ -628,7 +622,7 @@ where
           {
             // This merge is full, stop adding more segments to it
             if i == start {
-              // This segment alone is too large, return a singleton merge
+              // Skip this oversized segment by advancing past a one-segment candidate.
               end = i + 1;
             } else {
               // Previous segments are under the max merge size, return them
@@ -841,6 +835,7 @@ pub(crate) struct SegmentInfoAndLevel<'a, D> {
   pub(crate) level: f32,
 }
 impl<'a, D> SegmentInfoAndLevel<'a, D> {
+  /// Pairs a segment with its merge level for sorting.
   fn new(info: &'a SegmentCommitInfo<D>, level: f32) -> Self {
     Self { info, level }
   }
@@ -848,6 +843,7 @@ impl<'a, D> SegmentInfoAndLevel<'a, D> {
 
 impl<D> Ord for SegmentInfoAndLevel<'_, D> {
   fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+    // Compare in reverse order so larger levels come first.
     CoreHelper::compare_f32(other.level, self.level)
   }
 }

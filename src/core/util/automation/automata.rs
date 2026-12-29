@@ -14,6 +14,36 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+/*
+ * dk.brics.automaton
+ *
+ * Copyright (c) 2001-2009 Anders Moeller
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ * 3. The name of the author may not be used to endorse or promote products
+ *    derived from this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+ * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
 use crate::core::index::BytesRef;
 use crate::core::util::array_util::ArrayUtil;
 use crate::core::util::automation::automaton::{Automaton, Builder};
@@ -201,6 +231,8 @@ impl Automata {
         let v = Self::between(builder, x, y, n + 1, initials, zeros && cx == '0')?;
         builder.add_transition(s, v, cx as i32, cx as i32)?;
       } else {
+        // The digits differ, so cx < cy. Only the two boundary digits constrain the
+        // remaining suffix.
         let v = Self::at_least(builder, x, n + 1, initials, zeros && cx == '0')?;
         builder.add_transition(s, v, cx as i32, cx as i32)?;
         let v = Self::at_most(builder, y, n + 1)?;
@@ -277,6 +309,7 @@ impl Automata {
         Automata::make_binary(min)
       };
     } else if cmp > 0 {
+      // The upper bound precedes the lower bound.
       return Automata::make_empty();
     }
 
@@ -286,6 +319,8 @@ impl Automata {
       && StringHelper::starts_with_byte_ref(max_ref, min)
       && Automata::suffix_is_zeros(max_ref, min.length)
     {
+      // The bounds differ only by trailing zero bytes. After the equality check above, at
+      // least one zero remains. A finite chain suffices here, without a sink.
       let mut max_length = max_ref.length;
 
       debug_assert!(max_length > min.length);
@@ -328,6 +363,7 @@ impl Automata {
     // General case:
     let mut a = Automaton::new();
     let start_state = a.create_state()?;
+    // Once a prefix is strictly between the bounds, this state accepts every suffix.
     let sink_state = a.create_state()?;
     a.set_accept(sink_state, true);
     a.add_transition(sink_state, sink_state, 0, 255)?;
@@ -359,8 +395,10 @@ impl Automata {
 
       if equal_prefix {
         if min_label == max_label {
+          // Both bounds still follow the same path.
           a.add_transition_label(last_state, next_state, min_label)?;
         } else if let Some(max_ref) = max_ref {
+          // At the first differing byte, send intermediate labels directly to the sink.
           debug_assert!(max_label > min_label);
 
           a.add_transition_label(last_state, next_state, min_label)?;
@@ -368,6 +406,7 @@ impl Automata {
             a.add_transition(last_state, sink_state, min_label + 1, max_label - 1)?;
           }
 
+          // Branch toward the upper bound unless this byte would finish an excluded term.
           if max_inclusive || i < max_ref.length - 1 {
             first_max_state = a.create_state()?;
             if i < max_ref.length - 1 {
@@ -384,6 +423,7 @@ impl Automata {
           a.add_transition_label(last_state, next_state, min_label)?;
         }
       } else {
+        // The paths have diverged. A larger label here satisfies both bounds.
         a.add_transition_label(last_state, next_state, min_label)?;
         if min_label < 255 {
           a.add_transition(last_state, sink_state, min_label + 1, 255)?;
@@ -393,15 +433,19 @@ impl Automata {
       last_state = next_state;
     }
 
+    // After the lower path has diverged, every nonempty extension of it is in range.
     if !equal_prefix && last_state != sink_state && last_state != start_state {
       a.add_transition(last_state, sink_state, 0, 255)?;
     }
 
+    // The lower term itself also matches if the bound is inclusive.
     if min_inclusive {
       a.set_accept(last_state, true);
     }
 
     if let Some(max_ref) = max_ref {
+      // Build the upper path from its fork, or from the end of the lower term when it is a
+      // prefix of the upper term.
       if first_max_state == -1 {
         shared_prefix_length = min.length;
       } else {
@@ -481,6 +525,7 @@ impl Automata {
     let mut builder = Builder::new();
 
     if digits <= 0 {
+      // Reserve state zero for the leading-zero loop and the variable-width entry points.
       builder.create_state();
     }
 

@@ -22,6 +22,8 @@ use crate::core::util::error::lucene_error::Result;
 #[allow(dead_code)] // for quick search
 struct RamUsageEstimator;
 
+/// Estimated memory usage in bytes for a query of unknown size. This roughly
+/// corresponds to a Boolean query with a couple of term clauses.
 pub const QUERY_DEFAULT_RAM_BYTES_USED: i64 = 1024;
 
 fn usize_to_i64_saturating(value: usize) -> i64 {
@@ -127,7 +129,7 @@ pub fn size_of_slice<T>(arr: &[T]) -> i64 {
   size_of_array_capacity::<T>(arr.len())
 }
 
-/// Returns the size in bytes of the [`Accountable`] object, using its
+/// Returns the size in bytes reported by the value’s
 /// [`Accountable::ram_bytes_used`] method.
 pub fn size_of_accountable<A>(accountable: &A) -> Result<i64>
 where

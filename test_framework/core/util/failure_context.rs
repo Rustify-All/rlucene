@@ -34,7 +34,7 @@ pub(crate) enum FailurePoint {
 
 /// The implementation type that owns a logical execution frame.
 ///
-/// These values describe the type identity used by Java's `LuceneTestCase.callStackContains`.
+/// Use these stable identifiers to match stack frames in failure tests.
 /// They do not depend on Rust symbol names or generic parameters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ExecutionOwner {

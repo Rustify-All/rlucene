@@ -17,6 +17,8 @@
 use strum::EnumCount;
 use strum_macros::{Display, EnumCount, FromRepr};
 
+// Keep variants ordered by increasing indexing detail. Callers compare options using the
+// derived ordering.
 /// Controls how much information is stored in the postings lists.
 ///
 /// # Experimental

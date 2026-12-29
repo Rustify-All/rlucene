@@ -42,6 +42,8 @@ struct TestSpanSearchEquivalence {
   meta: SearchEquivalenceTestBaseMeta,
 }
 
+// TODO: Keep these cases small enough to catch basic regressions and put
+// more intensive combinations in separate tests.
 static CONTEXT: LazyLock<TestSpanSearchEquivalence> = LazyLock::new(|| {
   let mut random = random();
   TestSpanSearchEquivalence {
@@ -56,7 +58,8 @@ impl SearchEquivalenceTestBase for TestSpanSearchEquivalence {
   }
 }
 
-/// SpanTermQuery(A) = TermQuery(A).
+// Keep these span equivalence cases simple so failures isolate the basic query semantics.
+/// `SpanTermQuery(A) = TermQuery(A)`.
 #[test]
 fn test_span_term_versus_term() -> Result<()> {
   let mut random = random();
@@ -69,7 +72,7 @@ fn test_span_term_versus_term() -> Result<()> {
   )
 }
 
-/// SpanOrQuery(A) = SpanTermQuery(A).
+/// `SpanOrQuery(A) = SpanTermQuery(A)`.
 #[test]
 fn test_span_or_versus_term() -> Result<()> {
   let mut random = random();
@@ -80,7 +83,7 @@ fn test_span_or_versus_term() -> Result<()> {
   case.assert_same_set(&mut random, &query.into(), &term.into())
 }
 
-/// SpanOrQuery(A, A) = SpanTermQuery(A).
+/// `SpanOrQuery(A, A) = SpanTermQuery(A)`.
 #[test]
 fn test_span_or_double_versus_term() -> Result<()> {
   let mut random = random();
@@ -91,7 +94,7 @@ fn test_span_or_double_versus_term() -> Result<()> {
   case.assert_same_set(&mut random, &query.into(), &term.into())
 }
 
-/// SpanOrQuery(A, B) = (A B).
+/// `SpanOrQuery(A, B) = (A B)`.
 #[test]
 fn test_span_or_versus_boolean_term() -> Result<()> {
   let mut random = random();
@@ -111,7 +114,7 @@ fn test_span_or_versus_boolean_term() -> Result<()> {
   case.assert_same_set(&mut random, &q1.build().into(), &q2.into())
 }
 
-/// SpanOrQuery(SpanNearQuery[A B], SpanNearQuery[C D]) = (SpanNearQuery[A B], SpanNearQuery[C D]).
+/// `SpanOrQuery(SpanNearQuery[A B], SpanNearQuery[C D]) = (SpanNearQuery[A B], SpanNearQuery[C D])`.
 #[test]
 fn test_span_or_versus_boolean_near() -> Result<()> {
   let mut random = random();
@@ -149,7 +152,7 @@ fn test_span_or_versus_boolean_near() -> Result<()> {
   case.assert_same_set(&mut random, &q1.build().into(), &q2.into())
 }
 
-/// SpanNotQuery(A, B) is a subset of SpanTermQuery(A).
+/// `SpanNotQuery(A, B) ⊆ SpanTermQuery(A)`.
 #[test]
 fn test_span_not_versus_span_term() -> Result<()> {
   let mut random = random();
@@ -168,7 +171,7 @@ fn test_span_not_versus_span_term() -> Result<()> {
   case.assert_subset_of(&mut random, &not.into(), &term.into())
 }
 
-/// SpanNotQuery(A, [B C]) is a subset of SpanTermQuery(A).
+/// `SpanNotQuery(A, [B C]) ⊆ SpanTermQuery(A)`.
 #[test]
 fn test_span_not_near_versus_span_term() -> Result<()> {
   let mut random = random();
@@ -194,7 +197,7 @@ fn test_span_not_near_versus_span_term() -> Result<()> {
   case.assert_subset_of(&mut random, &not.into(), &term.into())
 }
 
-/// SpanNotQuery([A B], C) is a subset of SpanNearQuery([A B]).
+/// `SpanNotQuery([A B], C) ⊆ SpanNearQuery([A B])`.
 #[test]
 fn test_span_not_versus_span_near() -> Result<()> {
   let mut random = random();
@@ -219,7 +222,7 @@ fn test_span_not_versus_span_near() -> Result<()> {
   case.assert_subset_of(&mut random, &not.into(), &near.into())
 }
 
-/// SpanNotQuery([A B], [C D]) is a subset of SpanNearQuery([A B]).
+/// `SpanNotQuery([A B], [C D]) ⊆ SpanNearQuery([A B])`.
 #[test]
 fn test_span_not_near_versus_span_near() -> Result<()> {
   let mut random = random();
@@ -255,7 +258,7 @@ fn test_span_not_near_versus_span_near() -> Result<()> {
   case.assert_subset_of(&mut random, &not.into(), &near1.into())
 }
 
-/// SpanFirstQuery(A, 10) is a subset of SpanTermQuery(A).
+/// `SpanFirstQuery(A, 10) ⊆ SpanTermQuery(A)`.
 #[test]
 fn test_span_first_versus_span_term() -> Result<()> {
   let mut random = random();
@@ -267,7 +270,7 @@ fn test_span_first_versus_span_term() -> Result<()> {
   case.assert_subset_of(&mut random, &first.into(), &term.into())
 }
 
-/// An ordered exact SpanNearQuery matches the exact phrase.
+/// `SpanNearQuery([A, B], 0, true)` matches the exact phrase `"A B"`.
 #[test]
 fn test_span_near_versus_phrase() -> Result<()> {
   let mut random = random();
@@ -288,7 +291,7 @@ fn test_span_near_versus_phrase() -> Result<()> {
   }
 }
 
-/// SpanNearQuery([A, B], i32::MAX, false) = +A +B.
+/// `SpanNearQuery([A, B], i32::MAX, false) = +A +B`.
 #[test]
 fn test_span_near_versus_boolean_and() -> Result<()> {
   let mut random = random();
@@ -306,7 +309,7 @@ fn test_span_near_versus_boolean_and() -> Result<()> {
   case.assert_same_set(&mut random, &q1.into(), &q2.build().into())
 }
 
-/// SpanNearQuery([A B], 0, false) is a subset of SpanNearQuery([A B], 1, false).
+/// `SpanNearQuery([A B], 0, false) ⊆ SpanNearQuery([A B], 1, false)`.
 #[test]
 fn test_span_near_versus_sloppy_span_near() -> Result<()> {
   let mut random = random();
@@ -322,7 +325,7 @@ fn test_span_near_versus_sloppy_span_near() -> Result<()> {
   case.assert_subset_of(&mut random, &q1.into(), &q2.into())
 }
 
-/// SpanNearQuery([A B], 3, true) is a subset of SpanNearQuery([A B], 3, false).
+/// `SpanNearQuery([A B], 3, true) ⊆ SpanNearQuery([A B], 3, false)`.
 #[test]
 fn test_span_near_in_order_versus_out_of_order() -> Result<()> {
   let mut random = random();
@@ -338,6 +341,7 @@ fn test_span_near_in_order_versus_out_of_order() -> Result<()> {
   case.assert_subset_of(&mut random, &q1.into(), &q2.into())
 }
 
+/// `SpanNearQuery([A B], N, false) ⊆ SpanNearQuery([A B], N+1, false)`.
 #[test]
 fn test_span_near_increasing_sloppiness() -> Result<()> {
   let mut random = random();
@@ -356,6 +360,7 @@ fn test_span_near_increasing_sloppiness() -> Result<()> {
   Ok(())
 }
 
+/// `SpanNearQuery([A B C], N, false) ⊆ SpanNearQuery([A B C], N+1, false)`.
 #[test]
 fn test_span_near_increasing_sloppiness_3() -> Result<()> {
   let mut random = random();
@@ -376,6 +381,9 @@ fn test_span_near_increasing_sloppiness_3() -> Result<()> {
   Ok(())
 }
 
+/// The intended ordered case is
+/// `SpanNearQuery([A B], N, true) ⊆ SpanNearQuery([A B], N+1, true)`.
+/// The fixture actually exercises the unordered variant for both queries.
 #[test]
 fn test_span_near_increasing_ordered_sloppiness() -> Result<()> {
   let mut random = random();
@@ -387,7 +395,7 @@ fn test_span_near_increasing_ordered_sloppiness() -> Result<()> {
     span_query(SpanTermQuery::new(t2).into()),
   ];
   for i in 0..10 {
-    // The Java two-clause case uses unordered queries despite its name.
+    // The two-clause fixture passes false for in_order on both queries.
     let q1 = span_query(SpanNearQuery::new(subquery.clone(), i, false)?.into());
     let q2 = span_query(SpanNearQuery::new(subquery.clone(), i + 1, false)?.into());
     case.assert_subset_of(&mut random, &q1.into(), &q2.into())?;
@@ -395,6 +403,7 @@ fn test_span_near_increasing_ordered_sloppiness() -> Result<()> {
   Ok(())
 }
 
+/// `SpanNearQuery([A B C], N, true) ⊆ SpanNearQuery([A B C], N+1, true)`.
 #[test]
 fn test_span_near_increasing_ordered_sloppiness_3() -> Result<()> {
   let mut random = random();
@@ -415,7 +424,7 @@ fn test_span_near_increasing_ordered_sloppiness_3() -> Result<()> {
   Ok(())
 }
 
-/// SpanPositionRangeQuery(A, M, N) is a subset of TermQuery(A).
+/// `SpanPositionRangeQuery(A, M, N) ⊆ TermQuery(A)`.
 #[test]
 fn test_span_range_term() -> Result<()> {
   let mut random = random();
@@ -434,7 +443,7 @@ fn test_span_range_term() -> Result<()> {
   Ok(())
 }
 
-/// Increasing the end of a term range preserves all existing matches.
+/// `SpanPositionRangeQuery(A, M, N) ⊆ SpanPositionRangeQuery(A, M, N+1)`.
 #[test]
 fn test_span_range_term_increasing_end() -> Result<()> {
   let mut random = random();
@@ -460,7 +469,7 @@ fn test_span_range_term_increasing_end() -> Result<()> {
   Ok(())
 }
 
-/// SpanPositionRangeQuery(A, 0, i32::MAX) = TermQuery(A).
+/// `SpanPositionRangeQuery(A, 0, i32::MAX) = TermQuery(A)`.
 #[test]
 fn test_span_range_term_everything() -> Result<()> {
   let mut random = random();
@@ -478,7 +487,7 @@ fn test_span_range_term_everything() -> Result<()> {
   case.assert_same_set(&mut random, &q1.into(), &q2.into())
 }
 
-/// SpanPositionRangeQuery([A B], M, N) is a subset of SpanNearQuery([A B]).
+/// `SpanPositionRangeQuery([A B], M, N) ⊆ SpanNearQuery([A B])`.
 #[test]
 fn test_span_range_near() -> Result<()> {
   let mut random = random();
@@ -500,7 +509,7 @@ fn test_span_range_near() -> Result<()> {
   Ok(())
 }
 
-/// Increasing the end of a near range preserves all existing matches.
+/// `SpanPositionRangeQuery([A B], M, N) ⊆ SpanPositionRangeQuery([A B], M, N+1)`.
 #[test]
 fn test_span_range_near_increasing_end() -> Result<()> {
   let mut random = random();
@@ -522,7 +531,7 @@ fn test_span_range_near_increasing_end() -> Result<()> {
   Ok(())
 }
 
-/// SpanPositionRangeQuery([A B], 0, i32::MAX) = SpanNearQuery([A B]).
+/// `SpanPositionRangeQuery([A B], 0, i32::MAX) = SpanNearQuery([A B])`.
 #[test]
 fn test_span_range_near_everything() -> Result<()> {
   let mut random = random();
@@ -539,7 +548,7 @@ fn test_span_range_near_everything() -> Result<()> {
   case.assert_same_set(&mut random, &q1.into(), &q2.into())
 }
 
-/// SpanFirstQuery(A, N) is a subset of TermQuery(A).
+/// `SpanFirstQuery(A, N) ⊆ TermQuery(A)`.
 #[test]
 fn test_span_first_term() -> Result<()> {
   let mut random = random();
@@ -554,7 +563,7 @@ fn test_span_first_term() -> Result<()> {
   Ok(())
 }
 
-/// SpanFirstQuery(A, N) is a subset of SpanFirstQuery(A, N+1).
+/// `SpanFirstQuery(A, N) ⊆ SpanFirstQuery(A, N+1)`.
 #[test]
 fn test_span_first_term_increasing() -> Result<()> {
   let mut random = random();
@@ -571,7 +580,7 @@ fn test_span_first_term_increasing() -> Result<()> {
   Ok(())
 }
 
-/// SpanFirstQuery(A, i32::MAX) = TermQuery(A).
+/// `SpanFirstQuery(A, i32::MAX) = TermQuery(A)`.
 #[test]
 fn test_span_first_term_everything() -> Result<()> {
   let mut random = random();
@@ -584,7 +593,7 @@ fn test_span_first_term_everything() -> Result<()> {
   case.assert_same_set(&mut random, &q1.into(), &q2.into())
 }
 
-/// SpanFirstQuery([A B], N) is a subset of SpanNearQuery([A B]).
+/// `SpanFirstQuery([A B], N) ⊆ SpanNearQuery([A B])`.
 #[test]
 fn test_span_first_near() -> Result<()> {
   let mut random = random();
@@ -604,7 +613,7 @@ fn test_span_first_near() -> Result<()> {
   Ok(())
 }
 
-/// SpanFirstQuery([A B], N) is a subset of SpanFirstQuery([A B], N+1).
+/// `SpanFirstQuery([A B], N) ⊆ SpanFirstQuery([A B], N+1)`.
 #[test]
 fn test_span_first_near_increasing() -> Result<()> {
   let mut random = random();
@@ -624,7 +633,7 @@ fn test_span_first_near_increasing() -> Result<()> {
   Ok(())
 }
 
-/// SpanFirstQuery([A B], i32::MAX) = SpanNearQuery([A B]).
+/// `SpanFirstQuery([A B], i32::MAX) = SpanNearQuery([A B])`.
 #[test]
 fn test_span_first_near_everything() -> Result<()> {
   let mut random = random();
@@ -660,7 +669,7 @@ fn test_span_within_vs_near() -> Result<()> {
   case.assert_subset_of(&mut random, &q1.into(), &term_query.into())
 }
 
-/// SpanWithinQuery(A, B) = SpanContainingQuery(A, B) for matching documents.
+/// `SpanWithinQuery(A, B) = SpanContainingQuery(A, B)` for matching documents.
 #[test]
 fn test_span_within_vs_containing() -> Result<()> {
   let mut random = random();

@@ -74,55 +74,71 @@ impl TestRegExp {
     let substitution_length =
       1 + random.random_range(0..(std::cmp::min(10, len - substitution_point)));
 
+    // Preserve the prefix unchanged.
     let head = &doc_value[..substitution_point];
     result.push_str(head);
 
+    // Mutate just the selected middle section while keeping the original text matchable.
     let replacement_part = &doc_value[substitution_point..substitution_point + substitution_length];
     let mutation = random.random_range(0..15);
 
     match mutation {
       0 => {
+        // Add an alternative with a random suffix as long as the selected text.
         let rand_str = Self::random_doc_value(random, replacement_part.len());
         write!(result, "({}|d{})", replacement_part, rand_str)?;
       },
       1 => {
+        // Add an unlikely literal alternative.
         write!(result, "({}|doesnotexist)", replacement_part)?;
       },
       2 => {
+        // Nest another randomized expression inside this alternative.
         let inner = self.check_random_expression(random, replacement_part)?;
         write!(result, "({}|doesnotexist)", inner)?;
       },
       3 => {
+        // Try an arbitrary-length wildcard for each ab pair or a single wildcard for each
+        // b in the next case.
         result.push_str(&replacement_part.replace("ab", ".*"));
       },
       4 => {
         result.push_str(&replacement_part.replace("b", "."));
       },
       5 => {
+        // Vary the wildcard count between one and the selected length. The next case fixes
+        // the count at that length.
         write!(result, ".{{1,{}}}", replacement_part.len())?;
       },
       6 => {
         result.push_str(&".".repeat(replacement_part.len()));
       },
       7 => {
+        // Match each character in its original or uppercase form.
         for c in replacement_part.chars() {
           write!(result, "[{}{}]", c, c.to_ascii_uppercase())?;
         }
       },
       8 => {
+        // Each b also matches the negated character class excluding a.
         result.push_str(&replacement_part.replace("b", "[^a]"));
       },
       9 => {
+        // Require one or more repetitions here. The next case makes the whole section
+        // optional.
         write!(result, "({})+", replacement_part)?;
       },
       10 => {
         write!(result, "({})?", replacement_part)?;
       },
       11 => {
+        // Generalize individual digits to the digit class.
         let re = Regex::new(r"\d").unwrap();
         result.push_str(&re.replace_all(replacement_part, r"\d"));
       },
       12 => {
+        // Whitespace matches both a non-word character here and a whitespace class in the
+        // next case.
         let re = Regex::new(r"\s").unwrap();
         result.push_str(&re.replace_all(replacement_part, r"\W"));
       },
@@ -131,6 +147,7 @@ impl TestRegExp {
         result.push_str(&re.replace_all(replacement_part, r"\s"));
       },
       14 => {
+        // Swap ASCII case and enable case-insensitive matching if a character changed.
         let mut switched = String::new();
         for p in replacement_part.chars() {
           let new_p = if p.is_lowercase() {
@@ -229,7 +246,7 @@ fn test_smoke() -> Result<()> {
 fn test_repeat_with_empty_string() -> Result<()> {
   let a = RegExp::from_str_with_flags("[^y]*{1,2}", 0)?.to_automaton()?;
 
-  // paranoia
+  // Check that the automaton for this repetition still has a nonempty debug representation.
   let s = format!("{:?}", a);
   assert!(!s.is_empty());
 
@@ -258,6 +275,8 @@ fn test_core_java_parity() -> Result<()> {
     case_sensitive_query: true,
   };
 
+  // Generate document values and expressions that should match with both the regex crate
+  // and the automaton runner.
   for _ in 0..1000 {
     test.case_sensitive_query = true;
     let min_length = random.random_range(0..30);
@@ -306,6 +325,7 @@ fn test_legal_backslash_chars() -> Result<()> {
 
 #[test]
 fn test_parse_illegal_repeat_exp() -> Result<()> {
+  // The lower repetition bound exceeds the upper bound.
   let err = RegExp::parse("a{99,11}", RegExp::ALL, 0);
   assert!(matches!(
     err.as_ref().map_err(LuceneError::kind),

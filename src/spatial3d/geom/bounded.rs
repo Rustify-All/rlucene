@@ -18,6 +18,8 @@ use crate::core::util::error::lucene_error::Result;
 use crate::spatial3d::geom::bounds::Bounds;
 
 /// A shape that can compute its bounds in the caller's coordinate system.
+///
+/// This API is experimental.
 pub trait Bounded {
   /// Expands `bounds` in place to include this shape. The caller can pass the
   /// same accumulator to each component of a composite shape to bound them all.

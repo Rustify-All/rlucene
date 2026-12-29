@@ -146,6 +146,7 @@ fn test_blended_scores() -> Result<()> {
   let top_docs = searcher.search(query, 20)?;
   assert_eq!(11, top_docs.total_hits.value());
 
+  // Blended statistics should give every matching document the same score.
   for score_doc in &top_docs.score_docs {
     assert_eq!(top_docs.score_docs[0].score, score_doc.score);
   }

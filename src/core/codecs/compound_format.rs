@@ -22,11 +22,14 @@ use crate::core::store::directory::Directory;
 use crate::core::util::error::lucene_error::Result;
 
 /// Encodes/decodes compound files
+// TODO: If reading compound files needs more operations, consider grouping them in a separate
+// reader trait.
 pub trait CompoundFormat {
-  /// Returns a read-only view of the compound files in this segment.
+  /// Directory type used for reading compound files in `D`.
   type Directory<D>: CompoundDirectory
   where
     D: Directory;
+  /// Returns a read-only directory view of the segment's compound files.
   fn get_compound_reader<D>(&self, dir: &D, si: &SegmentInfo<D>) -> Result<Self::Directory<D>>
   where
     D: Directory;

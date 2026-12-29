@@ -88,6 +88,8 @@ impl IndexFileNames {
       // base-36
       let mut digits = [0; 14];
       let gen_str = base36(gen_, &mut digits);
+      // The base-36 generation length is known. Reserve two more bytes for the underscore and
+      // optional dot.
       let mut res = String::with_capacity(base.len() + gen_str.len() + ext.len() + 2);
       res.push_str(base);
       res.push('_');
@@ -187,6 +189,7 @@ impl IndexFileNames {
     {
       Some(idx + 1)
     } else {
+      // With no second underscore, the extension marks the end of the segment name.
       filename.find('.')
     }
   }
@@ -268,6 +271,7 @@ impl IndexFileNames {
 use regex::Regex;
 use std::sync::LazyLock;
 
+/// Pattern that codec file names must match when registered with segment metadata.
 pub static CODEC_FILE_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
   expect_invariant!(
     Regex::new(r"_[a-z0-9]+(_.*)?\..*"),

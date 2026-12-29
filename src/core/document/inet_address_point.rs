@@ -37,6 +37,7 @@ use std::fmt;
 use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+// RFC 4291 prefix for representing IPv4 addresses in the 16-byte IPv6 address space.
 const IPV4_PREFIX: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff];
 
 /// An indexed 128-bit [`IpAddr`] field.
@@ -44,7 +45,7 @@ const IPV4_PREFIX: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff];
 /// Finding all documents within a range at search time is efficient. Multiple values for the same
 /// field in one document is allowed.
 ///
-/// This field defines static factory methods for creating common queries:
+/// Use the following associated functions to build queries.
 ///
 /// - [`new_exact_query`](Self::new_exact_query) for matching an exact network address.
 /// - [`new_prefix_query`](Self::new_prefix_query) for matching a network based on CIDR prefix.
@@ -57,8 +58,8 @@ pub struct InetAddressPoint {
 }
 
 impl InetAddressPoint {
-  // Implementation note: we convert all addresses to IPv6: we expect prefix compression of values,
-  // so its not wasteful, but allows one field to handle both IPv4 and IPv6.
+  // Both address families use 16 bytes. Prefix compression keeps the common IPv4-mapped
+  // prefix inexpensive.
 
   /// The number of bytes per dimension: 128 bits.
   pub const BYTES: usize = 16;
@@ -247,6 +248,8 @@ impl InetAddressPoint {
     let upper = &mut upper_buffer[..address_bytes.len()];
     lower.copy_from_slice(address_bytes);
     upper.copy_from_slice(address_bytes);
+    // Preserve the network prefix. Clear all host bits for the lower bound and set them for the
+    // upper bound.
     for i in prefix_length..(8 * lower.len()) {
       let mask = 1u8 << (7 - (i & 7));
       lower[i >> 3] &= !mask;
@@ -326,6 +329,8 @@ impl InetAddressPoint {
     T: Into<String>,
     V: AsRef<[IpAddr]>,
   {
+    // Sort on the encoded bytes so IPv4 and IPv6 share the index's ordering. Keeping the
+    // encodings costs extra space but avoids re-encoding on every comparison.
     let mut sorted_values = Vec::with_capacity(values.as_ref().len());
     for value in values.as_ref() {
       sorted_values.push(Self::encode(*value));
@@ -459,6 +464,7 @@ impl fmt::Display for InetAddressPoint {
     match &self.parent_field.fields_data {
       FieldDataEnum::Binary(bytes) => {
         let address = decode_address(&bytes.bytes[bytes.offset..bytes.offset + Self::BYTES]);
+        // Brackets distinguish the colons in an IPv6 address from the field separator.
         if matches!(address, IpAddr::V6(_)) {
           write!(f, "[{}]", host_address(address))?;
         } else {
@@ -518,6 +524,7 @@ pub struct InetAddressPointRangeQuery;
 
 impl PointRangeBase for InetAddressPointRangeQuery {
   fn to_string(&self, _dimension: usize, value: &[u8]) -> Result<String> {
+    // The range formatter already supplies the enclosing brackets.
     Ok(host_address(decode_address(value)))
   }
 }

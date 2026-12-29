@@ -254,7 +254,7 @@ impl BulkScorer for dyn TestBulkScorer + '_ {
   }
 }
 
-/// Object-safe stream adapter for heterogeneous test fixtures, absent from production builds.
+/// Dyn-compatible stream adapter for heterogeneous test fixtures.
 pub trait TestDocIdStream {
   fn erased_for_each(&mut self, consumer: &mut dyn DocIdStreamConsumer) -> Result<()>;
   fn erased_count(

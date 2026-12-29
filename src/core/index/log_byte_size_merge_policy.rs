@@ -70,6 +70,7 @@ impl LogMergePolicy<LogByteSizeMergePolicy> {
     mp.min_merge_size = (LogByteSizeMergePolicy::DEFAULT_MIN_MERGE_MB * 1024.0 * 1024.0) as i64;
     mp.max_merge_size = (LogByteSizeMergePolicy::DEFAULT_MAX_MERGE_MB * 1024.0 * 1024.0) as i64;
 
+    // The oversized floating-point limit saturates to i64::MAX when converted to bytes.
     mp.max_merge_size_for_forced_merge =
       (LogByteSizeMergePolicy::DEFAULT_MAX_MERGE_MB_FOR_FORCED_MERGE * 1024.0 * 1024.0) as i64;
 

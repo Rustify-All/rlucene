@@ -68,6 +68,7 @@ impl LevenshteinAutomata {
     W: Into<Vec<i32>>,
   {
     let word = word.into();
+    // Build the sorted alphabet of distinct symbols in the word.
     let mut alphabet = smallvec::SmallVec::<i32, 8>::with_capacity(word.len());
     for &v in &word {
       if v > alpha_max {
@@ -81,6 +82,8 @@ impl LevenshteinAutomata {
     alphabet.dedup();
     alphabet.shrink_to_fit();
 
+    // Store the gaps in the alphabet as inclusive ranges. All symbols in these ranges have
+    // the same all-zero characteristic vector.
     let mut ranges = smallvec::SmallVec::<(i32, i32), 4>::with_capacity(alphabet.len() + 1);
     ranges.resize(alphabet.len() + 1, (0, 0));
     let mut num_ranges = 0;
@@ -94,6 +97,7 @@ impl LevenshteinAutomata {
       lower = higher + 1;
     }
 
+    // Include the final gap up to the maximum allowed symbol.
     if lower <= alpha_max {
       ranges[num_ranges] = (lower, alpha_max);
       num_ranges += 1;
@@ -101,6 +105,7 @@ impl LevenshteinAutomata {
 
     let w = word.len() as i32;
     let descriptions = [
+      // Distance zero uses an exact string automaton and needs no transition table.
       None,
       Some(if with_transpositions {
         lev1t_parametric_description::new(w)
@@ -184,6 +189,8 @@ impl LevenshteinAutomata {
       return Ok(None);
     };
     let range = 2 * n as i32 + 1;
+    // The description combines the word length with the state count for this edit
+    // distance.
     let num_states = description.size();
     let num_transitions = num_states * std::cmp::min(1 + 2 * n as i32, self.alphabet.len() as i32);
     let prefix_states = prefix.chars().count() as i32;
@@ -192,6 +199,7 @@ impl LevenshteinAutomata {
       (num_states + prefix_states) as usize,
       num_transitions as usize,
     );
+    // Match the prefix exactly before allowing edits.
     let mut last_state = a.create_state()?;
     for cp in prefix.chars().map(|ch| ch as i32) {
       let state = a.create_state()?;
@@ -199,6 +207,8 @@ impl LevenshteinAutomata {
       last_state = state;
     }
 
+    // The last prefix state doubles as state zero of the edit automaton. Mark accepting
+    // states as the remaining states are created.
     let state_offset = last_state;
     a.set_accept(last_state, description.is_accept(0));
 
@@ -207,6 +217,7 @@ impl LevenshteinAutomata {
       a.set_accept(state, description.is_accept(i));
     }
 
+    // Connect the states using a window of at most 2n + 1 symbols at each word position.
     for k in 0..num_states {
       let xpos = description.get_position(k);
       if xpos < 0 {
@@ -215,15 +226,15 @@ impl LevenshteinAutomata {
       let end = xpos + std::cmp::min(self.word.len() as i32 - xpos, range);
 
       for &ch in &self.alphabet {
+        // Encode matches for this symbol within the current window.
         let cvec = self.get_vector(ch, xpos, end);
         let dest = description.transition(k, xpos, cvec);
         if dest >= 0 {
           a.add_transition_label(state_offset + k, state_offset + dest, ch)?;
         }
       }
-      // add transitions for all other chars in unicode
-      // by definition, their characteristic vectors are always 0,
-      // because they do not exist in the input string.
+      // Symbols absent from the input word all have characteristic vector zero. Reuse one
+      // destination for every such range up to the alphabet limit.
       let dest = description.transition(k, xpos, 0);
       if dest >= 0 {
         for r in 0..self.num_ranges {
@@ -238,6 +249,8 @@ impl LevenshteinAutomata {
     }
 
     a.finish_state()?;
+    // The full table can generate unreachable states, including accepting states with
+    // self-loops. Prune them after construction.
     let automaton = Operations::remove_dead_states(&a)?.into_owned();
     debug_assert!(automaton.is_deterministic());
     Ok(Some(automaton))
@@ -419,8 +432,10 @@ pub(crate) fn unpack(data: &[i64], index: i32, bits_per_value: usize) -> i32 {
   let bit_start = (bit_loc & 63) as usize;
 
   if bit_start + bits_per_value <= 64 {
+    // The entire packed value fits in this word.
     ((data[data_loc] >> bit_start) & MASKS[bits_per_value - 1]) as i32
   } else {
+    // Join the low bits at the end of this word to the high bits from the next word.
     let part = 64 - bit_start;
     (((data[data_loc] >> bit_start) & MASKS[part - 1])
       + ((data[1 + data_loc] & MASKS[bits_per_value - part - 1]) << part)) as i32

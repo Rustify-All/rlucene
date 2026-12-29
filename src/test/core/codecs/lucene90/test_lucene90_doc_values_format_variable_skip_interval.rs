@@ -168,7 +168,7 @@ impl TestLucene90DocValuesFormatVariableSkipInterval {
     directory.close()
   }
 
-  // Break on empty doc values.
+  // A document without a value must end the current run of equal values in the skip index.
   fn test_skipper_all_equal_value_with_gaps<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -194,6 +194,7 @@ impl TestLucene90DocValuesFormatVariableSkipInterval {
         document.add(SortedNumericDocValuesField::indexed_field("dv", 0));
         writer.add_document(random, document)?;
       }
+      // End the run with a document that has a sort key but no dv value.
       let mut document = Document::new();
       document.add(NumericDocValuesField::new("sort", total_docs));
       total_docs += 1;
@@ -250,6 +251,7 @@ impl TestLucene90DocValuesFormatVariableSkipInterval {
         let mut document = Document::new();
         document.add(NumericDocValuesField::new("sort", total_docs));
         total_docs += 1;
+        // Two occurrences of the same value still make this document multivalued.
         document.add(SortedNumericDocValuesField::indexed_field("dv", 0));
         document.add(SortedNumericDocValuesField::indexed_field("dv", 0));
         writer.add_document(random, document)?;
@@ -283,6 +285,7 @@ where
 {
   let mut random = random();
   let case = TestLucene90DocValuesFormatVariableSkipInterval {
+    // Use a small interval so even short inputs span many skip entries.
     skip_index_interval_size: random.random_range(4..16),
   };
   let codec_guard = case.set_up()?;

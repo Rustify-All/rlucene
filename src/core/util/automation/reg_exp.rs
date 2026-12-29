@@ -14,6 +14,36 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+/*
+ * dk.brics.automaton
+ *
+ * Copyright (c) 2001-2009 Anders Moeller
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ * 3. The name of the author may not be used to endorse or promote products
+ *    derived from this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+ * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
 #![allow(deprecated)]
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -104,42 +134,67 @@ pub struct RegExp {
   pub kind: RegExpKind,
   /// Child expressions held by a container type expression
   pub exp1: Option<Box<RegExp>>,
+  /// Second child for binary expressions.
   pub exp2: Option<Box<RegExp>>,
   /// String expression
   pub s: String,
   /// Character expression
   pub c: i32,
-  /// Limits for repeatable type expressions
+  /// Lower bound for a repetition or numerical interval.
   pub min: i32,
+  /// Upper bound for a bounded repetition or numerical interval.
   pub max: i32,
+  /// Number of digits in a fixed-width numerical interval, or zero for variable width.
   pub digits: i32,
+  /// Inclusive lower code point of a character range.
   pub from: i32,
+  /// Inclusive upper code point of a character range.
   pub to: i32,
+  /// Original input used by the parser.
   pub original_string: String,
+  /// Combined syntax and matching options.
   pub flags: i32,
+  /// Current byte position in the UTF-8 input.
   pub pos: usize,
 }
 
 impl RegExp {
+  /// Enables intersection (`&`).
   pub const INTERSECTION: i32 = 0x0001;
+  /// Enables the empty language (`#`).
   pub const EMPTY: i32 = 0x0004;
+  /// Enables the language of all strings (`@`).
   pub const ANYSTRING: i32 = 0x0008;
+  /// Enables named automata written as `<identifier>`.
   pub const AUTOMATON: i32 = 0x0010;
+  /// Enables inclusive numerical intervals written as `<n-m>`.
   pub const INTERVAL: i32 = 0x0020;
+  /// Enables all optional syntax in the low eight bits. The deprecated
+  /// complement operator requires its own flag.
   pub const ALL: i32 = 0xff;
+  /// Disables optional regular expression syntax.
   pub const NONE: i32 = 0x0000;
+  /// Enables case-insensitive matching for ASCII characters.
   pub const ASCII_CASE_INSENSITIVE: i32 = 0x0100;
+  /// Enables the deprecated complement operator (`~`). Computing the complement
+  /// can take exponential time. A fixed determinization work limit bounds this
+  /// operation. Expressions that exceed it return an error.
   #[deprecated(note = "This flag will be removed in Lucene 11")]
   pub const DEPRECATED_COMPLEMENT: i32 = 0x10000;
-  /// Equivalent to `RegExp(s)` → `RegExp::parse(s, ALL, 0)`
+  /// Parses `s` with [`Self::ALL`] syntax and no matching flags.
+  /// Returns an argument error for invalid syntax.
   pub fn from_string(s: &str) -> Result<Self> {
     Self::from_str_with_flags(s, Self::ALL)
   }
 
-  /// Equivalent to `RegExp(s, syntax_flags)`
+  /// Parses `s` using the supplied combination of syntax flags and no matching
+  /// flags. Returns an argument error for invalid flags or syntax.
   pub fn from_str_with_flags(s: &str, syntax_flags: i32) -> Result<Self> {
     Self::parse(s, syntax_flags, 0)
   }
+  /// Parses `s`. Combine optional syntax flags with bitwise OR in `syntax_flags`.
+  /// Use `match_flags` for matching behavior such as [`Self::ASCII_CASE_INSENSITIVE`].
+  /// Invalid flag combinations and malformed expressions return an argument error.
   pub fn parse<S: Into<String>>(s: S, syntax_flags: i32, match_flags: i32) -> Result<Self> {
     if (syntax_flags & !Self::DEPRECATED_COMPLEMENT) > Self::ALL {
       return Err(LuceneError::illegal_argument("Illegal syntax flag"));
@@ -295,8 +350,7 @@ impl RegExp {
   /// Constructs a new [`Automaton`] from this [`RegExp`].
   ///
   /// Parameters:
-  /// - `automata`: A map from automaton identifiers to [`Automaton`]
-  ///   instances.
+  /// - `automata`: A map from automaton identifiers to [`Automaton`] values.
   ///
   /// Errors:
   /// - Returns an error if this regular expression uses a named identifier
@@ -547,6 +601,7 @@ impl RegExp {
   fn to_case_insensitive_char(codepoint: i32) -> Result<Automaton> {
     let case1 = Automata::make_char(codepoint)?;
 
+    // Only ASCII letters have an alternate case in this matching mode.
     if codepoint > 128 {
       return Ok(case1);
     }
@@ -1257,6 +1312,8 @@ impl RegExp {
     Ok(RegExp::make_char(self.flags, c1))
   }
   fn expand_predefined(&self) -> Result<RegExp> {
+    // Expand the predefined character classes recognized by the parser below. The whitespace class
+    // here contains space, tab, newline and carriage return.
     match std::char::from_u32(self.from as u32) {
       Some('d') => RegExp::from_string("[0-9]"),        // digit
       Some('D') => RegExp::from_string("[^0-9]"),       // non-digit
@@ -1294,10 +1351,9 @@ impl RegExp {
         let cp = self.next()?;
         return Ok(Some(RegExp::make_char(self.flags, cp)));
       }
-      // From https://docs.oracle.com/javase/8/docs/api/java/util/regex/Pattern.html#bs
-      // "It is an error to use a backslash prior to any alphabetic character that
-      // does not denote an escaped
-      // construct;"
+      // Reject a backslash before an ASCII letter that does not name a supported escape, following
+      // the Pattern rule at
+      // https://docs.oracle.com/javase/8/docs/api/java/util/regex/Pattern.html#bs.
       if self.peek("abcefghijklmnopqrtuvxyz") || self.peek("ABCEFGHIJKLMNOPQRTUVXYZ") {
         let cp = self.next()?;
         let ch = std::char::from_u32(cp as u32).unwrap_or('?');

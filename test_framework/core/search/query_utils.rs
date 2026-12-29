@@ -39,6 +39,7 @@ use rand::{Rng, RngExt};
 use std::fmt::{Display, Formatter};
 use std::hash::Hash;
 
+/// Helpers for checking query behavior.
 pub struct QueryUtils;
 impl QueryUtils {
   pub fn check_from_query(q: &Query) {
@@ -92,13 +93,14 @@ impl QueryUtils {
     Self::check_bulk_scorer_skip_to(random, q.clone(), s)?;
     Self::check_count(q.clone(), s)?;
     if wrap {
-      // TODO IMPORTANT
+      // TODO: Repeat these checks with the reader at each edge and in the middle.
     }
     Self::check_explanations(&q, s)?;
     CheckHits::check_matches(q, s)?;
     Ok(())
   }
 
+  /// Returns the original searcher. Reader wrapping is still pending.
   pub fn wrap_underlying_reader<'a, R, IRC, SIM>(
     _random: &mut R,
     s: &'a IndexSearcher<IRC, SIM>,
@@ -110,7 +112,12 @@ impl QueryUtils {
     IRC: IndexReaderContext + 'static,
     crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
   {
-    // TODO IMPORTANT
+    // TODO: Wrap the searcher's reader with empty readers, including some
+    // containing only deleted documents. A negative edge should put the
+    // original reader first, zero in the middle, and a positive edge last.
+    // The new searcher must return the same hits and scores.
+    // When adding deleted documents, place them after the original reader to preserve its doc
+    // IDs.
     Ok(s)
   }
 
@@ -132,6 +139,7 @@ impl QueryUtils {
     assert_ne!(q2, q1);
   }
 
+  /// Checks scores against the complete explanation tree.
   pub fn check_explanations<IRC, SIM>(
     query: &Query,
     searcher: &IndexSearcher<IRC, SIM>,
@@ -144,6 +152,8 @@ impl QueryUtils {
     CheckHits::check_explanations_with_deep(query, "", searcher, true)
   }
 
+  /// Exercises several orderings of `advance` and `next_doc`, including
+  /// alternating pairs. Checks that the collector sees the same IDs and scores.
   pub fn check_skip_to<IRC, SIM>(q: Query, s: &IndexSearcher<IRC, SIM>) -> Result<()>
   where
     SIM: crate::core::search::similarities_impl::similarities::Similarity,
@@ -167,6 +177,7 @@ impl QueryUtils {
     ];
 
     for order in orders {
+      // TODO: Also verify that the scorer starts at document -1.
       let max_diff: f32 = 1e-5f32;
 
       let mut collector =
@@ -174,6 +185,7 @@ impl QueryUtils {
 
       s.search_with_collector(q.clone(), &mut collector)?;
 
+      // Check the final leaf too, since no subsequent reader will trigger the transition check.
       if let Some(last_reader_idx) = collector.last_reader_idx {
         let previous_reader = reader_context_array[last_reader_idx].reader().clone();
 
@@ -221,6 +233,7 @@ impl QueryUtils {
     Ok(())
   }
 
+  /// Checks the first advance on a fresh scorer lands on the correct document.
   pub fn check_first_skip_to<IRC, SIM>(q: Query, s: &IndexSearcher<IRC, SIM>) -> Result<()>
   where
     SIM: crate::core::search::similarities_impl::similarities::Similarity,
@@ -233,6 +246,7 @@ impl QueryUtils {
     let weight = s.create_weight(rewritten.clone(), ScoreMode::Complete, 1.0)?;
     let mut collector = SimpleCollectorImp::new(weight, max_diff, rewritten.clone(), s);
     s.search_with_collector(q, &mut collector)?;
+    // After collection, repeat the exhaustion check for the final leaf.
     if let Some(last_reader_idx) = collector.last_reader_idx {
       let previous_reader = s.get_leaf_contexts()?[last_reader_idx].reader().clone();
       let index_searcher = crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(previous_reader, s.get_similarity())?;
@@ -273,6 +287,7 @@ impl QueryUtils {
 
     Ok(())
   }
+  /// Checks that the scorer and bulk scorer advance consistently.
   pub fn check_bulk_scorer_skip_to<IRC, R, SIM>(
     r: &mut R,
     query: Query,
@@ -289,6 +304,8 @@ impl QueryUtils {
 
     for ctx in searcher.get_leaf_contexts()? {
       let scorer_supplier = weight.scorer_supplier(ctx, searcher)?;
+      // For an index-or-doc-values query, a zero lead cost selects doc values while bulk scoring
+      // uses the index. The two paths must agree.
       let mut scorer = if let Some(mut ss) = scorer_supplier {
         Some(ss.get(0, ctx, searcher)?)
       } else {
@@ -301,6 +318,8 @@ impl QueryUtils {
         continue;
       } else if bulk_scorer.is_none() {
         let scorer = scorer.as_mut().unwrap();
+        // A scorer can exist even when there are no matches. It must already be exhausted on the
+        // first step.
         assert_eq!(scorer.next_doc()?, NO_MORE_DOCS);
         continue;
       }
@@ -334,6 +353,7 @@ impl QueryUtils {
         up_to = max;
 
         if (scorer).scoring_doc_id()? == NO_MORE_DOCS {
+          // The bulk scorer must not collect any more hits once the ordinary scorer is exhausted.
           let mut collector = LeafCollectorImpl3;
           bulk_scorer.score(
             &mut collector,
@@ -349,6 +369,7 @@ impl QueryUtils {
     Ok(())
   }
 
+  /// Compares the stream's count with the number of individually collected hits.
   pub fn check_count<IRC, SIM>(query: Query, searcher: &IndexSearcher<IRC, SIM>) -> Result<()>
   where
     SIM: crate::core::search::similarities_impl::similarities::Similarity,
@@ -372,6 +393,7 @@ impl QueryUtils {
       let expected_count = collector.expected_count;
       let doc_id_stream = collector.doc_id_stream;
 
+      // Skip the second search if no document stream was used.
       if !doc_id_stream {
         continue;
       }
@@ -469,6 +491,7 @@ impl LeafCollector for LeafCollectorImpl2 {
     scorer: &mut SC,
   ) -> Result<()> {
     self.doc_id_stream = true;
+    // Count hits individually to get an independent reference for the stream's count method.
     self.default_collect_stream(stream, scorer)
   }
 }
@@ -645,6 +668,7 @@ where
         .scorer_supplier(ctx, self.s)?
         .ok_or_else(|| LuceneError::illegal_state("scorer supplier is None"))?;
 
+      // Only one document is being checked, so the lead cost is one.
       let mut scorer = supplier.get(1, ctx, self.s)?;
 
       assert!(
@@ -680,6 +704,8 @@ where
         advance_score
       );
 
+      // Increase the stride as more targets are checked to limit the cost of repeated first
+      // advances. Integer division can repeat a target before the stride reaches one.
       let step = self.interval_times32 / 1024;
       self.interval_times32 += 1;
       i += step as i32;
@@ -701,6 +727,7 @@ where
   where
     LR: LeafReader,
   {
+    // The previous leaf should have no live matches after its last collected document.
     if let Some(previous_reader_idx) = self.last_reader_idx {
       let lr = self.s.get_leaf_contexts()?[previous_reader_idx]
         .reader()
@@ -922,6 +949,8 @@ where
   where
     LR: LeafReader,
   {
+    // Before switching leaves, advance past the previous leaf's last hit and check for any
+    // remaining live matches.
     if let Some(previous_reader_idx) = self.last_reader_idx {
       let lr = self.s.get_leaf_contexts()?[previous_reader_idx]
         .reader()

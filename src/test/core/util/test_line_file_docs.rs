@@ -21,6 +21,7 @@ use crate::test_framework::core::util::line_file_docs::DATE_FIELD_VALUE_TO_LOCAL
 
 #[allow(dead_code)] // for quick search
 struct TestLineFileDocs;
+/// Checks that dates in the input corpus are normalized to the expected field representation.
 #[test]
 fn test_date_field_normalization() -> Result<()> {
   // europarl corpus uses this data format.

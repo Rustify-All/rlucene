@@ -42,15 +42,11 @@ use std::sync::atomic::{AtomicI32, Ordering};
 /// or deleted from an index. Clients should therefore **not rely** on a document
 /// having the same number between sessions.
 ///
-///
 /// ## Thread Safety
 ///
-/// **NOTE:** [`IndexReader`] instances are completely thread-safe, meaning multiple
-/// threads can call any of its methods concurrently.
-/// If your application requires external synchronization, you should **not**
-/// synchronize on the [`IndexReader`] instance itself; instead, use your own (non-Lucene)
-/// synchronization objects.
-///
+/// Multiple threads can call shared methods concurrently when the concrete
+/// reader is `Sync`. If operations need additional coordination, use a
+/// separate application lock and keep it independent of reader internals.
 ///
 /// See also: [`MultiReader`](crate::core::index::multi_reader::MultiReader)
 ///
@@ -58,29 +54,22 @@ use std::sync::atomic::{AtomicI32, Ordering};
 pub trait BaseCompositeReader: CompositeReader {}
 pub struct BaseCompositeReaderBase<R> {
   pub(crate) sub_reader: Arc<[R]>,
+  // The first global document ID for each subreader, followed by a sentinel.
   starts: Arc<[usize]>,
   max_doc: i32,
+  // Cache the live count lazily. A negative value means it has not been computed yet.
   num_docs: AtomicI32,
 }
 impl<R> BaseCompositeReaderBase<R>
 where
   R: IndexReader,
 {
-  /// Constructs a [`BaseCompositeReader`] on the given sub-readers.
+  /// Takes ownership of `sub_readers`. When supplied, `sub_reader_sorter`
+  /// orders them before the document ID ranges are assigned.
   ///
-  /// # Parameters
-  ///
-  /// * `sub_readers` – the wrapped sub-readers.
-  ///   This vector is returned by [`get_sequential_sub_readers`](Self::get_sequential_sub_readers)
-  ///   and used to resolve the correct sub-reader for doc ID-based methods.
-  ///   **Please note:** this vector is **not** cloned and **not** protected for modification;
-  ///   the implementation is responsible for doing this.
-  ///
-  /// * `sub_readers_sorter` – a comparator for sorting sub-readers.
-  ///   If not `None`, this comparator is used to sort sub-readers before resolving doc IDs.
-  ///
-  /// * `index_reader_base` – the base state of the parent reader that is being
-  ///   constructed.
+  /// The resulting shared slice backs [`Self::get_sequential_sub_readers`]
+  /// and determines which reader handles each document ID. Its order must
+  /// stay fixed. Each sub-reader registers `index_reader_base` as its parent.
   pub fn new<C>(
     mut sub_readers: Vec<R>,
     sub_reader_sorter: Option<&C>,
@@ -112,6 +101,8 @@ where
     sub_readers: Arc<[R]>,
     index_reader_base: &IndexReaderBase,
   ) -> Result<Self> {
+    // Accumulate each reader's max_doc in a wide counter. The running sum also gives the next
+    // reader's starting document ID.
     let mut starts = Vec::with_capacity(sub_readers.len() + 1);
     let mut max_doc: i64 = 0;
 
@@ -122,6 +113,8 @@ where
     }
 
     let max_allowed = get_actual_max_docs();
+    // Check the combined count even when each input is valid. Several independent readers can
+    // exceed the limit together.
     if max_doc > max_allowed as i64 {
       return Err(LuceneError::illegal_argument(format!(
         "Too many documents: composite IndexReaders cannot exceed {}, total maxDoc={}",
@@ -171,6 +164,7 @@ where
     Ok(num_docs)
   }
   pub fn max_doc(&self) -> i32 {
+    // Keep this hot path free of open-state checks.
     self.max_doc
   }
   pub fn stored_fields<T>(&self, reader: &T) -> Result<BCRStoredFieldsImpl<R>>
@@ -190,6 +184,7 @@ where
   {
     reader.ensure_open()?;
 
+    // Sum the number of documents containing the term across subreaders.
     let mut total: i32 = 0;
     for sub_reader in self.sub_reader.iter() {
       let sub = sub_reader.doc_freq(term)?;
@@ -205,6 +200,7 @@ where
   {
     reader.ensure_open()?;
 
+    // Count all occurrences of the term across subreaders.
     let mut total: i64 = 0;
     for sub_reader in self.sub_reader.iter() {
       let sub = sub_reader.total_term_freq(term)?;
@@ -221,6 +217,7 @@ where
   {
     reader.ensure_open()?;
 
+    // Sum document frequencies for the field over all subreaders.
     let mut total: i64 = 0;
     for sub_reader in self.sub_reader.iter() {
       let sub = sub_reader.get_sum_doc_freq(field)?;
@@ -237,6 +234,7 @@ where
   {
     reader.ensure_open()?;
 
+    // Each subreader contributes the number of documents containing the field.
     let mut total: i32 = 0;
     for sub_reader in self.sub_reader.iter() {
       let sub = sub_reader.get_doc_count(field)?;
@@ -252,6 +250,7 @@ where
   {
     reader.ensure_open()?;
 
+    // Sum all term occurrences in the field across subreaders.
     let mut total: i64 = 0;
     for sub_reader in self.sub_reader.iter() {
       let sub = sub_reader.get_sum_total_term_freq(field)?;
@@ -308,6 +307,7 @@ where
   R: IndexReader,
 {
   fn prefetch(&mut self, doc_id: i32) -> Result<()> {
+    // Locate the subreader before translating the global ID to its local range.
     let i = reader_index(doc_id, self.max_doc, self.starts.as_ref())?;
     match self.sub_term_vectors[i] {
       Some(ref mut tv) => tv.prefetch(doc_id - self.starts[i] as i32)?,
@@ -323,6 +323,7 @@ where
   type Fields = <R::TermVectors as TermVectors>::Fields;
 
   fn get(&mut self, doc_id: i32) -> Result<Option<Self::Fields>> {
+    // Reuse the term vector reader for this subreader when available.
     let i = reader_index(doc_id, self.max_doc, self.starts.as_ref())?;
 
     if self.sub_term_vectors[i].is_none() {
@@ -399,6 +400,7 @@ where
   R: IndexReader,
 {
   fn prefetch(&mut self, doc_id: i32) -> Result<()> {
+    // Route the prefetch to the subreader that owns the global document ID.
     let i = reader_index(doc_id, self.max_doc, self.starts.as_ref())?;
 
     match self.sub_stored_fields[i] {
@@ -423,6 +425,7 @@ where
     S: StoredFieldsWriter,
     V: StoredFieldVisitor,
   {
+    // Dispatch with a local ID and reuse the stored fields reader for this subreader.
     let i = reader_index(doc_id, self.max_doc, self.starts.as_ref())?;
 
     let sf = match &mut self.sub_stored_fields[i] {

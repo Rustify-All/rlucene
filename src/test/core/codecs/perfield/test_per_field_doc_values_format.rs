@@ -92,13 +92,14 @@ impl LegacyBaseDocValuesFormatTestCase for TestPerFieldDocValuesFormat {
 }
 impl BaseDocValuesFormatTestCase for TestPerFieldDocValuesFormat {}
 
-// just a simple trivial test
+// Exercise two formats in one segment. TODO: Extend segment-suffix checks to codec
+// components beyond postings and doc values.
 #[test]
 fn test_two_fields_two_formats() -> Result<()> {
   let mut random = random();
   let analyzer = MockAnalyzer::new(&mut random);
   let directory = new_directory_shared(&mut random)?;
-  // we don't use RandomIndexWriter because it might add more docvalues than we expect !!!!1
+  // Use a plain writer to keep the set of doc values fields under test fixed.
   let mut config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   let fast = TestUtil::get_default_doc_values_format().into();
   let slow = AssertingDocValuesFormat::new().into();
@@ -130,7 +131,7 @@ fn test_two_fields_two_formats() -> Result<()> {
   writer.close()?;
 
   // Now search the index:
-  let reader = directory_reader::open(directory.clone())?; // read-only=true
+  let reader = directory_reader::open(directory.clone())?; // Open the committed index for reading.
   let searcher = new_searcher_with_reader(reader)?;
   assert_eq!(
     1,

@@ -48,16 +48,23 @@ impl<S: Similarity> Similarity for BoxedScorerSimilarity<S> {
     self.0.as_tfidf(field)
   }
 
+  /// Returns whether the wrapped similarity discounts overlapping tokens
+  /// when computing field length.
   fn get_discount_overlaps(&self) -> bool {
     self.0.get_discount_overlaps()
   }
 
+  /// Delegates index-time field normalization to the wrapped similarity,
+  /// preserving its norm encoding. A change to that encoding requires reindexing.
   fn compute_norm(&self, state: &FieldInvertState) -> Result<i64> {
     self.0.compute_norm(state)
   }
 
+  /// Type-erased scorer holding the wrapped implementation's query statistics.
   type SimScorer = BoxSimScorer;
 
+  /// Builds a scorer using the supplied boost and collection and term
+  /// statistics, such as document frequency and average field length.
   fn scorer(
     &self,
     boost: f32,
@@ -72,6 +79,7 @@ impl<S: Similarity> Similarity for BoxedScorerSimilarity<S> {
   }
 }
 
+/// Uses raw term frequency with unit IDF and length normalization for tests that omit frequencies.
 #[derive(Clone, Default)]
 pub struct SimpleSimilarity1;
 
@@ -102,6 +110,7 @@ impl TFIDFSimilarityBase for SimpleSimilarity1 {
   }
 }
 
+/// Uses raw term frequency and a constant IDF explanation even for multi-term inputs.
 #[derive(Clone)]
 pub struct SimpleSimilarity;
 
@@ -140,6 +149,9 @@ impl TFIDFSimilarityBase for SimpleSimilarity {
   }
 }
 
+/// Isolates disjunction scoring by giving all positive frequencies the same
+/// weight and fixing IDF and length normalization at one. Based on the
+/// ranking test in <https://issues.apache.org/jira/browse/LUCENE-323>.
 #[derive(Clone, Default)]
 pub struct TestSimilarity;
 
@@ -166,6 +178,7 @@ impl TFIDFSimilarityBase for TestSimilarity {
   }
 
   fn length_norm(&self, _length: i32) -> f32 {
+    // Ignore field length when comparing disjunction scores.
     1f32
   }
 }

@@ -122,6 +122,7 @@ fn assert_sum_doc_freq<IR>(reader: IR) -> Result<()>
 where
   IR: IndexReader + Clone,
 {
+  // Compute the sum of document frequencies for every indexed field.
   let fields = get_indexed_fields(reader.clone())?;
 
   for field in fields {

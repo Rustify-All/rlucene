@@ -154,13 +154,14 @@ fn test_max_num_segments2() -> Result<()> {
 
   Ok(())
 }
+/// Checks the peak disk space during a forced merge. The test allows up to
+/// four times the larger of the initial and final index sizes.
 #[test]
 fn test_force_merge_temp_space_usage() -> Result<()> {
   let mut random = random();
   let dir = new_mock_directory_shared(&mut random)?;
-  // don't use MockAnalyzer, variable length payloads can cause merge to make things bigger,
-  // since things are optimized for fixed length case. this is a problem for MemoryPF's encoding.
-  // (it might have other problems too)
+  // Avoid variable-length payloads here. Switching away from fixed-length encoding during a merge
+  // can inflate the result and distort the temporary space measurement.
   let analyzer = ForceMergeTempSpaceUsageAnalyzer::new(&mut random);
   let mut iwc =
     new_index_writer_config_with_analyzer(&mut random, Box::new(analyzer) as Box<dyn Analyzer>)?;
@@ -207,6 +208,7 @@ fn test_force_merge_temp_space_usage() -> Result<()> {
   // size
   let max_start_final_disk_usage = start_disk_usage.max(final_disk_usage);
   let max_disk_usage = dir.as_mock().get_max_used_size_in_bytes() as usize;
+  // Include the directory listing to diagnose excessive temporary space use.
   assert!(
     max_disk_usage <= 4 * max_start_final_disk_usage,
     "forceMerge used too much temporary space: starting usage was {start_disk_usage} bytes; final usage was {final_disk_usage} bytes; max temp usage was {max_disk_usage} but should have been at most {} (= 4X starting usage), BEFORE={start_listing:?}AFTER={:?}",
@@ -257,6 +259,7 @@ impl Analyzer for ForceMergeTempSpaceUsageAnalyzer {
 
 crate::impl_analyzer_close!(ForceMergeTempSpaceUsageAnalyzer);
 
+// Start a background force merge without waiting. Closing the writer must still wait for it.
 #[test]
 fn test_background_force_merge() -> Result<()> {
   let mut random = random();
@@ -316,6 +319,7 @@ fn test_merge_per_field() -> Result<()> {
   let mut config = IndexWriterConfig::new()?;
   let merge_scheduler =
     ConcurrentMergeScheduler::with_hook(ConcurrentMergeSchedulerHook::AlwaysParallelIntraMerge);
+  // Allow merges to run in parallel throughout this test.
   merge_scheduler.set_max_merges_and_threads(4, 4)?;
   config.set_merge_scheduler(merge_scheduler);
   let barrier = Arc::new(Barrier::new(2));

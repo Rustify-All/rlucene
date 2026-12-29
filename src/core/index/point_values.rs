@@ -31,6 +31,51 @@ use crate::test_framework::core::index::test_intersect_visitor::TestIntersectVis
 use std::borrow::Cow;
 use std::sync::Arc;
 
+/// Experimental access to indexed numeric points.
+///
+/// Point indexes use structures such as [k-d trees](https://en.wikipedia.org/wiki/K-d_tree)
+/// to accelerate ranges, distances, nearest-neighbor searches and point-in-polygon
+/// tests. Text terms normally use an inverted index.
+///
+/// | Rust value | Point field |
+/// | --- | --- |
+/// | `i32` | [`IntPoint`](crate::core::document::int_point::IntPoint) |
+/// | `i64` | [`LongPoint`](crate::core::document::long_point::LongPoint) |
+/// | `f32` | [`FloatPoint`](crate::core::document::float_point::FloatPoint) |
+/// | `f64` | [`DoublePoint`](crate::core::document::double_point::DoublePoint) |
+/// | Byte sequences | [`BinaryPoint`](crate::core::document::binary_point::BinaryPoint) |
+/// | `std::net::IpAddr` | [`InetAddressPoint`](crate::core::document::inet_address_point::InetAddressPoint) |
+/// | `num_bigint::BigInt` in the signed 128-bit range | [`BigIntegerPoint`](crate::sandbox::document::big_integer_point::BigIntegerPoint) |
+///
+/// An `IntPoint` preserves signed ordering from `i32::MIN` through `i32::MAX`.
+/// Point fields also provide associated functions to build queries. For example,
+/// index 1970 as a year and match the inclusive interval 1960 through 1980.
+///
+/// ```rust
+/// # use rlucene::core::util::error::lucene_error::Result;
+/// use rlucene::core::document::{document::Document, int_point::IntPoint};
+/// # fn main() -> Result<()> {
+/// let mut document = Document::new();
+/// document.add(IntPoint::new("year", [1970])?);
+/// let query = IntPoint::new_range_query("year", 1960, 1980)?;
+/// # let _ = (document, query);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Pass the document to `IndexWriter::add_document`, then use
+/// `IndexSearcher::search` with the query and a hit limit on the updated index.
+///
+/// ## Geographic points
+///
+/// General point fields such as `DoublePoint` support multiple dimensions.
+/// [`LatLonPoint`](crate::core::document::lat_lon_point::LatLonPoint) encodes
+/// latitude and longitude compactly in two dimensions and supports distance
+/// and polygon queries. A three-dimensional representation of a surface point
+/// can use x, y and z coordinates without storing altitude.
+///
+/// For custom shapes, combine one or more numeric dimensions, pack a custom
+/// encoding into `BinaryPoint`, or define a field with the required point layout.
 pub trait PointValues {
   /// Returns minimum value for each dimension, packed, or None if `size()` is
   /// `0`
@@ -99,19 +144,19 @@ pub trait PointValues {
     let size: i64 = self.size()?.try_convert()?;
 
     if estimated_point_count >= size {
-      // math all docs
+      // All points match, so every document with this field is counted.
       Ok(doc_count)
     } else if size == doc_count || estimated_point_count == 0 {
+      // An empty result or a single point per document needs no conversion to a document
+      // estimate.
       Ok(estimated_point_count)
     } else {
-      // in case of multi values estimate the number of docs using the
-      // solution provided in https://math.stackexchange.com/questions/1175295/urn-problem-probability-of-drawing-balls-of
-      //k-unique-colors
-      // then approximate the solution for points per doc << size() which
-      // results in the expression D * (1 - ((N - n) /
-      // N)^(N/D)) where D is the total number of docs, N the
-      // total number of points and n the estimated point
-      // count
+      // For a multi-valued field, let D be the document count, N the point count
+      // and n the estimated matching point count. If a document has N/D points,
+      // the probability that none match is approximately ((N - n) / N)^(N/D).
+      // Multiply the complement by D to estimate the number of matching documents.
+      // This approximation assumes few points per document compared to N.
+      // See https://math.stackexchange.com/questions/1175295
       let doc_estimate = (doc_count as f64
         * (1.0
           - ((size - estimated_point_count) as f64 / size as f64)
@@ -441,9 +486,9 @@ pub trait PointTree: TryClone {
 
   /// Select the mutable capability of this already acquired tree.
   ///
-  /// This is the owned Rust counterpart of Java's `instanceof MutablePointTree`
-  /// and cast. The conversion must only move the existing tree: it must not fetch
-  /// another tree, allocate, clone, visit points, or invoke user callbacks.
+  /// Move the existing tree into the appropriate enum variant. This conversion
+  /// must never fetch another tree, allocate, clone, visit points or invoke
+  /// user callbacks.
   /// Mutable trees return `PointTreeEnum::Mutable(self)` with `Self` as their
   /// associated mutable type. Wrappers preserve their own exposed capability.
   fn into_mutable(self) -> PointTreeEnum<Self::MutablePointTree, Self>
@@ -537,8 +582,11 @@ pub trait IntersectVisitor {
   }
 }
 
+/// Maximum number of bytes in one point dimension.
 pub const MAX_NUM_BYTES: usize = 16;
+/// Maximum number of dimensions stored in a point.
 pub const MAX_DIMENSIONS: usize = BKDConfig::MAX_DIMS;
+/// Maximum number of point dimensions used for indexing.
 pub const MAX_INDEX_DIMENSIONS: usize = BKDConfig::MAX_INDEX_DIMS;
 
 pub enum PointTreeEnum<M, O> {

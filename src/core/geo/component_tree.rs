@@ -20,6 +20,8 @@ use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::cmp::Ordering;
 
+/// An interval tree of 2D geometry components. Ordering the components
+/// and constructing the tree takes `O(n log n)` time.
 #[derive(Default)]
 pub struct ComponentTree<T> {
   /// minimum Y of this geometry's bounding box area
@@ -34,23 +36,22 @@ pub struct ComponentTree<T> {
   /// maximum X of this geometry's bounding box area
   max_x: f64,
 
-  /// child components, or None. Note internal nodes might mot have
-  /// a consistent bounding box. Internal nodes should not be accessed
-  /// outside this type.
+  /// Internal nodes need not have complete bounding boxes. Only the root's
+  /// bounds may be used outside this implementation.
   left: Option<Box<ComponentTree<T>>>,
   right: Option<Box<ComponentTree<T>>>,
 
-  /// which dimension was this node split on
-  ///
+  /// Whether this node splits the x axis.
   split_x: bool,
 
-  /// root node of edge tree
+  /// Geometry component stored at this node.
   component: T,
 }
 impl<T> ComponentTree<T>
 where
   T: Component2D,
 {
+  // The split axis alternates with depth. Store it explicitly to simplify traversal.
   pub(crate) fn new(component: T, split_x: bool) -> Self {
     let min_y = component.get_min_y();
     let max_y = component.get_max_y();
@@ -331,6 +332,7 @@ where
     )
   }
 }
+/// Builds a tree from a nonempty collection of components.
 pub(crate) fn create<T, C>(mut components: C) -> Result<ComponentTree<T>>
 where
   T: Component2D,
@@ -351,6 +353,8 @@ where
     return Ok(ComponentTree::new(component, false));
   }
 
+  // Only the root needs the global minima to expose a consistent bounding box for all
+  // components.
   let mut min_y = f64::INFINITY;
   let mut min_x = f64::INFINITY;
   for component in components.as_mut().iter() {
@@ -397,6 +401,7 @@ where
   }
 }
 
+/// Consumes the next `component_count` ordered components to build a subtree.
 fn create_tree<T, I>(
   components: &mut I,
   component_count: usize,
@@ -412,6 +417,7 @@ where
 
   let left_count = (component_count - 1) >> 1;
   let right_count = component_count - left_count - 1;
+  // Build both subtrees around the median and alternate the split axis at every level.
   let left = create_tree(components, left_count, !split_x)?;
   let component = components
     .next()
@@ -420,6 +426,7 @@ where
   new_node.left = left.map(Box::new);
   new_node.right = create_tree(components, right_count, !split_x)?.map(Box::new);
 
+  // Propagate both children's maxima so searches can prune the entire subtree.
   if let Some(left) = &new_node.left {
     new_node.max_x = CoreHelper::max_f64(new_node.max_x, left.get_max_x());
     new_node.max_y = CoreHelper::max_f64(new_node.max_y, left.get_max_y());

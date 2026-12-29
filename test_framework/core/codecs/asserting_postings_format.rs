@@ -136,6 +136,7 @@ where
 {
   fn close(&self) -> Result<()> {
     self.in_.close()?;
+    // Verify that closing a fields producer twice is safe.
     self.in_.close()
   }
 }
@@ -213,6 +214,8 @@ where
   {
     self.in_.write(state, segment_info, fields, norms)?;
 
+    // TODO: Consider sharing the checks on these incoming fields with the asserting
+    // producer or running a limited index check here.
     let mut last_field: Option<String> = None;
     let mut fields_iterator = fields.iterator()?;
 
@@ -329,6 +332,7 @@ where
 {
   fn close(&mut self) -> Result<()> {
     self.in_.close()?;
+    // The fields consumer must also tolerate a second close.
     self.in_.close()
   }
 }

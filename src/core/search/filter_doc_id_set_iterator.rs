@@ -14,5 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// A document iterator wrapper delegates traversal to its inner iterator.
+// FilteredDocIdSetIterator provides the filtering behavior.
 #[allow(dead_code)]
 pub struct FilterDocIdSetIterator;

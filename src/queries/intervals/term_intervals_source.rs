@@ -49,13 +49,26 @@ impl TermIntervalsSource {
     Self { term }
   }
 
+  /// Creates an iterator for `term`, the term at which `te` is positioned.
+  ///
+  /// For [`TwoPhaseIterator::match_cost`](crate::core::search::two_phase_iterator::TwoPhaseIterator::match_cost),
+  /// [`term_positions_cost`] estimates the number of simple operations needed
+  /// to process every occurrence in a document containing the term. The initial
+  /// seek and buffer refill cost an estimated 128 operations per document.
+  /// Each call to `BlockPostingsEnum::next_position` without a seek or refill
+  /// adds seven, averaged over `total_term_freq / doc_freq` occurrences.
+  ///
+  /// A more precise seek estimate could account for the Lucene101 postings
+  /// block size, [`TermsEnum::doc_freq`], [`TermsEnum::total_term_freq`],
+  /// [`DocIdSetIterator::cost`] (expected matching documents), `max_doc`
+  /// (all documents in the segment), and the storage device's seek time
+  /// and block size.
   pub(super) fn intervals_from_terms_enum<TE: TermsEnum>(
     term: BytesRef<Vec<u8>>,
     te: &mut TE,
   ) -> Result<TermIntervalIterator<TE::PostingsEnum>> {
     let postings = te.postings_with_flags(None, POSITIONS as i32)?;
-    // Share PhraseQuery's estimate of the number of simple operations needed
-    // to process all occurrences of the current term in a matching document.
+    // Share the calculation and its constants with PhraseQuery.
     let match_cost = term_positions_cost(te)?;
     Ok(TermIntervalIterator {
       postings: Box::new(postings),

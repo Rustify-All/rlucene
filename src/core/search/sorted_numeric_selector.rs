@@ -50,8 +50,10 @@ impl SortedNumericSelector {
       },
     }
     let view = if sorted_numeric.is_single_valued() {
+      // The field was indexed as sorted numeric but each document has at most one value.
       SelectedNumericDocValues::Single(DocValues::unwrap_singleton_numeric(&mut sorted_numeric)?)
     } else {
+      // TODO: A median selector could use at most two lookups with random access to the values.
       match selector {
         SortedNumericSelectorType::Min => {
           SelectedNumericDocValues::Min(MinValue::new(sorted_numeric))
@@ -62,6 +64,7 @@ impl SortedNumericSelector {
       }
     };
 
+    // Undo the sortable encoding of floating-point values after selecting in sort order.
     match numeric_type {
       SortFieldType::Float => Ok(SortedNumericSelectorWrap::Float(
         FilterNumericDocValuesImpl1::new(view),
@@ -87,6 +90,7 @@ impl SortedNumericSelectorType {
   }
 }
 
+/// Selects the first (minimum) sorted numeric value for each document.
 pub struct MinValue<S> {
   pub(crate) inner: S,
   value: i64,

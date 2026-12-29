@@ -53,6 +53,7 @@ impl TestSortRescorer {
     let dir = new_directory_shared(&mut random)?;
     let config = new_index_writer_config(&mut random)?;
     let iw = RandomIndexWriter::with_config(&mut random, dir.clone(), config);
+    // TODO: Stabilize the first-pass ranking so it can use randomized searcher settings.
     let similarity = classic_similarity::new();
     let mut field_types = HashMap::new();
 
@@ -155,6 +156,7 @@ fn test_basic() -> Result<()> {
   );
 
   // Now rescore.
+  // Rerank the first-pass hits by decreasing popularity.
   let sort = Sort::with_fields([SortField::with_reverse(
     Some("popularity"),
     SortFieldType::Int,
@@ -233,6 +235,7 @@ fn test_double_values_source_sort() -> Result<()> {
 
   // Now rescore.
   let source = double_values_source::from_long_field("popularity");
+  // Sort by the same descending popularity, this time through a double values source.
   let sort = Sort::with_fields([source.get_sort_field(true)?])?;
   let rescorer = SortRescorer::new(sort);
   let hits = rescorer.rescore(searcher, &hits, 10)?;
@@ -331,6 +334,7 @@ fn test_random() -> Result<()> {
     let bv = value(b);
     let order = if reverse { bv.cmp(&av) } else { av.cmp(&bv) };
     // Break ties by document ID.
+    // Use ascending order for this tie-break even when the primary sort is descending.
     order.then_with(|| a.cmp(&b))
   });
   let mut fail = false;

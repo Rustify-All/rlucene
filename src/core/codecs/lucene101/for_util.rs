@@ -14,17 +14,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Keep the bit layout in sync with Lucene's generated ForUtil.
 
 use crate::core::internal::vectorization::posting_decoding_util::PostingDecodingUtil;
 use crate::core::store::{DataOutput, IndexInput};
 use crate::core::util::error::lucene_error::Result;
-/// Inspired by [bitpacking](https://fulmicoton.com/posts/bitpacking/)
+/// Encodes multiple integers in a 32-bit word for SIMD-like speedups,
+/// inspired by [bit packing](https://fulmicoton.com/posts/bitpacking/).
 ///
-/// Encodes multiple integers into an `i64` to achieve SIMD-like speedups.
-///
-/// - If `bits_per_value <= 8`, then 8 integers are packed into each `i64`.
-/// - If `bits_per_value <= 16`, then 4 integers per `i64`.
-/// - Otherwise, 2 integers per `i64`.
+/// * Up to 8 bits per value, pack four values per `i32`.
+/// * From 9 through 16 bits, pack two values per `i32`.
+/// * For wider values, use scalar operations.
 pub struct ForUtil {
   tmp: Box<[i32]>,
 }
@@ -128,7 +128,7 @@ impl ForUtil {
     }
   }
 
-  /// Encode 128 integers from `ints` into out`.
+  /// Encode 128 integers from `ints` into `out`.
   pub(crate) fn encode<DO>(
     &mut self,
     ints: &mut [i32],
@@ -693,6 +693,8 @@ impl ForUtil {
     masks
   };
 
+  // Use constants for known widths to avoid array lookups. Index the mask
+  // arrays only when the width is variable.
   pub const MASK8_1: i32 = Self::MASKS8[1];
   pub const MASK8_2: i32 = Self::MASKS8[2];
   pub const MASK8_3: i32 = Self::MASKS8[3];

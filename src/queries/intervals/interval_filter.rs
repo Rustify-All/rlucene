@@ -32,7 +32,8 @@ impl<P> IntervalFilter<P> {
   }
 }
 
-// Java's anonymous subclasses inherit these methods and supply accept().
+// Generate the shared traversal methods. Each concrete iterator supplies
+// accept(), returning true to pass the current interval on.
 macro_rules! impl_interval_filter {
   ($iterator:ident) => {
     impl<P> DocIdSetIteratorExtensions for $iterator<P> {}

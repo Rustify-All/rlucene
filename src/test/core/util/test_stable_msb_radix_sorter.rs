@@ -48,6 +48,7 @@ where
   match random.random_range(0..3) {
     0 => max_length += TestUtil::next_usize(random, 1, 5),
     1 => max_length = i32::MAX as usize,
+    // Keep the exact maximum length measured from the input.
     _ => {},
   }
 
@@ -59,7 +60,7 @@ where
   msb_radix_sorter.sort(0, len)?;
 
   assert_vecs_equal(&expected, &actual);
-  // Equal keys must retain the same original instance at every index.
+  // Equal keys must preserve the original reference order. Check pointer identity.
   for (expected, actual) in expected.iter().zip(&actual) {
     assert!(std::ptr::eq(*expected, *actual));
   }

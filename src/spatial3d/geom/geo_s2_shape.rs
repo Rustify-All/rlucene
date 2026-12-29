@@ -50,24 +50,34 @@ use std::sync::Arc;
 /// The four corners must be in counterclockwise order. Each edge is the
 /// portion of its plane bounded by the two adjacent sides. The constructor
 /// assumes convexity without checking it.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Debug, Clone)]
 pub struct GeoS2Shape {
   base: BasePlanetObject,
   // Each vertex is shared by the two adjacent edges. Borrow the endpoints
   // in edge order when a plane needs its notable points.
+  /// First corner, also used as the cell's representative edge point.
   point1: GeoPoint,
+  /// Second corner, shared by the first and second edges.
   point2: GeoPoint,
+  /// Third corner, shared by the second and third edges.
   point3: GeoPoint,
+  /// Fourth corner, shared by the third and fourth edges.
   point4: GeoPoint,
-  // Each plane faces the interior of the cell.
+  /// Inward-facing plane through `point1` and `point2`.
   plane1: SidedPlane,
+  /// Inward-facing plane through `point2` and `point3`.
   plane2: SidedPlane,
+  /// Inward-facing plane through `point3` and `point4`.
   plane3: SidedPlane,
+  /// Inward-facing plane through `point4` and `point1`, closing the cell.
   plane4: SidedPlane,
 }
 
 impl GeoS2Shape {
   /// Builds the four sides from the supplied counterclockwise corners.
+  /// The four points must form a convex polygon on `planet_model`.
   ///
   /// # Errors
   ///
@@ -113,7 +123,7 @@ impl GeoS2Shape {
 }
 
 impl SerializableObject for GeoS2Shape {
-  /// Writes each corner with its class identifier.
+  /// Writes each corner with its type tag.
   fn write<W: Write + ?Sized>(&self, out: &mut W) -> Result<()> {
     write_object(out, &self.point1)?;
     write_object(out, &self.point2)?;

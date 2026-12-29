@@ -59,6 +59,8 @@ use std::sync::Arc;
 /// approximates its arc by a plane through two endpoints and an intermediate
 /// point. A smaller error tolerance generally requires more sectors, increasing
 /// both construction cost and the number of planes to test.
+///
+/// This API is experimental.
 #[derive(Clone, Debug)]
 pub struct GeoExactCircle {
   /// Planet on which the surface distances are measured.
@@ -187,6 +189,7 @@ impl GeoExactCircle {
       )?);
       north_point
     };
+    // println!("Edge point = {edge_point}");
 
     let mut circle_slices = Vec::new();
 
@@ -210,6 +213,7 @@ impl GeoExactCircle {
         && this_slice.plane.evaluate(&interp_point1).abs() < actual_accuracy
         && this_slice.plane.evaluate(&interp_point2).abs() < actual_accuracy
       {
+        // debug_assert!(this_slice.plane.is_within_vector(&center)?);
         circle_slices.push(CircleSlice::new(
           this_slice.plane,
           this_slice.end_point1,
@@ -244,6 +248,7 @@ impl GeoExactCircle {
       }
     }
 
+    // Once assembled, check that the circle accepts its own edge point.
     Ok(Self {
       base,
       center,

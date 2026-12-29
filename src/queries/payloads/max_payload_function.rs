@@ -36,7 +36,7 @@ impl PayloadFunction for MaxPayloadFunction {
     if num_payloads_seen == 0 || current_payload_score.is_nan() {
       return current_payload_score;
     }
-    // Java's Math.max propagates NaN and treats negative zero as smaller.
+    // Propagate NaN and order negative zero before positive zero.
     if current_payload_score == 0.0
       && current_score == 0.0
       && current_payload_score.is_sign_negative()

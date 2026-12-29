@@ -133,6 +133,7 @@ where
 }
 
 #[test]
+/// Checks matches for randomly generated prefixes.
 fn test_prefixes() -> Result<()> {
   let mut random = random();
   let searcher = set_up(&mut random)?;

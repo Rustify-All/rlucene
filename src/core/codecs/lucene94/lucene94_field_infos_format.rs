@@ -32,10 +32,8 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::{IOUtils, TryIntoInt};
 use std::sync::Arc;
 
-// List of vector similarity functions. This list is defined here, in order
-// to avoid an undesirable dependency on the declaration and order of values
-// in VectorSimilarityFunction. The list values and order have been chosen to
-// match that of VectorSimilarityFunction in, at least, Lucene 9.10. Values
+// Keep the on-disk similarity IDs in Lucene 9.10 order, independent of the
+// declaration order of VectorSimilarityFunction.
 pub(crate) const SIMILARITY_FUNCTIONS: [VectorSimilarityFunction; 4] = [
   VectorSimilarityFunction::Euclidean,
   VectorSimilarityFunction::DotProduct,
@@ -109,6 +107,7 @@ pub(crate) const SIMILARITY_FUNCTIONS: [VectorSimilarityFunction; 4] = [
 /// # Experimental
 pub struct Lucene94FieldInfosFormat;
 impl Lucene94FieldInfosFormat {
+  /// File extension for field information.
   pub const EXTENSION: &'static str = "fnm";
   // Codec header
   pub const CODEC_NAME: &'static str = "Lucene94FieldInfos";
@@ -133,6 +132,7 @@ impl Default for Lucene94FieldInfosFormat {
   }
 }
 impl Lucene94FieldInfosFormat {
+  /// Creates the Lucene 9.4 field information format.
   pub fn new() -> Self {
     Lucene94FieldInfosFormat {}
   }
@@ -221,6 +221,8 @@ impl Lucene94FieldInfosFormat {
   }
 
   fn index_options_byte(index_options: &IndexOptions) -> u8 {
+    // Keep these on-disk codes in sync with get_index_options even if the Rust enum layout
+    // changes.
     match index_options {
       IndexOptions::None => 0,
       IndexOptions::Docs => 1,
@@ -236,6 +238,7 @@ impl Lucene94FieldInfosFormat {
   {
     match IndexOptions::from_repr(b) {
       Some(opt) => Ok(opt),
+      // An unknown on-disk index options code indicates a corrupt field information file.
       None => Err(LuceneError::corrupt_index(format!(
         "invalid IndexOptions byte: {b} (resource={input})"
       ))),
@@ -280,6 +283,7 @@ impl FieldInfosFormat for Lucene94FieldInfosFormat {
               segment_suffix,
             )?;
 
+            // Read the field count before allocating the entries.
             let size = input.read_vint()?;
             let mut field_infos = Vec::with_capacity(size as usize);
             let empty = &crate::core::index::field_info::EMPTY_FIELD_ATTRIBUTES;
@@ -321,6 +325,7 @@ impl FieldInfosFormat for Lucene94FieldInfosFormat {
               }
 
               let index_options_ord = input.read_byte()?;
+              // Decode the DocValues type separately from the optional skip-index type.
               let doc_values_type_ord = input.read_byte()?;
               let index_options = Self::get_index_options(&input, index_options_ord)?;
               let doc_values_type = Self::get_doc_values_type(&input, doc_values_type_ord)?;
@@ -332,6 +337,8 @@ impl FieldInfosFormat for Lucene94FieldInfosFormat {
               };
               let dv_gen = input.read_long()?;
               let attributes = input.read_map_of_strings()?;
+              // Reuse a shared map for empty attributes or a match among the recently decoded
+              // fields.
               let attributes = if attributes.is_empty() {
                 Arc::clone(empty)
               } else if recent_attributes[0].as_ref() == &attributes {
@@ -471,6 +478,7 @@ impl FieldInfosFormat for Lucene94FieldInfosFormat {
 
         output.write_byte(Self::index_options_byte(fi.get_index_options()))?;
 
+        // Write the DocValues type and skip-index type as distinct bytes.
         output.write_byte(Self::doc_values_byte(fi.get_doc_values_type()))?;
         output.write_byte(Self::doc_values_skip_index_byte(
           fi.doc_values_skip_index_type(),

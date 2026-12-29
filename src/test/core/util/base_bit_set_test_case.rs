@@ -68,9 +68,11 @@ where
   }
   set
 }
+/// Shared tests for bit set implementations.
 pub trait BaseBitSetTestCase {
   type TestBitSet: BitSet;
 
+  /// Copies the `length` bits of the reference bit set into the implementation under test.
   fn copy_of(
     &self,
     bs: &RustUtilBitSet,
@@ -84,6 +86,7 @@ pub trait BaseBitSetTestCase {
     sfbs: Option<&SparseFixedBitSet>,
   ) where
     T: BitSet;
+  /// Checks that cardinality agrees with the number of set bits in the reference set.
   fn test_cardinality<R>(&mut self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -96,6 +99,7 @@ pub trait BaseBitSetTestCase {
     }
     Ok(())
   }
+  /// Checks the search for the preceding set bit, including the starting index.
   fn test_prev_set_bit<R>(&mut self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -111,6 +115,7 @@ pub trait BaseBitSetTestCase {
     }
     Ok(())
   }
+  /// Checks the search for the next set bit, including the starting index.
   fn test_next_set_bit<R>(&mut self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -126,6 +131,7 @@ pub trait BaseBitSetTestCase {
     }
     Ok(())
   }
+  /// Checks the search for the next set bit within a bounded range.
   fn test_next_set_bit_in_range<R>(&mut self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -153,6 +159,7 @@ pub trait BaseBitSetTestCase {
     }
     Ok(())
   }
+  /// Checks setting individual bits against the reference bit set.
   fn test_set<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -170,6 +177,7 @@ pub trait BaseBitSetTestCase {
     self.assert_equals(&set1, &set2, num_bits, sfbs.as_ref());
     Ok(())
   }
+  /// Checks that setting a bit returns its previous value.
   fn test_get_and_set<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -188,6 +196,7 @@ pub trait BaseBitSetTestCase {
     self.assert_equals(&set1, &set2, num_bits, sfbs.as_ref());
     Ok(())
   }
+  /// Checks clearing individual bits.
   fn test_clear<R>(&mut self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -208,6 +217,7 @@ pub trait BaseBitSetTestCase {
     Ok(())
   }
 
+  /// Checks clearing a range of bits.
   fn test_clear_range<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -228,6 +238,7 @@ pub trait BaseBitSetTestCase {
     }
     Ok(())
   }
+  /// Checks clearing all bits at once.
   fn test_clear_all<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -247,18 +258,21 @@ pub trait BaseBitSetTestCase {
     Ok(())
   }
 
+  /// Tests union with a sparse document ID iterator.
   fn test_or_sparse<R>(&mut self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
   {
     self.test_or_impl(random, 0.001)
   }
+  /// Tests union with a dense document ID iterator.
   fn test_or_dense<R>(&mut self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
   {
     self.test_or_impl(random, 0.5)
   }
+  /// Tests union with a document ID iterator of randomly chosen density.
   fn test_or_random<R>(&mut self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -321,6 +335,7 @@ pub trait BaseBitSetTestCase {
     R: Rng + ?Sized,
   {
     let num_bits = 1 + random.random_range(0..100000);
+    // Start both the reference and the set under test empty, then accumulate successive unions.
     let set1 = RustUtilBitSet::new(random_set(random, num_bits, 0.0), num_bits);
     let mut expected = set1.clone();
     let (mut actual, sfbs) = self.copy_of(&set1, num_bits)?;

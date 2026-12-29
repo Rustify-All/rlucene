@@ -95,6 +95,7 @@ fn test_query() -> Result<()> {
 
   // Build synthetic queries to exercise iterator skipping with `advance`.
 
+  // Use conjunctions to force the match-all iterator to advance to selected documents.
   let mut bq = Builder::new();
   bq.add(MatchAllDocsQuery::new(), Occur::Must)?;
   bq.add(MatchAllDocsQuery::new(), Occur::Must)?;

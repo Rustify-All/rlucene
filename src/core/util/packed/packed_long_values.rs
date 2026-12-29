@@ -133,6 +133,7 @@ impl PackedLongValues {
 
   fn decode_block(&self, block: usize, dest: &mut [i64], _count: usize) -> Result<usize> {
     let vals = &self.values[block];
+    // The final page may hold fewer values than a full page.
     let size = vals.size();
     let mut k = 0;
     while k < size {
@@ -152,6 +153,7 @@ impl PackedLongValues {
 
     self.values[block].get(element).wrapping_add(value)
   }
+  /// Creates an iterator over the packed values in their original order.
   pub fn iterator(&self) -> Result<PackedLongValuesIterator> {
     PackedLongValuesIterator::new(self.clone())
   }
@@ -233,6 +235,7 @@ impl Builder {
     let page_mask = (1usize << self.page_shift) - 1;
     PackedLongValues::new(self.page_shift, page_mask, values, self.size, sub)
   }
+  /// Appends one value. After `build`, further appends return an `IllegalState` error.
   #[inline]
   pub fn add(&mut self, l: i64) -> Result<&mut Self> {
     if self.finished {
@@ -271,11 +274,14 @@ impl Builder {
   }
   fn pack_impl(&mut self) -> Result<()> {
     let num_values = self.pending.len();
+    // A specialized builder can normalize the pending values to deltas before choosing the
+    // width.
     let normalized_bits = self
       .sub_builder
       .as_mut()
       .and_then(|builder| builder.pack(self.pending.as_mut(), num_values, self.values.len()));
 
+    // Build the reader for this page before reusing the pending buffer.
     let reader = self.pack(num_values, self.acceptable_overhead_ratio, normalized_bits)?;
     self.ram_bytes_used = self.ram_bytes_used.saturating_add(reader.ram_bytes_used()?);
     self.values.push(reader);
@@ -409,6 +415,7 @@ impl<V: Borrow<PackedLongValues>> PackedLongValuesIterator<V> {
     Ok(())
   }
 
+  /// Returns whether the iterator has another value.
   pub fn has_next(&self) -> bool {
     self.p_off < self.current_count
   }

@@ -149,7 +149,7 @@ where
     let mut global_sim_updated = self.non_competitive_queue.offer(similarity);
 
     if self.k_results_collected {
-      // as we've collected k results, we can start do periodic updates with the global queue
+      // Synchronize when the first k hits arrive and periodically thereafter.
       if first_k_results_collected
         || (AbstractKnnCollector::visited_count(&self.sub_collector) & self.interval) == 0
       {

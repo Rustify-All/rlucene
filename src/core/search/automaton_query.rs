@@ -33,24 +33,26 @@ use crate::core::util::automation::compiled_automaton::{CompiledAutomaton, Compi
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt::{Debug, Formatter};
 use std::hash::{Hash, Hasher};
-/// A [`Query`] that will match terms against a finite-state machine.
+/// Matches documents containing terms accepted by a finite-state machine.
 ///
-/// This query will match documents that contain terms accepted by a given finite-state machine.
-/// The automaton can be constructed with the automaton API.
-/// Alternatively, it can be created from a regular expression with [`RegexpQuery`](crate::core::search::regexp_query::RegexpQuery) or from the
-/// standard Lucene wildcard syntax with [`WildcardQuery`](crate::core::search::regexp_query::RegexpQuery).
+/// Supply an [`Automaton`] directly or use
+/// [`RegexpQuery`](crate::core::search::regexp_query::RegexpQuery) for regular expressions
+/// or [`WildcardQuery`](crate::core::search::wildcard_query::WildcardQuery) for wildcard syntax.
 ///
-/// When the query is executed, it will will enumerate the term dictionary in an intelligent way
-/// to reduce the number of comparisons. For example: the regular expression of `[dl]og?`
-/// will make approximately four comparisons: do, dog, lo, and log.
+/// The automaton skips parts of the term dictionary to reduce comparisons.
+/// For example, `[dl]og?` needs about four comparisons for `do`, `dog`, `lo` and `log`.
 ///
-
+/// This API is experimental.
 #[derive(Clone)]
 pub struct AutomatonQuery {
+  /// The compiled automaton used to match indexed terms.
   pub(crate) compiled: CompiledAutomaton,
+  /// Supplies the field and may also describe the pattern for display.
   pub(crate) term: Term,
+  /// Whether the input automaton already consumes bytes.
   #[allow(dead_code)]
   automaton_is_binary: bool,
+  // Cache the memory estimate so accounting need not traverse the automaton again.
   ram_bytes_used: i64,
   id: Identity,
   pub(crate) rewrite_method: RewriteMethodEnum,
@@ -125,6 +127,7 @@ impl AutomatonQuery {
       rewrite_method,
     })
   }
+  /// Returns the compiled automaton used to match indexed terms.
   pub fn get_compiled(&self) -> &CompiledAutomaton {
     &self.compiled
   }

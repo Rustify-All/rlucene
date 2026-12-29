@@ -25,6 +25,8 @@ use crate::spatial3d::geom::geo_point::GeoPoint;
 ///
 /// Implementations of [`GeoOutsideDistance`](super::geo_outside_distance::GeoOutsideDistance)
 /// can delegate to [`compute_outside_distance`] and [`compute_outside_distance_xyz`].
+///
+/// This API is experimental.
 pub trait GeoBaseMembershipShape: GeoBaseShape + GeoMembershipShape {
   /// Measures the distance to the nearest edge once the point has been
   /// found to lie outside the shape.

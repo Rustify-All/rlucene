@@ -58,7 +58,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 // LUCENE-2874
-/// Tests TokenSources and, indirectly, TokenStreamFromTermVector.
+/// Tests [`TokenSources`] and, indirectly,
+/// [`TokenStreamFromTermVector`](crate::highlighter::search::highlight::token_stream_from_term_vector::TokenStreamFromTermVector).
 #[allow(dead_code)]
 struct TestTokenSources;
 
@@ -126,7 +127,7 @@ fn test_overlap_with_offset() -> Result<()> {
   const TEXT: &str = "the fox did not jump";
   let directory = new_directory_shared(&mut random)?;
   // The writer requires an analyzer even when the field supplies its own stream.
-  // Use the default for the five tests that pass null in Java.
+  // Use the default analyzer in the five tests that supply their own streams.
   let index_writer = IndexWriter::new(
     directory.clone(),
     new_index_writer_config_with_analyzer(&mut random, AnalyzerEnum::default())?,
@@ -511,7 +512,7 @@ fn test_payloads() -> Result<()> {
     -1,
   )?
   .expect("term vector with offsets");
-  // Java obtains these existing attributes before adding Payload and resetting.
+  // Check the existing attributes before adding Payload and resetting the stream.
   let attrs = ts.get_attribute_source_mut();
   assert!(attrs.has_attribute(AttributeKey::CharTerm));
   assert!(attrs.has_attribute(AttributeKey::PositionIncrement));
@@ -535,8 +536,7 @@ fn test_payloads() -> Result<()> {
   dir.close()
 }
 
-// @Repeat(iterations = 10)
-// @Seed("947083AB20AB2D4F")
+// Repeat ten times. The original test notes the optional seed 947083AB20AB2D4F.
 #[test]
 fn test_randomized_round_trip() -> Result<()> {
   let mut random = random();
@@ -585,7 +585,7 @@ fn test_randomized_round_trip() -> Result<()> {
     my_field_type.set_store_term_vectors(true)?;
     my_field_type.set_store_term_vector_offsets(true)?;
     my_field_type.set_store_term_vector_positions(store_term_vector_positions)?;
-    // Payloads require positions.
+    // Storing payloads without positions would cause an error.
     let store_payloads = store_term_vector_positions && random.random_bool(0.5);
     my_field_type.set_store_term_vector_payloads(store_payloads)?;
 
@@ -619,6 +619,7 @@ fn test_randomized_round_trip() -> Result<()> {
       Some(r_token_stream.get_end_offsets()),
       store_term_vector_positions.then_some(positions_increments),
     )?;
+    // Test the payloads.
     if check_payloads {
       vector_token_stream.reset()?;
       let mut i = 0;

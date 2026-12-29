@@ -22,6 +22,8 @@ struct TestNamedSPILoader;
 
 #[test]
 fn test_lookup() -> Result<()> {
+  // Use the default codec as a real registered implementation for this lookup.
+  // TODO: Consider isolating the lookup test with a mock implementation.
   let current_codec = codec::get_default();
   let current_name = current_codec.get_name();
   let codec = codec::for_name(current_name)?;
@@ -31,6 +33,7 @@ fn test_lookup() -> Result<()> {
 
 #[test]
 fn test_bogus_lookup() -> Result<()> {
+  // An unknown name must produce an illegal-argument error.
   assert!(matches!(
     (codec::for_name("dskfdskfsdfksdfdsf"))
       .as_ref()

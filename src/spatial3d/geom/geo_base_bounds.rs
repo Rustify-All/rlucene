@@ -18,10 +18,12 @@ use crate::core::util::error::lucene_error::Result;
 use crate::spatial3d::geom::bounds::Bounds;
 use crate::spatial3d::geom::geo_bounds::GeoBounds;
 
-/// Common bounds behavior for objects defined on a planet.
+/// Common bounds behavior for shapes defined on a planet.
 ///
 /// Implementations can call [`get_bounds`] to include the planet's axis
 /// extrema before adding bounds for their own edges.
+///
+/// This is an internal implementation detail of Geo3D.
 pub trait GeoBaseBounds: GeoBounds {}
 
 /// Adds each of the planet's six axis extrema that lies within `shape`.

@@ -99,6 +99,7 @@ where
         expected = Some(Cow::Borrowed(&s));
       },
       Err(insert_pos) => {
+        // For an absent term the floor is its predecessor, if one exists.
         if insert_pos > 0 {
           expected = Some(Cow::Owned(term_bytes[insert_pos - 1].utf8_to_string()?));
         }
@@ -186,6 +187,7 @@ fn test_unicode_all() -> Result<()> {
 // LUCENE-6367
 #[test]
 fn test_binary_singleton() -> Result<()> {
+  // ASCII code points equal their UTF-8 bytes, so the singleton can be treated as binary.
   let a = Automata::make_string("foobar")?;
   let ca = CompiledAutomaton::with_binary(a, true, true, true)?;
   assert_eq!(ca.type_, AutomatonType::Single);

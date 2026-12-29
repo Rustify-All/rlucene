@@ -70,10 +70,14 @@ impl BlockPackedReaderIterator {
         return Ok(l as i64);
       }
     }
+    // The ninth byte contains all eight remaining bits, including the sign bit for
+    // negative values.
     let last_byte = data_input.read_byte()?;
     Ok(l as i64 | ((last_byte as i64 & 0xFF) << 56))
   }
 
+  /// Creates an iterator over `value_count` packed values. The number of values
+  /// per block, `block_size`, must match the size used by the block writer.
   pub fn new(packed_ints_version: i32, block_size: usize, value_count: usize) -> Result<Self> {
     PackedInts::check_block_size(
       i32::try_from(block_size).map_err(|_| {

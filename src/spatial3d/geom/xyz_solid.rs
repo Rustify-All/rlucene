@@ -20,4 +20,6 @@ pub use crate::spatial3d::geom::standard_objects::XYZSolidEnum;
 
 /// A rectangular solid clipped by lower and upper limits along the X, Y
 /// and Z axes. Its intersection with the planet's surface defines the area.
+///
+/// This is an internal implementation detail of Geo3D.
 pub trait XYZSolid: GeoArea + PlanetObject {}

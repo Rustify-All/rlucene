@@ -122,6 +122,7 @@ where
   pub fn new() -> Self {
     Self {
       closed: AtomicBool::new(false),
+      // TODO: A set of trackers that supports lookup by version could replace this map.
       searchers: RwLock::new(HashMap::new()),
       operation_lock: ReentrantMutex::new(()),
     }
@@ -143,6 +144,7 @@ where
   /// searcher.
   pub fn record(&self, searcher: &Arc<ManagedSearcher<DR, SIM>>) -> Result<i64> {
     self.ensure_open()?;
+    // TODO: Consider private IDs to isolate searcher tracking from reader version errors.
     let version = searcher.get_index_reader().get_version()?;
     if let Some(tracker) = self.searchers.read().get(&version) {
       if !Arc::ptr_eq(&tracker.searcher, searcher) {
@@ -215,6 +217,8 @@ where
     let mut last_record_time = None;
     let now = Instant::now();
     for tracker in trackers {
+      // The newest searcher is still current, so its age is zero. An older searcher ceased to be
+      // current when the next newer one was recorded.
       let age_sec = last_record_time
         .map(|record_time| now.duration_since(record_time).as_secs_f64())
         .unwrap_or(0.0);

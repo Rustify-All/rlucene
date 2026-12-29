@@ -27,7 +27,10 @@ use std::fmt::{self, Display};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Returns the number of tokens across all terms and documents in a field.
+/// Returns the number of tokens in a field, the sum of term frequencies
+/// over all terms and documents.
+///
+/// This is an internal API.
 #[derive(Clone, Debug)]
 pub struct SumTotalTermFreqValueSource {
   indexed_field: Arc<str>,

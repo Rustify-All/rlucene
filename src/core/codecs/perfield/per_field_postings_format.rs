@@ -166,6 +166,7 @@ fn get_full_segment_suffix(
     Ok(segment_suffix)
   } else {
     // return outerSegmentSuffix + "_" + segmentSuffix;
+    // TODO: Test nested formats before allowing an outer segment suffix here.
     Err(LuceneError::illegal_state(format!(
       "cannot embed PerFieldPostingsFormat inside itself (field \"{field_name}\" returned PerFieldPostingsFormat)"
     )))
@@ -222,6 +223,7 @@ where
         .ok_or_else(|| {
           LuceneError::illegal_state(format!("missing FieldInfo for field {field}"))
         })?;
+      // TODO: Should the field's existing format attribute take precedence here?
       let format = base.get_postings_format_for_field(field)?;
       let format_name = format.get_name();
       let identity = format.identity();
@@ -427,6 +429,8 @@ where
 
   // The route indices are stable across merge instances.
   fn from_other(other: &Self) -> Result<Self> {
+    // Build a merge reader for each format, sharing the original when it has no separate merge
+    // instance.
     let mut formats = Vec::with_capacity(other.formats.len());
     for format in &other.formats {
       let values = match format.as_ref().get_merge_instance()? {
@@ -471,6 +475,8 @@ where
         {
           *slot
         } else {
+          // A field may have metadata but no postings in this segment, in which case it has no
+          // format name.
           let Some(format_name) = attributes.get(PER_FIELD_FORMAT_KEY) else {
             continue;
           };
@@ -480,6 +486,7 @@ where
             ))
           })?;
           let segment_suffix = get_suffix(format_name, suffix);
+          // Resolve each field to the shared reader for its format and suffix.
           let slot = match format_slots.entry(segment_suffix) {
             Entry::Occupied(entry) => *entry.get(),
             Entry::Vacant(entry) => {

@@ -23,15 +23,20 @@ use memmap2::{Advice, Mmap};
 #[cfg(unix)]
 use crate::core::store::ReadAdvice;
 
+/// Native page size, residency checks and access hints for Unix memory mappings.
 #[cfg(unix)]
 pub trait NativeAccess {
   fn map_read_advice(&self, read_advice: &ReadAdvice) -> Option<Advice>;
 
+  /// Applies the access pattern in `read_advice` to `segment` with `madvise`.
   fn madvise(&self, segment: &Mmap, read_advice: &ReadAdvice) -> io::Result<()>;
 
+  /// Requests the pages of `segment` in advance with `MADV_WILLNEED`.
   fn madvise_will_need(&self, segment: &Mmap) -> io::Result<()>;
 
+  /// Checks whether every page in the requested range is resident.
   fn is_loaded(&self, segment: &Mmap, offset: usize, length: usize) -> io::Result<bool>;
 
+  /// Returns the native page size in bytes.
   fn get_page_size(&self) -> usize;
 }

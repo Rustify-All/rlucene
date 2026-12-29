@@ -76,6 +76,7 @@ impl QueryBase for PrefixQuery {
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
+  /// Formats the prefix and trailing wildcard relative to the supplied field.
   fn to_string(&self, field: &str) -> Result<String> {
     let mut buffer = String::new();
 

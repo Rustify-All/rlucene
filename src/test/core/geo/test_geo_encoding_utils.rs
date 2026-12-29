@@ -24,6 +24,9 @@ use rand::RngExt;
 #[allow(dead_code)] // for quick search
 struct TestGeoEncodingUtils;
 
+/// Checks successive decoded latitudes starting at −90 degrees, with
+/// one `LAT_DECODE` step per integer. Also checks boundary values
+/// and random floating-point values within the range.
 #[test]
 fn test_latitude_quantization() -> Result<()> {
   let latitude_decode = 180.0f64 / ((1u64 << 32) as f64);
@@ -35,17 +38,21 @@ fn test_latitude_quantization() -> Result<()> {
       GeoUtils::MIN_LAT_INCL + ((encoded as i64 - i32::MIN as i64) as f64) * latitude_decode;
 
     let decoded = GeoEncodingUtils::decode_latitude(encoded);
+    // Check the exact lower boundary and round-trip it through both latitude encoders.
     assert_eq!(min, decoded);
 
     assert_eq!(encoded, GeoEncodingUtils::encode_latitude(decoded)?);
     assert_eq!(encoded, GeoEncodingUtils::encode_latitude_ceil(decoded)?);
 
     if encoded != i32::MAX {
+      // The next code starts at the exclusive upper bound of this interval.
       let max = min + latitude_decode;
       assert_eq!(max, GeoEncodingUtils::decode_latitude(encoded + 1));
       assert_eq!(encoded + 1, GeoEncodingUtils::encode_latitude(max)?);
       assert_eq!(encoded + 1, GeoEncodingUtils::encode_latitude_ceil(max)?);
 
+      // Select the first and last representable doubles strictly between the two encoded
+      // latitudes.
       let min_edge = min.next_up();
       let max_edge = max.next_down();
 
@@ -60,6 +67,8 @@ fn test_latitude_quantization() -> Result<()> {
         GeoEncodingUtils::encode_latitude_ceil(max_edge)?
       );
 
+      // Sample the interior by bit pattern. Rounding down must give this code and rounding up
+      // must give its successor.
       let min_bits = NumericUtils::double_to_sortable_long(min_edge);
       let max_bits = NumericUtils::double_to_sortable_long(max_edge);
 
@@ -76,6 +85,9 @@ fn test_latitude_quantization() -> Result<()> {
   Ok(())
 }
 
+/// Checks successive decoded longitudes starting at −180 degrees, with
+/// one `LON_DECODE` step per integer. Also checks boundary values
+/// and random floating-point values within the range.
 #[test]
 fn test_longitude_quantization() -> Result<()> {
   let longitude_decode = 360.0f64 / ((1u64 << 32) as f64);
@@ -87,17 +99,21 @@ fn test_longitude_quantization() -> Result<()> {
       GeoUtils::MIN_LON_INCL + ((encoded as i64 - i32::MIN as i64) as f64) * longitude_decode;
 
     let decoded = GeoEncodingUtils::decode_longitude(encoded);
+    // Check the exact lower boundary and round-trip it through both longitude encoders.
     assert_eq!(min, decoded);
 
     assert_eq!(encoded, GeoEncodingUtils::encode_longitude(decoded)?);
     assert_eq!(encoded, GeoEncodingUtils::encode_longitude_ceil(decoded)?);
 
     if encoded != i32::MAX {
+      // The next code starts at the exclusive upper bound of this interval.
       let max = min + longitude_decode;
       assert_eq!(max, GeoEncodingUtils::decode_longitude(encoded + 1));
       assert_eq!(encoded + 1, GeoEncodingUtils::encode_longitude(max)?);
       assert_eq!(encoded + 1, GeoEncodingUtils::encode_longitude_ceil(max)?);
 
+      // Select the first and last representable doubles strictly between the two encoded
+      // longitudes.
       let min_edge = min.next_up();
       let max_edge = max.next_down();
 
@@ -112,6 +128,7 @@ fn test_longitude_quantization() -> Result<()> {
         GeoEncodingUtils::encode_longitude_ceil(max_edge)?
       );
 
+      // Sample the interior by bit pattern and check both directions of rounding.
       let min_bits = NumericUtils::double_to_sortable_long(min_edge);
       let max_bits = NumericUtils::double_to_sortable_long(max_edge);
 
@@ -130,6 +147,7 @@ fn test_longitude_quantization() -> Result<()> {
 
 #[test]
 fn test_encode_edge_cases() -> Result<()> {
+  // Check the limits of the coordinate encoding explicitly.
   assert_eq!(
     i32::MIN,
     GeoEncodingUtils::encode_latitude(GeoUtils::MIN_LAT_INCL)?

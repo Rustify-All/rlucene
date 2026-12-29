@@ -18,14 +18,6 @@ use crate::core::search::similarities_impl::similarities::Similarity;
 use std::fmt::Write as _;
 
 use crate::core::index::index_reader::Identity;
-/// A [`Query`] wrapper that allows giving a boost to the wrapped query.
-///
-/// Boost values that are less than one will give less importance to this query
-/// compared to other ones, while values that are greater than one will give
-/// more importance to the scores returned by this query.
-///
-///
-/// More complex boosts can be applied by using `FunctionScoreQuery` in the
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::search::boolean_clause::Occur;
 use crate::core::search::constant_score_query::ConstantScoreQuery;
@@ -39,6 +31,13 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 
+/// Wraps a [`Query`] and multiplies its scores by a boost. Values below one
+/// reduce the query's importance relative to other queries. Values above one
+/// increase its importance.
+///
+/// For more complex boosts, see
+/// [`FunctionScoreQuery`](crate::queries::function::function_score_query::FunctionScoreQuery)
+/// in the queries module.
 #[derive(Debug, Clone)]
 pub struct BoostQuery {
   id: Identity,
@@ -46,6 +45,7 @@ pub struct BoostQuery {
   boost: f32,
 }
 impl BoostQuery {
+  /// Wraps `query` so that its scores are multiplied by `boost`.
   pub fn new<T>(query: T, boost: f32) -> Result<Self>
   where
     T: IntoBoxQuery,
@@ -68,9 +68,11 @@ impl BoostQuery {
     }
     Ok(())
   }
+  /// Returns the wrapped query.
   pub fn get_query(&self) -> &Query {
     &self.query
   }
+  /// Returns the applied boost.
   pub fn get_boost(&self) -> f32 {
     self.boost
   }
@@ -144,9 +146,11 @@ impl QueryBase for BoostQuery {
       },
       other => other,
     };
+    // Propagate MatchNoDocsQuery out of the boost wrapper.
     if matches!(rewritten.as_ref(), Query::MatchNoDocs(_)) {
       return Ok(Some(rewritten.into_owned()));
     }
+    // A zero boost lets the wrapped query run without computing scores.
     if self.boost == 0.0 && !matches!(rewritten.as_ref(), Query::ConstantScore(_)) {
       return Ok(Some(
         BoostQuery::new(ConstantScoreQuery::new(rewritten.into_owned()), 0.0)?.into(),

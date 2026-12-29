@@ -123,6 +123,7 @@ fn intersect(bit_sets: &[Arc<FixedBitSet>]) -> FixedBitSet {
 
   intersection
 }
+// Check exact conjunction iteration against the intersection of the inputs.
 #[test]
 fn test_conjunction() -> Result<()> {
   let mut random = random();
@@ -199,6 +200,7 @@ fn test_conjunction() -> Result<()> {
 
   Ok(())
 }
+// Check conjunctions whose candidate documents require confirmation.
 #[test]
 fn test_conjunction_approximation() -> Result<()> {
   let mut random = random();
@@ -264,6 +266,7 @@ fn test_conjunction_approximation() -> Result<()> {
 
   Ok(())
 }
+// Nested conjunctions should move two-phase confirmations up to the root.
 #[test]
 fn test_recursive_conjunction_approximation() -> Result<()> {
   let mut random = random();
@@ -298,6 +301,7 @@ fn test_recursive_conjunction_approximation() -> Result<()> {
           ))
         },
         _ => {
+          // Wrap the approximation in a scorer that confirms only the retained bits.
           let confirmed = Arc::new(clear_random_bits(&mut random, &set)?);
           sets.push(confirmed.clone());
           let approximation = approximation(
@@ -384,6 +388,7 @@ fn test_collapse_sub_conjunctions(wrap_with_scorer: bool) -> Result<()> {
           BitDocIdSet::new(Some(set))?.iterator()?,
         )));
       } else {
+        // Include a two-phase scorer when testing collapsed conjunctions.
         let confirmed = Arc::new(clear_random_bits(&mut random, &set)?);
         sets.push(confirmed.clone());
         scorers.push(Box::new(scorer(approximation(
@@ -399,6 +404,7 @@ fn test_collapse_sub_conjunctions(wrap_with_scorer: bool) -> Result<()> {
       if scorers.len() <= 3 {
         break;
       }
+      // Replace a contiguous group of scorers with a nested conjunction.
       let sub_seq_start = TestUtil::next_usize(&mut random, 0, scorers.len() - 2);
       let sub_seq_end = TestUtil::next_usize(&mut random, sub_seq_start + 2, scorers.len());
       let sub_scorers: Vec<Box<dyn TestScorer>> =
@@ -433,6 +439,7 @@ fn test_collapse_sub_conjunctions(wrap_with_scorer: bool) -> Result<()> {
       scorers.insert(sub_seq_start, sub_conjunction);
     }
 
+    // Keep at least two iterators for the outer conjunction.
     if scorers.len() == 1 {
       scorers.push(Box::new(ConstantScoreScorer::from_disi(
         0f32,
@@ -486,6 +493,7 @@ fn test_illegal_advancement_of_sub_iterators_trips_assertion() -> Result<()> {
 
   let idx = TestUtil::next_usize(&mut random, 0, len - 1);
   let rogue = conjunction.iterator_at_mut(idx);
+  // Advance a child behind the conjunction's back to test the synchronization invariant.
   let _ = rogue.next_doc()?;
   let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
     let _ = conjunction.next_doc();
@@ -514,6 +522,8 @@ fn test_bit_set_conjunction_disi_doc_id_on_exhaust() -> Result<()> {
   let min_bitset_length = 2;
   let lead_max_doc = max_bitset_length + 1;
 
+  // The sparse lead's only match lies beyond every bit set. The conjunction must stop without
+  // reading past their ends.
   iterators.push(DocIdSetIteratorEnum2::A(RangeDISI::new(
     lead_max_doc as i32,
     (lead_max_doc + 1) as i32,
@@ -731,6 +741,7 @@ where
   }
 
   fn match_cost(&self) -> f32 {
+    // Approximate the operations needed for one fixed bit set lookup.
     5f32
   }
 }

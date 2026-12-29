@@ -46,18 +46,21 @@ use std::collections::HashSet;
 pub struct TestIndexWriterUnicode;
 
 const UTF8_DATA: &[(&str, &str)] = &[
+  // Rust strings already contain replacement characters for unpaired low surrogates.
   ("ab\u{fffd}cd", "ab\u{fffd}cd"),
   ("\u{fffd}abcd", "\u{fffd}abcd"),
   ("\u{fffd}", "\u{fffd}"),
   ("ab\u{fffd}\u{fffd}cd", "ab\u{fffd}\u{fffd}cd"),
   ("\u{fffd}\u{fffd}abcd", "\u{fffd}\u{fffd}abcd"),
   ("\u{fffd}\u{fffd}", "\u{fffd}\u{fffd}"),
+  // The corresponding cases for unpaired high surrogates also use U+FFFD.
   ("ab\u{fffd}cd", "ab\u{fffd}cd"),
   ("\u{fffd}abcd", "\u{fffd}abcd"),
   ("\u{fffd}", "\u{fffd}"),
   ("ab\u{fffd}\u{fffd}cd", "ab\u{fffd}\u{fffd}cd"),
   ("\u{fffd}\u{fffd}abcd", "\u{fffd}\u{fffd}abcd"),
   ("\u{fffd}\u{fffd}", "\u{fffd}\u{fffd}"),
+  // A reversed pair yields two replacement characters.
   ("ab\u{fffd}\u{fffd}cd", "ab\u{fffd}\u{fffd}cd"),
   ("\u{fffd}\u{fffd}abcd", "\u{fffd}\u{fffd}abcd"),
   ("\u{fffd}\u{fffd}", "\u{fffd}\u{fffd}"),
@@ -97,8 +100,10 @@ where
   R: Rng + ?Sized,
 {
   let len = offset + count;
+  // A char cannot hold an isolated surrogate. This generator samples valid scalar values only.
   let has_illegal = false;
 
+  // The buffer holds Unicode scalars, so every starting offset lies on a character boundary.
   for i in offset..len {
     let t = next_int(random, 5);
     let ch = if t <= 1 {
@@ -117,6 +122,7 @@ where
   has_illegal
 }
 
+// Both bounds are inclusive.
 fn get_int<R>(random: &mut R, start: i32, end: i32) -> i32
 where
   R: Rng + ?Sized,
@@ -162,6 +168,7 @@ where
     assert_eq!(all_terms, &seen_terms);
   }
 
+  // Check that every generated term can be found by seeking.
   for term in &seen_terms {
     let tr = BytesRef::<Vec<u8>>::from_string(term);
     assert_eq!(
@@ -174,6 +181,7 @@ where
   Ok(())
 }
 
+// Exercise randomized Unicode strings (LUCENE-510).
 #[test]
 fn test_random_unicode_strings() -> Result<()> {
   let mut random = random();
@@ -204,9 +212,11 @@ fn test_random_unicode_strings() -> Result<()> {
   Ok(())
 }
 
+// Exercise the full range of Unicode scalar values (LUCENE-510).
 #[test]
 fn test_all_unicode_chars() -> Result<()> {
   for ch in 0..=0x0010ffff {
+    // Skip code points that are not valid scalar values.
     let Some(c) = char::from_u32(ch) else {
       continue;
     };
@@ -250,6 +260,7 @@ fn test_embedded_ffff() -> Result<()> {
   Ok(())
 }
 
+// Check replacement characters in malformed-input fixtures (LUCENE-510).
 #[test]
 fn test_invalid_utf16() -> Result<()> {
   let mut random = random();
@@ -295,6 +306,7 @@ fn test_invalid_utf16() -> Result<()> {
   Ok(())
 }
 
+// Terms should sort by code point, including supplementary characters.
 #[test]
 fn test_term_utf16_sort_order() -> Result<()> {
   let mut random = random();
@@ -304,20 +316,25 @@ fn test_term_utf16_sort_order() -> Result<()> {
   let mut all_terms = HashSet::new();
 
   let mut doc = Document::new();
+  // Include the empty term in the ordering checks.
   doc.add(StringField::from_string("f", "", Store::No)?);
   let num = at_least(&mut random, 200);
   for i in 0..num {
+    // Choose a single scalar from the basic multilingual plane or a supplementary plane.
     let s = if random.random_bool(0.5) {
       if random.random_bool(0.5) {
+        // Sample above the surrogate range.
         char::from_u32(get_int(&mut random, 0xe000, 0xffff) as u32)
           .unwrap()
           .to_string()
       } else {
+        // Sample below the surrogate range.
         char::from_u32(get_int(&mut random, 0, 0xd7ff) as u32)
           .unwrap()
           .to_string()
       }
     } else {
+      // Generate a supplementary character as one scalar.
       char::from_u32(get_int(&mut random, 0x10000, 0x10ffff) as u32)
         .unwrap()
         .to_string()
@@ -337,11 +354,13 @@ fn test_term_utf16_sort_order() -> Result<()> {
 
   let r = writer.get_reader(&mut random)?;
   let top_reader_context = (&r).get_context()?;
+  // Check ordering separately within each segment.
   for ctx in top_reader_context.leaves()? {
     if let Some(terms) = ctx.reader().terms("f")? {
       check_terms_order(&terms, &all_terms, false)?;
     }
   }
+  // Check the merged term view across all segments.
   let terms = multi_terms::get_terms(&r, "f")?.expect("terms should exist");
   check_terms_order(&terms, &all_terms, true)?;
 
@@ -349,6 +368,7 @@ fn test_term_utf16_sort_order() -> Result<()> {
 
   writer.force_merge(&mut random, 1)?;
 
+  // Repeat after physically merging to one segment.
   let r = writer.get_reader(&mut random)?;
   let terms = multi_terms::get_terms(&r, "f")?.expect("terms should exist");
   check_terms_order(&terms, &all_terms, true)?;

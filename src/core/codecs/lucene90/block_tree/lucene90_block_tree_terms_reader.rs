@@ -78,8 +78,9 @@ where
   I: IndexInput,
   PR: PostingsReaderBase,
 {
-  // Open input to the main terms dict file (_X.tib)
+  // Input for the main terms dictionary (_X.tim).
   pub(crate) terms_in: I,
+  // Decode term metadata on demand to construct the requested postings iterator.
   pub(crate) postings_reader: PR,
   pub(crate) segment: Arc<str>,
   pub(crate) version: i32,
@@ -100,6 +101,8 @@ where
   I: IndexInput,
   PR: PostingsReaderBase,
 {
+  /// Opens the segment's block tree terms dictionary using `postings_reader`
+  /// to decode postings.
   pub fn new<D1, D2>(
     postings_reader: PR,
     state: &SegmentReadState<D1>,
@@ -184,6 +187,7 @@ where
 
           // Small dictionaries do not need an extra table to share a few bounds.
           let mut term_bounds = (num_fields >= 64).then(HashMap::new);
+          // Read each field's dictionary statistics, bounds and terms index metadata.
           for _ in 0..num_fields {
             let field = meta_in.read_vint()?;
             let num_terms = meta_in.read_vlong()?;
@@ -212,6 +216,8 @@ where
 
             let doc_count = meta_in.read_vint()?;
             let min_term = read_term_bound(&mut meta_in, term_bounds.as_mut())?;
+            // Consume both bounds from disk but share their storage when there is only one
+            // term.
             let max_term = if num_terms == 1 {
               let len = read_bytes_ref_len(&mut meta_in)?;
               let bytes = meta_in.get_bytes(len)?;
@@ -222,6 +228,8 @@ where
             };
 
             let max_doc = segment_info.max_doc()?;
+            // Check the field statistics against the segment size. Each document with the field
+            // contributes at least one posting, and each posting at least one occurrence.
             if doc_count < 0 || doc_count > max_doc {
               return Err(LuceneError::corrupt_index(format!(
                 "invalid docCount: {doc_count} maxDoc: {max_doc}"
@@ -364,6 +372,8 @@ where
     }));
 
     if !success {
+      // Release inputs even if construction failed before ownership passed to the finished
+      // reader.
       IOUtils::close_while_handling_exception((
         shared_index_in.as_ref(),
         terms_reader.as_ref(),
@@ -487,6 +497,8 @@ where
   PR: PostingsReaderBase,
 {
   fn check_integrity(&self) -> Result<()> {
+    // Verify the terms index and dictionary separately, then let the postings reader check its
+    // own files.
     CodecUtil::checksum_entire_file(self.index_in.as_ref())?;
     CodecUtil::checksum_entire_file(&self.terms_reader.terms_in)?;
     self.terms_reader.postings_reader.check_integrity()

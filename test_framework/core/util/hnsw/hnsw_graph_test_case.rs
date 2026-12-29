@@ -89,6 +89,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::thread;
 
+/// Shared tests for HNSW nearest-neighbor graphs.
 pub trait HnswGraphTestCase<T>
 where
   T: Clone,
@@ -223,6 +224,7 @@ where
     config.set_codec(TestUtil::always_knn_vectors_format(
       Lucene99HnswVectorsFormat::with_graph_para(m, beam_width)?,
     ));
+    // Vary the merge policy to exercise different segment combinations.
     config.set_merge_policy(new_merge_policy(random)?);
     let writer = IndexWriter::new(dir.clone(), config)?;
     for i in 0..segment_sizes.len() {
@@ -291,8 +293,10 @@ where
       Err(error) if error.is_illegal_state_error()
     ));
 
+    // Reproduce the in-memory construction during indexing by reusing its seed.
     let _rand_seed_guard = TestRandSeedGuard::new(seed);
     let dir = new_directory_shared(random)?;
+    // Keep the input in one segment so the graph comparison can rely on document order.
     let mut config = IndexWriterConfig::new()?;
     config.set_codec(TestUtil::always_knn_vectors_format(
       Lucene99HnswVectorsFormat::with_graph_para(m, beam_width)?,
@@ -302,6 +306,7 @@ where
     let mut indexed_doc = 0;
     let mut iterator = v2.iterator()?;
     while iterator.next_doc()? != NO_MORE_DOCS {
+      // Insert empty documents for gaps so each vector keeps its original document ID.
       while indexed_doc < iterator.doc_id() {
         writer.add_document(Document::new())?;
         indexed_doc += 1;
@@ -378,6 +383,7 @@ where
     let sorted_writer = IndexWriter::new(sorted_dir.clone(), sorted_config)?;
     let mut indexed_doc = 0usize;
     for ord in 0..vectors.size() {
+      // Advance the unsorted index to the vector’s document ID with empty documents.
       while indexed_doc < vectors.ord_to_doc(ord)? {
         writer.add_document(Document::new())?;
         indexed_doc += 1;
@@ -408,6 +414,8 @@ where
       // indices are organized differently.
       let query_vector = self.random_vector(random, dim);
       let search_size = 5;
+      // Request one extra hit to detect a tie at the cutoff. Tied scores can select
+      // different documents after sorting.
       let top_docs = searcher.search(
         self.knn_query("vector", query_vector.clone(), 60)?,
         search_size + 1,
@@ -476,6 +484,7 @@ where
     let mut builder = hnsw_graph_builder::create(scorer_supplier, 10, 100, random.random::<u64>())?;
     let hnsw = builder.build(vectors.size())?;
     let scorer = self.build_scorer(vectors, self.get_target_vector())?;
+    // Search the circular data for the nearest ten vectors.
     let mut nn = hnsw_graph_searcher::search_with_top_k(
       &scorer,
       10,
@@ -490,12 +499,15 @@ where
       "Number of found results is not equal to [10]."
     );
 
+    // The lowest IDs are closest to the target. Their sum allows a small number of
+    // approximate misses.
     let mut sum = 0_i32;
     for node in &top_docs.score_docs {
       sum += node.doc;
     }
     assert!(sum < 75, "sum(result docs)={sum}");
 
+    // Check every neighbor ID, including those outside the result set.
     for i in 0..n_doc {
       let neighbors = hnsw.get_neighbors(0, i)?;
       let nnodes = neighbors.nodes();
@@ -657,6 +669,8 @@ where
       total_size as i32,
     )?;
 
+    // With zero offset, initialization must reproduce the graph exactly before any further
+    // insertions.
     assert_graph_equal(initializer_graph, &mut graph_after_init)?;
 
     let final_graph = final_builder.build(total_size)?;
@@ -718,6 +732,8 @@ where
       total_size as i32,
     )?;
 
+    // Check the remapped graph before adding vectors, then check that the completed graph
+    // still contains the original nodes.
     assert_graph_initialized_from_graph(
       final_builder.get_graph(),
       initializer_graph,
@@ -767,6 +783,7 @@ where
     let scorer_supplier = self.build_scorer_supplier(vectors.try_clone()?, random)?;
     let scorer_supplier2 = self.build_scorer_supplier(vectors, random)?;
 
+    // The upper-level neighbor limit must be positive.
     assert!(matches!(
       (hnsw_graph_builder::create(scorer_supplier, 0, 10, 0))
         .as_ref()
@@ -809,6 +826,8 @@ where
     R: Rng + ?Sized,
   {
     self.set_similarity_function(VectorSimilarityFunction::DotProduct);
+    // Fix the angles on the unit circle so the expected neighbors can be checked after
+    // each insertion.
     let mut values = Vec::with_capacity(7);
     for radians in [0.5_f64, 0.75, 0.2, 0.9, 0.8, 0.77, 0.6] {
       let mut value = [0.0_f32; 2];
@@ -819,19 +838,24 @@ where
     let scorer_supplier = self.build_scorer_supplier(vectors, random)?;
     let mut builder = hnsw_graph_builder::create(scorer_supplier, 2, 10, random.random::<u64>())?;
 
+    // Add the initial three nodes explicitly to fill the two slots at node zero.
     builder.add_graph_node(0)?;
     builder.add_graph_node(1)?;
     builder.add_graph_node(2)?;
+    // The diversity test prevents the two outer nodes from connecting directly to each
+    // other.
     assert_level0_neighbors(builder.get_graph(), 0, &[1, 2])?;
     assert_level0_neighbors(builder.get_graph(), 1, &[0])?;
     assert_level0_neighbors(builder.get_graph(), 2, &[0])?;
 
+    // Node three first attaches through node one.
     builder.add_graph_node(3)?;
     assert_level0_neighbors(builder.get_graph(), 0, &[1, 2])?;
     assert_level0_neighbors(builder.get_graph(), 1, &[0, 3])?;
     assert_level0_neighbors(builder.get_graph(), 2, &[0])?;
     assert_level0_neighbors(builder.get_graph(), 3, &[1])?;
 
+    // Add a competitor at the same distance as an existing neighbor.
     builder.add_graph_node(4)?;
     // 4 is the same distance from 0 that 2 is; keep the existing node in place.
     assert_level0_neighbors(builder.get_graph(), 0, &[1, 2])?;
@@ -858,10 +882,8 @@ where
     R: Rng + ?Sized,
   {
     self.set_similarity_function(VectorSimilarityFunction::Euclidean);
-    // Some test cases can't be exercised in two dimensions;
-    // in particular if a new neighbor displaces an existing neighbor
-    // by being closer to the target, yet none of the existing neighbors is closer to the new vector
-    // than to the target -- ie they all remain diverse, so we simply drop the farthest one.
+    // Place the candidates on three perpendicular axes. All remain diverse relative to the origin,
+    // so adding a closer candidate to the full list displaces the farthest one.
     let values = vec![
       vec![0.0, 0.0, 0.0],
       vec![0.0, 10.0, 0.0],
@@ -873,13 +895,14 @@ where
     let scorer_supplier = self.build_scorer_supplier(vectors, random)?;
     let mut builder = hnsw_graph_builder::create(scorer_supplier, 1, 10, random.random::<u64>())?;
 
+    // Fill the central node’s list before inserting another diverse candidate.
     builder.add_graph_node(0)?;
     builder.add_graph_node(1)?;
     builder.add_graph_node(2)?;
     assert_level0_neighbors(builder.get_graph(), 0, &[1, 2])?;
-    // 2 is closer to 0 than 1, so it is excluded as non-diverse.
+    // Node 2 is closer to node 0 than to node 1, so node 1 keeps only node 0.
     assert_level0_neighbors(builder.get_graph(), 1, &[0])?;
-    // 1 is closer to 0 than 2, so it is excluded as non-diverse.
+    // Node 1 is closer to node 0 than to node 2, so node 2 keeps only node 0.
     assert_level0_neighbors(builder.get_graph(), 2, &[0])?;
 
     builder.add_graph_node(3)?;
@@ -907,13 +930,15 @@ where
     let scorer_supplier = self.build_scorer_supplier(vectors, random)?;
     let mut builder = hnsw_graph_builder::create(scorer_supplier, 1, 10, random.random::<u64>())?;
 
+    // Fill the central list, then arrive with a closer candidate that makes an earlier
+    // neighbor redundant.
     builder.add_graph_node(0)?;
     builder.add_graph_node(1)?;
     builder.add_graph_node(2)?;
     assert_level0_neighbors(builder.get_graph(), 0, &[1, 2])?;
-    // 2 is closer to 0 than 1, so it is excluded as non-diverse.
+    // Node 2 is closer to node 0 than to node 1, so node 1 keeps only node 0.
     assert_level0_neighbors(builder.get_graph(), 1, &[0])?;
-    // 1 is closer to 0 than 2, so it is excluded as non-diverse.
+    // Node 1 is closer to node 0 than to node 2, so node 2 keeps only node 0.
     assert_level0_neighbors(builder.get_graph(), 2, &[0])?;
 
     builder.add_graph_node(3)?;
@@ -1021,6 +1046,8 @@ where
       expects.push(expect);
     }
 
+    // Run the queries concurrently against the same on-heap graph to exercise thread-safe
+    // searching.
     let actuals = thread::scope(|scope| -> Result<Vec<TopKnnCollector>> {
       let queries_per_worker = queries.len().div_ceil(4);
       let mut futures = Vec::with_capacity(4);
@@ -1187,6 +1214,7 @@ where
   }
 
   fn num_levels(&self) -> Result<usize> {
+    // Expose only level zero so traversal cannot use upper-level shortcuts.
     Ok(1)
   }
 
@@ -1207,6 +1235,7 @@ where
     self.delegate.with_neighbors(level, node, action)
   }
 }
+/// Byte vectors sampled at evenly spaced angles on the upper unit semicircle.
 #[derive(Clone)]
 pub struct CircularByteVectorValues {
   size: usize,
@@ -1293,6 +1322,7 @@ fn unit_vector_2d(pi_radians: f64, value: &mut [f32; 2]) {
   value[0] = (std::f64::consts::PI * pi_radians).cos() as f32;
   value[1] = (std::f64::consts::PI * pi_radians).sin() as f32;
 }
+/// Floating-point vectors evenly spaced along the upper unit semicircle.
 #[derive(Clone)]
 pub struct CircularFloatVectorValues {
   size: usize,
@@ -1406,6 +1436,7 @@ where
     "the number of nodes in the graphs are different"
   );
 
+  // Compare the set of nodes on every level before checking edges.
   for level in 0..g_num_levels {
     let h_nodes = sorted_nodes_on_level(h, level)?;
     let g_nodes = sorted_nodes_on_level(g, level)?;
@@ -1415,6 +1446,8 @@ where
     );
   }
 
+  // Collect the level’s nodes before seeking to each neighbor list. A seek changes the
+  // graph cursor.
   for level in 0..g_num_levels {
     let g_nodes = sorted_nodes_on_level(g, level)?;
     for node in g_nodes {
@@ -1468,12 +1501,15 @@ where
     graph.num_levels()?,
     "the number of levels in the graphs are different!"
   );
+  // The number of initialized nodes is unchanged even when remapping leaves gaps in the
+  // ordinals.
   assert_eq!(
     initializer.size(),
     graph.size(),
     "the number of nodes in the graphs are different!"
   );
 
+  // Each transferred edge must have both endpoints translated by the ordinal map.
   for level in 0..graph.num_levels()? {
     let nodes_on_level = nodes_iterator_to_array(initializer.get_nodes_on_level(level)?);
     for node in nodes_on_level {
@@ -1545,6 +1581,8 @@ pub fn create_offset_ordinal_map<T>(
 where
   T: KnnVectorValues,
 {
+  // Count only documents with vectors before the document offset. Missing vectors consume
+  // no ordinals.
   let mut ordinal_offset = 0usize;
   let mut iterator = total_vector_values.iterator()?;
   while iterator.next_doc()? < doc_id_offset {
@@ -1674,6 +1712,8 @@ where
     .collect()
 }
 
+/// Sets all bits before `start_index`, then sets each remaining bit
+/// independently with probability approximately two thirds.
 pub fn create_random_accept_ords<R>(
   start_index: usize,
   length: usize,
@@ -1683,10 +1723,12 @@ where
   R: Rng + ?Sized,
 {
   let mut bits = FixedBitSet::new(length);
+  // Accept the entire prefix unconditionally.
   for i in 0..start_index.min(length) {
     bits.set(i)?;
   }
 
+  // Accept each remaining ordinal with probability about two thirds.
   for i in start_index.min(length)..length {
     if random.random::<f32>() < 0.667 {
       bits.set(i)?;

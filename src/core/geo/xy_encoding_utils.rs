@@ -19,6 +19,7 @@ use crate::core::util::error::lucene_error::Result;
 use crate::core::util::number::format_java_float;
 use crate::core::util::numeric_utils::NumericUtils;
 
+/// Internal utilities for encoding Cartesian coordinates.
 pub struct XYEncodingUtils;
 
 impl XYEncodingUtils {

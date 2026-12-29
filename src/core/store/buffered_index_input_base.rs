@@ -21,24 +21,19 @@ use crate::core::store::random_access_input::RandomAccessInput;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 
+/// Backend operations used by a buffered index input.
 pub trait BufferedIndexInputBase: crate::core::util::clone::TryClone + CloseableRef {
-  /// Expert: Implements seek functionality. Sets the current position in this
-  /// file, where the next call to
-  /// [`read_internal`](BufferedIndexInputBase::read_internal) will occur.
-  ///
-  /// # See Also
-  /// [`read_internal`](BufferedIndexInputBase::read_internal)
+  /// Prepares the input to read at file position `pos` on the next call to
+  /// [`Self::read_internal`].
   fn seek_internal(&self, pos: usize) -> Result<()>;
-  /// Expert: Implements buffer refill. Reads bytes from the current position
-  /// in the input.
-  ///
-  /// # Arguments
-  /// * `b` - The buffer to read bytes into.
+  /// Refills `b` with `len` bytes starting at `file_pointer`, advancing the
+  /// destination cursor by the number of bytes read.
   fn read_internal(&self, b: &mut Cursor<Vec<u8>>, len: usize, file_pointer: usize) -> Result<()>;
 
-  /// Creates a slice of this index input, with the given description, offset,
-  /// and length. The slice is positioned at the beginning.
+  /// A buffered view of a portion of this file.
   type Slice: IndexInput + RandomAccessInput;
+  /// Creates a view of `length` bytes at `offset`, starting at position zero.
+  /// Avoid adding a second buffer when the underlying input already buffers reads.
   fn slice(&self, slice_description: &str, offset: usize, length: usize) -> Result<Self::Slice>;
 
   /// The number of bytes in the file.

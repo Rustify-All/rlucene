@@ -23,11 +23,15 @@ use crate::core::util::attribute_source::AttributeKey;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 
+/// Removes stop words from a token stream.
 pub struct StopFilter {
   // None is the immutable empty set used by StandardAnalyzer.
   stop_words: Option<Arc<CharArraySet>>,
 }
 impl StopFilter {
+  /// Builds a case-sensitive stop set from an array or collection of strings.
+  /// An analyzer can construct the set once and cache it for [`Self::new`].
+  /// Equivalent to [`Self::make_stop_set_with_ignore_case`] with `false`.
   pub fn make_stop_set<I>(stop_words: I) -> Arc<CharArraySet>
   where
     I: IntoIterator,
@@ -36,6 +40,8 @@ impl StopFilter {
     Self::make_stop_set_with_ignore_case(stop_words, false)
   }
 
+  /// Returns a set containing the supplied stop words. When `ignore_case`
+  /// is true, the set lowercases each word before storing it.
   pub fn make_stop_set_with_ignore_case<I>(stop_words: I, ignore_case: bool) -> Arc<CharArraySet>
   where
     I: IntoIterator,
@@ -46,6 +52,8 @@ impl StopFilter {
     Arc::new(stop_set)
   }
 
+  /// Filters `input` by removing every word in the supplied `CharArraySet`.
+  /// See [`Self::make_stop_set`] for constructing a reusable stop set.
   pub fn new<T, S>(input: T, stop_words: S) -> FilteringTokenFilter<T, StopFilter>
   where
     T: TokenStream,
@@ -74,6 +82,7 @@ impl StopFilter {
 }
 
 impl FilteringTokenFilterBase for StopFilter {
+  /// Keeps the current input token if its term is absent from the stop set.
   fn accept<A: TokenStreamAttributes>(&self, att: &A) -> Result<bool> {
     let (length, buffer) = att.char_term_buffer()?;
     debug_assert!(length <= i32::MAX as usize);

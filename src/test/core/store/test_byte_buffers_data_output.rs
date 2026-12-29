@@ -62,6 +62,7 @@ fn test_reuse() -> Result<()> {
     false => o.try_get_array_ownership(),
   };
 
+  // Replay the same random sequence after resetting the output for reuse.
   o.reset();
   add_random_data(&mut o, &mut random2, add_count)?;
   match random.random_bool(0.5) {
@@ -265,9 +266,11 @@ fn test_to_writeable_buffer_list_returns_original_buffers() -> Result<()> {
 #[test]
 fn test_ram_bytes_used() -> Result<()> {
   let mut out = ByteBuffersDataOutput::new();
+  // An empty output needs no backing storage.
   let empty_ram_bytes_used = out.ram_bytes_used()?;
   assert_eq!(0, empty_ram_bytes_used);
 
+  // The first write allocates a backing buffer.
   out.write_int(4)?;
   assert!(out.ram_bytes_used()? > empty_ram_bytes_used);
   assert!(out.ram_bytes_used()? >= compute_ram_bytes_used(&out));

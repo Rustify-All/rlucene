@@ -36,6 +36,9 @@ use crate::core::util::{LUCENE_10_0_0, ToInt};
 /// index sort order).
 pub struct MultiSorter;
 impl MultiSorter {
+  /// Merge-sorts leaves that are each already sorted by `sort`. The resulting
+  /// maps translate leaf document IDs to positions in the merged segment.
+  /// Returns `Ok(None)` if the leaves are already in global sort order.
   pub(crate) fn sort<CR>(sort: &Sort, readers: &[CR]) -> Result<Option<Vec<MergeStateDocMap<CR>>>>
   where
     CR: CodecReader,
@@ -85,6 +88,7 @@ impl MultiSorter {
     CR: CodecReader,
     F: FnMut(usize, i32, &mut [i64]) -> Result<()>,
   {
+    // TODO: Consider a fast path for the rare single-reader case.
     let leaf_count = readers.len();
     let comparables_len = reverse_muls.len();
     let cmp = LeafAndDocIDCmp::<SINGLE>::new(comparables_len, reverse_muls);

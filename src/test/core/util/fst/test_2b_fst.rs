@@ -49,7 +49,7 @@ struct Test2BFST;
 
 const LIMIT: i64 = 3 * 1024 * 1024 * 1024;
 
-// Java documents more than 35 GB of memory and about 4.5 hours for this test.
+// The original test required more than 35 GB of memory and about 4.5 hours.
 #[cfg(feature = "monster")]
 #[test]
 #[ignore = "monster"]

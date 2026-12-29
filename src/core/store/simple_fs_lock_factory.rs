@@ -30,25 +30,17 @@ use parking_lot::Mutex;
 
 /// Implements [`LockFactory`] using [`OpenOptions::create_new`](std::fs::OpenOptions::create_new).
 ///
-/// The main downside with using this API for locking is that the Lucene write lock may not be
-/// released when the process exits abnormally.
+/// An abnormal exit can leave the write lock file in place. If a new writer
+/// reports `LockObtainFailed`, you may need to remove the stale file manually.
+/// Verify that no writer is active first, since deleting an active lock can
+/// corrupt the index.
 ///
-/// When this happens, a [`LockObtainFailedError`](crate::core::util::error::LockObtainFailedError) is hit when trying to create a writer,
-/// in which case you may need to explicitly clear the lock file first by manually removing the file.
-/// But, first be certain that no writer is in fact writing to the index otherwise you can easily
-/// corrupt your index.
+/// Before changing the lock implementation, stop all writers, switch every
+/// process using the index and clear leftover lock files before restarting.
+/// Different locking implementations cannot coordinate with one another.
 ///
-/// Special care needs to be taken if you change the locking implementation: First be certain that
-/// no writer is in fact writing to the index otherwise you can easily corrupt your index. Be sure to
-/// do the LockFactory change all Lucene instances and clean up all leftover lock files before
-/// starting the new configuration for the first time. Different implementations can not work
-/// together!
-///
-/// If you suspect that this or another [`LockFactory`] is not working properly in your environment,
-/// use [`VerifyingLockFactory`](crate::core::store::verifying_lock_factory::VerifyingLockFactory)
-/// to verify lock ownership.
-///
-/// See also: [`LockFactory`].
+/// To check lock ownership in a particular environment, use
+/// [`VerifyingLockFactory`](crate::core::store::verifying_lock_factory::VerifyingLockFactory).
 pub struct SimpleFSLockFactory;
 
 impl Default for SimpleFSLockFactory {
@@ -79,10 +71,12 @@ impl Display for SimpleFSLockFactory {
 
 impl FSLockFactory for SimpleFSLockFactory {
   fn obtain_fs_lock(&self, dir: &Path, lock_name: &str) -> Result<Self::Lock> {
+    // Create the lock directory if needed.
     fs::create_dir_all(dir)
       .map_err(|e| LuceneError::io_with_path(dir.to_string_lossy().into_owned(), e))?;
 
     let lock_file = dir.join(lock_name);
+    // Exclusive creation fails when the lock file already exists.
     match OpenOptions::new()
       .write(true)
       .create_new(true)
@@ -90,7 +84,7 @@ impl FSLockFactory for SimpleFSLockFactory {
     {
       Ok(file) => {
         file.close()?;
-        // Snapshot the path after creation, matching Java's `Files.createFile` and `Files.readAttributes`.
+        // Save the timestamp so validation can detect a replaced lock file.
         let metadata = fs::metadata(&lock_file)
           .map_err(|e| LuceneError::io_with_path(lock_file.to_string_lossy().into_owned(), e))?;
         let creation_time = metadata
@@ -100,6 +94,7 @@ impl FSLockFactory for SimpleFSLockFactory {
         Ok(SimpleFSLock::new(lock_file, creation_time))
       },
       Err(e) if e.kind() == ErrorKind::AlreadyExists || e.kind() == ErrorKind::PermissionDenied => {
+        // Report lock contention while retaining the underlying filesystem error.
         let error = LuceneError::io_with_path(lock_file.to_string_lossy().into_owned(), e);
         let mut lock_obtain_failed_error =
           LuceneError::lock_obtain_failed(format!("Lock held elsewhere: {}", lock_file.display()));
@@ -154,10 +149,13 @@ impl CloseableRef for SimpleFSLock {
     }
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+      // Removing a replaced lock file could invalidate another writer's lock.
+      // Check ownership as closely as possible before attempting removal.
       if let Some(cause) =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.ensure_valid()))
           .caught_failure("panic while validating a lock before release")
       {
+        // The caller may need to inspect the lock file manually.
         let mut error = LuceneError::lock_release_failed(
           "Lock file cannot be safely removed. Manual intervention is recommended.",
         );
@@ -165,6 +163,7 @@ impl CloseableRef for SimpleFSLock {
         return Err(error);
       }
 
+      // Removal can still fail after validation, leaving the directory locked.
       if let Some(cause) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         fs::remove_file(&self.path).map_err(LuceneError::from)
       }))
@@ -192,6 +191,7 @@ impl Lock for SimpleFSLock {
       )));
     }
 
+    // A missing path or a changed timestamp suggests the file was replaced.
     let metadata = fs::metadata(&self.path)
       .map_err(|e| LuceneError::io_with_path(self.path.to_string_lossy().into_owned(), e))?;
     let creation_time = metadata
@@ -200,7 +200,7 @@ impl Lock for SimpleFSLock {
       .map_err(|e| LuceneError::io_with_path(self.path.to_string_lossy().into_owned(), e))?;
     #[cfg(target_os = "macos")]
     let changed = {
-      // The JDK 23 Unix provider exposes macOS birth times in whole seconds.
+      // Compare macOS creation times at whole-second precision.
       // Keep SystemTime storage and floor both values, including before the epoch.
       let [expected, actual] = [self.creation_time, creation_time].map(|time| {
         match time.duration_since(SystemTime::UNIX_EPOCH) {

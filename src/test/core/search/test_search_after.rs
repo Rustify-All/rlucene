@@ -102,6 +102,7 @@ where
 
   all_sort_fields.reserve(24);
 
+  // Check both placements for missing strings with ordinal comparison.
   for field in ["bytes", "sortedbytesdocvalues"] {
     for rev in 0..2 {
       let reversed = rev == 0;
@@ -116,6 +117,7 @@ where
     }
   }
 
+  // Check missing values first and last with direct string-value comparison too.
   for field in ["sortedbytesdocvaluesval", "straightbytesdocvalues"] {
     for rev in 0..2 {
       let reversed = rev == 0;
@@ -202,6 +204,7 @@ where
     }
 
     for field in fields {
+      // Omit the field from some documents to exercise missing-value sorting.
       if random.random_range(0..5) != 4 {
         document.add(field);
       }
@@ -227,6 +230,8 @@ fn test_queries() -> Result<()> {
   let context = set_up(&mut random)?;
   let searcher = &context.1;
 
+  // The first page has no cursor and uses the ordinary collector. Repeat enough searches to
+  // exercise subsequent pages too.
   let n = at_least(&mut random, 20);
 
   for _ in 0..n {

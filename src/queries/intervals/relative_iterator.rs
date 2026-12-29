@@ -40,7 +40,7 @@ impl<P: PostingsEnum> RelativeIterator<P> {
   }
 }
 
-// Implement the inherited methods on the concrete iterators.
+// Generate the shared document traversal methods for each concrete iterator.
 // RelativeIterator resets after every document advance, even at NO_MORE_DOCS.
 macro_rules! impl_relative_iterator {
   ($iterator:ident) => {

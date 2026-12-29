@@ -148,6 +148,7 @@ impl Component2D for Point2D {
     b_x: f64,
     b_y: f64,
   ) -> Result<WithinRelation> {
+    // A point on the segment is a containment candidate.
     if self.intersects_line(min_x, max_x, min_y, max_y, a_x, a_y, b_x, b_y) {
       Ok(WithinRelation::Candidate)
     } else {
@@ -182,6 +183,7 @@ impl Component2D for Point2D {
 }
 /// create a Point2D component tree from a LatLon point
 pub fn create_from_point(point: &Point) -> Result<Point2D> {
+  // Quantize the point like a zero-area rectangle, preserving the inclusive upper limits.
   let q_lat = if point.get_lat() == GeoUtils::MAX_LAT_INCL {
     point.get_lat()
   } else {

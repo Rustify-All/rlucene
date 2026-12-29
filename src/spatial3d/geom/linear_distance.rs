@@ -27,6 +27,8 @@ use crate::spatial3d::geom::planet_model::PlanetModel;
 /// plane, [`Plane::linear_distance`] uses the nearest eligible intersection
 /// with the perpendicular plane through the point and the origin.
 /// Reverse mapping is unsupported.
+///
+/// This API is experimental.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LinearDistance;
 

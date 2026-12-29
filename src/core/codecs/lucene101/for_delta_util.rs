@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Keep the bit layout in sync with Lucene's generated ForDeltaUtil.
 use std::sync::LazyLock;
 
 use crate::core::codecs::lucene101::for_util::ForUtil;
@@ -23,11 +24,12 @@ use crate::core::store::{DataOutput, IndexInput};
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::packed::PackedInts;
 
+// IDENTITY_PLUS_ONE[i] == i + 1.
 static IDENTITY_PLUS_ONE: LazyLock<[i32; ForUtil::BLOCK_SIZE]> =
   LazyLock::new(|| std::array::from_fn(|i| i as i32 + 1));
 
 /// Inspired from <https://fulmicoton.com/posts/bitpacking/>
-/// Encodes multiple integers in a long to get SIMD-like speedups.
+/// Encodes multiple deltas in an `i32` to get SIMD-like speedups.
 /// Use four packed 8-bit lanes per integer for `bits_per_value <= 3`,
 /// two packed 16-bit lanes for `bits_per_value <= 10`, and full-width
 /// integers otherwise.
@@ -59,6 +61,7 @@ impl ForDeltaUtil {
 
   fn prefix_sum_of_ones(arr: &mut [i32], base: i32) {
     if arr.len() >= Self::BLOCK_SIZE {
+      // The loop over consecutive values is suitable for auto-vectorization.
       for (i, value) in arr[..Self::BLOCK_SIZE].iter_mut().enumerate() {
         *value = base.wrapping_add(i as i32 + 1);
       }
@@ -86,7 +89,7 @@ impl ForDeltaUtil {
       }
     } else {
       // When the number of bits per value is 3 or less, we can sum up all
-      // values in a block without risking overflowing an 8-bits
+      // values in a block without risking overflowing an 8-bit
       // integer. This allows computing the prefix sum by summing up 4
       // values at once.
       Self::inner_prefix_sum8(arr);
@@ -295,6 +298,7 @@ impl ForDeltaUtil {
   where
     DO: DataOutput,
   {
+    // Very dense postings can have a whole block of unit deltas.
     if ints[0] == 1 && PForUtil::all_equal(ints) {
       out.write_byte(0)?;
     } else {

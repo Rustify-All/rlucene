@@ -774,6 +774,7 @@ where
     for (reader_index, reader_values) in values.into_iter().enumerate() {
       providers.push(StringComparableProvider {
         reader_values,
+        // Translate each segment's ordinals into the common ordering used by the sort.
         global_ords: ordinal_map.get_global_ords(reader_index).clone(),
         missing_ord,
       });

@@ -92,6 +92,7 @@ fn test_scaling_factor() -> Result<()> {
     scaling_factor(f32::INFINITY)?
   );
 
+  // Larger score magnitudes require smaller scaling factors.
   assert!(scaling_factor(1.0)? > scaling_factor(10.0)?);
   assert!(scaling_factor(f32::MAX)? > scaling_factor(f32::INFINITY)?);
   assert!(scaling_factor(0.0)? > scaling_factor(BitUtil::F32_MIN_VALUE)?);
@@ -293,6 +294,7 @@ fn test_basics() -> Result<()> {
 
   assert_eq!(NO_MORE_DOCS, scorer.next_doc()?);
 
+  // Exclude documents containing "C" from the disjunction.
   builder = Builder::new();
   builder
     .add(
@@ -470,8 +472,8 @@ fn test_basics_with_disjunction_and_min_should_match_and_tail_size_condition() -
     &["A"],           // 1
     &[],              // 2
     &["A", "B", "C"], // 3
-    // 2 "B"s here and the non constant score term query below forces the
-    // This exercises `tail_max_score >= min_competitive_score && tail_size < min_should_match`.
+    // Two occurrences of B raise its term score enough for the tail to reach
+    // the competitive threshold while it still has fewer than two clauses.
     &["B", "B"], // 4
     &["B", "C"], // 5
   ];
@@ -950,9 +952,8 @@ fn test_random() -> Result<()> {
   let reader = directory_reader::open_from_writer(&w)?;
   w.close()?;
 
-  // turn off concurrent search to avoid Random object used across threads resulting into
-  // Runtime error because `WANDScorerQuery::create_weight` references this searcher,
-  // but will be called during searching
+  // WANDScorerQuery::create_weight uses this searcher during the search.
+  // Keep it single-threaded to avoid sharing the test RNG across threads.
   let searcher = new_searcher_with_threads(&mut random, reader, true, true, false)?;
 
   for _ in 0..100 {
@@ -1013,9 +1014,8 @@ fn test_random_with_zero_scores() -> Result<()> {
   let reader = directory_reader::open_from_writer(&w)?;
   w.close()?;
 
-  // turn off concurrent search to avoid Random object used across threads resulting into
-  // Runtime error because `WANDScorerQuery::create_weight` references this searcher,
-  // but will be called during searching
+  // WANDScorerQuery::create_weight uses this searcher during the search.
+  // Keep it single-threaded to avoid sharing the test RNG across threads.
   let searcher = new_searcher_with_threads(&mut random, reader, true, true, false)?;
 
   for _ in 0..100 {
@@ -1086,9 +1086,8 @@ fn do_test_random_special_max_score(max_score: f32) -> Result<()> {
   let reader = directory_reader::open_from_writer(&w)?;
   w.close()?;
 
-  // turn off concurrent search to avoid Random object used across threads resulting into
-  // Runtime error because `WANDScorerQuery::create_weight` references this searcher,
-  // but will be called during searching
+  // WANDScorerQuery::create_weight uses this searcher during the search.
+  // Keep it single-threaded to avoid sharing the test RNG across threads.
   let searcher = new_searcher_with_threads(&mut random, reader, true, true, false)?;
 
   for _ in 0..100 {

@@ -100,6 +100,7 @@ fn test_multiple_updates_same_doc() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let mock = MockAnalyzer::new(&mut random);
   let mut config = new_index_writer_config_with_analyzer(&mut random, mock)?;
+  // Use a small flush threshold to produce several segments from this short input.
   config.set_max_buffered_docs(3); // small number of docs
   let writer = IndexWriter::new(dir.clone(), config)?;
 
@@ -156,9 +157,8 @@ fn test_multiple_updates_same_doc() -> Result<()> {
 }
 #[test]
 fn test_biased_mix_of_random_updates() -> Result<()> {
-  // 3 types of operations: add, updated, updateDV.
-  // rather then randomizing equally, we'll pick (random) cutoffs so each test run is biased,
-  // in terms of some ops happen more often then others
+  // Pick random cutoffs once per run to vary the proportions of insertions, whole-document
+  // replacements and numeric DocValues updates.
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let mock = MockAnalyzer::new(&mut random);
@@ -207,6 +207,7 @@ fn test_biased_mix_of_random_updates() -> Result<()> {
 
   let searcher = index_searcher::from_reader(reader)?;
 
+  // TODO: Avoid scanning every document for each update if the operation limit grows.
   for (id, expected_val) in expected {
     let td = searcher.search_with_sort(
       TermQuery::new(Term::from_text("id", format!("doc-{}", id))),
@@ -282,8 +283,10 @@ fn test_simple() -> Result<()> {
     writer.commit()?;
   }
 
+  // Document 0 should now have value 2.
   writer.update_numeric_doc_value(Term::from_text("id", "doc-0"), "val", 2)?;
 
+  // Exercise both committed and near-real-time views of the update.
   let reader = if random.random_bool(0.5) {
     writer.close()?;
     directory_reader::open(dir.clone())?
@@ -312,6 +315,7 @@ fn test_update_few_segments() -> Result<()> {
   let mock = MockAnalyzer::new(&mut random);
   let mut config = new_index_writer_config_with_analyzer(&mut random, mock)?;
   config.set_max_buffered_docs(2); // generate few segments
+  // Keep segment boundaries fixed throughout the test.
   config.set_merge_policy(NoMergePolicy::default());
   let writer = IndexWriter::new(dir.clone(), config)?;
 
@@ -333,6 +337,7 @@ fn test_update_few_segments() -> Result<()> {
     }
   }
 
+  // Exercise both committed and near-real-time views of the update.
   let reader = if random.random_bool(0.5) {
     writer.close()?;
     directory_reader::open(dir.clone())?
@@ -379,6 +384,7 @@ fn test_reopen() -> Result<()> {
     println!("TEST: isNRT={is_nrt}");
   }
 
+  // Change the value of document 0 to 10.
   writer.update_numeric_doc_value(Term::from_text("id", "doc-0"), "val", 10)?;
 
   if !is_nrt {
@@ -389,6 +395,7 @@ fn test_reopen() -> Result<()> {
     println!("TEST: openIfChanged");
   }
 
+  // Only the reopened reader should see the new value.
   let reader2 = directory_reader::open_if_changed(&reader1)?.unwrap();
   assert_ne!(
     reader1.get_reader_cache_helper()?.unwrap().get_key(),
@@ -414,28 +421,35 @@ fn test_reopen() -> Result<()> {
 fn test_updates_and_deletes() -> Result<()> {
   let mut random = random();
 
+  // Construct three segments with deletes only, deletes and updates, and updates only.
   let dir = new_directory_shared(&mut random)?;
   let a = MockAnalyzer::new(&mut random);
   let mut conf = new_index_writer_config_with_analyzer(&mut random, a)?;
+  // Control segment boundaries with explicit commits.
   conf.set_max_buffered_docs(10);
+  // Keep segment boundaries fixed throughout the test.
   conf.set_merge_policy(NoMergePolicy::default());
   let writer = IndexWriter::new(dir.clone(), conf)?;
 
   for i in 0..6 {
     writer.add_document(doc(i)?)?;
     if i % 2 == 1 {
+      // Commit every pair of documents as a separate segment.
       writer.commit()?;
     }
   }
 
+  // Delete one document from each of the first two segments.
   writer.delete_documents_with_terms(vec![
     Term::from_text("id", "doc-1"),
     Term::from_text("id", "doc-2"),
   ])?;
 
+  // Update one document in each of the last two segments.
   writer.update_numeric_doc_value(Term::from_text("id", "doc-3"), "val", 17)?;
   writer.update_numeric_doc_value(Term::from_text("id", "doc-5"), "val", 17)?;
 
+  // Exercise both committed and near-real-time views of the update.
   let reader = if random.random_bool(0.5) {
     writer.close()?;
     directory_reader::open(dir.clone())?
@@ -468,7 +482,9 @@ fn test_updates_with_deletes() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let mock = MockAnalyzer::new(&mut random);
   let mut config = new_index_writer_config_with_analyzer(&mut random, mock)?;
+  // Keep the documents together until the explicit flush.
   config.set_max_buffered_docs(10);
+  // Even a single-segment merge could reclaim the deleted document.
   config.set_merge_policy(NoMergePolicy::default());
   let writer = IndexWriter::new(dir.clone(), config)?;
 
@@ -482,6 +498,7 @@ fn test_updates_with_deletes() -> Result<()> {
   writer.delete_documents_with_terms(vec![Term::from_text("id", "doc-0")])?;
   writer.update_numeric_doc_value(Term::from_text("id", "doc-1"), "val", 17)?;
 
+  // Exercise both committed and near-real-time views of the update.
   let reader = if random.random_bool(0.5) {
     writer.close()?;
     directory_reader::open(dir.clone())?
@@ -509,7 +526,7 @@ fn test_multiple_doc_values_types() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let mock = MockAnalyzer::new(&mut random);
   let mut config = new_index_writer_config_with_analyzer(&mut random, mock)?;
-  config.set_max_buffered_docs(10); // prevent merges
+  config.set_max_buffered_docs(10); // Keep the batch below the flush threshold.
   let writer = IndexWriter::new(dir.clone(), config)?;
 
   for i in 0..4 {
@@ -589,7 +606,7 @@ fn test_multiple_numeric_doc_values() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let mock = MockAnalyzer::new(&mut random);
   let mut config = new_index_writer_config_with_analyzer(&mut random, mock)?;
-  config.set_max_buffered_docs(10); // prevent merges
+  config.set_max_buffered_docs(10); // Keep the batch below the flush threshold.
   let writer = IndexWriter::new(dir.clone(), config)?;
 
   for i in 0..2 {
@@ -675,11 +692,13 @@ fn test_update_non_numeric_doc_values_field() -> Result<()> {
   let mut doc = Document::new();
   doc.add(StringField::from_string("key", "doc", Store::No)?);
   doc.add(StringField::from_string("foo", "bar", Store::No)?);
+  // Commit the first document so its value is already on disk.
   writer.add_document(doc)?;
   writer.commit()?;
   let mut doc = Document::new();
   doc.add(StringField::from_string("key", "doc", Store::No)?);
   doc.add(StringField::from_string("foo", "bar", Store::No)?);
+  // Leave the second document buffered.
   writer.add_document(doc)?;
 
   let res = writer.update_numeric_doc_value(Term::from_text("key", "doc"), "ndv", 17);
@@ -705,6 +724,7 @@ fn test_different_dv_format_per_field() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let a = MockAnalyzer::new(&mut random);
   let mut conf = new_index_writer_config_with_analyzer(&mut random, a)?;
+  // Use the same DocValues format for both fields. The upstream test also varies instance identity.
   conf.set_codec(TestUtil::always_doc_values_format(
     TestUtil::get_default_doc_values_format(),
   ));
@@ -719,8 +739,10 @@ fn test_different_dv_format_per_field() -> Result<()> {
     BytesRef::from_string("value"),
   ));
 
+  // Commit the first document so its value is already on disk.
   writer.add_document(&mut doc)?;
   writer.commit()?;
+  // Leave the second document buffered.
   writer.add_document(doc)?;
 
   writer.update_numeric_doc_value(Term::from_text("key", "doc"), "ndv", 17)?;
@@ -755,10 +777,13 @@ fn test_update_same_doc_multiple_times() -> Result<()> {
   let mut doc = Document::new();
   doc.add(StringField::from_string("key", "doc", Store::No)?);
   doc.add(NumericDocValuesField::new("ndv", 5));
+  // Commit the first document so its value is already on disk.
   writer.add_document(&mut doc)?;
   writer.commit()?;
+  // Leave the second document buffered.
   writer.add_document(doc)?;
 
+  // Update the same field twice before committing. The later value must win.
   writer.update_numeric_doc_value(Term::from_text("key", "doc"), "ndv", 17)?;
   writer.update_numeric_doc_value(Term::from_text("key", "doc"), "ndv", 3)?;
   writer.close()?;
@@ -822,6 +847,7 @@ fn test_segment_merges() -> Result<()> {
     }
     writer.update_numeric_doc_value(Term::from_text("key", "doc"), "ndv", value)?;
 
+    // Optionally delete one document.
     if random.random::<f64>() < 0.2 {
       let del_id = random.random_range(0..docid);
       if cfg!(feature = "test_log_verbose") {
@@ -830,6 +856,7 @@ fn test_segment_merges() -> Result<()> {
       writer.delete_documents_with_terms(vec![Term::from_text("id", del_id.to_string())])?;
     }
 
+    // Vary whether we commit, reopen the writer or do neither before the forced merge.
     if random.random::<f64>() < 0.4 {
       if cfg!(feature = "test_log_verbose") {
         println!("\nTEST: commit writer");
@@ -846,6 +873,8 @@ fn test_segment_merges() -> Result<()> {
       writer = IndexWriter::new(dir.clone(), conf)?;
     }
 
+    // Add a document with the current value so force_merge has work to do. Background merges may
+    // have left just one segment and a policy may leave its deletes in place.
     let mut doc = Document::new();
     doc.add(StringField::from_string(
       "id",
@@ -915,6 +944,7 @@ fn test_segment_merges() -> Result<()> {
 fn test_update_document_by_multiple_terms() -> Result<()> {
   let mut random = random();
 
+  // Preserve update order even when different terms select the same document.
   let dir = new_directory_shared(&mut random)?;
   let a = MockAnalyzer::new(&mut random);
   let conf = new_index_writer_config_with_analyzer(&mut random, a)?;
@@ -924,8 +954,10 @@ fn test_update_document_by_multiple_terms() -> Result<()> {
   doc.add(StringField::from_string("k1", "v1", Store::No)?);
   doc.add(StringField::from_string("k2", "v2", Store::No)?);
   doc.add(NumericDocValuesField::new("ndv", 5));
+  // Commit the first document so its value is already on disk.
   writer.add_document(&mut doc)?;
   writer.commit()?;
+  // Leave the second document buffered.
   writer.add_document(doc)?;
 
   writer.update_numeric_doc_value(Term::from_text("k1", "v1"), "ndv", 17)?;
@@ -1014,6 +1046,7 @@ fn test_sorted_index() -> Result<()> {
     let value = random.random_range(0..value_range) as i64;
     if docs.is_empty() || random.random_range(0..3) == 1 {
       let id = docs.len() as i32;
+      // Add a document with the current field values.
       let mut doc = Document::new();
       doc.add(StringField::from_string("id", id.to_string(), Store::Yes)?);
       doc.add(NumericDocValuesField::new("number", value));
@@ -1028,6 +1061,7 @@ fn test_sorted_index() -> Result<()> {
       w.add_document(&mut random, doc)?;
       docs.push(OneSortDoc::new(id, value, sort_value));
     } else {
+      // Pick an existing document to update.
       let id_to_update = random.random_range(0..docs.len());
       if cfg!(feature = "test_log_verbose") {
         println!(
@@ -1116,6 +1150,7 @@ fn test_many_reopens_and_fields() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let mock = MockAnalyzer::new(&mut random);
   let mut conf = new_index_writer_config_with_analyzer(&mut random, mock)?;
+  // A low merge factor keeps merges frequent during updates.
   let mut lmp = new_log_merge_policy(&mut random)?;
   match lmp {
     MergePolicyEnum::LogDoc(ref mut v) => {
@@ -1141,6 +1176,7 @@ fn test_many_reopens_and_fields() -> Result<()> {
     directory_reader::open(dir.clone())?
   };
 
+  // Exercise three to six fields per round.
   let num_fields = random.random_range(3..7);
   let mut field_values = vec![1i64; num_fields];
 
@@ -1158,6 +1194,7 @@ fn test_many_reopens_and_fields() -> Result<()> {
         format!("doc-{doc_id}"),
         Store::Yes,
       )?);
+      // Give every document the shared update key and the latest value for every field.
       doc.add(StringField::from_string("key", "all", Store::No)?);
       for (f, value) in field_values.iter().enumerate() {
         doc.add(NumericDocValuesField::new(format!("f{f}"), *value));
@@ -1185,6 +1222,7 @@ fn test_many_reopens_and_fields() -> Result<()> {
     )?;
 
     if random.random_bool(0.2) {
+      // The chosen document may already have been deleted.
       let delete_doc = random.random_range(0..num_docs);
       if cfg!(feature = "test_log_verbose") {
         println!("TEST: delete doc id={delete_doc}");
@@ -1193,6 +1231,7 @@ fn test_many_reopens_and_fields() -> Result<()> {
         .delete_documents_with_terms(vec![Term::from_text("id", format!("doc-{delete_doc}"))])?;
     }
 
+    // Commit first for a directory reader, then verify the reopened view.
     if !is_nrt {
       if cfg!(feature = "test_log_verbose") {
         println!("TEST: now commit");
@@ -1206,6 +1245,7 @@ fn test_many_reopens_and_fields() -> Result<()> {
     if cfg!(feature = "test_log_verbose") {
       println!("TEST: got reader maxDoc={} {}", reader.max_doc()?, reader);
     }
+    // At most one document is deleted per round.
     assert!(reader.num_docs()? > 0);
 
     let reader_ctx = (&reader).get_context()?;
@@ -1249,6 +1289,8 @@ fn test_update_segment_with_no_doc_values() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let mock = MockAnalyzer::new(&mut random);
   let mut config = new_index_writer_config_with_analyzer(&mut random, mock)?;
+  // Keep the segments separate until close applies the updates. A merge could give the target
+  // segment a field it previously lacked.
   config.set_merge_policy(NoMergePolicy::default());
   let writer = IndexWriter::new(dir.clone(), config)?;
 
@@ -1273,8 +1315,7 @@ fn test_update_segment_with_no_doc_values() -> Result<()> {
   writer.add_document(doc)?;
   writer.commit()?;
 
-  // update document in the first segment - should not affect docsWithField of
-  // the document without NDV field
+  // Updating doc0 must leave doc4 without a numeric value.
   writer.update_numeric_doc_value(Term::from_text("id", "doc0"), "ndv", 5)?;
   // update document in the second segment - field should be added and we should
   // be able to handle the other document correctly (e.g. no NPE)
@@ -1301,30 +1342,38 @@ fn test_update_segment_with_no_doc_values2() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let a = MockAnalyzer::new(&mut random);
   let mut conf = new_index_writer_config_with_analyzer(&mut random, a)?;
+  // Keep the segments separate until close applies the updates. A merge could give the target
+  // segment a field it previously lacked.
   conf.set_merge_policy(NoMergePolicy::default());
   let writer = IndexWriter::new(dir.clone(), conf)?;
 
+  // Give the first segment an existing numeric field to update.
   let mut doc = Document::new();
   doc.add(StringField::from_string("id", "doc0", Store::No)?);
   doc.add(NumericDocValuesField::new("ndv", 3));
   writer.add_document(doc)?;
 
+  // Leave doc4 without an ndv value.
   let mut doc = Document::new();
   doc.add(StringField::from_string("id", "doc4", Store::No)?);
   writer.add_document(doc)?;
   writer.commit()?;
 
+  // The second segment has DocValues for "foo" but none for "ndv".
   let mut doc = Document::new();
   doc.add(StringField::from_string("id", "doc1", Store::No)?);
   doc.add(NumericDocValuesField::new("foo", 3));
   writer.add_document(doc)?;
 
   let mut doc = Document::new();
+  // Leave this document untouched as a control.
   doc.add(StringField::from_string("id", "doc2", Store::No)?);
   writer.add_document(doc)?;
   writer.commit()?;
 
+  // Update the existing numeric field in the first segment.
   writer.update_numeric_doc_value(Term::from_text("id", "doc0"), "ndv", 5)?;
+  // This update should introduce the numeric field in the second segment.
   writer.update_numeric_doc_value(Term::from_text("id", "doc1"), "ndv", 5)?;
   writer.close()?;
   drop(writer);
@@ -1359,6 +1408,7 @@ fn test_update_segment_with_no_doc_values2() -> Result<()> {
   );
 
   let searcher = new_searcher_with_reader(reader)?;
+  // Check the original document's updated sort value.
   let td = searcher.search_with_sort(
     TermQuery::new(Term::from_text("id", "doc0")),
     1,
@@ -1366,6 +1416,7 @@ fn test_update_segment_with_no_doc_values2() -> Result<()> {
   )?;
   assert_eq!(5i64, *td.score_docs()[0].fields()?[0].as_i64().unwrap());
 
+  // Check that adding "ndv" preserves "foo" on the same document.
   let td = searcher.search_with_sort(
     TermQuery::new(Term::from_text("id", "doc1")),
     1,
@@ -1377,6 +1428,7 @@ fn test_update_segment_with_no_doc_values2() -> Result<()> {
   assert_eq!(5i64, *td.score_docs()[0].fields()?[0].as_i64().unwrap());
   assert_eq!(3i64, *td.score_docs()[0].fields()?[1].as_i64().unwrap());
 
+  // A document without "ndv" sorts with the default numeric value.
   let td = searcher.search_with_sort(
     TermQuery::new(Term::from_text("id", "doc2")),
     1,
@@ -1384,6 +1436,7 @@ fn test_update_segment_with_no_doc_values2() -> Result<()> {
   )?;
   assert_eq!(0i64, *td.score_docs()[0].fields()?[0].as_i64().unwrap());
 
+  // A document without "ndv" sorts with the default numeric value.
   let td = searcher.search_with_sort(
     TermQuery::new(Term::from_text("id", "doc4")),
     1,
@@ -1399,6 +1452,8 @@ fn test_update_segment_with_posting_but_no_doc_values() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let mock = MockAnalyzer::new(&mut random);
   let mut config = new_index_writer_config_with_analyzer(&mut random, mock)?;
+  // Keep the segments separate until close applies the updates. A merge could give the target
+  // segment a field it previously lacked.
   config.set_merge_policy(NoMergePolicy::default());
   let writer = IndexWriter::new(dir.clone(), config)?;
 
@@ -1447,7 +1502,8 @@ fn test_update_segment_with_posting_but_no_doc_values() -> Result<()> {
 }
 #[test]
 fn test_update_numeric_dv_field_with_same_name_as_posting_field() -> Result<()> {
-  // this used to fail because FieldInfos::Builder neglected to update globalFieldMaps.docValuesTypes map
+  // Field metadata must record both postings and numeric DocValues for f. Reject the update because
+  // the field is also indexed, and leave its numeric value unchanged.
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let mock = MockAnalyzer::new(&mut random);
@@ -1491,6 +1547,7 @@ fn test_stress_multi_threading() -> Result<()> {
   let conf = new_index_writer_config_with_analyzer(&mut random, mock)?;
   let writer = IndexWriter::new(dir.clone(), conf)?;
 
+  // Build an index with paired data and control fields.
   let num_fields = TestUtil::next_int(&mut random, 1, 4);
   let num_docs = if is_night_mode() {
     at_least(&mut random, 2000)
@@ -1519,6 +1576,7 @@ fn test_stress_multi_threading() -> Result<()> {
     for j in 0..num_fields {
       let value = random.random::<i32>() as i64;
       doc.add(NumericDocValuesField::new(format!("f{j}"), value));
+      // Keep the control value at twice the value of the corresponding data field.
       doc.add(NumericDocValuesField::new(format!("cf{j}"), value * 2));
     }
     writer.add_document(doc)?;
@@ -1531,6 +1589,7 @@ fn test_stress_multi_threading() -> Result<()> {
   };
   let num_updates = AtomicI32::new(at_least(&mut random, 100));
 
+  // Each worker both updates fields and reopens its own reader.
   thread::scope(|scope| -> Result<()> {
     let mut handles = Vec::new();
     for i in 0..num_threads {
@@ -1568,15 +1627,18 @@ fn test_stress_multi_threading() -> Result<()> {
               )?;
 
               if random.random_bool(0.2) {
+                // Delete a randomly selected document.
                 let doc = random.random_range(0..num_docs);
                 writer
                   .delete_documents_with_terms(vec![Term::from_text("id", format!("doc{doc}"))])?;
               }
 
+              // Commit once every twenty updates on average.
               if random.random_bool(0.05) {
                 writer.commit()?;
               }
 
+              // Reopen an NRT reader to apply updates about once every ten operations.
               if random.random_bool(0.1) {
                 if let Some(old_reader) = reader.take() {
                   if let Some(new_reader) = directory_reader::open_if_changed(&old_reader)? {
@@ -1752,6 +1814,7 @@ fn test_add_indexes() -> Result<()> {
   }
   let random_terms: Vec<String> = random_terms.into_iter().collect();
 
+  // Populate the first index.
   for _ in 0..num_docs {
     let mut doc = Document::new();
     let idx = random.random_range(0..random_terms.len());
@@ -1769,6 +1832,7 @@ fn test_add_indexes() -> Result<()> {
     writer.commit()?;
   }
 
+  // Choose a new value for all documents matching a randomly selected term.
   let value = random.random::<i32>() as i64;
   let idx = random.random_range(0..random_terms.len());
   let term = Term::from_text("id", random_terms[idx].clone());
@@ -1820,6 +1884,7 @@ fn test_add_new_field_after_add_indexes() -> Result<()> {
   let num_docs = at_least(&mut random, 50);
   {
     let writer = IndexWriter::new(dir1.clone(), conf)?;
+    // Populate the first index.
     for i in 0..num_docs {
       let mut doc = Document::new();
       doc.add(StringField::from_string("id", i.to_string(), Store::No)?);
@@ -1836,6 +1901,7 @@ fn test_add_new_field_after_add_indexes() -> Result<()> {
   conf.set_merge_policy(NoMergePolicy::default());
   {
     let writer = IndexWriter::new(dir2.clone(), conf)?;
+    // Populate the second index separately.
     for i in 0..num_docs {
       let mut doc = Document::new();
       doc.add(StringField::from_string("id", i.to_string(), Store::No)?);
@@ -1864,6 +1930,7 @@ fn test_add_new_field_after_add_indexes() -> Result<()> {
     }
     assert!(!original_field_infos.is_empty());
 
+    // Update all matching DocValues together.
     let value = random.random::<i32>() as i64;
     for i in 0..num_docs {
       let term = Term::new(
@@ -1912,6 +1979,7 @@ fn test_updates_after_add_indexes() -> Result<()> {
   let num_docs = at_least(&mut random, 50);
   {
     let writer = IndexWriter::new(dir1.clone(), conf)?;
+    // Populate the first index.
     for i in 0..num_docs {
       let mut doc = Document::new();
       doc.add(StringField::from_string("id", i.to_string(), Store::No)?);
@@ -1929,6 +1997,7 @@ fn test_updates_after_add_indexes() -> Result<()> {
   conf.set_merge_policy(NoMergePolicy::default());
   {
     let writer = IndexWriter::new(dir2.clone(), conf)?;
+    // Populate the second index separately.
     for i in num_docs..num_docs * 2 {
       let mut doc = Document::new();
       doc.add(StringField::from_string("id", i.to_string(), Store::No)?);
@@ -1958,6 +2027,7 @@ fn test_updates_after_add_indexes() -> Result<()> {
     }
     assert!(!original_field_infos.is_empty());
 
+    // Choose a new value for all documents matching a randomly selected term.
     let value = random.random::<i32>() as i64;
     let id = random.random_range(0..num_docs) * 2;
     let term = Term::new(
@@ -2080,6 +2150,7 @@ fn test_tons_of_updates() -> Result<()> {
 
   let mut config = new_index_writer_config(&mut random)?;
   config.set_ram_buffer_size_mb(DEFAULT_RAM_BUFFER_SIZE_MB);
+  // Disable flushing by document count.
   config.set_max_buffered_docs(DISABLE_AUTO_FLUSH);
   let writer = IndexWriter::new(dir.clone(), config)?;
 
@@ -2116,8 +2187,7 @@ fn test_tons_of_updates() -> Result<()> {
 
   writer.commit()?; // commit so there's something to apply to
 
-  // set to flush every 2048 bytes (approximately every 12 updates), so we get
-  // many flushes during numeric updates
+  // Use a 2 KiB RAM buffer to trigger frequent flushes during numeric updates.
   writer
     .get_config()?
     .set_ram_buffer_size_mb(2048.0 / 1024.0 / 1024.0);
@@ -2185,6 +2255,7 @@ fn test_updates_order() -> Result<()> {
   writer.update_numeric_doc_value(Term::from_text("upd", "t1"), "f2", 2)?;
   writer.update_numeric_doc_value(Term::from_text("upd", "t2"), "f1", 3)?;
   writer.update_numeric_doc_value(Term::from_text("upd", "t2"), "f2", 3)?;
+  // Only f1 gets the last update. The update through t2 must still supply f2.
   writer.update_numeric_doc_value(Term::from_text("upd", "t1"), "f1", 4)?;
   writer.close()?;
 
@@ -2223,6 +2294,7 @@ fn test_update_all_deleted_segment() -> Result<()> {
   writer.add_document(doc)?;
   writer.commit()?;
 
+  // Delete every document in the first segment.
   writer.delete_documents_with_terms(vec![Term::from_text("id", "doc")])?;
 
   let mut doc = Document::new();
@@ -2279,8 +2351,8 @@ fn test_update_two_nonexisting_terms() -> Result<()> {
 }
 #[test]
 fn test_io_context() -> Result<()> {
-  // LUCENE-5591: make sure we pass an IOContext with an approximate
-  // segmentSize in FlushInfo
+  // LUCENE-5591. The flush context should carry a segment size estimate so the update files bypass
+  // the one-byte cache.
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let analyzer = MockAnalyzer::new(&mut random);
@@ -2303,7 +2375,7 @@ fn test_io_context() -> Result<()> {
   ));
   let analyzer = MockAnalyzer::new(&mut random);
   let mut config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
-  // we want a single large enough segment so that a doc-values update writes a large file
+  // Keep the original segment intact when reopening the writer to update DocValues.
   config.set_merge_policy(NoMergePolicy::default());
   config.set_max_buffered_docs(i32::MAX); // manually flush
   config.set_ram_buffer_size_mb(DISABLE_AUTO_FLUSH as f64);

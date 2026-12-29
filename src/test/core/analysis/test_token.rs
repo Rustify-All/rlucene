@@ -44,6 +44,7 @@ fn test_ctor() -> Result<()> {
 
   Ok(())
 }
+// TestCharTermAttributeImpl covers the character term behavior.
 #[test]
 fn test_clone() -> Result<()> {
   let mut t = token::new()?;

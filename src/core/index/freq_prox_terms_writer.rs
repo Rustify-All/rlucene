@@ -87,6 +87,7 @@ where
     segment_info: &SegmentInfo<D1>,
     seg_updates: Option<&mut BufferedUpdates>,
   ) -> Result<()> {
+    // Resolve pending term deletions against the segment being flushed.
     if let Some(seg_updates) = seg_updates {
       let seg_deletes = &mut seg_updates.delete_terms;
 
@@ -136,7 +137,9 @@ where
     next_int_pool: &mut IntBlockPool,
     next_byte_pool: &mut ByteBlockPool,
   ) -> Result<()> {
+    // Reset the postings pools before aborting the downstream term-vector writer.
     let reset_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+      // Release every block without zeroing it because this writer will not reuse the buffers.
       int_pool.reset(false, false);
       byte_pool.reset(false, false);
       Ok(())
@@ -475,6 +478,8 @@ where
     let feature_freqs = feature_requested(flags, FREQS);
 
     if self.index_options >= IndexOptions::DocsAndFreqs && feature_freqs {
+      // Reuse the sorting wrapper when its kind matches. Only the underlying postings iterator
+      // is suitable for reuse by the input.
       let mut wrap_reuse = match reuse {
         Some(SortingPostingsEnumType::A(sorting_enum)) => sorting_enum,
         _ => Box::new(SortingPostingsEnum::new()),
@@ -508,6 +513,7 @@ where
       return Ok(SortingPostingsEnumType::A(wrap_reuse));
     }
 
+    // The docs-only path can also reuse both the sorting wrapper and its inner iterator.
     let mut wrap_reuse = match reuse {
       Some(SortingPostingsEnumType::B(sorting_enum)) => sorting_enum,
       _ => Box::new(SortingDocsEnum::new()),
@@ -708,6 +714,7 @@ where
   }
 
   fn advance(&mut self, target: i32) -> Result<i32> {
+    // Only CheckIndex needs advance here. Flushes read sequentially, so a linear scan suffices.
     self.slow_advance(target)
   }
 
@@ -741,6 +748,8 @@ where
   }
 }
 
+/// Sorts parallel document ID and offset slices with TimSort, preserving
+/// the association between each document and its offset.
 pub(crate) struct DocOffsetSorter<'a> {
   docs: &'a mut [i32],
   offsets: &'a mut [usize],
@@ -1001,6 +1010,7 @@ where
 
     self.curr_freq = posting_input.read_vint()?;
 
+    // Reset the position accumulator for the next document.
     self.pos = 0;
     self.end_offset = 0;
 

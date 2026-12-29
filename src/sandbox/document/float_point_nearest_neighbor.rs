@@ -36,7 +36,9 @@ use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::fmt::{Display, Formatter};
 
-/// KNN search on top of N dimensional indexed float points.
+/// K-nearest-neighbor search over indexed N-dimensional floating-point values.
+///
+/// This API is experimental.
 pub struct FloatPointNearestNeighbor;
 
 struct Cell<PT> {
@@ -44,7 +46,7 @@ struct Cell<PT> {
   reader_index: usize,
   min_packed: Vec<u8>,
   max_packed: Vec<u8>,
-  /// The closest possible distance^2 of all points in this cell.
+  /// The smallest possible squared distance from the origin to a point in this cell.
   distance_squared: f64,
 }
 
@@ -136,6 +138,7 @@ impl<B: Bits + ?Sized> IntersectVisitor for NearestVisitor<'_, B> {
   }
 
   fn visit_with_packed_value(&mut self, doc_id: i32, packed_value: &[u8]) -> Result<()> {
+    // eprintln!("visit doc_id={doc_id} live_docs={:p}", &self.cur_live_docs);
     if let Some(live_docs) = self.cur_live_docs
       && !live_docs.get(doc_id as usize)?
     {
@@ -152,6 +155,10 @@ impl<B: Bits + ?Sized> IntersectVisitor for NearestVisitor<'_, B> {
       }
     }
 
+    // let point = (0..self.origin.len())
+    //   .map(|d| decode_dimension(packed_value, d * BitUtil::FLOAT_BYTES))
+    //   .collect::<Result<Vec<_>>>()?;
+    // eprintln!("visit doc_id={doc_id} distance_squared={distance_squared} value={point:?}");
     let full_doc_id = self.cur_doc_base + doc_id;
     if self.hit_queue.len() == self.top_n {
       // queue already full
@@ -164,10 +171,12 @@ impl<B: Bits + ?Sized> IntersectVisitor for NearestVisitor<'_, B> {
         .hit_queue
         .pop()
         .ok_or_else(|| LuceneError::illegal_state("hitQueue is empty"))?;
+      // eprintln!("bottom distance_squared={}", bottom.distance_squared);
       bottom.doc_id = full_doc_id;
       bottom.distance_squared = distance_squared;
       self.hit_queue.push(bottom);
       self.update_bottom_nearest_distance()?;
+      // eprintln!("keep1, now bottom={}", self.hit_queue.peek().unwrap());
     } else {
       self.hit_queue.push(NearestHit {
         doc_id: full_doc_id,
@@ -176,6 +185,7 @@ impl<B: Bits + ?Sized> IntersectVisitor for NearestVisitor<'_, B> {
       if self.hit_queue.len() == self.top_n {
         self.update_bottom_nearest_distance()?;
       }
+      // eprintln!("keep2, new addition={}", NearestHit { doc_id: full_doc_id, distance_squared });
     }
     Ok(())
   }
@@ -240,7 +250,7 @@ impl PartialOrd for NearestHit {
 
 impl Ord for NearestHit {
   fn cmp(&self, other: &Self) -> Ordering {
-    // Sort by opposite distance natural order, tie-break by higher docID.
+    // The max-heap pops the most distant hit first. Break ties by higher doc ID.
     CoreHelper::compare_f64(self.distance_squared, other.distance_squared)
       .then_with(|| self.doc_id.cmp(&other.doc_id))
   }
@@ -254,7 +264,10 @@ impl FloatPointNearestNeighbor {
     top_n: usize,
     origin: &[f32],
   ) -> Result<Vec<NearestHit>> {
-    // Holds closest collected points seen so far:
+    // eprintln!("NEAREST readers={readers:p} live_docs={live_docs:p} origin={origin:?}");
+
+    // Hold the closest points collected so far.
+    // TODO: Use PriorityQueue::update_top to replace the worst hit without a pop and push.
     let mut hit_queue = BinaryHeap::with_capacity(top_n);
 
     // Holds all cells, sorted by closest to the point:
@@ -292,15 +305,21 @@ impl FloatPointNearestNeighbor {
     }
 
     while let Some(mut cell) = cell_queue.pop()? {
+      // eprintln!("visit reader={} distance_squared={}", cell.reader_index, cell.distance_squared);
       if cell.distance_squared > visitor.bottom_nearest_distance_squared {
         break;
       }
 
       if !cell.index.move_to_child()? {
+        // eprintln!("leaf");
         // Leaf block: visit all points and possibly collect them:
         visitor.cur_doc_base = doc_bases[cell.reader_index];
         visitor.cur_live_docs = live_docs[cell.reader_index].as_ref();
         cell.index.visit_doc_values(&mut visitor)?;
+        // The visitor now has the base and live documents for this block's reader.
+        // let bottom = visitor.hit_queue.peek().unwrap();
+        // debug_assert!(bottom.distance_squared >= cell.distance_squared);
+        // eprintln!("now {} hits", visitor.hit_queue.len());
       } else {
         // We must clone the index so that we can recurse left and right "concurrently":
         let new_index = cell.index.try_clone()?;
@@ -443,7 +462,7 @@ impl FloatPointNearestNeighbor {
   }
 }
 
-// Check the four-byte view at the same point as the VarHandle read in FloatPoint.decodeDimension.
+// Check that four bytes are available before decoding the FloatPoint dimension.
 fn decode_dimension(value: &[u8], offset: usize) -> Result<f32> {
   if offset + BitUtil::FLOAT_BYTES > value.len() {
     let length = value.len() as isize - (BitUtil::FLOAT_BYTES - 1) as isize;

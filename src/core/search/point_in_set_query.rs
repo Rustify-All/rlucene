@@ -77,6 +77,7 @@ pub struct PointInSetQuery {
   field: Arc<str>,
   num_dims: usize,
   bytes_per_dim: usize,
+  // Cache the memory estimate alongside the encoded set.
   ram_bytes_used: i64,
   sub: PointInSetBaseEnum,
 }
@@ -109,6 +110,9 @@ impl PointInSetQuery {
       )));
     }
 
+    // All points share a field. Prefix coding typically saves the most space for a large
+    // one-dimensional set. With several dimensions the leading dimension accounts for most of the
+    // common prefix.
     let mut builder = PrefixCodedTermsBuilder::new();
     let mut previous: Option<BytesRefBuilder<Vec<u8>>> = None;
 
@@ -122,13 +126,15 @@ impl PointInSetQuery {
         )));
       }
 
+      // Sorted input puts equal packed points next to one another, so a single previous value
+      // suffices for deduplication.
       if let Some(prev) = previous.as_ref() {
         let prev = prev.bytes();
         match prev.as_bytes().cmp(current.as_bytes()) {
           std::cmp::Ordering::Equal => continue,
           std::cmp::Ordering::Greater => {
-            // Lucene 10.1 formats the previous BytesRefBuilder in the out-of-order
-            // error. Its hashCode() throws before IllegalArgumentException is built.
+            // Preserve Lucene 10.1's error for out-of-order points. Formatting
+            // the previous byte builder fails before the argument error is built.
             return Err(LuceneError::unsupported_operation(""));
           },
           std::cmp::Ordering::Less => {},
@@ -344,9 +350,12 @@ where
     IndexSearcher<IRC, SIM>: Sync,
   {
     let query = &self.parent_query;
+    // Use the point index to generate candidates directly. Approximating with every document
+    // would discard its selectivity.
     let reader = context.reader();
     let values = match reader.get_point_values(&query.field)? {
       Some(v) => v,
+      // This field has no indexed points in the segment.
       None => return Ok(None),
     };
 
@@ -384,6 +393,8 @@ where
       ))
     } else {
       // For more than one dimension, re-walk the KD tree for each query point.
+      // A simultaneous intersection like the one-dimensional merge would need a spatial index
+      // over the query points as well.
       Ok(Some(
         SinglePointScorerSupplier {
           score: self.base.score(),
@@ -508,6 +519,7 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
+    // Estimate the crossing cost lazily and reuse it for subsequent calls.
     if self.cost == -1 {
       // Computing the cost may be expensive, so only do it if necessary.
       let max_doc = self
@@ -627,6 +639,7 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
+    // Compute the estimated cost only once, and only if requested.
     if self.cost == -1 {
       let max_doc = self
         .max_doc
@@ -773,6 +786,7 @@ impl<C: ByteArrayComparator> IntersectVisitor for MergePointVisitor<'_, C> {
     loop {
       let next_query_point_ref = self.next_query_point.borrow();
       let Some(next_query_point) = next_query_point_ref.as_ref() else {
+        // No query points remain, so neither this cell nor any later cell can match.
         return Ok(Relation::CellOutsideQuery);
       };
       let cmp_min = self
@@ -839,6 +853,7 @@ impl<C: ByteArrayComparator> SinglePointVisitor<C> {
   }
 
   pub fn set_point(&mut self, point: &[u8]) {
+    // The constructor already checked the packed width of every query point.
     debug_assert!(point.len() == self.point_bytes.len());
     self.point_bytes.copy_from_slice(point);
   }
@@ -865,6 +880,7 @@ impl<C: ByteArrayComparator> IntersectVisitor for SinglePointVisitor<C> {
   fn visit_with_packed_value(&mut self, doc_id: i32, packed_value: &[u8]) -> Result<()> {
     debug_assert!(packed_value.len() == self.point_bytes.len());
     if packed_value == self.point_bytes {
+      // The document matches the query point in every dimension.
       self.visit(doc_id)?;
     }
     Ok(())
@@ -879,6 +895,8 @@ impl<C: ByteArrayComparator> IntersectVisitor for SinglePointVisitor<C> {
     I: DocIdSetIterator,
   {
     debug_assert!(packed_value.len() == self.point_bytes.len());
+    // All documents in this batch share one point, so a single equality check decides the whole
+    // batch.
     if packed_value == self.point_bytes {
       self.result.bulk_add_disi(iterator)?;
     }

@@ -103,7 +103,7 @@ fn test_simple() -> Result<()> {
   let vs = SortedSetFieldSource::new("value");
   let values = vs.get_values(&searcher, ar)?;
   let mut vss = values.get_range_scorer(ar, Some("a"), Some("z"), true, true)?;
-  // The scorer owns the same values that Java reads through the original reference.
+  // Read the values through the scorer, which now owns them.
   let doc = vss.next_doc()?;
   assert_eq!(Some("baz"), vss.values_mut().str_val(doc)?.as_deref());
   let doc = vss.next_doc()?;

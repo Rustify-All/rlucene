@@ -343,6 +343,7 @@ fn test_merge_impacts() -> Result<()> {
   );
   assert_impacts_equal(
     &[
+      // Only the first synonym contributes at this level.
       &[Impact::new(3, 10), Impact::new(5, 12), Impact::new(8, 13)],
       &[
         Impact::new(3, 9),
@@ -357,6 +358,7 @@ fn test_merge_impacts() -> Result<()> {
 
   assert_impacts_equal(
     &[
+      // Apply just the first synonym's boost at this level.
       &[Impact::new(1, 10), Impact::new(2, 12), Impact::new(3, 13)],
       &[
         Impact::new(3, 9),
@@ -486,6 +488,7 @@ fn test_random_top_docs() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let writer = IndexWriter::new(dir.clone(), new_index_writer_config(&mut random)?)?;
+  // Use enough documents in nightly runs for some terms to have skip data.
   let num_docs = if is_night_mode() {
     at_least(&mut random, 128 * 8 * 8 * 3)
   } else {
@@ -535,6 +538,7 @@ fn test_random_top_docs() -> Result<()> {
     builder.add_term_with_boost(Term::new("foo", term2.to_string()), boost2)?;
     let query: Query = builder.build().into();
 
+    // Compare the top ten under exhaustive and competitive scoring.
     let complete_manager = TopScoreDocCollectorManager::new(10, i32::MAX as usize)?;
     let top_scores_manager = TopScoreDocCollectorManager::new(10, 1)?;
     let complete = searcher.search_with_collector_manager(query.clone(), &complete_manager)?;
@@ -550,6 +554,7 @@ fn test_random_top_docs() -> Result<()> {
     )?;
     let filtered_query: Query = filtered_query.build().into();
 
+    // Check the same two scoring modes with the filter in place.
     let complete_manager = TopScoreDocCollectorManager::new(10, i32::MAX as usize)?;
     let top_scores_manager = TopScoreDocCollectorManager::new(10, 1)?;
     let complete =

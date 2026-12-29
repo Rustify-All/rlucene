@@ -18,9 +18,11 @@
 use crate::core::index::{BytesRef, BytesRefBuilder};
 use crate::core::util::access::{ByteSource, SharedAccessVec};
 
+/// Formatting helpers for display implementations.
 pub struct ToStringUtils;
 
 impl ToStringUtils {
+  /// Formats all 16 hexadecimal digits, including leading zeros, with a `0x` prefix.
   pub fn long_hex(x: u64) -> String {
     format!("0x{x:016x}")
   }

@@ -44,8 +44,7 @@ fn test() -> Result<()> {
   conf.set_codec(TestUtil::get_default_codec());
 
   let riw = RandomIndexWriter::with_config(&mut random, dir.clone(), conf);
-  // Use LineFileDocs so we (hopefully) get most Lucene features
-  // tested, e.g. IntPoint was recently added to it:
+  // Use LineFileDocs to exercise multiple file formats, including points and DocValues.
   let mut docs = LineFileDocs::new(&mut random)?;
 
   for i in 0..100 {

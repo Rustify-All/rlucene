@@ -80,6 +80,7 @@ pub fn test_empty() -> Result<()> {
     let data_in = dir.open_input("data", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
     let meta = load_meta(&mut meta_in, 0, block_shift)?;
     let slice = data_in.random_access_slice(0, data_length)?;
+    // Constructing a reader for an empty sequence must succeed.
     DirectMonotonicReader::get_instance(&meta, slice)?;
   }
   Ok(())
@@ -176,6 +177,7 @@ pub fn test_zero_values_small_blob_shift() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let num_values = TestUtil::next_int(&mut random, 8, 1 << 20);
+  // Keep the block shift below log2(num_values) to exercise multiple all-zero blocks.
   let block_shift = TestUtil::next_int(
     &mut random,
     MIN_BLOCK_SHIFT,
@@ -205,6 +207,8 @@ pub fn test_zero_values_small_blob_shift() -> Result<()> {
     let mut meta_in = dir.open_input("meta", &IOContext::read_once_io_context()?)?;
     let data_in = dir.open_input("data", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
     let meta = load_meta(&mut meta_in, num_values as i64, block_shift)?;
+    // Even an all-zero sequence must consume its full metadata while leaving the data
+    // stream untouched.
     assert_eq!(meta_in.length()?, meta_in.get_file_pointer()?);
     meta_in.seek(0)?;
     let slice = data_in.random_access_slice(0, data_length)?;
@@ -238,8 +242,10 @@ where
     let block_shift = TestUtil::next_int(random, MIN_BLOCK_SHIFT, MAX_BLOCK_SHIFT);
     let max_num_values = 1 << 20;
     let num_values = if random.random_bool(0.5) {
+      // Allow an arbitrary length, including a partial final block.
       TestUtil::next_usize(random, 1, max_num_values)
     } else {
+      // Also cover exact multiples of the block size, including zero.
       let num_blocks = TestUtil::next_usize(random, 0, max_num_values >> block_shift);
       TestUtil::next_usize(random, 0, num_blocks) << block_shift
     };

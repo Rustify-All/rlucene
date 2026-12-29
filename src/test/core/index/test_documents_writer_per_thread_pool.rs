@@ -108,6 +108,7 @@ fn test_close_while_new_writers_locked() -> Result<()> {
   let handle = thread::spawn(move || {
     ready_clone.store(true, Ordering::SeqCst);
     let result = pool_clone.get_and_lock(&thread_iw, || queue.clone());
+    // Closing the pool should wake the blocked worker with an already-closed error.
     assert!(matches!(
       result.as_ref().map_err(LuceneError::kind),
       Err(LuceneErrorKind::AlreadyClosed(_))

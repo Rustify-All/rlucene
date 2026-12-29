@@ -36,16 +36,15 @@ use crate::core::util::{
   SharedCounter, SortState, SortableBytesRefArray,
 };
 
-/// This struct efficiently buffers numeric and binary field updates and stores
-/// terms, values, and metadata in a memory-efficient way without creating large
-/// amounts of objects.
+/// Buffers numeric and binary field updates. Compact storage for terms, values
+/// and metadata avoids allocating a separate record for every update.
 ///
 /// Update terms are stored without de-duplicating the update term. In general,
 /// we try to optimize for several use-cases. For instance, we try to use
 /// constant space for update terms field since the common case always updates
-/// on the same field. Also, for `docUpTo`, we try to optimize for the case when
-/// updates should be applied to all docs, i.e., when `docUpTo = i32::MAX`. In
-/// other cases, each update will likely have a different `docUpTo`.
+/// on the same field. Also, for `doc_upto`, we try to optimize for the case when
+/// updates should be applied to all docs, i.e., when `doc_upto = i32::MAX`. In
+/// other cases, each update will likely have a different `doc_upto`.
 ///
 /// Along the same lines, this implementation optimizes the case when all
 /// updates have a value. Lastly, if all updates share the same value for a
@@ -62,6 +61,7 @@ pub(crate) struct FieldUpdatesBuffer {
   // since by definition we store them in order.
   term_values: BytesRefArray,
   term_sort_state: Option<SortState>,
+  // The enum keeps numeric and binary storage mutually exclusive.
   values: FieldUpdateValues,
   docs_upto: smallvec::SmallVec<i32, 1>,
   has_values: Option<FixedBitSet>,
@@ -197,6 +197,7 @@ impl FieldUpdatesBuffer {
   pub(crate) fn get_max_numeric(&self) -> i64 {
     debug_assert!(self.is_numeric());
     match &self.values {
+      // A missing constant denotes a cleared value and contributes zero to the numeric bounds.
       FieldUpdateValues::ConstantNumeric(value) => value.unwrap_or(0),
       FieldUpdateValues::MixedNumeric(values) => values.max,
       _ => 0,
@@ -231,6 +232,8 @@ impl FieldUpdatesBuffer {
         })
       });
       let old_size = (fields.indices.len() <= ord).then(|| fields.size_of_fields(first_field));
+      // Even after an outlier forces per-update storage, index zero reuses the first field
+      // name. Memory accounting still charges for the field slots as they grow.
       let field_index = if first_field == field {
         0
       } else if let Some(index) = fields.other_names.iter().position(|name| name == field) {
@@ -668,21 +671,22 @@ impl<'a> BufferedUpdateIterator<'a> {
 #[derive(Default, Clone)]
 
 pub struct BufferedUpdate<'a> {
-  /// the max document ID this update should be applied to.
+  /// Exclusive upper bound on document IDs affected by this update.
   pub doc_upto: i32,
   /// a numeric value or 0 if this buffer holds binary updates.
   pub numeric_value: i64,
   /// true if this update has a value.
   pub has_value: bool,
-  /// The update terms field. This will never be None.
+  /// Field name of the term selecting the documents to update.
   pub term_field: &'a str,
-  /// The update terms value. This will never be None.
+  /// Bytes of the update term, when present.
   pub term_value: Option<BytesRef<Vec<u8>>>,
 }
 
 pub(crate) struct BorrowedBufferedUpdate<'a> {
   pub(crate) doc_upto: i32,
   pub(crate) numeric_value: i64,
+  /// Binary update value, or `None` for numeric updates or absent values.
   pub(crate) binary_value: Option<Cow<'a, [u8]>>,
   pub(crate) has_value: bool,
   pub(crate) term_field: &'a str,

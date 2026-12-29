@@ -17,6 +17,8 @@
 use crate::spatial3d::geom::geo_point::GeoPoint;
 
 /// A shape that can be inscribed in a circle on the planet's surface.
+///
+/// This API is experimental.
 pub trait GeoSizeable {
   /// The center is usually a [`GeoPoint`]. A degenerate point is its own
   /// center and can expose its coordinates through [`AsRef`].

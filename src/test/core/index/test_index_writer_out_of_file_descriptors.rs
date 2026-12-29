@@ -73,8 +73,7 @@ fn test() -> Result<()> {
       let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
 
       if cfg!(feature = "test_log_verbose") {
-        // Do this ourselves instead of relying on LTC so
-        // we see incrementing messageID:
+        // Give this writer its own output stream so verbose messages carry a distinct stream ID.
         iwc.set_info_stream(Arc::new(InfoStreamEnum::from(
           PrintStreamInfoStream::stdout(),
         )));
@@ -118,7 +117,8 @@ fn test() -> Result<()> {
       if let Some(merge_scheduler) = merge_scheduler {
         merge_scheduler.sync()?;
       }
-      // If exc hit CMS then writer will be tragically closed:
+      // A fatal merge error closes the writer, so close it here only if no tragic error was
+      // recorded.
       if w.get_tragic_exception().get().is_none() {
         w.close()?;
       }
@@ -192,8 +192,7 @@ fn test() -> Result<()> {
     }
 
     if any && reader.is_none() && random.random_bool(0.5) {
-      // Make a copy of a non-empty index so we can use
-      // it to addIndexes later:
+      // Save a nonempty index to use as a source for a later import.
       dir.as_mock().set_random_io_exception_rate_on_open(0.0);
       reader = Some(directory_reader::open(dir.clone())?);
       let copy = Arc::new(DirEnum::B(new_mock_fs_directory(
@@ -210,10 +209,8 @@ fn test() -> Result<()> {
       }
       let files_to_sync = files.into_iter().collect::<Vec<_>>();
       copy.sync(&files_to_sync)?;
-      // Have IW kiss the dir so we remove any leftover
-      // files ... we can easily have leftover files at
-      // the time we take a copy because we are holding
-      // open a reader:
+      // Open and close a writer on the copy to remove unreferenced files that a reader kept open in
+      // the original directory.
       let analyzer = MockAnalyzer::new(&mut random);
       let copy_writer = IndexWriter::new(
         copy.clone(),

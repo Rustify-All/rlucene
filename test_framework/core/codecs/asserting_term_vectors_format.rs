@@ -110,6 +110,7 @@ where
 {
   fn close(&self) -> Result<()> {
     self.in_.close()?;
+    // A second close must also succeed on the term vectors reader.
     self.in_.close()
   }
 }
@@ -332,6 +333,7 @@ where
 {
   fn close(&mut self) -> Result<()> {
     self.in_.close()?;
+    // Check that closing the term vectors writer is idempotent.
     self.in_.close()
   }
 }

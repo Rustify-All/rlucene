@@ -554,11 +554,14 @@ impl<FT: Borrow<FieldType>> IndexableField for Field<FT> {
     A: Analyzer,
   {
     if *self.field_type().index_options() == IndexOptions::None {
+      // Unindexed fields do not produce tokens.
       return Ok(None);
     }
 
     if !self.field_type().tokenized() {
       if let Some(string_value) = self.string_value()? {
+        // Building the attributes is expensive. Allocate a stream only if the previous one
+        // cannot be reused for a string.
         if !matches!(
           reuse_token_stream,
           Some(ReusedIndexingTokenStream::String(_))
@@ -577,6 +580,8 @@ impl<FT: Borrow<FieldType>> IndexableField for Field<FT> {
       }
 
       if let Some(binary_value) = self.binary_value()?.map(|v| v.into_owned()) {
+        // Binary values need their own stream and attributes. Reuse them across fields of the
+        // same kind.
         if !matches!(
           reuse_token_stream,
           Some(ReusedIndexingTokenStream::Binary(_))

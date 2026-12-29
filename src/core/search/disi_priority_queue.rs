@@ -102,6 +102,7 @@ impl DisiPriorityQueue {
   where
     S: Scorer,
   {
+    // Link this iterator in front of the existing list of ties.
     wrappers[w1_index].next = Some(w2_index);
     w1_index
   }

@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Filters and queries that extend Lucene core.
+
 pub mod common_terms_query;
 pub mod function;
 pub mod intervals;

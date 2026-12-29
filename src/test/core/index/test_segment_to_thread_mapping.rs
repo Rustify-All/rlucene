@@ -384,6 +384,7 @@ fn test_small_segments() -> Result<()> {
 
   let result_slices = do_slices(&leaf_reader_contexts, 130_000, 5, false)?;
   assert_eq!(3, result_slices.len());
+  // Two segments can share a slice even when each reaches the per-slice document limit.
   assert_eq!(2, result_slices[0].partitions.len());
   assert_eq!(260_000, result_slices[0].max_docs());
   assert_eq!(5, result_slices[1].partitions.len());
@@ -410,6 +411,7 @@ fn test_small_segments_with_partitions() -> Result<()> {
 
   let result_slices = do_slices(&leaf_reader_contexts, 130_000, 5, true)?;
   assert_eq!(3, result_slices.len());
+  // Two segments can share a slice even when each reaches the per-slice document limit.
   assert_eq!(2, result_slices[0].partitions.len());
   assert_eq!(260_000, result_slices[0].max_docs());
   assert_eq!(5, result_slices[1].partitions.len());

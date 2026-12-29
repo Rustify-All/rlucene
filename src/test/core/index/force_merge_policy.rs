@@ -14,4 +14,5 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+/// Re-exports the test policy that permits forced merges while suppressing background merges.
 pub use crate::test_framework::core::index::force_merge_policy::ForceMergePolicy;

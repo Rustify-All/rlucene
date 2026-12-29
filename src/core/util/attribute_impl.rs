@@ -20,11 +20,16 @@ use crate::core::util::error::lucene_error::Result;
 /// Attribute state that can be copied through the fallible `copy_to` contract.
 /// Implementations that need fallible cloning can implement `TryClone` rather than `Clone`.
 pub trait AttributeImpl: Attribute {
+  /// Resets every attribute supplied by this implementation to its default value.
   fn clear(&mut self);
 
+  /// Resets all supplied attributes to their values at the end of a field.
+  /// The default implementation calls [`Self::clear`].
   fn end(&mut self) {
     self.clear()
   }
   type AttributeImpl: AttributeImpl;
+  /// Copies all attribute values into `other`. The target must support every
+  /// attribute supplied by this implementation.
   fn copy_to(&self, other: &mut Self::AttributeImpl) -> Result<()>;
 }

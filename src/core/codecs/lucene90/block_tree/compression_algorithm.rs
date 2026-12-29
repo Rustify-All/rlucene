@@ -28,6 +28,7 @@ pub enum CompressionAlgorithm {
 }
 
 impl CompressionAlgorithm {
+  /// Returns the on-disk identifier of this compression algorithm.
   pub fn code(&self) -> u8 {
     match self {
       CompressionAlgorithm::NoCompression => 0x00,
@@ -36,6 +37,8 @@ impl CompressionAlgorithm {
     }
   }
 
+  /// Looks up a compression algorithm by its on-disk code. Unknown codes
+  /// return an error.
   pub fn by_code(code: u8) -> Result<Self> {
     match code {
       0x00 => Ok(CompressionAlgorithm::NoCompression),

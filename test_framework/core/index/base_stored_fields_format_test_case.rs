@@ -106,6 +106,8 @@ where
   }
 }
 
+/// Experimental tests for stored fields formats. Implement this trait on a
+/// fixture and have its `get_codec` return a codec that uses the format under test.
 pub trait BaseStoredFieldsFormatTestCase:
   BaseIndexFileFormatTestCase<Defaults = BaseStoredFieldsFormatTestCaseDefaults>
 {
@@ -157,6 +159,7 @@ pub trait BaseStoredFieldsFormatTestCase:
       docs.insert(id.clone(), doc);
 
       if random.random_range(0..50) == 17 {
+        // Occasionally change the order in which names are assigned field numbers.
         field_ids.shuffle(random);
       }
       if random.random_range(0..5) == 3 && i > 0 {
@@ -197,6 +200,7 @@ pub trait BaseStoredFieldsFormatTestCase:
     Ok(())
   }
 
+  // Retrieve stored fields in the order they were added (LUCENE-1727).
   fn test_stored_fields_order<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -232,6 +236,7 @@ pub trait BaseStoredFieldsFormatTestCase:
     Ok(())
   }
 
+  // Check the offset and length of binary stored fields (LUCENE-1219).
   fn test_binary_field_offset_length<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -283,6 +288,7 @@ pub trait BaseStoredFieldsFormatTestCase:
 
     for id in 0..num_docs {
       let (nf, answer, type_answer) = if random.random_bool(0.5) {
+        // Choose a floating-point width.
         if random.random_bool(0.5) {
           let value = random.random::<f32>();
           (
@@ -299,6 +305,7 @@ pub trait BaseStoredFieldsFormatTestCase:
           )
         }
       } else if random.random_bool(0.5) {
+        // Use an integer field in this branch.
         let value = random.random::<i32>();
         (
           StoredField::from_i32("nf", value)?,
@@ -477,6 +484,7 @@ pub trait BaseStoredFieldsFormatTestCase:
     iwc.set_max_buffered_docs(TestUtil::next_int(random, 2, 30));
     let writer = RandomIndexWriter::with_config(random, directory, iwc);
 
+    // Include empty documents to make sure they round-trip too.
     let num_docs = if random.random_bool(0.5) {
       1
     } else {
@@ -510,6 +518,7 @@ pub trait BaseStoredFieldsFormatTestCase:
     iwc.set_max_buffered_docs(TestUtil::next_int(random, 2, 30));
     let writer = RandomIndexWriter::with_config(random, directory.clone(), iwc);
 
+    // Check that cloned readers work independently.
     let num_docs = at_least(random, 1000);
     let mut doc = Document::new();
     for i in 0..num_docs {
@@ -602,9 +611,8 @@ pub trait BaseStoredFieldsFormatTestCase:
     let analyzer = MockAnalyzer::new(random);
     let mut iwc = new_index_writer_config_with_analyzer(random, analyzer)?;
     iwc.set_max_buffered_docs(TestUtil::next_int(random, 2, 30));
-    // Get another codec, other than the default: so we are merging segments across different
-    // codecs. Rust Lucene does not support SimpleText, so use the non-compressing dummy codec.
-    // TODO IMPORTANT SimpleTextCodec未实现
+    // Exercise cross-codec merges by alternating the default codec with the
+    // dummy codec, which writes stored fields without compression.
     let default_codec = iwc.get_codec().clone();
     let other_codec: Codecs = DummyCompressingCodec::new(1 << 14, 128, false, 10)?.into();
     let mut using_other_codec = false;
@@ -651,7 +659,7 @@ pub trait BaseStoredFieldsFormatTestCase:
         )?);
       }
       writer.add_document(random, doc)?;
-      // TODO IMPORTANT SimpleTextCodec未实现
+      // Occasionally reopen the writer so later segments use the other codec.
       if random.random_bool(0.5) && i % (data.len() / 10) == 0 {
         writer.close(random)?;
         let analyzer = MockAnalyzer::new(random);
@@ -676,6 +684,7 @@ pub trait BaseStoredFieldsFormatTestCase:
       )?;
     }
 
+    // Force merges with deletions still present.
     writer.force_merge(random, 2)?;
     writer.commit(random)?;
 
@@ -809,12 +818,15 @@ pub trait BaseStoredFieldsFormatTestCase:
   where
     R: Rng + ?Sized,
   {
+    // These stored documents are much larger than a chunk. Use a filesystem directory so the large
+    // fields need not all stay in memory (LUCENE-4484).
     let dir = new_fs_directory(random, create_temp_dir_with_prefix("testBigDocuments")?)?;
     let analyzer = MockAnalyzer::new(random);
     let mut iwc = new_index_writer_config_with_analyzer(random, analyzer)?;
     iwc.set_max_buffered_docs(TestUtil::next_int(random, 2, 30));
     let writer = RandomIndexWriter::with_config(random, dir.clone(), iwc);
 
+    // Compare an empty document, many small fields and a single very large field.
     let mut empty_doc = Document::new();
     let mut big_doc1 = Document::new();
     let mut big_doc2 = Document::new();
@@ -866,6 +878,7 @@ pub trait BaseStoredFieldsFormatTestCase:
     }
 
     writer.commit(random)?;
+    // Check that oversized documents survive merging.
     writer.force_merge(random, 1)?;
 
     let reader = self.maybe_wrap_with_merging_reader(directory_reader::open(dir.clone())?)?;
@@ -949,7 +962,7 @@ pub trait BaseStoredFieldsFormatTestCase:
       let iw = IndexWriter::new(dir.clone(), IndexWriterConfig::new()?)?;
       let mut doc = Document::new();
       for j in 0..10 {
-        // Add fields where name=value (e.g. 3=3) so we can detect if stuff gets screwed up.
+        // Use each field's name as its value so a field mix-up is visible after merging.
         doc.add(StringField::from_string(
           j.to_string(),
           j.to_string(),
@@ -1175,6 +1188,7 @@ pub trait BaseStoredFieldsFormatTestCase:
     IOUtils::use_or_suppress_result(close_result, dir.close())
   }
 
+  /// Uses realistic documents, which usually compress better than random data.
   fn test_line_file_docs<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,

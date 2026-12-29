@@ -56,7 +56,9 @@ pub struct Tessellator {
 }
 
 type NodeId = usize;
+// Use the vertex count as a heuristic for switching to Morton order.
 const VERTEX_THRESHOLD: isize = 80;
+/// Tracks the triangulation phase across polygon splits without recursive calls.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum State {
   Init,
@@ -106,6 +108,7 @@ impl Tessellator {
         WindingOrder::Cw,
       )?
       .ok_or_else(|| LuceneError::illegal_argument("Malformed shape detected in Tessellator!"))?;
+    // A shell that loops back after one or two vertices cannot form a triangle.
     if outer_node == mesh.nodes[outer_node].next
       || outer_node == mesh.nodes[mesh.nodes[outer_node].next].next
     {
@@ -113,6 +116,7 @@ impl Tessellator {
         "at least three non-collinear points required",
       ));
     }
+    // Bridge the holes to the shell before triangulating the resulting ring.
     if polygon.num_holes() > 0 {
       outer_node = mesh.eliminate_holes(polygon, outer_node)?;
     }
@@ -181,6 +185,7 @@ impl Tessellator {
         WindingOrder::Cw,
       )?
       .ok_or_else(|| LuceneError::illegal_argument("Malformed shape detected in Tessellator!"))?;
+    // A shell that loops back after one or two vertices cannot form a triangle.
     if outer_node == mesh.nodes[outer_node].next
       || outer_node == mesh.nodes[mesh.nodes[outer_node].next].next
     {
@@ -188,6 +193,7 @@ impl Tessellator {
         "at least three non-collinear points required",
       ));
     }
+    // Bridge the holes to the shell before triangulating the resulting ring.
     if polygon.num_holes() > 0 {
       outer_node = mesh.eliminate_holes_xy(polygon, outer_node)?;
     }
@@ -260,7 +266,7 @@ impl Tessellator {
       last_node = Some(self.nodes[last].next);
     }
 
-    // Return the last node in the doubly-linked list.
+    // Filter the ring starting at the last inserted vertex and return a surviving node, if any.
     Ok(last_node.map(|last| self.filter_points(last, None)))
   }
 
@@ -280,7 +286,7 @@ impl Tessellator {
         node_index,
         WindingOrder::Ccw,
       )?;
-      // Determine if the resulting hole polygon was successful.
+      // Only a nonempty hole list can supply a bridge vertex.
       if let Some(list) = list {
         // Add the leftmost vertex of the hole.
         let left_most = self.fetch_leftmost(list);
@@ -351,7 +357,7 @@ impl Tessellator {
 
     // Process holes from left to right.
     for (hole_node, hole) in hole_list {
-      // Eliminate hole triangles from the result set.
+      // Use the hole's bounds to find a connection to the outer ring before triangulation.
       let (hole_min_x, hole_max_x, hole_min_y, hole_max_y) = match hole {
         Hole::LatLon(poly) => (poly.min_lon, poly.max_lon, poly.min_lat, poly.max_lat),
         Hole::XY(poly) => (
@@ -367,7 +373,7 @@ impl Tessellator {
       // Filter the new polygon.
       outer_node = self.filter_points(outer_node, Some(self.nodes[outer_node].next));
     }
-    // Return a pointer to the list.
+    // Return the index of a vertex on the updated outer ring.
     outer_node
   }
 
@@ -666,6 +672,8 @@ impl Tessellator {
         let prev = &self.nodes[prev_node];
         let ear = &self.nodes[curr_ear];
         let next = &self.nodes[next_node];
+        // A reflex or collinear corner cannot be clipped as an ear. Test the other vertices
+        // only for a convex candidate.
         let is_reflex = area(
           prev.get_x(),
           prev.get_y(),
@@ -679,6 +687,7 @@ impl Tessellator {
           let ab_from_polygon = prev.is_next_edge_from_polygon;
           let bc_from_polygon = ear.is_next_edge_from_polygon;
           let ca_from_polygon = self.is_edge_from_polygon(prev_node, next_node, morton_optimized);
+          // Emit the triangle before unlinking its ear from the ring.
           tessellation.push(Triangle::new(
             prev,
             ab_from_polygon,
@@ -723,6 +732,8 @@ impl Tessellator {
                     Some(curr_ear),
                     tessellation,
                   )?;
+                  // No split could triangulate the remaining ring. Returning the triangles
+                  // collected so far would silently lose part of the shape.
                   return Err(LuceneError::illegal_argument(
                     "Unable to Tessellate shape. Possible malformed shape detected.",
                   ));
@@ -788,6 +799,8 @@ impl Tessellator {
     let min_ty = prev.y.min(ear.y).min(next.y) ^ i32::MIN;
     let max_tx = prev.x.max(ear.x).max(next.x) ^ i32::MIN;
     let max_ty = prev.y.max(ear.y).max(next.y) ^ i32::MIN;
+    // Restrict the search for other vertices inside the ear to the Morton range of its bounding
+    // box.
     let min_z = BitUtil::interleave(min_tx, min_ty) as u64;
     let max_z = BitUtil::interleave(max_tx, max_ty) as u64;
     let inside = |node: NodeId| {
@@ -883,6 +896,8 @@ impl Tessellator {
         // This call is expensive so do it last.
         && !self.is_intersecting_polygon(a, av.get_x(), av.get_y(), bv.get_x(), bv.get_y())
       {
+        // Use the stored boundary flag for adjacent vertices and check the original polygon for
+        // other edges.
         let ab = if av.next == node {
           av.is_next_edge_from_polygon
         } else {
@@ -901,6 +916,7 @@ impl Tessellator {
         // Both insertions are observable in the tessellation and in monitor callbacks.
         tessellation.push(Triangle::new(av, ab, curr, bc, bv, ca));
         tessellation.push(Triangle::new(av, ab, curr, bc, bv, ca));
+        // Unlink both vertices involved in the local intersection.
         self.remove_node(node, ca);
         self.remove_node(self.nodes[node].next, ca);
         start_node = b;
@@ -932,11 +948,13 @@ impl Tessellator {
         if self.nodes[search_node].idx != self.nodes[diagonal].idx
           && self.is_valid_diagonal(search_node, diagonal)
         {
+          // Split the ring along the valid diagonal.
           let mut split_node = self.split_polygon(
             search_node,
             diagonal,
             self.is_edge_from_polygon(search_node, diagonal, morton_optimized),
           );
+          // Filter both rings near the new diagonal before clipping their ears.
           search_node = self.filter_points(search_node, Some(self.nodes[search_node].next));
           split_node = self.filter_points(split_node, Some(self.nodes[split_node].next));
           // Attempt to earcut both of the resulting polygons.
@@ -962,6 +980,7 @@ impl Tessellator {
             depth,
           )?;
           Self::notify_monitor_split_end(depth, monitor);
+          // Both pieces have been triangulated, so stop searching for a diagonal.
           return Ok(true);
         }
         diagonal = self.nodes[diagonal].next;
@@ -975,6 +994,7 @@ impl Tessellator {
     Ok(self.signed_area(start, start) == 0.0)
   }
 
+  /// Checks whether the edge from `a` to `b` overlaps a polygon edge.
   fn check_intersection(&self, a: NodeId, is_morton: bool) -> Result<()> {
     let mut next = self.nodes[a].next;
     loop {
@@ -1007,6 +1027,7 @@ impl Tessellator {
     let min_ty = av.y.min(bv.y) ^ i32::MIN;
     let max_tx = av.x.max(bv.x) ^ i32::MIN;
     let max_ty = av.y.max(bv.y) ^ i32::MIN;
+    // Limit intersection checks to the Morton range of the edge's bounding box.
     let min_z = BitUtil::interleave(min_tx, min_ty) as u64;
     let max_z = BitUtil::interleave(max_tx, max_ty) as u64;
 
@@ -1139,6 +1160,7 @@ impl Tessellator {
     let min_ty = av.y.min(bv.y) ^ i32::MIN;
     let max_tx = av.x.max(bv.x) ^ i32::MIN;
     let max_ty = av.y.max(bv.y) ^ i32::MIN;
+    // Search the Morton range of this edge for a polygon segment containing both endpoints.
     let min_z = BitUtil::interleave(min_tx, min_ty) as u64;
     let max_z = BitUtil::interleave(max_tx, max_ty) as u64;
 
@@ -1322,7 +1344,9 @@ impl Tessellator {
       && !self.is_intersecting_polygon(a, av.get_x(), av.get_y(), bv.get_x(), bv.get_y())
   }
 
+  /// Determines whether the polygon from the start node to the end node runs clockwise.
   fn is_cw_polygon(&self, start: NodeId, end: NodeId) -> bool {
+    // The ring must wind clockwise for this test.
     self.signed_area(start, end) < 0.0
   }
 
@@ -1332,6 +1356,7 @@ impl Tessellator {
     let mut winding_sum = 0.0;
     loop {
       let node = &self.nodes[next];
+      // Accumulate signed triangle areas about the endpoint to determine the winding.
       winding_sum += area(
         node.get_x(),
         node.get_y(),
@@ -1486,11 +1511,14 @@ impl Tessellator {
     self.sort_by_morton(start);
   }
 
+  /// Links the polygon nodes in Morton (Z-order) sequence.
   fn sort_by_morton(&mut self, start: NodeId) {
     let last = expect_invariant!(
       self.nodes[start].previous_z,
       "the unsorted Z links form a ring"
     );
+    // Open the circular Z links into a list before sorting by Morton code. Leave the polygon
+    // links intact.
     self.nodes[last].next_z = None;
     self.nodes[start].previous_z = None;
     self.tatham_sort(Some(start));
@@ -1546,6 +1574,7 @@ impl Tessellator {
           self.nodes[e].previous_z = tail;
           tail = Some(e);
         }
+        // Both runs have advanced by up to in_size nodes. Start the next merge at q.
         p = q;
       }
       let last = expect_invariant!(tail, "a nonempty ring produces at least one merge");
@@ -1582,6 +1611,7 @@ impl Tessellator {
             next.get_y(),
           ) == 0.0)
       {
+        // Remove the redundant node and retain the preceding edge's boundary flag.
         self.remove_node(node, prev.is_next_edge_from_polygon);
         end = prev_node;
         node = end;
@@ -1789,15 +1819,20 @@ impl Tessellator {
 struct Node {
   // Copies made by split_polygon retain the original vertex's index.
   idx: usize,
+  // Preserve the original coordinates for geometric tests.
   raw_x: f64,
   raw_y: f64,
+  // Encoded coordinates supply the interleaved bits for Morton ordering.
   x: i32,
   y: i32,
   morton: u64,
+  // Previous and next nodes in polygon order.
   previous: NodeId,
   next: NodeId,
+  // These links follow Morton order independently of the polygon ring.
   previous_z: Option<NodeId>,
   next_z: Option<NodeId>,
+  // Distinguish a boundary edge from a diagonal introduced during triangulation.
   is_next_edge_from_polygon: bool,
 }
 

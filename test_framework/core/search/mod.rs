@@ -14,6 +14,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Support for testing search components.
+//!
+//! `QueryUtils` provides helpers for testing query implementations.
+//! `ShardSearchingTestBase` supports simulations of distributed search in Lucene.
+
 pub mod asserting_bulk_scorer;
 pub(crate) mod asserting_collector;
 pub(crate) mod asserting_index_searcher;

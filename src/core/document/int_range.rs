@@ -34,28 +34,24 @@ use crate::core::util::number::Number;
 use crate::core::util::numeric_utils::NumericUtils;
 use std::borrow::Cow;
 use std::fmt;
-/// An indexed Integer Range field.
-///
-/// This field indexes dimensional ranges defined as min/max pairs. It supports up to a maximum of
-/// 4 dimensions (indexed as 8 numeric values). With 1 dimension representing a single integer range,
-/// 2 dimensions representing a bounding box, 3 dimensions a bounding cube, and 4 dimensions a
-/// tesseract.
-///
-/// Multiple values for the same field in one document is supported, and open ended ranges can be
-/// defined using `i32::MIN` and `i32::MAX`.
-///
-/// This field defines the following static factory methods for common search operations over
-/// integer ranges:
-///
-/// - [`IntRange::new_intersects_query`] matches ranges that intersect the defined search range.
-/// - [`IntRange::new_within_query`] matches ranges that are within the defined search range.
-/// - [`IntRange::new_contains_query`] matches ranges that contain the defined search range.
+/// Each `i32` range bound occupies 4 bytes.
 pub const BYTES: usize = std::mem::size_of::<i32>();
+
+/// Indexes up to four dimensions of `i32` ranges as pairs of lower and upper
+/// bounds. One dimension describes an interval, two a rectangle, three a box
+/// and four a hyperrectangle represented by eight numbers.
+///
+/// A document can have several ranges for the same field. Use `i32::MIN`
+/// or `i32::MAX` for an open end. Choose [`Self::new_intersects_query`],
+/// [`Self::new_within_query`], [`Self::new_contains_query`] or
+/// [`Self::new_crosses_query`] for the required spatial relation.
 pub struct IntRange {
   parent_field: Field,
 }
 
 impl IntRange {
+  /// Creates a field from one to four lower and upper bounds. Both inputs
+  /// must have the same length and each minimum must be at most its maximum.
   /// Lower and upper bounds may independently use arrays, vectors, or slices.
   pub fn new<T, L, U>(name: T, min: L, max: U) -> Result<Self>
   where
@@ -70,6 +66,7 @@ impl IntRange {
     Ok(IntRange { parent_field })
   }
 
+  /// Configures two indexed point dimensions for each range dimension.
   fn get_type(dimensions: usize) -> Result<FieldType> {
     if dimensions > 4 {
       return Err(LuceneError::illegal_argument(
@@ -77,6 +74,7 @@ impl IntRange {
       ));
     }
     let mut ft = FieldType::new();
+    // Each logical dimension contributes two point dimensions, one per bound.
     ft.set_dimensions(dimensions * 2, BitUtil::INT_BYTES)?;
     ft.freeze();
     Ok(ft)
@@ -122,6 +120,8 @@ impl IntRange {
     verify_and_encode(min, max, bytes)
   }
 
+  /// Returns the lower bound at the zero-based dimension index.
+  /// An index outside the range of dimensions returns an error.
   pub fn get_min(&self, dimension: usize) -> Result<i32> {
     CoreHelper::check_index(
       dimension,
@@ -135,6 +135,8 @@ impl IntRange {
     }
   }
 
+  /// Returns the upper bound at the zero-based dimension index.
+  /// An index outside the range of dimensions returns an error.
   pub fn get_max(&self, dimension: usize) -> Result<i32> {
     CoreHelper::check_index(
       dimension,
@@ -351,6 +353,7 @@ impl fmt::Display for IntRange {
   }
 }
 
+/// Checks that both slices describe the same one to four dimensions.
 fn check_args(min: &[i32], max: &[i32]) -> Result<()> {
   if min.is_empty() || max.is_empty() {
     return Err(LuceneError::illegal_argument(
@@ -370,6 +373,7 @@ fn check_args(min: &[i32], max: &[i32]) -> Result<()> {
   Ok(())
 }
 
+/// Encodes the lower and upper bounds in sortable byte order.
 pub fn encode(min: &[i32], max: &[i32]) -> Result<Vec<u8>> {
   check_args(min, max)?;
   let mut b = vec![0u8; BitUtil::INT_BYTES * 2 * min.len()];
@@ -377,6 +381,9 @@ pub fn encode(min: &[i32], max: &[i32]) -> Result<Vec<u8>> {
   Ok(b)
 }
 
+/// Checks that each minimum is at most its maximum and encodes the bounds
+/// in sortable order. In four dimensions the layout is
+/// `min1 min2 min3 min4 max1 max2 max3 max4`, with four bytes per bound.
 pub(crate) fn verify_and_encode(min: &[i32], max: &[i32], bytes: &mut [u8]) -> Result<()> {
   let n = min.len();
   let mut i = 0;
@@ -412,11 +419,13 @@ fn encode_dimension(value: i32, dest: &mut [u8], offset: usize) {
   NumericUtils::int_to_sortable_bytes(value, dest, offset)
 }
 
+/// Decodes one lower bound from the first half of the packed range.
 fn decode_min(bytes: &[u8], dimension: usize) -> i32 {
   let offset = dimension * BitUtil::INT_BYTES;
   NumericUtils::sortable_bytes_to_int(bytes, offset)
 }
 
+/// Decodes one upper bound from the second half of the packed range.
 fn decode_max(bytes: &[u8], dimension: usize) -> i32 {
   let offset = bytes.len() / 2 + dimension * BitUtil::INT_BYTES;
   NumericUtils::sortable_bytes_to_int(bytes, offset)

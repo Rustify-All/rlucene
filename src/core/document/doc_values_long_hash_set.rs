@@ -47,6 +47,7 @@ impl DocValuesLongHashSet {
     let mask = table_size - 1;
     let mut has_missing_value = false;
     let mut size = 0;
+    // Track the previous value only to check that the input is sorted.
     let mut previous_value = i64::MIN;
     for &value in values {
       if value == MISSING {
@@ -91,6 +92,7 @@ impl DocValuesLongHashSet {
         table[i] = l;
         return true;
       } else if v == l {
+        // A previous insertion already claimed this key.
         return false;
       }
       i = (i + 1) & mask;

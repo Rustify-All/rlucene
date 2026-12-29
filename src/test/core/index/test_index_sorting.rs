@@ -345,6 +345,7 @@ fn test_basic_string() -> Result<()> {
     BytesRef::from_string("zzz"),
   ));
   writer.add_document(doc)?;
+  // Commit partway through so force_merge must combine separate segments and sort across them.
   writer.commit()?;
 
   let mut doc = Document::new();
@@ -405,6 +406,7 @@ fn test_basic_multi_valued_string() -> Result<()> {
     BytesRef::from_string("zzz"),
   ));
   writer.add_document(doc)?;
+  // Commit partway through so force_merge must combine separate segments and sort across them.
   writer.commit()?;
 
   let mut doc = Document::new();
@@ -480,8 +482,10 @@ fn test_missing_string_first() -> Result<()> {
       BytesRef::from_string("zzz"),
     ));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     writer.add_document(Document::new())?;
     writer.commit()?;
 
@@ -508,6 +512,7 @@ fn test_missing_string_first() -> Result<()> {
       let ord_value = values.ord_value()?;
       assert_eq!("mmm", values.lookup_ord(ord_value)?.utf8_to_string()?);
     } else {
+      // The missing value sorts first, so the iterator skips document 0.
       assert_eq!(1, values.next_doc()?);
       let ord_value = values.ord_value()?;
       assert_eq!("mmm", values.lookup_ord(ord_value)?.utf8_to_string()?);
@@ -555,8 +560,10 @@ fn test_missing_multi_valued_string_first() -> Result<()> {
       BytesRef::from_string("zzzd"),
     ));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     let mut doc = Document::new();
     doc.add(NumericDocValuesField::new("id", 1));
     writer.add_document(doc)?;
@@ -631,8 +638,10 @@ fn test_missing_string_last() -> Result<()> {
       BytesRef::from_string("zzz"),
     ));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     writer.add_document(Document::new())?;
     writer.commit()?;
 
@@ -704,8 +713,10 @@ fn test_missing_multi_valued_string_last() -> Result<()> {
       BytesRef::from_string("zzzd"),
     ));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     let mut doc = Document::new();
     doc.add(NumericDocValuesField::new("id", 3));
     writer.add_document(doc)?;
@@ -773,6 +784,7 @@ fn test_basic_long() -> Result<()> {
   let mut doc = Document::new();
   doc.add(NumericDocValuesField::new("foo", 18));
   writer.add_document(doc)?;
+  // Commit partway through so force_merge must combine separate segments and sort across them.
   writer.commit()?;
 
   let mut doc = Document::new();
@@ -826,6 +838,7 @@ fn test_basic_multi_valued_long() -> Result<()> {
   doc.add(SortedNumericDocValuesField::new("foo", 18));
   doc.add(SortedNumericDocValuesField::new("foo", 35));
   writer.add_document(doc)?;
+  // Commit partway through so force_merge must combine separate segments and sort across them.
   writer.commit()?;
 
   let mut doc = Document::new();
@@ -881,8 +894,10 @@ fn test_missing_long_first() -> Result<()> {
     let mut doc = Document::new();
     doc.add(NumericDocValuesField::new("foo", 18));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     writer.add_document(Document::new())?;
     writer.commit()?;
 
@@ -904,6 +919,7 @@ fn test_missing_long_first() -> Result<()> {
       assert_eq!(1, values.next_doc()?);
       assert_eq!(7_i64, values.long_value()?);
     } else {
+      // The missing value sorts first, so the iterator skips document 0.
       assert_eq!(1, values.next_doc()?);
       assert_eq!(7_i64, values.long_value()?);
 
@@ -940,8 +956,10 @@ fn test_missing_multi_valued_long_first() -> Result<()> {
     doc.add(SortedNumericDocValuesField::new("foo", 18));
     doc.add(SortedNumericDocValuesField::new("foo", 27));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     let mut doc = Document::new();
     doc.add(NumericDocValuesField::new("id", 1));
     writer.add_document(doc)?;
@@ -1006,8 +1024,10 @@ fn test_missing_long_last() -> Result<()> {
     let mut doc = Document::new();
     doc.add(NumericDocValuesField::new("foo", 18));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     writer.add_document(Document::new())?;
     writer.commit()?;
 
@@ -1023,6 +1043,7 @@ fn test_missing_long_last() -> Result<()> {
     let mut values = leaf.get_numeric_doc_values("foo")?.unwrap();
 
     if reverse {
+      // The missing value sorts first, so the iterator skips document 0.
       assert_eq!(1, values.next_doc()?);
       assert_eq!(18_i64, values.long_value()?);
 
@@ -1066,8 +1087,10 @@ fn test_missing_multi_valued_long_last() -> Result<()> {
     doc.add(SortedNumericDocValuesField::new("foo", 18));
     doc.add(SortedNumericDocValuesField::new("foo", 65));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     let mut doc = Document::new();
     doc.add(NumericDocValuesField::new("id", 3));
     writer.add_document(doc)?;
@@ -1130,6 +1153,7 @@ fn test_basic_int() -> Result<()> {
   let mut doc = Document::new();
   doc.add(NumericDocValuesField::new("foo", 18));
   writer.add_document(doc)?;
+  // Commit partway through so force_merge must combine separate segments and sort across them.
   writer.commit()?;
 
   let mut doc = Document::new();
@@ -1183,6 +1207,7 @@ fn test_basic_multi_valued_int() -> Result<()> {
   doc.add(SortedNumericDocValuesField::new("foo", 18));
   doc.add(SortedNumericDocValuesField::new("foo", 34));
   writer.add_document(doc)?;
+  // Commit partway through so force_merge must combine separate segments and sort across them.
   writer.commit()?;
 
   let mut doc = Document::new();
@@ -1240,8 +1265,10 @@ fn test_missing_int_first() -> Result<()> {
     let mut doc = Document::new();
     doc.add(NumericDocValuesField::new("foo", 18));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     writer.add_document(Document::new())?;
     writer.commit()?;
 
@@ -1299,8 +1326,10 @@ fn test_missing_multi_valued_int_first() -> Result<()> {
     doc.add(SortedNumericDocValuesField::new("foo", 18));
     doc.add(SortedNumericDocValuesField::new("foo", 187667));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     let mut doc = Document::new();
     doc.add(NumericDocValuesField::new("id", 1));
     writer.add_document(doc)?;
@@ -1366,8 +1395,10 @@ fn test_missing_int_last() -> Result<()> {
     let mut doc = Document::new();
     doc.add(NumericDocValuesField::new("foo", 18));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     writer.add_document(Document::new())?;
     writer.commit()?;
 
@@ -1383,6 +1414,7 @@ fn test_missing_int_last() -> Result<()> {
     let mut values = leaf.get_numeric_doc_values("foo")?.unwrap();
 
     if reverse {
+      // The missing value sorts first, so the iterator skips document 0.
       assert_eq!(1, values.next_doc()?);
       assert_eq!(18_i64, values.long_value()?);
 
@@ -1426,8 +1458,10 @@ fn test_missing_multi_valued_int_last() -> Result<()> {
     doc.add(SortedNumericDocValuesField::new("foo", 18));
     doc.add(SortedNumericDocValuesField::new("foo", 6372));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     let mut doc = Document::new();
     doc.add(NumericDocValuesField::new("id", 3));
     writer.add_document(doc)?;
@@ -1489,6 +1523,7 @@ fn test_basic_double() -> Result<()> {
   let mut doc = Document::new();
   doc.add(DoubleDocValuesField::new("foo", 18.0));
   writer.add_document(doc)?;
+  // Commit partway through so force_merge must combine separate segments and sort across them.
   writer.commit()?;
 
   let mut doc = Document::new();
@@ -1547,6 +1582,7 @@ fn test_basic_multi_valued_double() -> Result<()> {
     NumericUtils::double_to_sortable_long(27.0),
   ));
   writer.add_document(doc)?;
+  // Commit partway through so force_merge must combine separate segments and sort across them.
   writer.commit()?;
 
   let mut doc = Document::new();
@@ -1615,8 +1651,10 @@ fn test_missing_double_first() -> Result<()> {
     let mut doc = Document::new();
     doc.add(DoubleDocValuesField::new("foo", 18.0));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     writer.add_document(Document::new())?;
     writer.commit()?;
 
@@ -1681,8 +1719,10 @@ fn test_missing_multi_valued_double_first() -> Result<()> {
       NumericUtils::double_to_sortable_long(18.76),
     ));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     let mut doc = Document::new();
     doc.add(NumericDocValuesField::new("id", 1));
     writer.add_document(doc)?;
@@ -1754,8 +1794,10 @@ fn test_missing_double_last() -> Result<()> {
     let mut doc = Document::new();
     doc.add(DoubleDocValuesField::new("foo", 18.0));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     writer.add_document(Document::new())?;
     writer.commit()?;
 
@@ -1820,8 +1862,10 @@ fn test_missing_multi_valued_double_last() -> Result<()> {
       NumericUtils::double_to_sortable_long(8262.0),
     ));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     let mut doc = Document::new();
     doc.add(NumericDocValuesField::new("id", 3));
     writer.add_document(doc)?;
@@ -1889,6 +1933,7 @@ fn test_basic_float() -> Result<()> {
   let mut doc = Document::new();
   doc.add(FloatDocValuesField::new("foo", 18.0));
   writer.add_document(doc)?;
+  // Commit partway through so force_merge must combine separate segments and sort across them.
   writer.commit()?;
 
   let mut doc = Document::new();
@@ -1948,6 +1993,7 @@ fn test_basic_multi_valued_float() -> Result<()> {
     NumericUtils::float_to_sortable_int(29.0) as i64,
   ));
   writer.add_document(doc)?;
+  // Commit partway through so force_merge must combine separate segments and sort across them.
   writer.commit()?;
 
   let mut doc = Document::new();
@@ -2012,8 +2058,10 @@ fn test_missing_float_first() -> Result<()> {
     let mut doc = Document::new();
     doc.add(FloatDocValuesField::new("foo", 18.0));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     writer.add_document(Document::new())?;
     writer.commit()?;
 
@@ -2078,8 +2126,10 @@ fn test_missing_multi_valued_float_first() -> Result<()> {
       NumericUtils::float_to_sortable_int(726.0) as i64,
     ));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     let mut doc = Document::new();
     doc.add(NumericDocValuesField::new("id", 1));
     writer.add_document(doc)?;
@@ -2151,8 +2201,10 @@ fn test_missing_float_last() -> Result<()> {
     let mut doc = Document::new();
     doc.add(FloatDocValuesField::new("foo", 18.0));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     writer.add_document(Document::new())?;
     writer.commit()?;
 
@@ -2217,8 +2269,10 @@ fn test_missing_multi_valued_float_last() -> Result<()> {
       NumericUtils::float_to_sortable_int(18.0) as i64,
     ));
     writer.add_document(doc)?;
+    // Commit partway through so force_merge must combine separate segments and sort across them.
     writer.commit()?;
 
+    // Omit the primary sort value for this document.
     let mut doc = Document::new();
     doc.add(NumericDocValuesField::new("id", 3));
     writer.add_document(doc)?;
@@ -2308,6 +2362,7 @@ fn test_random1() -> Result<()> {
     }
   }
 
+  // Check each segment's sort order independently.
   let reader = directory_reader::open_from_writer(&writer)?;
   let irc = (&reader).get_context()?;
   for ctx in irc.leaves()? {
@@ -2334,6 +2389,7 @@ fn test_random1() -> Result<()> {
     }
   }
 
+  // Verify that stored fields still correspond to the same documents after sorting.
   let mut stored_fields = reader.stored_fields()?;
   let searcher = new_searcher_with_reader(reader)?;
 
@@ -2404,6 +2460,7 @@ fn test_multi_valued_random1() -> Result<()> {
   }
 
   let reader = directory_reader::open_from_writer(&writer)?;
+  // Verify that stored fields still correspond to the same documents after sorting.
   let mut stored_fields = reader.stored_fields()?;
   let searcher = new_searcher_with_reader(reader)?;
 
@@ -2434,6 +2491,7 @@ fn test_multi_valued_random1() -> Result<()> {
   Ok(())
 }
 
+// Exercise deletes that arrive during a merge and must follow the reordered document IDs.
 #[test]
 fn test_concurrent_updates() -> Result<()> {
   let mut random = random();
@@ -2477,6 +2535,7 @@ fn test_concurrent_updates() -> Result<()> {
 
           match thread_random.random_range(0..10) {
             0 | 1 => {
+              // Reopen an NRT reader during the updates.
               directory_reader::open_from_writer(writer)?.close()?;
             },
             2 => {
@@ -2522,6 +2581,7 @@ fn test_concurrent_updates() -> Result<()> {
   writer.close()?;
   Ok(())
 }
+// DocValues updates must leave the fields that define the index sort unchanged.
 #[test]
 fn test_bad_dv_update() -> Result<()> {
   let mut random = random();
@@ -2577,6 +2637,7 @@ fn test_bad_dv_update() -> Result<()> {
   Ok(())
 }
 
+// Exercise DocValues updates that must be remapped while segments are merging.
 #[test]
 fn test_concurrent_dv_updates() -> Result<()> {
   let mut random = random();
@@ -2632,6 +2693,7 @@ fn test_concurrent_dv_updates() -> Result<()> {
 
           match thread_random.random_range(0..10) {
             0 | 1 => {
+              // Reopen an NRT reader during the updates.
               directory_reader::open_from_writer(writer)?.close()?;
             },
             2 => {
@@ -2795,6 +2857,7 @@ where
   let mut iwc = new_index_writer_config_with_analyzer(random, analyzer)?;
   let use_prefix_sort = random.random_bool(0.5);
   if use_prefix_sort {
+    // Sorting by a prefix of the source sort is compatible with the existing order.
     iwc.set_index_sort(Sort::with_fields(vec![SortField::new(
       Some("foo"),
       SortFieldType::Long,
@@ -2893,6 +2956,7 @@ fn test_bad_sort() -> Result<()> {
 
   Ok(())
 }
+// Reopening an index with a different sort must fail.
 #[test]
 fn test_illegal_change_sort() -> Result<()> {
   let mut random = random();
@@ -3137,12 +3201,15 @@ fn test_random2() -> Result<()> {
     docs.push(doc);
   }
 
+  // Give both randomized writers the same seed so they make the same choices.
   let seed = random.random::<u64>();
   let analyzer_seed = random.random::<u64>();
 
+  // Feed the reference writer documents in ID order.
   let dir1 = new_fs_directory(&mut random, create_temp_dir()?)?;
 
   let mut random1 = StdRng::seed_from_u64(seed);
+  // Keep the raw length of the norms field to check its association with each document.
   let indexing_similarity_iwc1 = NormsSimilarity::new(get_default_similarity().as_ref().clone());
   let mut iwc1 =
     crate::test_framework::core::util::lucene_test_case::new_index_writer_config_with_analyzer(
@@ -3156,9 +3223,11 @@ fn test_random2() -> Result<()> {
     w1.add_document_with_similarity(&mut random1, doc, &indexing_similarity_iwc1)?;
   }
 
+  // Shuffle the input to the second writer and let the index sort recover the reference order.
   let dir2 = new_fs_directory(&mut random, create_temp_dir()?)?;
 
   let mut random2 = StdRng::seed_from_u64(seed);
+  // Use the same norms computation on the shuffled input.
   let indexing_similarity_iwc2 = NormsSimilarity::new(get_default_similarity().as_ref().clone());
   let mut iwc2 =
     crate::test_framework::core::util::lucene_test_case::new_index_writer_config_with_analyzer(
@@ -3177,6 +3246,7 @@ fn test_random2() -> Result<()> {
   let commit_at_count = TestUtil::next_int(&mut random, 1, num_docs - 1);
   for (count, doc) in docs.iter_mut().enumerate() {
     if count as i32 == commit_at_count {
+      // Commit before the last document so that the forced merge has work to do.
       w2.commit(&mut random2)?;
     }
     w2.add_document_with_similarity(&mut random2, doc, &indexing_similarity_iwc2)?;
@@ -3296,12 +3366,14 @@ fn random_index_sort_field<R: Rng + ?Sized>(random: &mut R) -> Result<SortFieldE
 }
 
 fn random_sort<R: Rng + ?Sized>(random: &mut R) -> Result<Sort> {
+  // Use at least one random key in addition to the ID.
   let num_fields = random.random_range(2..=4);
   let mut sort_fields = Vec::with_capacity(num_fields);
   for _ in 0..(num_fields - 1) {
     sort_fields.push(random_index_sort_field(random)?);
   }
 
+  // Break ties deterministically by document ID.
   sort_fields.push(SortField::new(Some("id"), SortFieldType::Int)?.into());
   Sort::with_fields(sort_fields)
 }
@@ -3408,6 +3480,7 @@ impl RandomDoc {
     Ok(doc)
   }
 }
+// Compare index-time sorting with sorting the same documents at search time.
 #[test]
 fn test_random3() -> Result<()> {
   let mut random = random();
@@ -3415,11 +3488,13 @@ fn test_random3() -> Result<()> {
 
   let sort = Arc::new(random_sort(&mut random)?);
 
+  // Sort only at search time in the reference index.
   let dir1 = new_fs_directory(&mut random, create_temp_dir()?)?;
   let analyzer1 = MockAnalyzer::new(&mut random);
   let iwc1 = new_index_writer_config_with_analyzer(&mut random, analyzer1)?;
   let w1 = IndexWriter::new(dir1.clone(), iwc1)?;
 
+  // Apply the sort while indexing the second copy.
   let dir2 = new_fs_directory(&mut random, create_temp_dir()?)?;
   let analyzer2 = MockAnalyzer::new(&mut random);
   let mut iwc2 = new_index_writer_config_with_analyzer(&mut random, analyzer2)?;
@@ -3783,6 +3858,7 @@ fn test_delete_by_term_or_query() -> Result<()> {
       writer.delete_documents_with_terms(vec![Term::from_text("id", id_to_delete.to_string())])?;
     }
 
+    // Move the replacement towards the start of the sort order.
     expected_values[id_to_delete] = -(random.random_range(0..i32::MAX as i64));
 
     doc.clear();
@@ -4275,6 +4351,7 @@ fn test_index_sort_with_blocks() -> Result<()> {
     iwc.set_parent_field(parent_field);
 
     let mut policy = new_log_merge_policy(&mut random)?;
+    // Keep the merge factor above two for both log policies.
     match policy {
       MergePolicyEnum::LogBytesSize(ref mut p) => {
         if p.get_merge_factor() <= 2 {
@@ -4510,6 +4587,7 @@ fn test_mix_random_documents_with_blocks() -> Result<()> {
               assert!(!parent_disi.advance_exact(i)?);
               let child_ord = child_ord.as_mut().unwrap();
               assert!(child_ord.advance_exact(i)?);
+              // The first child establishes the block ID and the remaining child count.
               if num_current_children == 0 {
                 let doc = stored_fields.document(i)?;
                 child_id = Some(doc.get("id")?.unwrap().into_owned());

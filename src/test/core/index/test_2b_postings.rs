@@ -55,7 +55,7 @@ fn test() -> Result<()> {
   let mut iwc = IndexWriterConfig::with_analyzer(analyzer)?;
   let mut merge_policy = new_log_merge_policy_with_merge_factor_cfs(&mut random, false, 10)?;
   if let MergePolicyEnum::LogBytesSize(mp) = &mut merge_policy {
-    // 1 petabyte:
+    // Allow merges up to one pebibyte.
     mp.set_max_merge_mb(1024.0 * 1024.0 * 1024.0);
   }
   iwc

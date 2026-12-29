@@ -260,6 +260,7 @@ fn test_missing_first() -> Result<()> {
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(3, td.total_hits().value());
 
+  // Missing values come first, followed by bar and baz.
   let doc0 = searcher
     .stored_fields()?
     .document(td.score_docs()[0].doc())?;

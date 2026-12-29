@@ -30,9 +30,7 @@ const MAX_BLOCK_SIZE: i32 = 1 << 30;
 /// Base implementation for
 /// [`PagedMutable`] and [`PagedGrowableWriter`].
 ///
-///
-/// # Lucene Internal
-/// This is an internal utility for use within the Lucene system.
+/// Internal API.
 pub struct AbstractPagedMutable<T> {
   sub_reader: T,
   size: usize,
@@ -88,6 +86,7 @@ where
   fn page_size(&self) -> usize {
     self.page_mask + 1
   }
+  /// Returns the number of values across all pages.
   pub fn size(&self) -> usize {
     self.size
   }

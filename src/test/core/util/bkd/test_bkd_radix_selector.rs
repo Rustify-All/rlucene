@@ -317,7 +317,10 @@ where
   let mut radix_selector = BKDRadixSelector::new(config.clone(), sorted_on_heap, "test");
   let data_only_dims = config.num_dims - config.num_index_dims;
 
+  // Only indexed dimensions can be chosen for a split. Test each one.
   for split_dim in 0..config.num_index_dims {
+    // Selection may consume and delete the input, so start each dimension from a fresh
+    // copy.
     let mut copy = copy_points(random, config.clone(), dir, points)?;
     let mut input_slice = PathSlice::new(&mut copy, 0, points.count());
 
@@ -333,6 +336,8 @@ where
       common_prefix_length_input,
       dir,
     )?;
+    // Check the slice sizes and verify that the left and right points fall on the correct
+    // sides of the split.
     let mut left_slice = match select_slice.left_writer {
       Some(ref mut left_writer) => {
         PathSlice::new(left_writer, select_slice.left_from, select_slice.left_to)

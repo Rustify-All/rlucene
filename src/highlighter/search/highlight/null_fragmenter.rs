@@ -18,8 +18,8 @@ use super::fragmenter::Fragmenter;
 use crate::core::analysis::token_stream::{TokenStream, TokenStreamAttributes};
 use crate::core::util::error::lucene_error::Result;
 
-/// Does not fragment the text. Useful for highlighting the entire content
-/// of a document or field.
+/// A [`Fragmenter`] that leaves the text intact. Useful for highlighting the entire
+/// content of a document or field.
 #[derive(Default)]
 pub struct NullFragmenter;
 

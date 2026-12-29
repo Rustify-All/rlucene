@@ -115,6 +115,8 @@ where
     let base_composite_reader_base =
       BaseCompositeReaderBase::new::<DummyComparator>(wrapped_leaves, None, &index_reader_base)?;
 
+    // These short-lived views can reuse a cache key only when the same single reader supplies
+    // both indexed and stored fields.
     let cache_helper_reader_index = if readers.len() == 1
       && stored_fields_readers_ref.len() == 1
       && readers[0]
@@ -349,6 +351,7 @@ where
       };
       match result {
         Err(error) if error.is_io_error() => {
+          // Remember the first I/O failure while closing the remaining readers.
           if first_error.is_none() {
             first_error = Some(error);
           }

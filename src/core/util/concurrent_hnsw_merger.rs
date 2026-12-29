@@ -40,6 +40,7 @@ pub(crate) struct ConcurrentHnswMerger {
 }
 
 impl ConcurrentHnswMerger {
+  /// Configures concurrent graph merging with the given executor and worker count.
   pub(crate) fn new(task_executor: Arc<TaskExecutor>, num_workers: usize) -> Self {
     Self {
       task_executor,

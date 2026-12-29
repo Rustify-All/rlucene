@@ -68,7 +68,7 @@ impl TestKnnVectorSimilarityFunctions {
     document.add(SortedDocValuesField::new("id", BytesRef::from_string("1")));
     document.add(KnnFloatVectorField::new("knnFloatField1", [1.0, 2.0, 3.0])?);
     document.add(KnnFloatVectorField::new("knnFloatField2", [5.2, 3.2, 3.1])?);
-    // Add only to the first document.
+    // Only the first document has knnFloatField3 and knnByteField3.
     document.add(KnnFloatVectorField::new("knnFloatField3", [1.0, 1.0, 1.0])?);
     document.add(KnnByteVectorField::new("knnByteField3", [1, 1, 1])?);
     document.add(KnnByteVectorField::new("knnByteField1", [1, 2, 3])?);

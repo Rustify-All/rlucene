@@ -106,6 +106,7 @@ fn test_add_and_update_term() -> Result<()> {
   )));
 
   let attribute_source = EmptyAttributeSource;
+  // The first document assigns IDs 0, 1 and 2 to start, foo and bar.
   base.add_with_bytes_ref_with_test(
     &new_bytes_ref_from_string(&mut random, "start")?,
     0,
@@ -143,6 +144,7 @@ fn test_add_and_update_term() -> Result<()> {
     &mut byte_pool,
     &mut next_byte_pool,
   )?;
+  // Repeated occurrences of bar retain ID 2. The next new term, foobar, gets ID 3.
   base.add_with_bytes_ref_with_test(
     &new_bytes_ref_from_string(&mut random, "foobar")?,
     1,
@@ -179,6 +181,7 @@ fn test_add_and_update_term() -> Result<()> {
     &mut byte_pool,
     &mut next_byte_pool,
   )?;
+  // The long term gets ID 4.
   base.add_with_bytes_ref_with_test(
     &new_bytes_ref_from_string(&mut random, "verylongfoobarbaz")?,
     1,
@@ -198,6 +201,7 @@ fn test_add_and_update_term() -> Result<()> {
     &mut byte_pool,
     &mut next_byte_pool,
   )?;
+  // Repeating the long term leaves ID 5 for boom.
   base.add_with_bytes_ref_with_test(
     &new_bytes_ref_from_string(&mut random, "boom")?,
     2,
@@ -217,6 +221,7 @@ fn test_add_and_update_term() -> Result<()> {
     &mut byte_pool,
     &mut next_byte_pool,
   )?;
+  // The last new term gets ID 6.
   base.add_with_bytes_ref_with_test(
     &new_bytes_ref_from_string(&mut random, "end")?,
     3,
@@ -401,6 +406,7 @@ fn test_add_and_update_random() -> Result<()> {
     .into_values()
     .filter(|x| x.term_id != -1)
     .collect();
+  // The order of insertion should not matter.
   values.shuffle(&mut random);
   let mut reader = ByteSliceReader::new(&byte_pool);
 

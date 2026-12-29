@@ -172,14 +172,14 @@ impl ScalarQuantizer {
       let fourth = quantize(values[3]);
       let low = i16x8::from_i32x8_truncate(cast([first, second]));
       let high = i16x8::from_i32x8_truncate(cast([third, fourth]));
-      // Mask before unsigned narrowing to preserve Java's low-byte cast.
+      // Mask before unsigned narrowing to keep only the low byte.
       *output = cast(u8x16::narrow_i16x8(low & mask, high & mask));
     }
     let (src, tail) = tail.as_chunks::<4>();
     let (dest, dest_tail) = dest_tail.as_chunks_mut::<4>();
     for (&values, output) in src.iter().zip(dest) {
       let rounded = quantize(values);
-      // Truncate to the low byte, matching Java's byte cast.
+      // Truncate to the low byte.
       let shorts = i16x8::from_i32x8_truncate(cast([rounded, i32x4::splat(0)]));
       let bytes = i8x16::from_i16x16_truncate(cast([shorts, i16x8::splat(0)]));
       let bytes: [u8; 16] = cast(bytes);
@@ -196,7 +196,7 @@ impl ScalarQuantizer {
     // Subtract the minimum quantile for the first factor in the quantization equation.
     let dx = v - self.min_quantile;
     // Bounds are finite, and integer quantization discards the sign of a zero.
-    // Preserve input NaN for Java rounding and correction behavior.
+    // Keep NaN through clipping so the score correction also propagates it.
     let dxc = if v.is_nan() {
       v
     } else {
@@ -205,8 +205,8 @@ impl ScalarQuantizer {
     // Scale the value to the range [0, 127], this is our quantized value
     // Scale by `127 / (max_quantile - min_quantile)`.
     let dxs = self.scale * dxc;
-    // Clipping makes dxs nonnegative (or NaN); round agrees with Java Math.round
-    // here. Keep its integer result before byte narrowing and dequantization.
+    // Clipping makes dxs nonnegative, so halfway values round up. NaN casts
+    // to zero. Keep the integer result for both narrowing and dequantization.
     let rounded = dxs.round() as i32;
     // We multiply by `alpha` here to get the quantized value back into the original range
     // to aid in calculating the corrective offset
@@ -315,7 +315,7 @@ impl ScalarQuantizer {
   ///   for accounting for deleted documents when calculating the quantiles.
   /// - `bits`: the number of bits to use for quantization
   ///
-  /// Returns a new [`ScalarQuantizer`] instance.
+  /// Returns a new [`ScalarQuantizer`].
   pub fn from_vectors<F>(
     float_vector_values: &F,
     confidence_interval: f32,
@@ -421,9 +421,9 @@ impl ScalarQuantizer {
           count += 1;
         }
       }
-      // Note, we purposefully don't use the rest of the scratch state if we have fewer than
-      // `SCRATCH_SIZE` vectors, mainly because if we are sampling so few vectors then we don't
-      // want to be adversely affected by the extreme confidence intervals over small sample sizes
+      // Use only complete batches so extreme confidence intervals on a short tail do not skew the
+      // average. If the entire sample has fewer than SCRATCH_SIZE vectors, it forms one complete
+      // batch.
       return Self::new(
         (lower_sum[0] as f32) / count as f32,
         (upper_sum[0] as f32) / count as f32,
@@ -519,6 +519,8 @@ impl ScalarQuantizer {
     } else {
       // Reservoir sample the vector ordinals we want to read
       let vectors_to_take = reservoir_sample_indices(total_vector_count, 1000);
+      // TODO: Where the iterator supports advancing, consider walking the sampled ordinals and
+      // vectors together to skip unselected runs.
       let mut index = 0usize;
       let mut idx = 0usize;
       for i in vectors_to_take {

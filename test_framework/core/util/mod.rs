@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! General test support. The `lucene_test_case` module provides helpers for
+//! randomized analysis, temporary directories, indexing and search fixtures.
+
 use crate::core::document::document::Document;
 use crate::core::document::field::Store;
 use crate::core::document::string_field::StringField;

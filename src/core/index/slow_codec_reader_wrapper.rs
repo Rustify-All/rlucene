@@ -52,14 +52,18 @@ use std::sync::Arc;
 /// instead.
 pub struct SlowCodecReaderWrapper;
 impl SlowCodecReaderWrapper {
-  /// Returns a [CodecReader] view of reader.
+  /// Wraps `reader` in a [`CodecReader`] view for merging.
   ///
-  /// If `reader` is already a [CodecReader], it is returned directly.
-  /// Otherwise, a (slow) view is returned.
+  /// This always creates an adapter. If the reader already implements
+  /// [`CodecReader`], use it directly to avoid the extra work.
+  /// Wrapping performs no integrity check. Only the points adapter
+  /// forwards an integrity check to the underlying leaf reader. The other
+  /// adapters return success without checking the leaf themselves.
   pub fn wrap_leaf_reader<LR>(reader: LR) -> CodecReaderImpl<LR>
   where
     LR: LeafReader,
   {
+    // Emulate the codec's readers and producers through the slower LeafReader API.
     CodecReaderImpl::new(reader)
   }
 }
@@ -361,6 +365,8 @@ where
   LR: LeafReader,
 {
   fn check_integrity(&self) -> Result<()> {
+    // Check the entire leaf here. The other adapters skip their own checks
+    // so a call to default_check_integrity checks the leaf just once.
     self.reader.check_integrity()
   }
 
@@ -405,6 +411,7 @@ where
   }
 
   fn check_integrity(&self) -> Result<()> {
+    // Leave verification of norms to the full leaf check in PointsReaderImpl.
     Ok(())
   }
 }
@@ -479,6 +486,7 @@ where
   }
 
   fn check_integrity(&self) -> Result<()> {
+    // Leave verification of DocValues to the full leaf check in PointsReaderImpl.
     Ok(())
   }
 }
@@ -562,6 +570,7 @@ where
   LR: LeafReader + Clone,
 {
   fn check_integrity(&self) -> Result<()> {
+    // Leave verification of stored fields to the full leaf check in PointsReaderImpl.
     Ok(())
   }
 }
@@ -657,6 +666,7 @@ where
   LR: LeafReader + Clone,
 {
   fn check_integrity(&self) -> Result<()> {
+    // Leave verification of term vectors to the full leaf check in PointsReaderImpl.
     Ok(())
   }
 }
@@ -741,6 +751,7 @@ where
   LR: LeafReader,
 {
   fn check_integrity(&self) -> Result<()> {
+    // Leave verification of postings to the full leaf check in PointsReaderImpl.
     Ok(())
   }
 }
@@ -774,6 +785,7 @@ where
   LR: LeafReader,
 {
   fn check_integrity(&self) -> Result<()> {
+    // Leave verification of vector values to the full leaf check in PointsReaderImpl.
     Ok(())
   }
 

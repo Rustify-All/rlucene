@@ -16,7 +16,7 @@
  */
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::sync::atomic::{AtomicI32, Ordering};
-/// Manages reference counting for a given object.
+/// Manages the reference count of a value of type `T`.
 pub struct RefCount<T> {
   ref_count: AtomicI32,
   pub(crate) object: T,

@@ -228,8 +228,7 @@ where
   IRC: IndexReaderContext + 'static,
 {
   fn is_cacheable(&self, ctx: &LeafReaderContext<IRCLeafReader<IRC>>) -> Result<bool> {
-    // Both index and dv query should return the same values, so we can use
-    // the index query's cachehelper here
+    // Both queries produce the same matches, so the index weight can decide cacheability.
     self.index_weight.is_cacheable(ctx)
   }
 }
@@ -248,6 +247,7 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
+    // Checking one document favors direct access through doc values.
     self.dv_weight.matches(context, doc, searcher)
   }
 
@@ -260,6 +260,7 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
+    // Explanation also needs just one document.
     self.dv_weight.explain(context, doc, searcher)
   }
 

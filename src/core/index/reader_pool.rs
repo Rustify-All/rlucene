@@ -225,7 +225,7 @@ where
     let mut inner = self.inner.lock();
     let mut changed = false;
 
-    // Matches incRef in get:
+    // Release the reference acquired by get.
     rld.dec_ref();
     if rld.ref_count() == 0 {
       // This happens if the segment was just merged away,
@@ -249,24 +249,23 @@ where
         && rld.ref_count() == 1
         && inner.reader_map.contains_key(&rld.info_id)
       {
-        // This is the last ref to this RLD, and we're not
-        // pooling, so remove it:
+        // Only the pool's reference remains. With pooling disabled, flush eligible
+        // changes before deciding whether this entry can be removed.
         let info = match segment_infos.index_of_mut(&rld.info_id) {
           Some(info) => Some(info),
           None => merge_info,
         };
         let info = info.ok_or_else(|| LuceneError::illegal_state("info is None"))?;
         if rld.write_live_docs(&self.directory, info)? {
-          // Make sure we only write del docs for a live segment:
+          // Live-docs files should be written only for a live segment. The check below is disabled.
           // TODO
           // debug_assert!(
           //     !assert_info_live || self.assert_info_is_live(rld.info()),
           //     "assertInfoIsLive failed for {:?}",
           //     info_id
           // );
-          // Must checkpoint because we just created new _X_N.del and field updates files;
-          // don't call `IndexWriter::checkpoint` because it increments the `SegmentInfos` version,
-          // which we do not want to do here.
+          // Report the new live-docs file so the caller can checkpoint it without
+          // incrementing the segment list version.
           changed = true;
         }
         if rld.write_field_updates(
@@ -382,11 +381,9 @@ where
 
     let mut holders: smallvec::SmallVec<RamRecordingHolder<D>, 4> = {
       let inner = self.inner.lock();
-      // we have to record the RAM usage once and then sort
-      // since the RAM usage can change concurrently and that will confuse the sort or hit an
-      // assertion
-      // the we can acquire here is not enough we would need to lock all ReadersAndUpdates to make
-      // sure it doesn't change
+      // Snapshot each entry's RAM usage once. Holding the pool lock does not prevent
+      // concurrent updates to individual entries, so reading their sizes inside the
+      // comparator could make the ordering inconsistent.
       inner
         .reader_map
         .values()
@@ -405,8 +402,12 @@ where
   pub(crate) fn drop_all(&self, segment_infos: &mut SegmentInfos<D>) -> Result<()> {
     let mut inner = self.inner.lock();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      // Drain entries as they are closed. If cleanup fails, a second close must not decrement
+      // the same references again.
       IOUtils::close_with(inner.reader_map.drain(), |(info_id, rld)| {
         rld.drop_readers()?;
+        // A near-real-time reader may still hold the segment open after the pool drops its
+        // reference.
         if rld.ref_count() == 0 {
           segment_infos.remove_dropped_segment_commit_info(&info_id);
         }
@@ -521,6 +522,7 @@ where
     };
 
     if create {
+      // Give the caller its own reference in addition to the pool's.
       rld.inc_ref();
     }
     #[cfg(any(test, debug_assertions))]

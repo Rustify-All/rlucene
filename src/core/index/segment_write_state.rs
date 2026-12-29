@@ -139,6 +139,7 @@ impl<'a, D> SegmentWriteState<'a, D> {
     match (parts.next(), parts.next()) {
       (Some(_), None) => true,
       (None, None) => i64::from_str_radix(suffix, 36).is_ok(),
+      // More than two suffix components are invalid.
       _ => false,
     }
   }

@@ -158,6 +158,7 @@ where
     doc_ids_writer.write_doc_ids(ints, 0, ints.len(), &mut out)?;
     len = out.get_file_pointer()?;
     if random.random_bool(0.5) {
+      // Append unrelated bytes to catch readers that consume more than the encoded IDs.
       out.write_long(0)?;
     }
   }

@@ -49,6 +49,7 @@ impl Rectangle2D {
     }
   }
   fn edges_intersect(&self, a_x: f64, a_y: f64, b_x: f64, b_y: f64) -> bool {
+    // Reject disjoint bounding boxes before testing individual sides.
     if CoreHelper::max_f64(a_x, b_x) < self.min_x
       || CoreHelper::min_f64(a_x, b_x) > self.max_x
       || CoreHelper::min_f64(a_y, b_y) > self.max_y
@@ -57,6 +58,7 @@ impl Rectangle2D {
       return false;
     }
 
+    // Check the top, right, bottom and left sides in order, counting boundary touches.
     GeoUtils::line_crosses_line_with_boundary(
       a_x, a_y, b_x, b_y, self.min_x, self.max_y, self.max_x, self.max_y,
     ) || GeoUtils::line_crosses_line_with_boundary(
@@ -242,16 +244,20 @@ impl Component2D for Rectangle2D {
     c_y: f64,
     ca: bool,
   ) -> Result<WithinRelation> {
+    // Disjoint boxes rule out both containment and boundary crossings.
     if disjoint(
       self.min_x, self.max_x, self.min_y, self.max_y, min_x, max_x, min_y, max_y,
     ) {
       return Ok(WithinRelation::Disjoint);
     }
 
+    // The triangle vertices belong to the indexed shape. A vertex inside the rectangle rules
+    // out containment of the rectangle.
     if self.contains(a_x, a_y) || self.contains(b_x, b_y) || self.contains(c_x, c_y) {
       return Ok(WithinRelation::NotWithin);
     }
 
+    // An original boundary edge crossing the rectangle disqualifies the shape immediately.
     let mut relation = WithinRelation::Disjoint;
 
     if self.edges_intersect(a_x, a_y, b_x, b_y) {
@@ -278,10 +284,12 @@ impl Component2D for Rectangle2D {
       }
     }
 
+    // A crossing of an internal tessellation edge leaves the shape as a candidate.
     if relation == WithinRelation::Candidate {
       return Ok(WithinRelation::Candidate);
     }
 
+    // With no edge crossings, test the lower-left corner for containment in this triangle.
     if point_in_triangle(
       min_x, max_x, min_y, max_y, self.min_x, self.min_y, a_x, a_y, b_x, b_y, c_x, c_y,
     ) {
@@ -338,11 +346,14 @@ pub type Rectangle2DType = Component2DEnum2<ComponentTree<Rectangle2D>, Rectangl
 pub(crate) fn create_from_rectangle(rectangle: &Rectangle) -> Result<Rectangle2DType> {
   let mut min_longitude = rectangle.min_lon;
   let mut crosses_dateline = rectangle.min_lon > rectangle.max_lon;
+  // Match box-query semantics at the dateline. A wrapping interval starting at +180 can start
+  // at -180 instead.
   if min_longitude == 180.0 && crosses_dateline {
     min_longitude = -180.0;
     crosses_dateline = false;
   }
 
+  // Quantize all four boundaries to the precision of indexed points.
   let q_min_lat =
     GeoEncodingUtils::decode_latitude(GeoEncodingUtils::encode_latitude_ceil(rectangle.min_lat)?);
   let q_max_lat =
@@ -353,6 +364,8 @@ pub(crate) fn create_from_rectangle(rectangle: &Rectangle) -> Result<Rectangle2D
     GeoEncodingUtils::decode_longitude(GeoEncodingUtils::encode_longitude(rectangle.max_lon)?);
 
   if crosses_dateline {
+    // Model a wrapping rectangle as the union of the two intervals on either side of the
+    // dateline.
     let components = [
       Rectangle2D::new(MIN_LON_INCL_QUANTIZE, q_max_lon, q_min_lat, q_max_lat),
       Rectangle2D::new(q_min_lon, MAX_LON_INCL_QUANTIZE, q_min_lat, q_max_lat),

@@ -51,6 +51,8 @@ use std::sync::Arc;
 
 /// A rectangle bounded by two parallels and two meridians.
 /// Its longitude span cannot exceed π. For larger spans use `GeoWideRectangle`.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct GeoRectangle {
   /// Planet on which the boundary planes and corner points are defined.
@@ -452,6 +454,8 @@ impl Bounded for GeoRectangle {
         &self.left_plane,
         &[&self.top_plane, &self.bottom_plane, &self.right_plane],
       )?
+      // Omit the intersection of the two meridian planes. The points below
+      // account for the endpoints of the bounded edges.
       .add_point(&self.ulhc)
       .add_point(&self.urhc)
       .add_point(&self.llhc)

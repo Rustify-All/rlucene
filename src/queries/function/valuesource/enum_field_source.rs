@@ -68,19 +68,21 @@ impl EnumFieldSource {
     if let Some(enum_string) = self.enum_int_to_string_map.get(&int_val) {
       return enum_string.clone();
     }
-    // No matching enum name.
+    // No matching enum name. Return the default value as a string.
     Self::DEFAULT_VALUE.to_string()
   }
 
   fn string_value_to_int_value(&self, string_val: Option<&str>) -> Option<i32> {
     let string_val = string_val?;
     if let Some(&enum_int) = self.enum_string_to_int_map.get(string_val) {
+      // The string directly names an enum value.
       return Some(enum_int);
     }
 
-    // A numeric string is valid only if it has a matching enum name.
+    // No name matched. Try an integer, falling back to the default for non-integers.
     let int_value = Self::try_parse_int(string_val).unwrap_or(Self::DEFAULT_VALUE);
     if self.enum_int_to_string_map.contains_key(&int_value) {
+      // A numeric string is valid only if the integer has a matching enum name.
       return Some(int_value);
     }
     Some(Self::DEFAULT_VALUE)
@@ -199,6 +201,7 @@ impl<D: NumericDocValues> FunctionValues for EnumFieldValues<D> {
   ) -> Result<Self::RangeScorer> {
     let lower = self.vs.string_value_to_int_value(lower_val);
     let upper = self.vs.string_value_to_int_value(upper_val);
+    // Adjust the endpoints so the same comparison works for inclusive and exclusive bounds.
     let range = IntRange::new(lower, upper, include_lower, include_upper);
     ValueSourceScorer::new(reader_context, self, range, None)
   }

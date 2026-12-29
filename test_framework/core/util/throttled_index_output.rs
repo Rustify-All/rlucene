@@ -114,6 +114,8 @@ where
 
   fn get_delay(&mut self, closing: bool) -> i64 {
     if self.pending_bytes > 0 && (closing || self.pending_bytes > self.min_bytes_written) {
+      // Elapsed time is recorded in nanoseconds. The rate calculation uses a factor of one
+      // billion, while the sleep delay below is in milliseconds.
       let actual_bps = (self.time_elapsed / self.pending_bytes) * 1_000_000_000;
       if actual_bps > self.bytes_per_second as i64 {
         let expected = self.pending_bytes * 1000 / self.bytes_per_second as i64;
@@ -144,6 +146,8 @@ where
   }
 
   fn write_bytes_range(&mut self, b: &[u8], offset: usize, length: usize) -> Result<()> {
+    // TODO: Occasionally split one write in half and delay each part to exercise
+    // interruptions between partial writes.
     let before = Instant::now();
     self.out.write_bytes_range(b, offset, length)?;
     self.time_elapsed += before.elapsed().as_nanos().min(i64::MAX as u128) as i64;

@@ -34,6 +34,8 @@ use crate::test_framework::core::store::base_chunked_directory_test_case::BaseCh
 use crate::test_framework::core::store::base_directory_test_case::BaseDirectoryTestCase;
 use crate::test_framework::core::util::test_util::TestUtil;
 
+/// Tests `MMapDirectory` with small chunks so even short files span multiple mappings.
+/// Reads, seeks and slices must work across chunk boundaries.
 #[allow(dead_code)] // for quick search
 struct TestMultiMMap;
 
@@ -510,8 +512,7 @@ trait TestMultiMMapTests: BaseChunkedDirectoryTestCase<Output = MemorySegmentInd
 
     let mut input = mmap_dir.open_input("a", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
 
-    // TODO IMPORTANT: The seek(-1234) error case cannot be represented because
-    // IndexInput::seek accepts usize.
+    // `IndexInput::seek` takes a `usize`, so a negative position cannot be supplied.
 
     let pos_after_eof = size + 123;
     let eof = input.seek(pos_after_eof).unwrap_err();
@@ -521,9 +522,9 @@ trait TestMultiMMapTests: BaseChunkedDirectoryTestCase<Output = MemorySegmentInd
       "wrong position in error message: {eof}"
     );
 
-    // This verifies that an invalid position is reported relative to the
-    // slice, rather than being transformed to its position in the parent.
+    // The error must report the position relative to the slice.
     let mut slice = input.slice("slice", 33, slice_size + 15)?;
+    // This slice spans more than one chunk.
     Self::assert_correct_impl(false, &slice)?;
     let eof = slice.seek(pos_after_eof).unwrap_err();
     assert!(matches!(eof.kind(), LuceneErrorKind::Eof(_)));
@@ -538,6 +539,7 @@ trait TestMultiMMapTests: BaseChunkedDirectoryTestCase<Output = MemorySegmentInd
     Ok(())
   }
 
+  // TODO: Can these clone tests be shared with `ByteBuffersDirectory` without extra overhead?
   fn test_clone_safety<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -553,9 +555,11 @@ trait TestMultiMMapTests: BaseChunkedDirectoryTestCase<Output = MemorySegmentInd
     let mut one =
       mmap_dir.open_input("bytes", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
     let mut two = one.try_clone()?;
+    // Cloning a clone must keep the mapping alive independently of both earlier handles.
     let mut three = two.try_clone()?;
     CloseableRef::close(&two)?;
     CloseableRef::close(&one)?;
+    // Calling `close` leaves the mapping accessible until the last owner drops it.
     assert_eq!(one.read_vint()?, 5);
     drop(one);
     assert_eq!(two.read_vint()?, 5);
@@ -584,6 +588,7 @@ trait TestMultiMMapTests: BaseChunkedDirectoryTestCase<Output = MemorySegmentInd
     let slicer = mmap_dir.open_input("bytes", &new_io_context(random)?)?;
     let mut one = slicer.slice("first int", 0, 4)?;
     let mut two = slicer.slice("second int", 4, 4)?;
+    // Each cloned slice must survive both the original input and its own source slice.
     let mut three = one.try_clone()?;
     let mut four = two.try_clone()?;
     CloseableRef::close(&slicer)?;
@@ -602,6 +607,7 @@ trait TestMultiMMapTests: BaseChunkedDirectoryTestCase<Output = MemorySegmentInd
     Ok(())
   }
 
+  // The expected segment layout here is specific to memory-mapped inputs.
   fn test_implementations<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -612,6 +618,7 @@ trait TestMultiMMapTests: BaseChunkedDirectoryTestCase<Output = MemorySegmentInd
       let mmap_dir =
         self.get_directory_with_max_chunk_size(temp_dir.path().to_path_buf(), chunk_size)?;
       let io_context = new_io_context(random)?;
+      // Leave at least three bytes for the slice tests.
       let size = random.random_range(0..chunk_size * 2) + 3;
       let mut bytes = vec![0_u8; size];
       random.fill(&mut bytes[..]);
@@ -622,21 +629,28 @@ trait TestMultiMMapTests: BaseChunkedDirectoryTestCase<Output = MemorySegmentInd
       }
 
       let mut ii = mmap_dir.open_input("bytes", &new_io_context(random)?)?;
+      // Read and verify the entire file first.
       let mut actual = vec![0_u8; size];
       let actual_len = actual.len();
       DataInput::read_bytes(&mut ii, &mut actual, 0, actual_len)?;
       assert_eq!(bytes, actual);
+      // Rewind before creating slices.
       ii.seek(0)?;
 
+      // The comparison is strict because an exact chunk boundary has an empty
+      // logical segment at EOF. It requires no additional OS mapping.
       Self::assert_correct_impl(size < chunk_size, &ii)?;
 
+      // Start the first slice at offset zero.
       let slice_size = random.random_range(0..size);
       let slice = ii.slice("slice", 0, slice_size)?;
       Self::assert_correct_impl(slice_size < chunk_size, &slice)?;
 
+      // A nonzero offset may move the end of the slice into the next chunk.
       let offset = random.random_range(1..size);
       let slice_size = random.random_range(0..=size - offset);
       let slice = ii.slice("slice", offset, slice_size)?;
+      // println!("{offset}/{slice_size} chunk_size={chunk_size}");
       Self::assert_correct_impl(offset % chunk_size + slice_size < chunk_size, &slice)?;
 
       CloseableRef::close(&ii)?;
@@ -645,6 +659,7 @@ trait TestMultiMMapTests: BaseChunkedDirectoryTestCase<Output = MemorySegmentInd
     Ok(())
   }
 
+  // The same Rust input type handles both layouts, so there is no type distinction to test.
   fn assert_correct_impl(_is_single: bool, _input: &MemorySegmentIndexInput) -> Result<()> {
     test_not_required_in_rust_lucene!();
   }

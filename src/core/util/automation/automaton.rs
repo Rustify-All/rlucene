@@ -45,6 +45,8 @@ use crate::core::util::{BitSetExt, Sorter, TryIntoInt};
 /// - and reduced (transitions with adjacent labels going to the same
 ///   destination are combined).
 #[derive(Debug, Clone)]
+// TODO: Consider packing the integer arrays and storing destinations as deltas from the
+// source state.
 pub struct Automaton {
   /// Index into the `Vec<i32>` state array where we next write; this
   /// increments by 2 for each added state because we pack a pointer to
@@ -121,8 +123,8 @@ impl Automaton {
       self.is_accept.remove(state_index);
     }
   }
-  /// Convenience method to get all transitions for all states. This is
-  /// object-heavy; it's better to iterate state by state instead.
+  /// Collects transitions for every state into separate vectors. Iterate one
+  /// state at a time to avoid allocating all of these vectors at once.
   pub fn get_sorted_transitions(&self) -> Vec<Vec<Transition>> {
     let num_states = self.get_num_states();
     let mut result = Vec::with_capacity(num_states as usize);
@@ -163,6 +165,7 @@ impl Automaton {
 
     let source = source as usize;
     if self.cur_state != Some(source) {
+      // Finish the previous source before recording the start of this transition block.
       if let Some(state) = self.cur_state {
         self.finish_current_state(state)?;
       }
@@ -346,6 +349,7 @@ impl Automaton {
   /// adding transitions to a new source state, but for the last state you
   /// add, you need to call this method manually.
   pub fn finish_state(&mut self) -> Result<()> {
+    // TODO: Consider a final compaction pass to release unused array capacity.
     if let Some(state) = self.cur_state {
       self.finish_current_state(state)?;
       self.cur_state = None;
@@ -389,6 +393,7 @@ impl Automaton {
     let next_min = self.transitions[upto + 1];
     let next_max = self.transitions[upto + 2];
 
+    // Check the transition order by minimum label, then maximum label, then destination.
     Ok(if next_min > t.min {
       true
     } else if next_min < t.min {
@@ -640,6 +645,7 @@ pub struct Builder {
 
 impl Accountable for Builder {
   fn ram_bytes_used(&self) -> Result<i64> {
+    // The acceptance bitmap contributes an estimate based on its capacity in bits.
     Ok(size_of_vec(&self.transitions).saturating_add((self.is_accept.capacity() / 8) as i64))
   }
 }
@@ -710,9 +716,12 @@ impl Builder {
   /// returns it.
   pub fn finish(&mut self) -> Result<Automaton> {
     let num_states = self.next_state;
+    // Each pending transition occupies four integers. Reserve space for the corresponding
+    // number of edges in the finished automaton.
     let num_transitions = self.next_transition / 4;
     let mut a = Automaton::with_capacity(num_states as usize, num_transitions);
 
+    // Create all states and copy their acceptance flags before adding any edges.
     for state in 0..num_states {
       a.create_state()?;
       a.set_accept(state, self.is_accept(state));

@@ -29,6 +29,9 @@ use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::util::test_util::{DefaultCodec, TestUtil};
 use std::fmt::{Display, Formatter};
 
+/// Uses the default codec with a small BKD leaf capacity for randomized
+/// distance queries on geographic and XY points. The tests choose between
+/// two and five points per leaf and use serial merges for reproducible seeds.
 #[derive(Clone)]
 pub struct RandomDistanceCodec {
   delegate: DefaultCodec,
@@ -114,6 +117,8 @@ impl Display for RandomDistanceCodec {
   }
 }
 
+/// Writes points with the selected leaf capacity and the default memory
+/// budget for sorting. Reading uses the standard Lucene 9.0 points format.
 pub struct RandomDistancePointsFormat {
   points_in_leaf: usize,
 }

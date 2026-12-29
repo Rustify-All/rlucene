@@ -39,6 +39,8 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 
 /// A set of areas treated as one area for edge tests and relationships.
+///
+/// This API is experimental.
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct GeoCompositeAreaShape {
   area: GeoBaseCompositeAreaShape<GeoAreaShapeEnum>,
@@ -52,7 +54,7 @@ impl GeoCompositeAreaShape {
     }
   }
 
-  /// Reads the members in stream order, checking that each implements
+  /// Reads members in order from `input_stream`, checking that each implements
   /// [`GeoAreaShape`] and using the supplied model for all of them.
   pub fn read<R: Read + ?Sized>(
     planet_model: Arc<PlanetModel>,

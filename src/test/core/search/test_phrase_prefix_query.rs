@@ -36,6 +36,7 @@ use std::collections::{HashMap, LinkedList};
 struct TestPhrasePrefixQuery;
 
 #[test]
+/// Checks phrase matching with a prefix at the final position.
 fn test_phrase_prefix() -> Result<()> {
   let mut random = random();
 
@@ -111,6 +112,7 @@ fn test_phrase_prefix() -> Result<()> {
   let terms = multi_terms::get_terms(searcher.reader_context.reader(), "body")?.unwrap();
   let mut te = terms.iterator()?;
 
+  // The prefix expands to piccadilly, pie and pizza at the same phrase position.
   let prefix = "pi";
 
   te.seek_ceil(&BytesRef::<Vec<u8>>::from_string(prefix))?;

@@ -95,6 +95,7 @@ fn test_term_docs() -> Result<()> {
   let mut random = random();
   let (_dir, _doc, info) = set_up(&mut random)?;
 
+  // Read the postings back from the newly written segment.
   let reader = SegmentReader::new(&info, LATEST.major, &new_io_context(&mut random)?)?;
   assert!(reader.max_doc()? >= 0);
 
@@ -120,6 +121,7 @@ fn test_bad_seek() -> Result<()> {
   let (_dir, _doc, info) = set_up(&mut random)?;
 
   {
+    // Read the postings back from the newly written segment.
     let reader = Arc::new(SegmentReader::new(
       &info,
       LATEST.major,
@@ -142,6 +144,7 @@ fn test_bad_seek() -> Result<()> {
   }
 
   {
+    // Read the postings back from the newly written segment.
     let reader = Arc::new(SegmentReader::new(
       &info,
       LATEST.major,
@@ -188,10 +191,12 @@ fn test_skip_to() -> Result<()> {
   for _ in 0..50 {
     add_doc(&mut random, &writer, "ccc ccc ccc ccc", &mut field_types)?;
   }
+  // Keep all postings in one segment.
   writer.force_merge(1)?;
   writer.close()?;
 
   let reader = directory_reader::open(dir.clone())?;
+  // Start with next_doc on a list shorter than the assumed skip interval of 16.
   let mut tdocs = TestUtil::docs_with_reader(
     &mut random,
     &reader,
@@ -221,6 +226,7 @@ fn test_skip_to() -> Result<()> {
 
   assert_eq!(tdocs.advance(10)?, NO_MORE_DOCS);
 
+  // Repeat with advance as the first operation on a fresh iterator.
   let mut tdocs = TestUtil::docs_with_reader(
     &mut random,
     &reader,
@@ -244,6 +250,7 @@ fn test_skip_to() -> Result<()> {
 
   // bbb ----------------------------------------------------------
 
+  // Start with next_doc at exactly one skip interval, where skipping may become available.
   let mut tdocs = TestUtil::docs_with_reader(
     &mut random,
     &reader,
@@ -303,6 +310,7 @@ fn test_skip_to() -> Result<()> {
 
   // ccc ----------------------------------------------------------
 
+  // Repeat on a list spanning many skip intervals.
   let mut tdocs = TestUtil::docs_with_reader(
     &mut random,
     &reader,

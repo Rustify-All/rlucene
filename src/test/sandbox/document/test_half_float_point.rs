@@ -53,15 +53,15 @@ fn test_half_float_conversion() {
   assert_eq!(
     0,
     HalfFloatPoint::half_float_to_short_bits(BitUtil::F32_MIN_VALUE)
-  );
+  ); // Rounds to zero.
 
   test_half_float("0011110000000000", 1.0);
   test_half_float("0011110000000001", 1.000_976_6);
   test_half_float("1100000000000000", -2.0);
-  test_half_float("0111101111111111", 65504.0);
-  test_half_float("0000010000000000", 2f32.powi(-14));
-  test_half_float("0000001111111111", 2f32.powi(-14) - 2f32.powi(-24));
-  test_half_float("0000000000000001", 2f32.powi(-24));
+  test_half_float("0111101111111111", 65504.0); // Largest finite value.
+  test_half_float("0000010000000000", 2f32.powi(-14)); // Smallest positive normal.
+  test_half_float("0000001111111111", 2f32.powi(-14) - 2f32.powi(-24)); // Largest subnormal.
+  test_half_float("0000000000000001", 2f32.powi(-24)); // Smallest positive subnormal.
   test_half_float("0000000000000000", 0.0);
   test_half_float("1000000000000000", -0.0);
   test_half_float("0111110000000000", f32::INFINITY);
@@ -74,19 +74,19 @@ fn test_half_float_conversion() {
 fn test_round_shift() {
   assert_eq!(0, HalfFloatPoint::round_shift(0, 2));
   assert_eq!(0, HalfFloatPoint::round_shift(1, 2));
-  assert_eq!(0, HalfFloatPoint::round_shift(2, 2));
+  assert_eq!(0, HalfFloatPoint::round_shift(2, 2)); // Tie. Round to 0, whose low bit is zero.
   assert_eq!(1, HalfFloatPoint::round_shift(3, 2));
   assert_eq!(1, HalfFloatPoint::round_shift(4, 2));
   assert_eq!(1, HalfFloatPoint::round_shift(5, 2));
-  assert_eq!(2, HalfFloatPoint::round_shift(6, 2));
+  assert_eq!(2, HalfFloatPoint::round_shift(6, 2)); // Tie. Round to 2, whose low bit is zero.
   assert_eq!(2, HalfFloatPoint::round_shift(7, 2));
   assert_eq!(2, HalfFloatPoint::round_shift(8, 2));
   assert_eq!(2, HalfFloatPoint::round_shift(9, 2));
-  assert_eq!(2, HalfFloatPoint::round_shift(10, 2));
+  assert_eq!(2, HalfFloatPoint::round_shift(10, 2)); // Tie. Round to 2, whose low bit is zero.
   assert_eq!(3, HalfFloatPoint::round_shift(11, 2));
   assert_eq!(3, HalfFloatPoint::round_shift(12, 2));
   assert_eq!(3, HalfFloatPoint::round_shift(13, 2));
-  assert_eq!(4, HalfFloatPoint::round_shift(14, 2));
+  assert_eq!(4, HalfFloatPoint::round_shift(14, 2)); // Tie. Round to 4, whose low bit is zero.
   assert_eq!(4, HalfFloatPoint::round_shift(15, 2));
   assert_eq!(4, HalfFloatPoint::round_shift(16, 2));
 }
@@ -142,6 +142,7 @@ fn test_rounding() -> Result<()> {
                 && values[index - 1].to_bits().trailing_zeros()
                   > closest.to_bits().trailing_zeros()))
           {
+            // Round ties to even.
             closest = values[index - 1];
           }
           closest
@@ -202,7 +203,7 @@ fn test_basics() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let writer = RandomIndexWriter::new(&mut random, dir.clone())?;
 
-  // add a doc with an single dimension
+  // Add a document with a single dimension.
   let mut document = Document::new();
   document.add(HalfFloatPoint::new("field", [1.25f32])?);
   writer.add_document(&mut random, document)?;
@@ -316,6 +317,7 @@ fn test_next_up() {
     HalfFloatPoint::short_bits_to_half_float(1),
     HalfFloatPoint::next_up(0f32)
   );
+  // Values that cannot be represented exactly as half-floats.
   assert_eq!(
     HalfFloatPoint::next_up(0f32),
     HalfFloatPoint::next_up(BitUtil::F32_MIN_VALUE)
@@ -336,6 +338,7 @@ fn test_next_down() {
   );
   assert_eq!(65504.0, HalfFloatPoint::next_down(f32::INFINITY));
   assert_eq!((-0f32).to_bits(), HalfFloatPoint::next_down(0f32).to_bits());
+  // Values that cannot be represented exactly as half-floats.
   assert_eq!(
     0f32.to_bits(),
     HalfFloatPoint::next_down(BitUtil::F32_MIN_VALUE).to_bits()

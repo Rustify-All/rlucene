@@ -17,10 +17,9 @@
 use crate::core::util::attribute::Attribute;
 use crate::core::util::error::lucene_error::Result;
 
-/// This attribute can be used to mark a token as a keyword. Keyword aware [`TokenStream`](crate::core::analysis::token_stream::TokenStream)s can
-/// decide to modify a token based on the return value of [`is_keyword`](KeywordAttribute::is_keyword)
-/// if the token is modified. Stemming filters for instance can use this attribute to conditionally
-/// skip a term if [`is_keyword`](KeywordAttribute::is_keyword) returns `true`.
+/// Marks a token as a keyword. Keyword-aware [token streams](crate::core::analysis::token_stream::TokenStream)
+/// can use [`Self::is_keyword`] to decide whether to modify the token.
+/// A stemming filter, for example, can skip the term when it returns `true`.
 pub trait KeywordAttribute: Attribute {
   #[cfg(any(test, debug_assertions))]
   const ATTRIBUTE_NAME: &'static str = NAME;

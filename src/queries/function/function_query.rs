@@ -44,25 +44,33 @@ use crate::queries::function::value_source::{ValueSource, ValueSourceEnum, dispa
 use std::fmt::{self, Debug, Formatter};
 use std::hash::{Hash, Hasher};
 
-/// Scores each document using a ValueSource, often a function of a field value.
+/// Scores each document using a [`ValueSource`], often a function of a field value.
+///
+/// See also [`ValueSourceScorer`](super::value_source_scorer::ValueSourceScorer).
+///
+/// This API is experimental.
 #[derive(Clone)]
 pub struct FunctionQuery {
   func: ValueSourceEnum,
   id: Identity,
 }
 impl FunctionQuery {
+  /// Creates a query using `func` as its scoring function.
   pub fn new<S: Into<ValueSourceEnum>>(func: S) -> Self {
     Self {
       func: func.into(),
       id: Identity::new(),
     }
   }
+  /// Returns the value source used for scoring.
   pub fn get_value_source(&self) -> &ValueSourceEnum {
     &self.func
   }
 }
 
-/// Creates scorers for FunctionQuery.
+/// Creates scorers for [`FunctionQuery`].
+///
+/// This API is for internal use.
 pub struct FunctionWeight {
   query: FunctionQuery,
   boost: f32,
@@ -114,6 +122,8 @@ impl<IRC: IndexReaderContext> SegmentCacheable<IRC> for FunctionWeight {
 }
 
 /// Scores all documents, applying the function to each document.
+///
+/// This API is for internal use.
 pub struct AllScorer<V> {
   boost: f32,
   iterator: AllDISI,
@@ -144,7 +154,7 @@ impl<V: FunctionValues> Scorable for AllScorer<V> {
     Self: 'a;
   fn score(&mut self) -> Result<f32> {
     let val = self.vals.float_val(self.iterator.doc_id())?;
-    // The comparison also rejects NaN.
+    // This also rejects NaN because ordering comparisons with NaN are false.
     Ok(if val >= 0.0 { self.boost * val } else { 0.0 })
   }
   fn cost(&self) -> Result<i64> {
@@ -285,11 +295,13 @@ impl QueryBase for FunctionQuery {
     self.func.create_weight(searcher)?;
     Ok(FunctionWeight { query: self, boost })
   }
+  /// Returns a user-readable description of this query.
   fn to_string(&self, _field: &str) -> Result<String> {
     Ok(self.func.to_string())
   }
 }
 impl PartialEq for FunctionQuery {
+  /// Returns true if the queries have equal value sources.
   fn eq(&self, other: &Self) -> bool {
     self.func == other.func
   }

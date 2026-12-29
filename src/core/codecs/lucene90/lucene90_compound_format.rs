@@ -99,6 +99,8 @@ impl Lucene90CompoundFormat {
       let num_files = files.len();
       debug_assert!(num_files <= i32::MAX as usize);
       entries.write_vint(num_files as i32)?;
+      // Queue the shortest files first so small files are more likely to fit together in the
+      // same page.
       pq = PriorityQueue::new(num_files, SizedFileQueueCmp)?;
       {
         for filename in files {
@@ -113,6 +115,7 @@ impl Lucene90CompoundFormat {
     while pq.size() > 0 {
       let sized_file = pq.pop_unchecked()?;
       let file = sized_file.name;
+      // Align each embedded file independently for direct access to 64-bit values.
       let start_offset = data.align_file_pointer(BitUtil::LONG_BYTES)?;
       let mut file_input = directory.open_checksum_input(file)?;
       let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {

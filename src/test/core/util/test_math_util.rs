@@ -99,6 +99,7 @@ fn test_gcd() {
 }
 #[test]
 fn test_gcd2() {
+  // These GCD cases come from Apache Commons Math.
   let a = 30;
   let b = 50;
   let c = 77;
@@ -141,7 +142,7 @@ fn test_gcd2() {
 }
 #[test]
 fn test_acosh_method() {
-  // acosh(NaN) == NaN
+  // acosh propagates NaN.
   assert!(MathUtil::acosh(f64::NAN).is_nan());
   // acosh(1) == +0
   assert_eq!(0, MathUtil::acosh(1.0).to_bits());
@@ -166,7 +167,7 @@ fn test_acosh_method() {
 }
 #[test]
 fn test_asinh_method() {
-  // asinh(NaN) == NaN
+  // asinh propagates NaN.
   assert!(MathUtil::asinh(f64::NAN).is_nan());
   // asinh(+0) == +0
   assert_eq!(0, MathUtil::asinh(0.0).to_bits());
@@ -195,7 +196,7 @@ fn test_asinh_method() {
 
 #[test]
 fn test_atanh_method() {
-  // atanh(NaN) == NaN
+  // atanh propagates NaN.
   assert!(MathUtil::atanh(f64::NAN).is_nan());
   // atanh(+0) == +0
   assert_eq!(0, MathUtil::atanh(0.0).to_bits());

@@ -95,7 +95,7 @@ pub trait DocValuesSkipper {
   /// the skipper is exhausted.
   fn advance_with_range(&mut self, min_value: i64, max_value: i64) -> Result<()> {
     if self.min_doc_id_with_level(0) == -1 {
-      // `advance` has not been called yet
+      // Initialize the skipper at document zero on the first call.
       self.advance(0)?;
     }
     // check if the current interval intersects the provided range

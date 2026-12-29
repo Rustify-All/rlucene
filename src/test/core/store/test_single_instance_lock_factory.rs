@@ -55,7 +55,7 @@ mod single_instance_lock_factory_tests {
 
   fn assert_single_instance_lock_factory(_: &SingleInstanceLockFactory) {}
 
-  // Verify: basic locking on single instance lock factory (can't create two IndexWriters)
+  // The default `SingleInstanceLockFactory` must prevent concurrent writers.
   #[test]
   fn test_default_lock_factory() -> Result<()> {
     let mut random = random();
@@ -69,7 +69,7 @@ mod single_instance_lock_factory_tests {
     let config = IndexWriterConfig::with_analyzer(analyzer)?;
     let writer = IndexWriter::new(dir.clone(), config)?;
 
-    // Create a 2nd IndexWriter. This should fail.
+    // A second writer should fail to obtain the same lock.
     let analyzer = MockAnalyzer::new(&mut random);
     let mut config = IndexWriterConfig::with_analyzer(analyzer)?;
     config.set_open_mode(OpenMode::Append);

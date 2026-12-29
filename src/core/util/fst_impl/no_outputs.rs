@@ -40,6 +40,8 @@ impl Display for NoOutputs {
 }
 
 impl Outputs for NoOutputs {
+  // Node deduplication needs a deterministic hash. The empty output is None, with the
+  // constant empty hash of the unit type.
   type V = ();
 
   fn common(&self, a: &Option<()>, b: &Option<()>) -> Option<()> {

@@ -69,13 +69,12 @@ fn test() -> Result<()> {
   );
 
   let s = new_searcher_with_wrap(&mut random, r.clone(), true)?;
-  // important: set this after newSearcher, it might have run checkindex
+  // Take the clone-count baseline after creating the searcher so index checks are excluded.
   let clone_count = dir.as_mock().get_input_clone_count();
   // dir.set_verbose_clone(true);
 
-  // MTQ that matches all terms so the AUTO_REWRITE should
-  // cutover to filter rewrite and reuse a single DocsEnum
-  // across all terms;
+  // The broad term range exercises postings reuse across many terms. A fresh input clone per term
+  // would exceed the limit below.
   let hits = s.search(
     TermRangeQuery::new(
       "field",

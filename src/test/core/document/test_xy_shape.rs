@@ -153,7 +153,7 @@ fn test_bounding_box_queries() -> Result<()> {
   let mut r2 = ShapeTestUtil::next_box(&mut random)?;
   // Find two boxes so that r1 contains r2.
   let p = loop {
-    // TODO: Should XYRectangle hold values as float?
+    // The rectangle already stores f32 bounds. Require its polygon to tessellate at that precision.
     if are_box_disjoint(&r1, &r2) {
       let p = to_polygon(&r2)?;
       if Tessellator::tessellate_xy(&p, random.random()).is_ok() {
@@ -172,6 +172,7 @@ fn test_bounding_box_queries() -> Result<()> {
   add_polygons_to_doc(FIELDNAME, &mut document, &p)?;
   writer.add_document(&mut random, document)?;
 
+  // Search the indexed shape with a bounding box.
   let reader = Arc::new(writer.get_reader(&mut random)?);
   writer.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader.clone())?;
@@ -208,6 +209,7 @@ fn test_point_index_and_distance_query() -> Result<()> {
   }
   writer.add_document(&mut random, document)?;
 
+  // Search the indexed point by distance.
   let r = Arc::new(writer.get_reader(&mut random)?);
   writer.close(&mut random)?;
   let s = new_searcher(&mut random, r.clone())?;
@@ -240,6 +242,7 @@ fn test_contains_wrapping_boolean_query() -> Result<()> {
   add_polygons_to_doc(FIELDNAME, &mut document, &polygon)?;
   writer.add_document(&mut random, document)?;
 
+  // Run the containment query against the indexed shapes.
   let r = Arc::new(writer.get_reader(&mut random)?);
   writer.close(&mut random)?;
   let s = new_searcher(&mut random, r.clone())?;
@@ -298,6 +301,7 @@ fn test_contains_indexed_geometry_collection() -> Result<()> {
   }
   w.force_merge(&mut random, 1)?;
 
+  // Search the merged segment for documents containing the query geometry.
   let reader = Arc::new(w.get_reader(&mut random)?);
   w.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader.clone())?;

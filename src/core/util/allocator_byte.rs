@@ -26,6 +26,7 @@ pub struct DirectTrackingAllocatorByte {
 }
 
 impl DirectTrackingAllocatorByte {
+  /// Uses `byte_used` to track the total size of outstanding blocks.
   pub fn new(byte_used: SharedCounter) -> Self {
     DirectTrackingAllocatorByte { byte_used }
   }
@@ -41,8 +42,8 @@ impl AllocatorByte for DirectTrackingAllocatorByte {
   }
 
   fn recycle_byte_blocks(&mut self, blocks: &mut [Vec<u8>], start: usize, end: usize) {
-    // Lucene 10.1 computes the delta as an int before widening it to long.
-    // Keep the multiplication in i64 so recycling more than 2 GiB still subtracts bytes.
+    // Compute the byte delta in i64 so recycling more than 2 GiB at once
+    // cannot overflow a 32-bit intermediate and increase the tracked usage.
     let delta = (end - start) as i64 * i64::from(BYTE_BLOCK_SIZE);
     self.byte_used.add_and_get(-delta);
     for block in &mut blocks[start..end] {
@@ -55,16 +56,22 @@ impl AllocatorByte for DirectTrackingAllocatorByte {
   }
 }
 
-/// Abstract trait for allocating and freeing byte blocks.
+/// Allocates and releases byte blocks.
 pub trait AllocatorByte {
+  /// Offers the blocks in `start..end` for recycling when supported.
   fn recycle_byte_blocks(&mut self, blocks: &mut [Vec<u8>], start: usize, end: usize);
+  /// Returns a block of the configured size.
   fn get_byte_block(&mut self) -> Vec<u8>;
+  /// Size in bytes of a single block. The allocator can support custom sizes,
+  /// but the byte pool computes block positions using `BYTE_BLOCK_SIZE`.
   fn get_block_size(&self) -> usize;
 }
 
-/// A simple [`AllocatorByte`] that never recycles.  */
+/// Allocates fresh byte blocks without keeping a free list.
 #[derive(Debug)]
 pub struct DirectAllocatorByte {
+  // ByteBlockPool uses a fixed shift and mask to address blocks. An allocator used with
+  // that pool must return BYTE_BLOCK_SIZE bytes per block.
   block_size: usize,
 }
 
@@ -75,6 +82,7 @@ impl Default for DirectAllocatorByte {
 }
 
 impl DirectAllocatorByte {
+  /// Creates an allocator that supplies blocks of `BYTE_BLOCK_SIZE` bytes.
   pub fn new() -> Self {
     DirectAllocatorByte {
       block_size: BYTE_BLOCK_SIZE as usize,

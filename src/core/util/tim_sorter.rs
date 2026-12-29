@@ -51,6 +51,7 @@ pub struct TimSorter<T> {
   run_ends: [usize; STACK_SIZE + 1],
   delegate: T,
 }
+/// Returns the minimum run length for a sequence of `length` elements.
 pub(crate) fn min_run(length: usize) -> usize {
   debug_assert!(length >= MIN_RUN);
   let mut n = length;
@@ -65,6 +66,8 @@ pub(crate) fn min_run(length: usize) -> usize {
 }
 
 impl<T: TimSorterBase> TimSorter<T> {
+  /// Creates a TimSort implementation that may use up to `max_temp_slots`
+  /// temporary elements for merges.
   pub fn new(max_temp_slots: usize, delegate: T) -> TimSorter<T> {
     TimSorter {
       max_temp_slots,
@@ -103,11 +106,14 @@ impl<T: TimSorterBase> TimSorter<T> {
     }
     let mut o = run_base + 2;
     if self.compare(run_base, run_base + 1)? > 0 {
+      // Descending runs must be strict so that reversing them preserves the order of equal
+      // elements.
       while o < self.to && self.compare(o - 1, o)? > 0 {
         o += 1;
       }
       self.reverse(run_base, o)?;
     } else {
+      // An ascending run can include equal elements since it is never reversed.
       while o < self.to && self.compare(o - 1, o)? <= 0 {
         o += 1;
       }
@@ -337,6 +343,8 @@ impl<T: TimSorterBase> TimSorter<T> {
   }
 
   pub fn lower_saved3(&self, from: usize, to: usize, val: usize) -> Result<usize> {
+    // Probe from the left to narrow the search quickly when the saved value belongs near
+    // the start.
     let mut f = from;
     let mut t = f + 1;
 
@@ -352,6 +360,7 @@ impl<T: TimSorterBase> TimSorter<T> {
   }
 
   pub fn upper_saved3(&self, from: usize, to: usize, val: usize) -> Result<usize> {
+    // Probe from the right when the saved value is likely to belong near the end.
     let mut f = to.saturating_sub(1);
     let mut t = to;
 

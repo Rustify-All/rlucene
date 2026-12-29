@@ -30,6 +30,22 @@ enum JsonValue {
   String(String),
 }
 
+/// Extracts a Polygon or MultiPolygon from GeoJSON. The geometry may appear
+/// directly, inside a Feature, or in a FeatureCollection containing a single
+/// polygonal Feature. A MultiPolygon represents a union of polygons.
+///
+/// ```json
+/// {
+///   "type": "Feature",
+///   "geometry": {
+///     "type": "Polygon",
+///     "coordinates": [
+///       [[100.0, 0.0], [101.0, 0.0], [101.0, 1.0], [100.0, 1.0], [100.0, 0.0]]
+///     ]
+///   },
+///   "properties": {"prop0": "value0", "prop1": {"this": "that"}}
+/// }
+/// ```
 pub struct SimpleGeoJSONPolygonParser<'a> {
   input: &'a str,
   upto: usize,
@@ -48,6 +64,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
   }
 
   pub fn parse(&mut self) -> Result<Vec<Polygon>> {
+    // Consume the complete outer object and reject trailing content.
     self.parse_object("")?;
     self.read_end()?;
 
@@ -80,6 +97,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
     }
   }
 
+  /// Tracks the current location by key path, for example `geometry.coordinates`.
   fn parse_object(&mut self, path: &str) -> Result<()> {
     self.scan_char('{')?;
     let mut first = true;
@@ -89,6 +107,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
         break;
       } else if !first {
         if ch == ',' {
+          // Consume the separator and allow a trailing comma before the closing brace.
           self.upto += 1;
           if self.peek()? == '}' {
             break;
@@ -187,7 +206,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
         } else if (type_name == "FeatureCollection" || type_name == "Feature")
           && (path == "features.[]" || path.is_empty())
         {
-          // OK, we recurse.
+          // Accept the wrapper here. Its nested geometry is parsed with the other members.
         } else {
           self.upto = upto_start;
           return Err(self.new_parse_error(format_args!(
@@ -219,6 +238,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
     Ok(())
   }
 
+  /// Checks whether this path can contain a Polygon or MultiPolygon.
   fn is_valid_geometry_path(path: &str) -> bool {
     path.is_empty() || path == "geometry" || path == "features.[].geometry"
   }
@@ -255,6 +275,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
     Polygon::new(poly_points.0, poly_points.1, holes)
   }
 
+  /// Reads GeoJSON `[longitude, latitude]` pairs into separate latitude and longitude vectors.
   fn parse_points(&self, values: &[JsonValue]) -> Result<(Vec<f64>, Vec<f64>)> {
     let mut lats = Vec::with_capacity(values.len());
     let mut lons = Vec::with_capacity(values.len());
@@ -323,6 +344,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
             ch
           )));
         }
+        // Skip the comma between array elements.
         self.upto += 1;
 
         if self.upto == self.input.len() {
@@ -364,6 +386,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
       }
     }
 
+    // Parse every coordinate as an f64, including integer literals.
     self.input[start..self.upto].parse::<f64>().map_err(|_| {
       self.upto = start;
       self.new_parse_error("could not parse number as double")
@@ -394,6 +417,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
           .chars()
           .next()
           .ok_or_else(|| self.new_parse_error("hit EOF inside string literal"))?;
+        // Read four hexadecimal digits after the Unicode escape marker.
         if escaped == 'u' {
           self.upto += 1;
           let hex = self
@@ -409,6 +433,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
           result.push('\\');
           self.upto += 1;
         } else {
+          // TODO: Consider accepting escaped newlines, tabs and other JSON string escapes.
           return Err(self.new_parse_error(format_args!(
             "unsupported string escape character \\{}",
             escaped
@@ -491,6 +516,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
   }
 
   fn is_json_whitespace(ch: char) -> bool {
+    // JSON whitespace is limited to these four characters, even in Unicode input.
     matches!(ch, ' ' | '\t' | '\n' | '\r')
   }
 

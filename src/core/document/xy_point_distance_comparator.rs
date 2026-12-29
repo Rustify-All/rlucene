@@ -39,14 +39,13 @@ pub struct XYPointDistanceComparator {
   x: f64,
   y: f64,
 
-  // distances needs to be calculated with square root to
-  // avoid numerical issues (square distances are different but
-  // actual distances are equal)
+  // Compare distances after taking the square root. Distinct squared distances
+  // can round to the same distance.
   values: Vec<f64>,
   bottom: f64,
   top_value: f64,
 
-  // current bounding box(es) for the bottom distance on the PQ.
+  // Current competitive rectangle for the bottom hit in the priority queue.
   // these are pre-encoded with XYPoint's encoding and
   // used to exclude uncompetitive hits faster.
   min_x: i32,
@@ -205,9 +204,9 @@ where
   fn set_bottom(&mut self, slot: usize, comparator: &mut Self::FieldComparator) -> Result<()> {
     comparator.bottom = comparator.values[slot];
 
-    // make bounding box(es) to exclude non-competitive hits, but start
-    // sampling if we get called way too much: don't make gobs of bounding
-    // boxes if comparator hits a worst case order (e.g. backwards distance order)
+    // Skip points outside the competitive rectangle. In reverse distance order the
+    // bottom can change on every hit, so sample updates after the first 1,024 calls
+    // and build the rectangle only for radii that fit in f32.
     if comparator.bottom < f32::MAX as f64
       && (comparator.set_bottom_counter < 1024 || (comparator.set_bottom_counter & 0x3F) == 0x3F)
     {
@@ -262,7 +261,7 @@ where
         continue;
       }
 
-      // only compute actual distance if its inside "competitive bounding box"
+      // Compute the distance only for points inside the competitive rectangle.
       let doc_x = XYEncodingUtils::decode(x_bits);
       let doc_y = XYEncodingUtils::decode(y_bits);
       let diff_x = comparator.x - doc_x as f64;

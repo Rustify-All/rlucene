@@ -26,10 +26,10 @@ use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::collections::{HashMap, HashSet};
 
-/// Scores text fragments by the unique query terms found. Uses
-/// [`QueryTermExtractor`] to determine the query terms and their boosts.
+/// A [`Scorer`] that scores fragments by the number of unique query terms found.
+/// Uses [`QueryTermExtractor`] to determine the query terms and their boosts.
 // TODO: Provide an option to boost fragments near the beginning of the
-// document based on fragment.getFragNum().
+// document based on fragment.get_frag_num().
 pub struct QueryTermScorer {
   current_text_fragment: Option<usize>,
   unique_terms_in_fragment: Option<HashSet<String>>,
@@ -40,21 +40,24 @@ pub struct QueryTermScorer {
 }
 
 impl QueryTermScorer {
-  /// Uses a query, ideally rewritten before passing it to the scorer and searcher.
+  /// Uses `query`. Ideally, call [`IndexSearcher::rewrite`](crate::core::search::index_searcher::IndexSearcher::rewrite)
+  /// before passing it to the scorer and searcher.
   pub fn new<Q: IntoQuery>(query: Q) -> Result<Self> {
     Ok(Self::from_weighted_terms(QueryTermExtractor::get_terms(
       &query.into_query(),
     )?))
   }
 
-  /// Matches terms of the rewritten query in the specified field.
+  /// Matches terms from `query` in `field_name`. Ideally, rewrite the query
+  /// before passing it to the scorer and searcher.
   pub fn with_field<Q: IntoQuery>(query: Q, field_name: Option<&str>) -> Result<Self> {
     Ok(Self::from_weighted_terms(
       QueryTermExtractor::get_terms_for_field(&query.into_query(), false, field_name)?,
     ))
   }
 
-  /// Uses the reader to calculate IDF for the specified field. IDF can improve
+  /// Ideally, rewrite `query` before passing it to the scorer and searcher.
+  /// Uses `reader` to calculate inverse document frequency (IDF) for `field_name`. IDF can improve
   /// fragment scores and control graded highlights such as font color intensity.
   pub fn with_reader<Q: IntoQuery, R: IndexReader>(
     query: Q,
@@ -92,6 +95,7 @@ impl QueryTermScorer {
 impl Scorer for QueryTermScorer {
   type Stream<TS: TokenStream<Attrs = Attributes>> = TS;
 
+  // See Scorer::init.
   fn init<TS: TokenStream<Attrs = Attributes>>(
     &mut self,
     mut token_stream: TS,
@@ -103,12 +107,14 @@ impl Scorer for QueryTermScorer {
     Ok((None, token_stream))
   }
 
+  // See Scorer::start_fragment.
   fn start_fragment(&mut self, new_fragment: &TextFragment<&str>) {
     self.unique_terms_in_fragment = Some(HashSet::new());
     self.current_text_fragment = Some(new_fragment.get_frag_num());
     self.total_score = 0.0;
   }
 
+  // See Scorer::get_token_score.
   fn get_token_score(&mut self, attributes: &mut Attributes) -> Result<f32> {
     if !self.term_att_bound {
       return Err(LuceneError::illegal_state(
@@ -122,7 +128,7 @@ impl Scorer for QueryTermScorer {
       // Not a query term.
       return Ok(0.0);
     };
-    // Found a query term. Is it unique in this document?
+    // Found a query term. Is this its first occurrence in this fragment?
     let unique_terms = self.unique_terms_in_fragment.as_mut().ok_or_else(|| {
       LuceneError::illegal_state("start_fragment must be called before scoring a query term")
     })?;
@@ -133,18 +139,20 @@ impl Scorer for QueryTermScorer {
     Ok(query_term.get_weight())
   }
 
+  // See Scorer::get_fragment_score.
   fn get_fragment_score(&self) -> f32 {
     self.total_score
   }
 }
 
 impl QueryTermScorer {
+  /// Called after all fragments have been processed.
   pub fn all_fragments_processed(&mut self) {
-    // This class has no special operations to perform at the end of processing.
+    // This scorer has no special operations to perform at the end of processing.
   }
 
-  /// The highest weighted term, useful for setting the top end of a
-  /// GradientFormatter's color scale.
+  /// The highest term weight, useful for setting the top end of a
+  /// [`GradientFormatter`](super::gradient_formatter::GradientFormatter) color scale.
   pub fn get_max_term_weight(&self) -> f32 {
     self.max_term_weight
   }

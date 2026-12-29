@@ -335,6 +335,7 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
+    // Only pay for a point-tree estimate if the caller asks for the cost.
     if self.cost == -1 {
       self.cost = self.values.estimate_doc_count(&self.visitor)?;
       debug_assert!(self.cost >= 0);

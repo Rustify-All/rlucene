@@ -55,10 +55,15 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct RangeFieldQuery {
   id: Identity,
+  /// Name of the indexed range field.
   field: String,
+  /// Tests intersection, containment, inclusion or crossing against the query range.
   query_type: QueryType,
+  /// Number of range dimensions, at most four.
   num_dims: usize,
+  /// Lower and upper bounds encoded as sortable bytes.
   ranges: Box<[u8]>,
+  /// Bytes per bound in each dimension.
   bytes_per_dim: usize,
   comparator: ByteArrayComparatorEnum,
   sub: RangeFieldQueryBaseEnum,
@@ -95,6 +100,7 @@ impl RangeFieldQuery {
     })
   }
 
+  /// Rejects empty encodings and queries with more than four dimensions.
   fn check_args(ranges: &[u8], num_dims: usize) -> Result<()> {
     if num_dims > 4 {
       return Err(LuceneError::illegal_argument(
@@ -109,6 +115,7 @@ impl RangeFieldQuery {
     Ok(())
   }
 
+  /// Checks the indexed dimension count against the number of query ranges.
   fn check_field_info(&self, field_info: &FieldInfo) -> Result<()> {
     if field_info.get_point_dimension_count() / 2 != self.num_dims {
       return Err(LuceneError::illegal_argument(format!(
@@ -121,6 +128,7 @@ impl RangeFieldQuery {
     Ok(())
   }
 
+  /// Compares the range variant, field, dimensions, encoded bounds and relation.
   fn equals_to(&self, other: &RangeFieldQuery) -> bool {
     std::mem::discriminant(&self.sub) == std::mem::discriminant(&other.sub)
       && self.field == other.field
@@ -280,10 +288,12 @@ where
   {
     let query = self.parent_query.as_ref();
     let reader = context.reader();
+    // The segment has no indexed ranges for this field.
     let Some(values) = reader.get_point_values(&query.field)? else {
       return Ok(None);
     };
     let field_infos = reader.get_field_infos()?;
+    // A field absent from the segment cannot supply a scorer.
     let Some(field_info) = field_infos.field_info_by_name(&query.field)? else {
       return Ok(None);
     };

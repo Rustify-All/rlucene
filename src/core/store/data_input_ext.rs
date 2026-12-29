@@ -23,7 +23,7 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 /// by forwarding to `IndexInput`; wrappers preserve their underlying capability.
 pub trait DataInputExt {
   /// Reports whether this input supports the [`IndexInput`](crate::core::store::index_input::IndexInput)-specific seek path.
-  /// This avoids runtime downcasting through a trait object.
+  /// This lets callers check for seek support without a runtime downcast.
   fn is_index_input(&self) -> bool {
     false
   }

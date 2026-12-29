@@ -51,6 +51,8 @@ use std::sync::Arc;
 
 /// A rectangle bounded by a lower parallel and two meridians that meet at the north pole.
 /// Its longitude span cannot exceed π. For larger spans use `GeoWideNorthRectangle`.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct GeoNorthRectangle {
   /// Planet on which the boundary planes and corner points are defined.
@@ -186,6 +188,7 @@ impl GeoNorthRectangle {
     let backing_plane =
       SidedPlane::from_coefficients(&center_point, cos_middle_lon, sin_middle_lon, 0.0, 0.0)?;
 
+    // println!("LLHC = {llhc} LRHC = {lrhc}");
     Ok(Self {
       base,
       bottom_lat,
@@ -389,6 +392,8 @@ impl Bounded for GeoNorthRectangle {
         &self.right_plane,
         &[&self.bottom_plane, &self.left_plane],
       )?
+      // Omit the intersection of the two meridian planes. The points below
+      // account for the endpoints of the bounded edges.
       .add_point(&self.llhc)
       .add_point(&self.lrhc)
       .add_point(&self.base.planet_model.north_pole);

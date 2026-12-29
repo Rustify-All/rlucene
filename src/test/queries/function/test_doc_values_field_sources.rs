@@ -66,7 +66,7 @@ fn test_type(ty: DocValuesType) -> Result<()> {
   document.add(id);
   document.add(field);
 
-  // Java stores either Strings or Longs in the same Object[].
+  // Keep expected strings and i64 values in separate vectors.
   let mut strings = Vec::new();
   let mut numbers = Vec::new();
   let iw = RandomIndexWriter::with_config(&mut random, d.clone(), iw_config);
@@ -166,6 +166,7 @@ fn check_strings<I: FunctionValues, V: FunctionValues<Object = String>>(
       values.ord_val(i)?; // Ordinal lookup must succeed.
       assert!(values.num_ord()? >= 1);
     }
+    // Sorted values also run all the binary field checks below.
     assert_eq!(Some(expected.as_str()), values.object_val(i)?.as_deref());
     assert_eq!(Some(expected.as_str()), values.str_val(i)?.as_deref());
     assert_eq!(Some(expected.as_str()), values.object_val(i)?.as_deref());

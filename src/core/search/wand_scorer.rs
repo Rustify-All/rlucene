@@ -112,7 +112,7 @@ where
     let mut lead_score = disi.lead_score;
 
     if !TOP_SCORES {
-      // With TOP_SCORES, the score was already computed on the fly.
+      // Sum the leads here. TOP_SCORES already accumulated them during matching.
       let mut cur = disi.lead;
       while let Some(idx) = cur {
         lead_score += disi.all_scorers[idx].scorer.score()? as f64;
@@ -268,6 +268,8 @@ where
     if target <= disi.upto {
       return Ok(disi.upto);
     }
+    // No tighter bound is available beyond the current block.
+    // TODO: Compute a useful shallow advance bound for targets beyond this block.
     Ok(NO_MORE_DOCS)
   }
 
@@ -298,8 +300,10 @@ where
 
 pub struct DocIdSetIteratorImpl<S, const TOP_SCORES: bool> {
   all_scorers: Box<[DisiWrapper<S>]>,
+  // Current document of the lead scorers.
   doc: i32,
   score_mode: ScoreMode,
+  // Last document covered by the current maximum score bounds.
   upto: i32,
   /// priority queue of scorers that are too advanced compared to the current
   /// doc. Ordered by doc ID.
@@ -352,14 +356,10 @@ where
     );
 
     let scaling_factor = if TOP_SCORES {
-      // To avoid accuracy issues with floating-point numbers, this scorer operates on scaled longs.
-      // How do you choose the scaling factor? The thing is that we want to retain as many
-      // significant bits as possible, but not too many, otherwise operations on longs would be more
-      // precise than the equivalent operations on their unscaled counterparts and we might skip too
-      // many hits. So we compute the maximum possible score produced by this scorer, which is the
-      // sum of the maximum scores of each clause, and compute a scaling factor that would preserve
-      // 24 bits of accuracy - the number of mantissa bits of single-precision floating-point
-      // numbers.
+      // Scale score bounds to i64 to avoid accumulating floating-point errors.
+      // Choose the scale from the sum of all clause maxima and retain 24 significant
+      // bits, matching f32 precision. Greater precision could prune hits whose
+      // scores would round to a competitive value in f32.
       let mut max_score_sum_double = 0f64;
       for scorer in scorers.iter_mut() {
         scorer.advance_shallow(0)?;
@@ -379,6 +379,7 @@ where
       all_scorers.push(DisiWrapper::new(scorer)?);
     }
 
+    // Once a scorer leads, at most the other scorers can be ahead of the current document.
     let head = DisiPriorityQueue::new(num_scorers);
     let tail = vec![0usize; num_scorers];
 
@@ -387,6 +388,7 @@ where
       all_scorers: all_scorers.into_boxed_slice(),
       doc: -1,
       score_mode,
+      // The first advance or next_doc computes the block boundary.
       upto: -1,
       head,
       lead: None,
@@ -822,6 +824,7 @@ where
       let w = &self.all_scorers[idx];
 
       if self.lead.is_none() {
+        // Between advance and matches, scorers on the candidate may still be in the head.
         debug_assert!(w.doc >= self.doc);
       } else {
         debug_assert!(w.doc > self.doc);
@@ -988,6 +991,7 @@ where
   }
 
   fn match_cost(&self) -> f32 {
+    // In the worst case, confirming a match advances every scorer in the tail.
     self.approximation.tail.len() as f32
   }
 }
@@ -1029,6 +1033,7 @@ pub(crate) fn scaling_factor(f: f32) -> Result<i32> {
 pub(crate) fn scale_max_score(max_score: f32, scaling_factor: i32) -> i64 {
   debug_assert!(!max_score.is_nan());
   debug_assert!(max_score >= 0.0);
+  // Scaling by a power of two is exact here because f64 has a wider exponent range than f32.
   let scaled = (max_score as f64) * (2f64.powi(scaling_factor));
 
   if scaled > MAX_SCALED_SCORE as f64 {
@@ -1036,6 +1041,7 @@ pub(crate) fn scale_max_score(max_score: f32, scaling_factor: i32) -> i64 {
     // max scores locally than globally - which shouldn't happen with well-behaved scorers
     return MAX_SCALED_SCORE;
   }
+  // Round up to preserve the upper bound. The capped result fits exactly in i64.
   scaled.ceil() as i64
 }
 /// Scale minimum competitive scores in the same way as maximum scores,
@@ -1044,6 +1050,8 @@ pub(crate) fn scale_max_score(max_score: f32, scaling_factor: i32) -> i64 {
 fn scale_min_score(min_score: f32, scaling_factor: i32) -> i64 {
   debug_assert!(min_score.is_finite());
   debug_assert!(min_score >= 0.0);
+  // Scale exactly as for maximum scores. Rounding down or saturating at i64::MAX can only lower
+  // the pruning threshold.
   let scaled = (min_score as f64) * (2f64.powi(scaling_factor));
   scaled.floor() as i64
 }

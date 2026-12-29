@@ -44,6 +44,8 @@ use crate::test_framework::core::store::base_directory_test_case::BaseDirectoryT
 use crate::test_framework::core::store::mock_directory_wrapper::MockDirectoryWrapper;
 use crate::test_framework::core::util::test_util::TestUtil;
 
+/// Shared tests for directories that split input into chunks. Vary the chunk size
+/// explicitly to exercise reads, seeks and slices at chunk boundaries.
 pub trait BaseChunkedDirectoryTestCase: BaseDirectoryTestCase {
   /// Creates a new directory with the specified max chunk size.
   fn get_directory_with_max_chunk_size(
@@ -82,6 +84,7 @@ pub trait BaseChunkedDirectoryTestCase: BaseDirectoryTestCase {
 
     let mut one = dir.open_input("bytes", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
     let mut two = one.try_clone()?;
+    // A clone of a clone should remain usable after the intermediate handle closes.
     let mut three = two.try_clone()?;
     CloseableRef::close(&two)?;
 
@@ -117,6 +120,7 @@ pub trait BaseChunkedDirectoryTestCase: BaseDirectoryTestCase {
       io.write_int(1)?;
       io.write_int(2)?;
       let values_len = values.len();
+      // These four values occupy five bytes including the group header.
       write_group_vints_i64(&mut io, &mut values, values_len)?;
       io.close()?;
     }
@@ -141,6 +145,7 @@ pub trait BaseChunkedDirectoryTestCase: BaseDirectoryTestCase {
     ));
     assert_eq!(2, DataInput::read_int(&mut two)?);
 
+    // Reopen the first integer through a fresh slice.
     let mut another = slicer.slice("first int", 0, 4)?;
     assert_eq!(1, DataInput::read_int(&mut another)?);
     CloseableRef::close(&another)?;
@@ -257,6 +262,7 @@ pub trait BaseChunkedDirectoryTestCase: BaseDirectoryTestCase {
       let temp_dir = create_temp_dir_with_prefix("testSeeking")?;
       let dir = self.get_directory_with_max_chunk_size(temp_dir.path().to_path_buf(), 1 << i)?;
       let io_context = new_io_context(random)?;
+      // Write twice the chunk size to force a buffer switch.
       let mut bytes = vec![0_u8; 1 << (i + 1)];
       random.fill(&mut bytes[..]);
       {
@@ -265,6 +271,7 @@ pub trait BaseChunkedDirectoryTestCase: BaseDirectoryTestCase {
         io.close()?;
       }
 
+      // Read the whole file before testing individual seeks.
       let mut ii = dir.open_input("bytes", &new_io_context(random)?)?;
       let mut actual = vec![0_u8; 1 << (i + 1)];
       let actual_len = actual.len();
@@ -286,8 +293,8 @@ pub trait BaseChunkedDirectoryTestCase: BaseDirectoryTestCase {
     Ok(())
   }
 
-  // note instead of seeking to offset and reading length, this opens slices at the
-  // the various offset+length and just does readBytes.
+  // Open a slice for each offset and length, then read it with `read_bytes`
+  // without seeking the parent input.
   fn test_sliced_seeking<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -297,6 +304,7 @@ pub trait BaseChunkedDirectoryTestCase: BaseDirectoryTestCase {
       let temp_dir = create_temp_dir_with_prefix("testSlicedSeeking")?;
       let dir = self.get_directory_with_max_chunk_size(temp_dir.path().to_path_buf(), 1 << i)?;
       let io_context = new_io_context(random)?;
+      // Force a buffer switch by writing two chunks.
       let mut bytes = vec![0_u8; 1 << (i + 1)];
       random.fill(&mut bytes[..]);
       {
@@ -305,6 +313,7 @@ pub trait BaseChunkedDirectoryTestCase: BaseDirectoryTestCase {
         io.close()?;
       }
 
+      // Check a full read before opening the slices.
       let mut ii = dir.open_input("bytes", &new_io_context(random)?)?;
       let mut actual = vec![0_u8; 1 << (i + 1)];
       let actual_len = actual.len();
@@ -333,6 +342,7 @@ pub trait BaseChunkedDirectoryTestCase: BaseDirectoryTestCase {
       let temp_dir = create_temp_dir_with_prefix("testSliceOfSlice")?;
       let dir = self.get_directory_with_max_chunk_size(temp_dir.path().to_path_buf(), 1 << i)?;
       let io_context = new_io_context(random)?;
+      // Use two chunks so a nested slice can cross a boundary.
       let mut bytes = vec![0_u8; 1 << (i + 1)];
       random.fill(&mut bytes[..]);
       {
@@ -341,6 +351,7 @@ pub trait BaseChunkedDirectoryTestCase: BaseDirectoryTestCase {
         io.close()?;
       }
 
+      // Verify the whole file before reading nested slices.
       let mut ii = dir.open_input("bytes", &new_io_context(random)?)?;
       let mut actual = vec![0_u8; 1 << (i + 1)];
       let actual_len = actual.len();

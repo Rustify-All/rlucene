@@ -14,5 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// A scorer wrapper delegates to its inner scorer and can transform the
+// score or add behavior. Concrete wrappers implement Scorer directly.
+// Wrappers that change scores must also provide an appropriate maximum score bound.
 #[allow(dead_code)]
 pub struct FilterScorer;

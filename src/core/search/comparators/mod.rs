@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Comparators determine the sort order of hits when
+//! [`TopFieldCollector`](super::top_field_collector::TopFieldCollector) collects the top results.
+
 pub mod doc_comparator;
 pub(crate) mod double_comparator;
 pub(crate) mod float_comparator;

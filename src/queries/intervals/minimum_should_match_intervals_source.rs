@@ -153,8 +153,8 @@ pub struct MinimumShouldMatchIntervalIterator<P> {
   pub(super) subs: Vec<IntervalIteratorEnum<P>>,
   match_cost: f32,
   min_should_match: usize,
-  // The Java IdentityHashMap pairs each iterator with its own cached match.
-  // Use the index in the original child slice for the same stable identity.
+  // Pair each iterator with its cached match by its stable index in the
+  // original child slice.
   on_match: MatchCallback,
   start: i32,
   end: i32,

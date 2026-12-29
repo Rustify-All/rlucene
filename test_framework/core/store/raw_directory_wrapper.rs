@@ -16,9 +16,9 @@
  */
 use crate::test_framework::core::store::base_directory_wrapper::BaseDirectoryWrapper;
 
-/// Delegates all operations, even optional ones, to the wrapped directory.
-///
-/// This type is used for the most realistic testing while retaining check-index-on-close. Use
+/// Forwards directory operations to the wrapped directory and retains the
+/// optional integrity check on close. Use this wrapper to exercise the underlying
+/// directory directly. Use
 /// [`MockDirectoryWrapper`](crate::test_framework::core::store::mock_directory_wrapper::MockDirectoryWrapper)
-/// when assertions and disruptive test behavior are wanted.
+/// for extra assertions and simulated failures.
 pub(crate) type RawDirectoryWrapper<D> = BaseDirectoryWrapper<D>;

@@ -123,10 +123,8 @@ impl<PA: PostingsArray> TermsHashPerField<PA> {
     reader.init(init_offset as usize, addr as usize);
     Ok(())
   }
-  /// Collapse the hash table and sort in-place; also sets this.sortedTermIDs
-  /// to the results. This method must not be called twice unless
-  /// [`reset()`](Self::reset) or
-  /// [`reinit_hash()`](Self::reinit_hash) was called.
+  /// Compacts the hash table and sorts its term IDs in place. Call
+  /// [`Self::reset`] or [`Self::reinit_hash`] before sorting again.
   pub(crate) fn sort_terms(&mut self, byte_pool: &ByteBlockPool) -> Result<()> {
     #[cfg(debug_assertions)]
     debug_assert!(!self.is_sorted);
@@ -327,8 +325,7 @@ impl<PA: PostingsArray> TermsHashPerField<PA> {
       if BYTE_BLOCK_SIZE - byte_pool.byte_upto
         < 2 * self.stream_count * ByteSlicePool::FIRST_LEVEL_SIZE
       {
-        // can we fit at least one byte per stream in the current
-        // buffer, if not allocate a new one
+        // Switch byte blocks unless there is room for twice the initial slice size per stream.
         byte_pool.next_buffer()?;
       }
       let byte_offset = byte_pool.byte_offset;
@@ -337,6 +334,7 @@ impl<PA: PostingsArray> TermsHashPerField<PA> {
         .ok_or_else(|| LuceneError::illegal_state("term stream has no current int buffer"))?;
       let stream_address_index = int_pool.int_upto as usize;
       self.stream_address = int_pool.int_offset + int_pool.int_upto;
+      // Reserve one write address per stream for this term in the integer pool.
       int_pool.int_upto += self.stream_count;
       let postings_array_wrapper = &mut self.bytes_hash.bytes_start_array.per_field;
       debug_assert!(postings_array_wrapper.postings_array.is_some());
@@ -346,6 +344,7 @@ impl<PA: PostingsArray> TermsHashPerField<PA> {
         .ok_or_else(|| LuceneError::illegal_state("postings array is missing"))?
         .set_address_offset(term_id, self.stream_address);
 
+      // Give each stream a first-level byte slice and record its absolute address.
       let term_stream_address_buffer = int_pool.get_buffer_mut(buffer_index);
       if let Some(addresses) = term_stream_address_buffer
         .get_mut(stream_address_index..)
@@ -387,6 +386,7 @@ impl<PA: PostingsArray> TermsHashPerField<PA> {
   }
 
   pub(crate) fn position_stream_slice(&mut self, term_id: i32, _doc_id: i32) -> Result<usize> {
+    // Decode the negative result for an existing term to recover its postings index.
     let term_id = (-term_id) - 1;
     let term_id = term_id as usize;
     let postings_array_wrapper = &self.bytes_hash.bytes_start_array.per_field;

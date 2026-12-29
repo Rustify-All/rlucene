@@ -56,7 +56,7 @@ fn test_from_chars() -> Result<()> {
     let s2: String = BytesRef::<Vec<u8>>::from_string(&s).utf8_to_string()?;
     assert_eq!(s, s2);
   }
-  // only for 4.x
+  // Preserve the U+FFFF noncharacter when converting to UTF-8 and back.
   assert_eq!(
     "\u{ffff}",
     BytesRef::<Vec<u8>>::from_string("\u{ffff}").utf8_to_string()?
@@ -67,6 +67,7 @@ fn test_from_chars() -> Result<()> {
 #[test]
 fn test_invalid_deep_copy() -> Result<()> {
   let mut from = BytesRef::from_bytes(vec![1, 2]);
+  // Moving the offset without reducing the length puts the end past the backing slice.
   from.offset += 1;
   let result = BytesRef::deep_copy_of(&from);
   assert!(matches!(

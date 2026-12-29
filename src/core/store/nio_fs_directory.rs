@@ -32,16 +32,9 @@ use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::{ReadableCursorExt, TryIntoInt};
 
-/// An implementation of
-/// [`FSDirectory`] that uses
-/// `std::fs::File` for positional reads, allowing multiple threads to read from
-/// the same file without sharing a mutable file cursor.
-///
-/// # Read and Write Modes
-///
-/// This struct uses `std::fs::File` for reading, enabling thread-safe
-/// concurrent reads. Writing is achieved using
-/// [`OutputStreamIndexOutput`](crate::core::store::output_stream_index_output).
+/// An [`FSDirectory`] backend using positional reads on `std::fs::File`.
+/// Multiple threads can read the same file using independent positions.
+/// Writes go through [`OutputStreamIndexOutput`](crate::core::store::output_stream_index_output::OutputStreamIndexOutput).
 pub struct NIOFSDirectory;
 
 impl Default for NIOFSDirectory {
@@ -55,6 +48,7 @@ impl NIOFSDirectory {
   /// the default lock factory.
   ///
   /// The directory is created at the named location if it does not yet exist.
+  /// Propagates filesystem errors while creating it.
   pub fn new<P>(directory: P) -> Result<FSDirectory<NativeFSLockFactory, Self>>
   where
     P: Into<PathBuf>,
@@ -66,6 +60,7 @@ impl NIOFSDirectory {
   /// the provided lock factory.
   ///
   /// The directory is created at the named location if it does not yet exist.
+  /// Propagates filesystem errors while creating it.
   pub fn with_lock_factory<D, P>(directory: P, lock_factory: D) -> Result<FSDirectory<D, Self>>
   where
     D: LockFactory,
@@ -81,11 +76,10 @@ impl Display for NIOFSDirectory {
   }
 }
 
-/// this method should only be called in
-/// [`FSDirectory::open_input`](crate::core::store::fs_directory::FSDirectory), which
-/// will first check whether file could be read
 impl FSDirectoryBase for NIOFSDirectory {
   type Output = BufferedIndexInput<NIOFSIndexInput>;
+  /// Opens an input after the filesystem directory has checked that the file
+  /// is readable and its deletion is not pending.
   fn open_input(&self, name: &str, context: &IOContext, path: &Path) -> Result<Self::Output> {
     let file_path = path.join(name);
     let file = match File::open(&file_path) {
@@ -104,6 +98,7 @@ impl FSDirectoryBase for NIOFSDirectory {
   }
 }
 
+/// Read at most 16,384 bytes in one positional I/O operation.
 const CHUNK_SIZE: usize = 16384;
 
 #[cfg(unix)]
@@ -118,14 +113,15 @@ fn read_at(file: &File, buf: &mut [u8], pos: u64) -> std::io::Result<usize> {
   file.seek_read(buf, pos)
 }
 
+/// Reads at explicit offsets in a file shared with other clones and slices.
 pub struct NIOFSIndexInput {
   /// The shared file we will read from.
   shared: Arc<NIOFSIndexInputShared>,
   /// Whether this input is a clone or slice and hence does not own the file to close it.
   is_clone: bool,
-  /// start offset: non-zero in the slice case
+  /// First visible byte in the file. A slice may begin at a nonzero offset.
   off: usize,
-  /// end offset (start+length)
+  /// Exclusive end offset, equal to the start plus the visible length.
   end: usize,
   resource_desc: Arc<str>,
   buffer_size: usize,
@@ -217,46 +213,16 @@ impl BufferedIndexInputBase for NIOFSIndexInput {
     Ok(())
   }
 
-  /// Reads data from the file into the provided buffer, ensuring that the
-  /// data is read in chunks of a configurable size and does not exceed
-  /// the file's defined bounds.
-  ///
-  /// # Arguments
-  ///
-  /// * `buffer` - A mutable reference to a `Cursor<Vec<u8>>`, which acts as
-  ///   the target buffer for storing the data. The position of the cursor is
-  ///   updated after each read to reflect the amount of data written.
-  /// * `len` - The number of bytes to read from the file. This must not
-  ///   exceed the buffer's remaining
-  /// * `file_pointer` - The initial position in the file from which to start
-  ///   reading.
+  /// Reads `len` bytes from `file_pointer` relative to this input into `buffer`
+  /// at its current position. Each positional read transfers up to `CHUNK_SIZE`
+  /// bytes, advancing the destination cursor by the amount actually read.
+  /// The caller must provide room for the entire request.
   ///
   /// # Errors
   ///
-  /// This method returns a [`LuceneError`] in the following cases:
-  ///
-  /// * [`LuceneErrorKind::Eof`](crate::core::util::error::lucene_error::LuceneErrorKind::Eof) - If the requested read range exceeds the file's
-  ///   bounds or if the file unexpectedly reaches EOF during a read.
-  /// * [`LuceneErrorKind::Io`](crate::core::util::error::lucene_error::LuceneErrorKind::Io) - For general I/O errors encountered while reading
-  ///   or seeking the file.
-  ///
-  /// # Details
-  ///
-  /// This method reads data from the file in chunks of up to `CHUNK_SIZE`
-  /// bytes to optimize performance for large reads. Each chunk is written
-  /// into the buffer starting at the cursor's current position, and the
-  /// cursor's position is incremented accordingly. The method ensures
-  /// that:
-  ///
-  /// 1. The file's read position (`file_pointer`) is correctly advanced for
-  ///    each chunk.
-  /// 2. The buffer is not overrun, with proper validation of its capacity
-  ///    before writing.
-  /// 3. The read length is fully consumed or an appropriate error is
-  ///    returned.
-  ///
-  /// Each chunk is read with positional I/O so cloned inputs do not share a
-  /// mutable OS file cursor.
+  /// Returns `AlreadyClosed` if the file has been closed, or an EOF error if
+  /// the range exceeds this input or the file ends mid-read. Propagates other
+  /// I/O errors without rolling back previous chunks.
   fn read_internal(
     &self,
     buffer: &mut Cursor<Vec<u8>>,
@@ -289,6 +255,7 @@ impl BufferedIndexInputBase for NIOFSIndexInput {
 
       let bytes_read = read_at(file, buffer_slice, pos as u64).map_err(LuceneError::io)?;
 
+      // Even after checking the requested range, the file could have changed.
       if bytes_read == 0 {
         return Err(LuceneError::eof(format!(
           "read past EOF during chunk read: position={} chunk size={} end={}",

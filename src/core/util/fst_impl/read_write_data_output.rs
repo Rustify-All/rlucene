@@ -38,6 +38,7 @@ pub struct ReadWriteDataOutput {
   pub block_mask: i32,
   pub byte_buffers: Option<Rc<Vec<Vec<u8>>>>,
   pub byte_buffer: Option<Rc<Vec<u8>>>,
+  // Once frozen, the byte storage is ready for independent reverse readers.
   pub frozen: bool,
   pub contiguous_reader: bool,
   /// Indicates whether the byte_buffer/byte_buffers have been initialized.
@@ -85,7 +86,7 @@ impl ReadWriteDataOutput {
 
   pub fn freeze(&mut self) -> Result<()> {
     self.frozen = true;
-    // Prepare the immutable backing once, at the same boundary as Java freeze().
+    // Prepare the immutable backing once, when freezing the output.
     self.finish = true;
     if self.byte_buffer.is_none() && self.byte_buffers.is_none() {
       self.num_bytes = self.data_output.size();
@@ -94,6 +95,7 @@ impl ReadWriteDataOutput {
         self.byte_buffer = Some(Rc::new(output.into_array()));
       } else {
         let mut blocks = self.data_output.take_raw_blocks();
+        // Use the contiguous reader directly when the output fits in one block.
         if blocks.len() <= 1 {
           self.byte_buffer = Some(Rc::new(blocks.next().unwrap_or_default()));
         } else {
@@ -129,6 +131,7 @@ impl FstReader for ReadWriteDataOutput {
   type FstBytesReader = BytesReaderEnum2<BytesReaderImpl, ReverseBytesReader>;
 
   fn get_reverse_bytes_reader(&self) -> Result<Self::FstBytesReader> {
+    // Freeze the output before creating a reader so its storage cannot change.
     if !self.finish {
       return Err(LuceneError::illegal_state(
         "Call ReadWriteDataOutput#freeze before Call ReadWriteDataOutput#get_reverse_bytes_reader",

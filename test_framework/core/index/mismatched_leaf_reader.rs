@@ -25,9 +25,14 @@ use rand::prelude::SliceRandom;
 use std::borrow::Borrow;
 use std::sync::Arc;
 
+/// Marker for tests that shuffle field numbers to expose assumptions that
+/// field numbers stay the same across segments.
 #[allow(unused)]
 pub struct MismatchedLeafReader;
 
+/// Remaps each stored field’s number to the shuffled numbering before
+/// passing its metadata to the wrapped visitor. TODO: Investigate why this
+/// visitor API exposes field metadata to callers.
 pub struct MismatchedVisitor<'a, V, F = Arc<FieldInfos>> {
   visitor: &'a mut V,
   shuffled: F,
@@ -37,6 +42,7 @@ impl<'a, V, F> MismatchedVisitor<'a, V, F>
 where
   F: Borrow<FieldInfos>,
 {
+  /// Borrows the visitor and takes the mapping to shuffled field numbers.
   pub fn new(visitor: &'a mut V, shuffled: F) -> Self {
     Self { visitor, shuffled }
   }
@@ -121,6 +127,7 @@ where
   where
     S: StoredFieldsWriter,
   {
+    // Stored-field callbacks expose field metadata, so they must see the renumbered field too.
     let field_info = Self::renumber(&self.shuffled, field_info)?;
     self.visitor.float_field(field_info, value, writer)
   }
@@ -152,10 +159,13 @@ where
   R: Rng + ?Sized,
 {
   let mut shuffled: Vec<&Arc<FieldInfo>> = infos.iter().collect();
+  // Shuffle the fields before assigning their new numbers.
   shuffled.shuffle(random);
 
+  // Assign consecutive numbers in the shuffled order.
   let mut new_infos = Vec::with_capacity(shuffled.len());
   for (i, old_info) in shuffled.into_iter().enumerate() {
+    // TODO: Introduce gaps in the numbering too.
     let new_info = Arc::new(clone_field_info(old_info.as_ref(), i as i32)?);
     new_infos.push(new_info);
   }
@@ -164,6 +174,8 @@ where
 }
 
 fn clone_field_info(fi: &FieldInfo, field_number: i32) -> Result<FieldInfo> {
+  // Only the field number changes. Preserve the name, indexing flags, DocValues type, skip index,
+  // generation and attributes.
   FieldInfo::new(
     fi.name.clone(),
     field_number,
@@ -175,6 +187,8 @@ fn clone_field_info(fi: &FieldInfo, field_number: i32) -> Result<FieldInfo> {
     *fi.doc_values_skip_index_type(),
     fi.get_doc_values_gen(),
     fi.attributes().as_ref().clone(),
+    // Preserve the point layout, vector dimensions, encoding and similarity, and the special field
+    // roles.
     fi.get_point_dimension_count(),
     fi.get_point_index_dimension_count(),
     fi.get_point_num_bytes(),

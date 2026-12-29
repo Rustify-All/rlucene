@@ -42,8 +42,8 @@ pub(super) struct SpanContainQuery {
 
 impl SpanContainQuery {
   pub(super) fn new(big: SpanQueryEnum, little: SpanQueryEnum) -> Result<Self> {
-    // The owned queries are present by construction. Check each optional
-    // field in the same order as Java's non-null field checks.
+    // Both queries are present by construction. Validate the container's
+    // field first, then the contained query's field.
     let big_field = big
       .get_field()
       .ok_or_else(|| LuceneError::illegal_argument("big must have a field"))?;

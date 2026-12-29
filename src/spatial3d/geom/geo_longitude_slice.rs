@@ -52,6 +52,8 @@ use std::sync::Arc;
 
 /// A pole-to-pole slice spanning at most π radians of longitude.
 /// For larger spans, use [`GeoWideLongitudeSlice`](super::geo_wide_longitude_slice::GeoWideLongitudeSlice).
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct GeoLongitudeSlice {
   base: BasePlanetObject,
@@ -292,6 +294,8 @@ impl Bounded for GeoLongitudeSlice {
         &self.right_plane,
         &[&self.left_plane],
       )?
+      // Omit the intersection of the two meridian planes. The points below
+      // account for the endpoints of the bounded edges.
       .add_point(&self.base.planet_model.north_pole)
       .add_point(&self.base.planet_model.south_pole);
     Ok(())

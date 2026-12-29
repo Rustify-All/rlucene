@@ -280,7 +280,9 @@ where
 
   for (shard_idx, shard) in shard_hits.iter().enumerate() {
     let shard = shard.borrow();
+    // Even a shard returning no score docs may contribute to the total hit count.
     total_hit_count = total_hit_count.wrapping_add(shard.total_hits.value as i64);
+    // A single inexact shard makes the merged count a lower bound.
     if shard.total_hits.relation == Relation::GreaterThanOrEqualTo {
       total_hits_relation = Relation::GreaterThanOrEqualTo;
     }
@@ -313,9 +315,8 @@ where
       let hit = &shard.score_docs[ref_.hit_index];
       ref_.hit_index += 1;
 
-      // Irrespective of whether we use shard indices for tie breaking or not, we check for
-      // consistent
-      // order in shard indices to defend against potential bugs
+      // Even when ties do not use shard indices, reject a mix of hits with and
+      // without an assigned shard index.
       if hit_upto > 0 && unset_shard_index != (hit.shard_index() == -1) {
         return Err(LuceneError::illegal_argument(
           "Inconsistent order of shard indices",
@@ -329,6 +330,7 @@ where
 
       hit_upto += 1;
 
+      // Keep the shard in the queue while it still has hits to merge.
       if ref_.hit_index < shard.score_docs.len() {
         queue.update_top()?;
       } else {
@@ -376,6 +378,7 @@ where
     let second_scorer_doc = &second_shard_hits.score_docs[second.hit_index];
     let first_scorer_doc_score = first_scorer_doc.score();
     let second_scorer_doc_score = second_scorer_doc.score();
+    // For a relevance merge, higher scores come first. Break ties only on equal scores.
     if first_scorer_doc_score < second_scorer_doc_score {
       Ok(false)
     } else if first_scorer_doc_score > second_scorer_doc_score {
@@ -406,6 +409,7 @@ where
   pub fn new(sort: &Sort, shard_hits: &'a [B], tie_breaker: C) -> Result<Self> {
     for (shard_index, shard) in shard_hits.iter().enumerate() {
       let shard = shard.borrow();
+      // Reject hits without sort values up front, before comparing hits from different shards.
       for score_doc in &shard.score_docs {
         if score_doc.as_field().is_none() {
           return Err(LuceneError::illegal_argument(format!(
@@ -442,6 +446,7 @@ where
 
     let first_fields = first_fd.fields()?;
     let second_fields = second_fd.fields()?;
+    // Compare sort keys in order. The first unequal key determines which hit comes first.
     for (i, comp) in self.comparators.iter().enumerate() {
       let cmp = i32::from(self.reverse_mul[i])
         * comp.compare_values(Some(&first_fields[i]), Some(&second_fields[i]))?;

@@ -72,11 +72,15 @@ impl DocumentsWriterStallControl {
       self.pausing.notify_all();
     }
   }
+  /// If indexing is stalled, waits for a notification or a timeout of one
+  /// second. Callers may need to check the stall condition again.
   pub(crate) fn wait_if_stalled(&self) {
     if self.stalled.load(Ordering::SeqCst) {
       let mut st = self.inner.lock();
       if self.stalled.load(Ordering::SeqCst) {
         self.inc_waiters(&mut st);
+        // Return on the first wakeup so the caller can recheck flush work. The timeout also
+        // lets it recover if a notification was missed.
         let _ = self.pausing.wait_for(&mut st, Duration::from_millis(1000));
 
         self.decr_waiters(&mut st);
@@ -97,6 +101,7 @@ impl DocumentsWriterStallControl {
     debug_assert!(st.waiting.remove(&thread::current().id()).is_some());
     debug_assert!(st.num_waiting >= 0);
   }
+  // Tests distinguish current waiters, a previous stall and the current stall flag.
   #[cfg(test)]
   pub(crate) fn has_blocked(&self) -> bool {
     let st = self.inner.lock();
@@ -111,6 +116,7 @@ impl DocumentsWriterStallControl {
 
   #[cfg(test)]
   pub(crate) fn is_healthy(&self) -> bool {
+    // Read the published stall state directly without taking the waiter lock.
     !self.stalled.load(Ordering::SeqCst)
   }
 

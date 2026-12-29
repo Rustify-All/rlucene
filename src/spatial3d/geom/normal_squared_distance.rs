@@ -27,6 +27,8 @@ use crate::spatial3d::geom::planet_model::PlanetModel;
 /// For a plane with a unit normal, it is the squared perpendicular distance
 /// when the projection meets every bound. To combine segments, sum the
 /// unsquared distances and square the total. Reverse mapping is unsupported.
+///
+/// This API is experimental.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NormalSquaredDistance;
 

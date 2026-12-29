@@ -116,15 +116,19 @@ impl SegmentState {
 }
 
 /// A mapped input that retains its backing independently of other views.
+/// Files are split into power-of-two segments so offsets can be resolved by
+/// shifting and masking. A single visible segment permits direct reads. Slices
+/// spanning more than one segment also track their offset in the first one.
 ///
 /// `close()` is a compatibility no-op. Clones and slices remain readable after
 /// another view is dropped; the mappings are released with their last owner.
 // Keep frequently accessed cursor fields together instead of allowing the
-// default field reordering to spread them across the object.
+// default field reordering to spread them across the struct.
 #[repr(C)]
 pub struct MemorySegmentIndexInput {
   // Keep the written position apart from the immutable current range so that
   // a paired load does not span the position store on sequential reads.
+  // The position is relative to the current segment.
   position: AtomicUsize,
   state: Mutex<SegmentState>,
   single_segment: bool,
@@ -305,6 +309,7 @@ impl MemorySegmentIndexInput {
           if self.single_segment {
             &m[offset..offset + self.length]
           } else if index == last {
+            // Limit the final mapping to the part visible through this slice.
             &m[..(offset + self.length) & mask]
           } else {
             &m[..]
@@ -318,6 +323,8 @@ impl MemorySegmentIndexInput {
       Ok((0, pos))
     } else {
       let mask = (1usize << self.power) - 1;
+      // Check the slice offset addition before extracting the segment index so overflow becomes
+      // EOF.
       let absolute = pos.checked_add(self.start & mask).ok_or_else(Self::eof)?;
       Ok((absolute >> self.power, absolute & mask))
     }
@@ -502,6 +509,7 @@ impl MemorySegmentIndexInput {
             self.state.get_mut(),
             index,
           )?;
+          // Change the index only after successfully loading the mapping.
           let state = self.state.get_mut();
           state.index = index;
         }
@@ -518,6 +526,9 @@ impl MemorySegmentIndexInput {
     })
   }
 
+  /// Maps `path` in chunks of `1 << chunk_size_power` bytes. `resource_desc`
+  /// identifies the input in diagnostics. `preload` requests that each mapping
+  /// be touched immediately. Otherwise, on Unix, `read_advice` guides paging.
   pub fn new<S>(
     resource_desc: S,
     path: &Path,
@@ -568,6 +579,7 @@ impl MemorySegmentIndexInput {
 
       #[cfg(unix)]
       {
+        // Normal access is the default. A preload will touch the pages directly.
         if !preload && read_advice != ReadAdvice::Normal {
           native_access
             .madvise(&mmap, &read_advice)
@@ -818,6 +830,8 @@ impl MemorySegmentIndexInput {
     }
     self.read_absolute_multi(index, offset)
   }
+  // Absolute reads use this fallback for a value that straddles a mapping
+  // boundary or runs past EOF.
   #[cold]
   fn read_absolute_multi<const N: usize>(
     &self,
@@ -853,16 +867,22 @@ impl MemorySegmentIndexInput {
     if offset > visible {
       return Err(Self::eof());
     }
+    // Restrict the request to its intersection with the first segment. A range
+    // rarely crosses into the next one, so avoid an extra system call for it.
     let mut length = length.min(visible - offset);
     let mut physical_offset = start + offset;
+    // madvise requires a page-aligned start. Include the beginning of the
+    // current page if it is part of this view.
     let page = self.native_access.get_page_size();
     let in_page = (map.as_ptr() as usize + physical_offset) % page;
     if in_page <= offset {
       physical_offset -= in_page;
       length += in_page;
     } else {
+      // This page begins before the visible range. Skip to the next page.
       let skipped = page - in_page;
       if length <= skipped {
+        // The requested range ends in the skipped page.
         return Ok(());
       }
       physical_offset += skipped;
@@ -882,6 +902,7 @@ impl MemorySegmentIndexInput {
       Ok(())
     });
     if miss {
+      // At least one page missed the cache. Start sampling every request again.
       hit_count.store(0, Ordering::Relaxed);
     }
     result
@@ -901,6 +922,8 @@ impl MemorySegmentIndexInput {
         &self.consecutive_prefetch_hit_count
       };
       let hits = hit_count.fetch_add(1, Ordering::Relaxed);
+      // After consecutive hits much of the input is likely to be resident.
+      // Check again at powers of two to avoid a system call on every request.
       if !BitUtil::is_zero_or_power_of_two(hits) {
         return Ok(());
       }
@@ -1185,6 +1208,8 @@ impl Display for MemorySegmentRandomAccessInput {
 impl CloseableRef for MemorySegmentIndexInput {}
 
 impl TryClone for MemorySegmentIndexInput {
+  /// Shares the immutable mappings and starts an independent cursor at the
+  /// current file position.
   fn try_clone(&self) -> Result<Self> {
     let mut clone = self.with_range(
       self.start >> self.power,
@@ -1290,6 +1315,8 @@ impl IndexInput for MemorySegmentIndexInput {
   fn length(&self) -> Result<usize> {
     Ok(self.length)
   }
+  /// Returns a view of `length` bytes starting at `offset`, positioned at the
+  /// beginning of the slice. `description` is appended to the resource description.
   fn slice(&self, description: &str, offset: usize, length: usize) -> Result<Self> {
     if offset
       .checked_add(length)
@@ -1307,6 +1334,8 @@ impl IndexInput for MemorySegmentIndexInput {
     }
     let end = start + length;
     let first_index = start >> self.power;
+    // Keep the logical trailing segment even when the end falls exactly on
+    // a boundary. Its visible length is then zero and needs no extra mapping.
     let last_index = end >> self.power;
     let last = last_index - first_index;
     Ok(self.with_range(
@@ -1327,6 +1356,9 @@ impl IndexInput for MemorySegmentIndexInput {
     let slice = self.slice(description, offset, length)?;
     #[cfg(unix)]
     {
+      // Normal advice is the OS default. For slices shorter than one page,
+      // the syscall can cost more than it saves and affect neighboring files
+      // that share the same page in a compound file.
       if advice != &ReadAdvice::Normal
         && length >= self.native_access.get_page_size()
         && let Some(advice) = self.native_access.map_read_advice(advice)

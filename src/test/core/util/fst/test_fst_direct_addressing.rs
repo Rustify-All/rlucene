@@ -66,6 +66,8 @@ fn test_de_dup_tails() -> Result<()> {
   }
   let fst = build_fst(&entries)?;
   let size = fst.num_bytes() as f64;
+  // List encoding takes 1,648 bytes. Missing deduplication of directly addressed tails
+  // used to inflate this case drastically. Allow at most one percent growth.
   assert!(size <= 1648.0 * 1.01, "FST size = {} B", size);
   Ok(())
 }
@@ -74,6 +76,8 @@ fn test_de_dup_tails() -> Result<()> {
 #[test]
 #[ignore = "nightly"]
 fn test_worst_case_for_direct_addressing() -> Result<()> {
+  // Bound the memory increase of direct addressing relative to list encoding in the worst
+  // case.
   const MEMORY_INCREASE_LIMIT_PERCENT: f64 = 1.0;
   const NUM_WORDS: usize = 1000000;
 
@@ -101,11 +105,11 @@ fn test_worst_case_for_direct_addressing() -> Result<()> {
   let fst = build_fst_with_compiler(&word_list, fst_compiler)?;
   let ram_bytes_used = fst.num_bytes() as f64;
 
-  // Compute the size increase in percents.
+  // Compute the percentage increase in encoded FST size.
   let direct_addressing_memory_increase_percent =
     (ram_bytes_used / ram_bytes_used_no_direct_addressing - 1.0) * 100.0;
 
-  // Verify the FST size does not exceed the limit.
+  // Check that direct addressing increases the encoded size by less than the allowed percentage.
   assert!(
     direct_addressing_memory_increase_percent < MEMORY_INCREASE_LIMIT_PERCENT,
     "FST size exceeds limit, size = {}, increase = {} %, limit = {} %",

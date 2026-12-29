@@ -18,6 +18,7 @@
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
 
+/// Helpers shared by scorer implementations.
 pub(crate) struct ScorerUtil;
 impl ScorerUtil {
   /// A boolean query `c1, c2, …, cn` with `min_should_match = m`

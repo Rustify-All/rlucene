@@ -206,6 +206,7 @@ fn test_basics() -> Result<()> {
 }
 
 #[derive(Clone)]
+/// Reference range used to validate queries on `IntRange` fields.
 pub(crate) struct IntTestRange {
   pub(crate) base: RangeBase,
   pub(crate) min: Vec<i32>,
@@ -285,6 +286,7 @@ impl Range for IntTestRange {
 
   fn is_within(&self, other: &Self) -> bool {
     for d in 0..self.min.len() {
+      // Fail as soon as a dimension extends outside the other range.
       if !(self.min[d] >= other.min[d] && self.max[d] <= other.max[d]) {
         return false;
       }
@@ -294,6 +296,7 @@ impl Range for IntTestRange {
 
   fn contains(&self, other: &Self) -> bool {
     for d in 0..self.min.len() {
+      // To contain the other range, both of its endpoints must fit in every dimension.
       if !(self.min[d] <= other.min[d] && self.max[d] >= other.max[d]) {
         return false;
       }

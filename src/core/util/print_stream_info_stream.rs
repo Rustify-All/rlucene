@@ -24,6 +24,7 @@ use std::cell::RefCell;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicI32, Ordering};
 
+// Assign each stream a distinct ID for use in its log messages.
 static MESSAGE_ID: AtomicI32 = AtomicI32::new(0);
 
 /// InfoStream implementation over a writable stream such as stdout.

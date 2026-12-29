@@ -60,6 +60,9 @@ use std::sync::Arc;
 
 #[allow(dead_code)] // for quick search
 struct TestDoc;
+/// Merges the same segments with and without compound files and compares
+/// the resulting segment contents. TODO: Add direct checks of each segment
+/// in addition to comparing the formatted output.
 #[test]
 fn test_index_and_merge() -> Result<()> {
   let mut random = random();
@@ -70,6 +73,7 @@ fn test_index_and_merge() -> Result<()> {
 
   let directory = new_fs_directory(&mut random, create_temp_dir_with_prefix("TestDoc-index")?)?;
 
+  // These manual merges create unreferenced files because no segments file is published.
   let si1 = index_doc(directory.clone(), files[0].0, files[0].1)?;
   let si2 = index_doc(directory.clone(), files[1].0, files[1].1)?;
 
@@ -90,6 +94,7 @@ fn test_index_and_merge() -> Result<()> {
 
   let directory2 = new_fs_directory(&mut random, create_temp_dir_with_prefix("TestDoc-index2")?)?;
 
+  // These manual merges create unreferenced files because no segments file is published.
   let si1_2 = index_doc(directory2.clone(), files[0].0, files[0].1)?;
   let si2_2 = index_doc(directory2.clone(), files[1].0, files[1].1)?;
 

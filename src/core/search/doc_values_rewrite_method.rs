@@ -110,6 +110,7 @@ impl MultiTermQueryDocValuesWrapper {
     }
   }
 
+  /// Returns the field searched by the wrapped query.
   pub fn get_field(&self) -> &str {
     dispatch_multi_term_query!(&self.query, |q| q.get_field())
   }
@@ -138,6 +139,7 @@ impl QueryBase for MultiTermQueryDocValuesWrapper {
     IRC: IndexReaderContext + 'static;
 
   fn to_string(&self, field: &str) -> Result<String> {
+    // Reuse the multi-term query's representation for this filter.
     self.query.to_string(field)
   }
 
@@ -266,11 +268,14 @@ where
     let wrapper = self.parent_query.as_ref();
     let field = dispatch_multi_term_query!(&wrapper.query, |q| q.get_field());
     let values = DocValues::get_sorted_set(context.reader(), field)?;
+    // No indexed values on this leaf means no document can match.
     if values.get_value_count()? == 0 {
       return Ok(None);
     }
     Ok(Some(DocValuesScorerSupplier::new(
       self.parent_query.clone(),
+      // Without per-term document frequencies, estimate that every document with a value could
+      // match.
       values.cost()?,
       self.base.score(),
       self.score_mode,
@@ -329,15 +334,16 @@ where
     };
     let mut terms_enum = get_terms_enum(query, terms)?;
 
+    // The field exists, but no term in its dictionary matches the query.
     if terms_enum.next()?.is_none() {
       let v = ConstantScoreScorer::from_disi(self.score, self.score_mode, EmptyDISI::default());
       return Ok(QueryWeightSsScorer::<IRC, SIM>::new(v));
     }
 
+    // Use the field's skip index when available.
     let mut skipper_opt = context.reader().get_doc_values_skipper(field)?;
-    // Create a bit set for the "term set" ordinals (these are the terms provided by the
-    // query that are actually present in the doc values field). Cannot use FixedBitSet
-    // because we require long index (ord):
+    // Record only query terms present in the field. Use LongBitSet for ordinals
+    // that may exceed the range of document IDs.
     let mut term_set = LongBitSet::new(term_values.borrow().get_value_count()? as usize)?;
     let min_ord = terms_enum.ord()?;
     debug_assert!(min_ord >= 0);
@@ -522,6 +528,7 @@ where
 {
   #[inline(always)]
   fn matches(&mut self) -> Result<bool> {
+    // The single-valued case needs only one bit-set lookup.
     Ok(self.term_set.get(self.singleton.ord_value()? as usize))
   }
 
@@ -600,6 +607,8 @@ where
   fn matches(&mut self) -> Result<bool> {
     for _ in 0..self.values.doc_value_count()? {
       let value = self.values.next_ord()?;
+      // Ordinals increase, so once we pass the largest matching ordinal no later bit-set lookup
+      // can succeed.
       if value > self.max_ord {
         return Ok(false);
       } else if self.term_set.get(value as usize) {

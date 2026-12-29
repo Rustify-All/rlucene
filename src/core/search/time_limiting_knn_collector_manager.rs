@@ -37,6 +37,7 @@ impl<K, Q> TimeLimitingKnnCollectorManager<K, Q> {
       query_timeout,
     }
   }
+  /// Returns the configured timeout for graph traversal and exact search.
   pub fn get_query_timeout(&self) -> Option<&Q> {
     self.query_timeout.as_ref()
   }

@@ -45,6 +45,8 @@ pub struct DocIdSetBuilder {
   pub(crate) multi_valued: bool,
   pub(crate) num_values_per_doc: f64,
 
+  // A single vector holds all sparse entries, so its length tracks the number of buffered
+  // values.
   buffer: Vec<i32>,
   bit_set: Option<FixedBitSet>,
   counter: i64,
@@ -152,8 +154,12 @@ impl DocIdSetBuilder {
     }
     Ok(())
   }
+  /// Reserves space to add up to `num_docs` document IDs through [`Self::add_doc`].
+  /// Switches to a bit set when the buffered representation exceeds its threshold.
   pub fn grow(&mut self, num_docs: usize) -> Result<()> {
     if self.bit_set.is_none() {
+      // The vector handles allocation growth. Switch representations when the buffered
+      // values plus the next batch would exceed the sparse threshold.
       if self.buffer.len() + num_docs > self.threshold {
         self.upgrade_to_bitset()?;
         self.counter += num_docs as i64;
@@ -176,6 +182,7 @@ impl DocIdSetBuilder {
     self.buffer.clear();
     Ok(())
   }
+  /// Builds a document ID set from the IDs accumulated so far.
   pub fn build(&mut self) -> Result<DocIdSetBuilderEnum> {
     self.build_with(
       false,

@@ -34,6 +34,7 @@ pub struct VectorValueSource {
 }
 
 impl VectorValueSource {
+  // Lucene retains the name "vector" despite reservations about it.
   const NAME: &'static str = "vector";
 
   pub fn new<S: Into<Vec<ValueSourceEnum>>>(sources: S) -> Self {
@@ -65,6 +66,8 @@ impl ValueSource for VectorValueSource {
     searcher: &IndexSearcher<IRC, SIM>,
     reader_context: &LeafReaderContext<IRC::LeafReader>,
   ) -> Result<Self::Values<IRC::LeafReader>> {
+    // Common (x, y) and (latitude, longitude) pairs follow the same path
+    // as vectors with more dimensions.
     let mut vals_arr = Vec::with_capacity(self.sources.len());
     for source in &self.sources {
       vals_arr.push(source.get_values(searcher, reader_context)?);

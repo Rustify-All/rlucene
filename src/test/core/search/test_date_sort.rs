@@ -63,9 +63,11 @@ where
   R: Rng + ?Sized,
 {
   let directory = new_directory_shared(random)?;
+  // Build an index with one publication time per document.
   let writer = RandomIndexWriter::new(random, directory)?;
   let mut field_to_type = HashMap::new();
   // Add the first document.  text = "Document 1"  dateTime = Oct 10 03:25:22 EDT 2007
+  // This is the oldest document in the index.
   let doc = create_document(random, "Document 1", 1192001122000, &mut field_to_type)?;
   writer.add_document(random, doc)?;
   // Add the second document.  text = "Document 2"  dateTime = Oct 10 03:25:26 EDT 2007
@@ -78,6 +80,7 @@ where
   let doc = create_document(random, "Document 4", 1192104129000, &mut field_to_type)?;
   writer.add_document(random, doc)?;
   // Add the fifth document.  text = "Document 5"  dateTime = Oct 12 13:25:43 EDT 2007
+  // This is the newest document in the index.
   let doc = create_document(random, "Document 5", 1192209943000, &mut field_to_type)?;
   writer.add_document(random, doc)?;
 
@@ -99,6 +102,7 @@ fn test_reverse_date_sort() -> Result<()> {
 
   let query = TermQuery::new(Term::from_text(TEXT_FIELD, "document"));
 
+  // Search in date order and recover each hit's stored text.
   let v = searcher.search_with_sort(query, 1000, sort)?;
   let hits = v.score_docs();
 
@@ -110,6 +114,7 @@ fn test_reverse_date_sort() -> Result<()> {
     actual_order.push(document.get(TEXT_FIELD)?.unwrap().as_ref().to_string());
   }
 
+  // Newest first gives documents 5 through 1.
   let expected_order = [
     "Document 5",
     "Document 4",
@@ -133,6 +138,7 @@ where
 {
   let mut document = Document::new();
 
+  // Store the searchable text so the test can identify each hit.
   document.add(new_text_field(
     random,
     TEXT_FIELD,
@@ -141,6 +147,7 @@ where
     field_to_type,
   )?);
 
+  // Use the same second-resolution date for indexing and sorting.
   let date_time_string = DateTools::time_to_string(time, Resolution::SECOND)?;
   document.add(new_string_field(
     random,

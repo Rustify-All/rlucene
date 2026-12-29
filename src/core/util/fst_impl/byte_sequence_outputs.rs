@@ -47,11 +47,15 @@ impl Outputs for ByteSequenceOutputs {
     };
     let left = &a.bytes[a.offset..a.offset + a.length];
     let right = &b.bytes[b.offset..b.offset + b.length];
+    // An exact match keeps the first output. A difference at position zero leaves no
+    // common output.
     let n = match CoreHelper::miss_match_u8(left, right) {
       -1 => return output1.clone(),
       0 => return None,
       n => n as usize,
     };
+    // Reuse the shorter output when it is a prefix of the other. Otherwise keep only their
+    // shared range.
     if n == a.length {
       output1.clone()
     } else if n == b.length {
@@ -63,6 +67,7 @@ impl Outputs for ByteSequenceOutputs {
 
   #[inline]
   fn subtract(&self, output: &Option<Self::V>, inc: &Option<Self::V>) -> Option<Self::V> {
+    // Subtracting the empty prefix leaves the entire output.
     let Some(inc) = inc else {
       return output.clone();
     };
@@ -78,6 +83,7 @@ impl Outputs for ByteSequenceOutputs {
       inc.offset,
       inc.length
     ));
+    // Removing the whole prefix leaves the canonical empty output.
     if inc.length == value.length {
       return None;
     }
@@ -106,6 +112,8 @@ impl Outputs for ByteSequenceOutputs {
       inc.offset,
       inc.length
     ));
+    // Drop the output if the prefix consumes it. Otherwise narrow the existing view in
+    // place.
     if inc.length == value.length {
       *output = None;
     } else {

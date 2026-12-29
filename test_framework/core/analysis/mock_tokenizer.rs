@@ -25,7 +25,7 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use rand::{Rng, RngExt};
 use std::sync::LazyLock;
 
-/// Acts Similar to WhitespaceTokenizer
+/// Behaves like a whitespace tokenizer.
 pub static WHITESPACE: LazyLock<CharacterRunAutomaton> = LazyLock::new(|| {
   CharacterRunAutomaton::new(
     Operations::determinize(
@@ -40,7 +40,8 @@ pub static WHITESPACE: LazyLock<CharacterRunAutomaton> = LazyLock::new(|| {
   )
   .expect("")
 });
-/// Acts Similar to KeywordTokenizer.
+/// Treats a nonempty input as one keyword.
+/// TODO: Emit an empty token for an empty reader as well.
 pub static KEYWORD: LazyLock<CharacterRunAutomaton> = LazyLock::new(|| {
   CharacterRunAutomaton::new(
     Operations::determinize(
@@ -75,7 +76,7 @@ pub static SIMPLE: LazyLock<CharacterRunAutomaton> = LazyLock::new(|| {
 /// Limit the default token length to a size that doesn't cause random analyzer failures on
 /// unpredictable data like the enwiki data set.
 ///
-/// This value defaults to `CharTokenizer.DEFAULT_MAX_WORD_LEN` (255).
+/// This value matches [`DEFAULT_MAX_WORD_LEN`](crate::core::analysis::util::char_tokenizer::DEFAULT_MAX_WORD_LEN) (255).
 ///
 /// See <https://issues.apache.org/jira/browse/LUCENE-10541>.
 pub const DEFAULT_MAX_TOKEN_LENGTH: i32 = 255;
@@ -102,9 +103,12 @@ pub struct MockTokenizer<R> {
   buffered_code_point: i32,
   buffered_off: i32,
 
+  // TODO: Consider registering streams with the test harness to check that
+  // all are closed. Reuse reveals lifecycle violations that a single use can miss.
   stream_state: State,
   last_offset: i32, // only for checks
   enable_checks: bool,
+  // Randomize how we read, keeping the tokenizer's observable behavior unchanged.
   random: R,
 }
 impl<R> MockTokenizer<R>
@@ -151,6 +155,8 @@ where
     self.enable_checks = enable_checks;
   }
 
+  // Disabling workflow checks suppresses their errors. Unconditional checks
+  // still report failures.
   fn fail<T>(&self, message: T) -> Result<()>
   where
     T: Into<String>,
@@ -239,6 +245,9 @@ where
   fn close(&mut self) -> Result<()> {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
       crate::core::util::close::Closeable::close(&mut self.tokenizer_base)?;
+      // Exceptional tests such as TestIndexWriterExceptions can close early
+      // and should disable workflow checks. Normal use requires end first.
+      // TODO: Investigate CachingTokenFilter's double close. Allow it for now.
       if self.stream_state != State::End && self.stream_state != State::Close {
         self.fail(format!(
           "close() called in wrong state: {:?}",
@@ -309,9 +318,11 @@ where
         }
 
         if (self.tokenizer_base.token_stream_base.att.length()? as i32) < self.max_token_length {
+          // The rejected code point might start a new word. Replay it next time.
           self.buffered_code_point = cp;
           self.buffered_off = end_offset;
         } else {
+          // We reached the term length limit without reading ahead.
           self.buffered_code_point = -1;
         }
 
@@ -346,6 +357,7 @@ where
           .att
           .set_offset(corrected_start_offset, corrected_end_offset)?;
 
+        // Either rejection ended the longest match, or input ended in an accepting state.
         if self.state == -1 || self.run_automaton.base.is_accept(self.state)? {
           self.stream_state = State::Increment;
           return Ok(true);
@@ -366,6 +378,8 @@ where
         .token_stream_base
         .att
         .set_offset(final_offset, final_offset)?;
+      // Normally the consumer must exhaust the stream. Tests of limiting
+      // tokenizers that call end early should disable this check.
       if self.stream_state != State::IncrementFalse {
         self.fail(format!(
           "end() called in wrong state={:?}!",
@@ -440,6 +454,7 @@ where
   }
 }
 
+// TODO: Check for unclosed streams at test teardown, even when the stream is never reused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
   /// The consumer supplied the input with `set_reader()`.

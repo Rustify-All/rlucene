@@ -50,6 +50,7 @@ fn do_test_data_types(offset: usize) -> Result<()> {
     out.close()?;
   }
 
+  // Read the primitives through a cursor to check the little-endian encoding independently.
   let mut reader = Cursor::new(buffer);
   for i in 0..offset {
     assert_eq!(reader.read_u8()?, i as u8);

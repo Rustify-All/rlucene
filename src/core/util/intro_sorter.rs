@@ -82,9 +82,13 @@ pub trait IntroSorter: Sorter {
         self.median(median_first, median_middle, median_last)?
       };
 
+      // Partitioning repeatedly compares against this pivot, so efficient pivot storage and
+      // comparison matter here.
       self.set_pivot(pivot)?;
       self.swap(from, pivot)?;
 
+      // Bentley-McIlroy three-way partitioning collects keys equal to the pivot at both ends, then
+      // moves them between the smaller and larger keys.
       let mut i = from;
       let mut j = to;
       let mut p = from + 1;

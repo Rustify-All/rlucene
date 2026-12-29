@@ -28,8 +28,25 @@ use crate::core::util::attribute_impl::AttributeImpl;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
-/// A [`TokenBase`] is an occurrence of a term from the text of a field. It consists of a term's text, the
+/// A token is an occurrence of a term from the text of a field. It consists of the term text, the
 /// start and end offset of the term in the text of the field, and a type string.
+///
+/// Offsets let applications associate tokens with source text for highlighting
+/// query terms or showing matching fragments in a
+/// [keyword in context](https://en.wikipedia.org/wiki/Key_Word_in_Context) display.
+/// The tokenizer assigns a lexical or syntactic type, such as `"eos"` for an
+/// end-of-sentence marker. The default is `"word"`. An optional variable-length
+/// byte payload can be read from the index with `PostingsEnum::get_payload`.
+///
+/// - Since the change from Lucene 2.4, clearing a token restores all defaults.
+/// - In a chain of streams, the current type may no longer describe the term.
+/// - Keep offsets tied to the original text when making adjustments.
+/// - Clone a reusable token before caching it. Clone it again before injecting
+///   the cached value into a stream that may be reset.
+///
+/// The test configuration embeds [`TokenBase`] in the packed token and
+/// registers the basic attribute keys on that shared value. Other attributes
+/// can have separate implementations.
 pub type Token = CharTermAttributeImpl<PackedTokenAttributeImpl>;
 #[derive(Clone)]
 pub struct TokenBase {
@@ -37,6 +54,7 @@ pub struct TokenBase {
   payload: Option<BytesRef<Vec<u8>>>,
   attribute: HashSet<String>,
 }
+/// Constructs a [`Token`] without term text.
 pub fn new() -> Result<CharTermAttributeImpl<PackedTokenAttributeImpl>> {
   PackedTokenAttributeImpl::new()
 }
@@ -105,25 +123,31 @@ impl Attribute for TokenBase {
 }
 
 impl FlagsAttribute for TokenBase {
+  /// Returns the bits set on this token. See [`FlagsAttribute`].
   fn get_flags(&self) -> i32 {
     self.flags
   }
 
+  /// Replaces this token's flags. See [`FlagsAttribute`].
   fn set_flags(&mut self, flags: i32) {
     self.flags = flags;
   }
 }
 impl PayloadAttribute for TokenBase {
+  /// Returns this token's optional payload. See [`PayloadAttribute`].
   fn get_payload(&self) -> Option<&BytesRef<Vec<u8>>> {
     self.payload.as_ref()
   }
 
+  /// Sets this token's payload. See [`PayloadAttribute`].
   fn set_payload(&mut self, payload: Option<BytesRef<Vec<u8>>>) {
     self.payload = payload;
   }
 }
 
 impl AttributeImpl for TokenBase {
+  /// Resets the flags and payload. The enclosing packed token resets the term
+  /// text, position increment, position length, offsets and lexical type.
   fn clear(&mut self) {
     self.flags = 0;
     self.payload = None;
@@ -133,6 +157,7 @@ impl AttributeImpl for TokenBase {
 
   fn copy_to(&self, other: &mut Self::AttributeImpl) -> Result<()> {
     other.set_flags(self.flags);
+    // Deep-copy the payload so the destination remains independent of the source.
     other.set_payload(
       self
         .payload

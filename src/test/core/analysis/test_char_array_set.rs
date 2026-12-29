@@ -88,6 +88,10 @@ fn test_clear() {
 
 #[test]
 fn test_modify_on_unmodifiable() -> Result<()> {
+  // TODO: Split the original sequence of operations into smaller independent tests.
+  // Lucene 3.1 changed the removal test to use a CharArraySet. Iterator keys
+  // are character arrays, so a set of strings would never find them during
+  // the membership check and the iterator's remove method would never run.
   // TODO: CharArraySet::unmodifiable_set and its unsupported-operation behavior have not been
   // migrated.
   Ok(())
@@ -95,8 +99,8 @@ fn test_modify_on_unmodifiable() -> Result<()> {
 
 #[test]
 fn test_unmodifiable_set() -> Result<()> {
-  // TODO: Port the read-only behavior tested by Java's `CharArraySet.unmodifiableSet`.
-  // The null-argument case is specific to Java.
+  // TODO: Exercise read-only sets once supported. The borrowed input
+  // already requires a valid reference.
   Ok(())
 }
 
@@ -104,6 +108,8 @@ fn test_unmodifiable_set() -> Result<()> {
 fn test_supplementary_chars() {
   let missing = "Term {term} is missing in the set";
   let false_pos = "Term {term} is in the set but shouldn't";
+  // Case-sensitive code points outside the BMP. See
+  // http://unicode.org/cldr/utility/list-unicodeset.jsp?a=[[%3ACase_Sensitive%3DTrue%3A]%26[^[\u0000-\uFFFF]]]&esc=on
   let upper_arr = ["Abc\u{1041C}", "\u{1041C}\u{1041C}CDE", "A\u{1041C}B"];
   let lower_arr = ["abc\u{10444}", "\u{10444}\u{10444}cde", "a\u{10444}b"];
 
@@ -285,6 +291,7 @@ fn test_copy_char_array_set() {
 }
 
 /// Tests copying from a standard-library set.
+/// The original test checks that additions to the copy leave the source unchanged.
 #[test]
 #[ignore = "Java-only: Rust has no JDK Set implementation or Java collection-copy overload"]
 fn test_copy_jdk_set() -> Result<()> {
@@ -298,7 +305,7 @@ fn test_copy_empty_set() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
-/// Smoke-tests the static empty set.
+/// Smoke-tests the empty set, which is an owned value in Rust.
 #[test]
 fn test_empty_set() {
   let empty_set = CharArraySet::empty_set();
@@ -313,7 +320,7 @@ fn test_empty_set() {
   assert!(!empty_set.contains_key(&foo, 0, 3));
 }
 
-/// Tests absent-value handling.
+// The borrowed key in the membership check cannot be absent.
 #[test]
 #[ignore = "Java-only: Rust references cannot represent Java null arguments"]
 fn test_contains_with_null() -> Result<()> {

@@ -56,7 +56,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 type ExtractorStream<TS> = TokenStreamEnum2<TS, CachingTokenFilter<OffsetLimitTokenFilter<TS>>>;
-/// Java's internal reader is shared by recursive rewrites. Its concrete
+/// Recursive rewrites share the reader. Its concrete
 /// context only becomes known when get_leaf_context first inspects the stream.
 pub(super) struct ExtractionReader(Option<Arc<dyn ExtractionLeafContext>>);
 
@@ -186,9 +186,9 @@ impl<R: LeafReader + Send + Sync + 'static> ExtractionLeafContext
   }
 }
 
-/// Static dispatch for Java subclasses that handle wrapped or unknown queries.
-/// An override can call `WeightedSpanTermExtractorDefaults::extract` for
-/// `super.extract`. Nested queries still go through the override.
+/// Implements custom handling of wrapped or unknown queries through static dispatch.
+/// A custom implementation can call [`WeightedSpanTermExtractorDefaults::extract`]
+/// to delegate to the default implementation. Nested queries still go through the override.
 pub trait WeightedSpanTermExtractorBase: Sized {
   fn extract<TS: TokenStream<Attrs = Attributes>>(
     owner: &mut WeightedSpanTermExtractor<TS, Self>,
@@ -255,9 +255,71 @@ pub trait WeightedSpanTermExtractorBase: Sized {
 pub struct WeightedSpanTermExtractorDefaults;
 impl WeightedSpanTermExtractorBase for WeightedSpanTermExtractorDefaults {}
 
-/// Extracts weighted span terms from a query based on the terms contained
-/// in a token stream. Wrapped queries are handled in `extract` and custom
-/// leaves in `extract_unknown_query`.
+/// Extracts [`WeightedSpanTerm`] values from a [`Query`] according to which
+/// of its terms occur in the supplied [`TokenStream`].
+///
+/// To support additional queries, implement [`WeightedSpanTermExtractorBase`].
+/// Override [`extract`](WeightedSpanTermExtractorBase::extract) to unwrap a query or
+/// delegate to another query and
+/// [`extract_unknown_query`](WeightedSpanTermExtractorBase::extract_unknown_query)
+/// to handle custom leaf queries.
+///
+/// In this example, `wrapped` and `leaf_term` recognize the application's queries.
+/// A wrapper preserves the boost of its inner query. A custom leaf contributes
+/// a term with weight 1. The map uses the term text as its lookup key.
+///
+/// ```no_run
+/// use rlucene::core::analysis::token_stream::TokenStream;
+/// use rlucene::core::index::term::Term;
+/// use rlucene::core::search::query::Query;
+/// use rlucene::core::util::{attribute_source::Attributes, error::lucene_error::Result};
+/// use rlucene::highlighter::search::highlight::{
+///     weighted_span_term::WeightedSpanTerm,
+///     weighted_span_term_extractor::{
+///         PositionCheckingMap, WeightedSpanTermExtractor,
+///         WeightedSpanTermExtractorBase, WeightedSpanTermExtractorDefaults,
+///     },
+/// };
+///
+/// struct CustomQueries {
+///     wrapped: fn(&Query) -> Option<&Query>,
+///     leaf_term: fn(&Query) -> Option<&Term>,
+/// }
+///
+/// impl WeightedSpanTermExtractorBase for CustomQueries {
+///     fn extract<TS: TokenStream<Attrs = Attributes>>(
+///         owner: &mut WeightedSpanTermExtractor<TS, Self>,
+///         query: &Query,
+///         boost: f32,
+///         terms: &mut PositionCheckingMap,
+///     ) -> Result<()> {
+///         if let Some(inner) = (owner.hook.wrapped)(query) {
+///             Self::extract(owner, inner, boost, terms)
+///         } else {
+///             WeightedSpanTermExtractorDefaults::extract(owner, query, boost, terms)
+///         }
+///     }
+///
+///     fn extract_unknown_query<TS: TokenStream<Attrs = Attributes>>(
+///         owner: &mut WeightedSpanTermExtractor<TS, Self>,
+///         query: &Query,
+///         terms: &mut PositionCheckingMap,
+///     ) -> Result<()> {
+///         if let Some(term) = (owner.hook.leaf_term)(query) {
+///             let text = term.text()?;
+///             let weighted = WeightedSpanTerm::new(1.0, text.as_ref());
+///             terms.put(text.into_owned(), weighted);
+///         }
+///         Ok(())
+///     }
+/// }
+///
+/// fn extractor<TS: TokenStream<Attrs = Attributes>>(
+///     hooks: CustomQueries,
+/// ) -> WeightedSpanTermExtractor<TS, CustomQueries> {
+///     WeightedSpanTermExtractor::with_hook(None, hooks)
+/// }
+/// ```
 pub struct WeightedSpanTermExtractor<TS, H = WeightedSpanTermExtractorDefaults> {
   pub hook: H,
   field_name: Option<String>,
@@ -303,7 +365,8 @@ impl<TS: TokenStream<Attrs = Attributes>, H: WeightedSpanTermExtractorBase>
 }
 
 impl WeightedSpanTermExtractorDefaults {
-  /// Fills the map with weighted span terms from the supplied query.
+  /// Fills `terms` with [`WeightedSpanTerm`] values extracted from `query`.
+  /// Returns an error if a low-level I/O operation fails.
   pub fn extract<TS: TokenStream<Attrs = Attributes>, H: WeightedSpanTermExtractorBase>(
     owner: &mut WeightedSpanTermExtractor<TS, H>,
     query: &Query,
@@ -338,7 +401,8 @@ impl WeightedSpanTermExtractorDefaults {
           let mut position_gaps = 0;
           let positions = phrase_query.get_positions();
           if positions.len() >= 2 {
-            // Positions are in increasing order. max(0, ...) is just a safeguard.
+            // Positions are nondecreasing. Clamp the number of gaps to zero when terms share a
+            // position and the computed gap count is negative.
             position_gaps = 0.max(
               (positions[positions.len() - 1] as i32)
                 .wrapping_sub(positions[0] as i32)
@@ -429,10 +493,10 @@ impl WeightedSpanTermExtractorDefaults {
           }
         }
       },
-      Query::MatchAllDocs(_) => {}, // Nothing.
-      Query::FieldExists(_) => {},  // Nothing.
+      Query::MatchAllDocs(_) => {}, // No terms to highlight.
+      Query::FieldExists(_) => {},  // Field presence supplies no terms.
       Query::FunctionScore(q) => H::extract(owner, q.get_wrapped_query(), boost, terms)?,
-      _ if H::is_query_unsupported(query.name()) => {},
+      _ if H::is_query_unsupported(query.name()) => {}, // Skip unsupported queries.
       _ => {
         if let Query::MultiTermQuery(q) = query
           && (!owner.expand_multi_term_query || !H::field_name_comparator(owner, q.get_field()))
@@ -441,8 +505,8 @@ impl WeightedSpanTermExtractorDefaults {
         }
         let rewritten = owner.get_leaf_context()?.rewrite(query)?;
         if let Some(rewritten) = rewritten {
-          // Only rewrite once and then flatten again. A subclass or the next
-          // recursion above may give the rewritten query special treatment.
+          // Only rewrite once and then flatten again. A custom implementation
+          // or the next recursive call may treat the rewritten query specially.
           H::extract(owner, &rewritten, boost, terms)?;
         } else {
           H::extract_unknown_query(owner, query, terms)?;
@@ -472,7 +536,7 @@ impl WeightedSpanTermExtractorDefaults {
     _query: &Query,
     _terms: &mut PositionCheckingMap,
   ) -> Result<()> {
-    // For subclasses to extract custom queries.
+    // Implement this hook to extract terms from custom queries.
     Ok(())
   }
 }
@@ -480,7 +544,8 @@ impl WeightedSpanTermExtractorDefaults {
 impl<TS: TokenStream<Attrs = Attributes>, H: WeightedSpanTermExtractorBase>
   WeightedSpanTermExtractor<TS, H>
 {
-  /// Fills the map with weighted span terms from the supplied span query.
+  /// Fills `terms` with [`WeightedSpanTerm`] values extracted from `span_query`.
+  /// Returns an error if a low-level I/O operation fails.
   pub fn extract_weighted_span_terms(
     &mut self,
     terms: &mut PositionCheckingMap,
@@ -526,7 +591,8 @@ impl<TS: TokenStream<Attrs = Attributes>, H: WeightedSpanTermExtractorBase>
     Ok(())
   }
 
-  /// Fills the map with weighted span terms from the supplied query.
+  /// Fills `terms` with [`WeightedSpanTerm`] values extracted from `query`.
+  /// Returns an error if a low-level I/O operation fails.
   pub fn extract_weighted_terms(
     &mut self,
     terms: &mut PositionCheckingMap,
@@ -565,7 +631,7 @@ impl<TS: TokenStream<Attrs = Attributes>, H: WeightedSpanTermExtractorBase>
       let mut cache_it = self.wrap_to_caching && !stream.is_caching_token_filter();
 
       // A bare term-vector stream can use its underlying terms. A caching
-      // filter around the stream hides the vector, just as it does in Java.
+      // filter around the stream hides the vector.
       if let Some(open_reader) = self.term_vector_reader
         && let Some(reader) = open_reader(stream)?
       {
@@ -575,7 +641,7 @@ impl<TS: TokenStream<Attrs = Attributes>, H: WeightedSpanTermExtractorBase>
 
       // Use MemoryIndex to index and invert this stream now.
       if internal_reader.0.is_none() {
-        let mut indexer = MemoryIndex::with_options(true, self.use_payloads)?; // Offsets and payloads.
+        let mut indexer = MemoryIndex::with_options(true, self.use_payloads)?; // Optional payloads.
         if cache_it {
           debug_assert!(!self.cached_token_stream);
           let Some(TokenStreamEnum2::A(input)) = self.token_stream.take() else {
@@ -633,7 +699,7 @@ impl<R: LeafReader> DelegatingLeafReader<R> {
 
 impl<R: LeafReader> LeafReader for DelegatingLeafReader<R> {
   fn get_field_infos(&self) -> Result<Arc<FieldInfos>> {
-    Err(LuceneError::unsupported_operation("")) // TODO merge them
+    Err(LuceneError::unsupported_operation("")) // TODO: Merge field metadata.
   }
 
   type Terms = R::Terms;
@@ -826,8 +892,9 @@ impl<R: LeafReader> Display for DelegatingLeafReader<R> {
 impl<TS: TokenStream<Attrs = Attributes>, H: WeightedSpanTermExtractorBase>
   WeightedSpanTermExtractor<TS, H>
 {
-  /// Creates a map of weighted span terms from the query that caused the hit
+  /// Returns a map of [`WeightedSpanTerm`] values from the query that caused the hit
   /// and the token stream of the text to be highlighted.
+  /// Returns an error if a low-level I/O operation fails.
   pub fn get_weighted_span_terms<I: HighlighterStream<Stream = TS>>(
     &mut self,
     query: &Query,
@@ -837,7 +904,9 @@ impl<TS: TokenStream<Attrs = Attributes>, H: WeightedSpanTermExtractorBase>
     self.get_weighted_span_terms_for_field(query, boost, token_stream, None)
   }
 
-  /// Restricts the terms used for highlighting by field name.
+  /// Returns a map of [`WeightedSpanTerm`] values from the query that caused the hit
+  /// and the token stream of the text to be highlighted. `field_name` restricts
+  /// the terms used for highlighting. Returns an error on low-level I/O failure.
   pub fn get_weighted_span_terms_for_field<I: HighlighterStream<Stream = TS>>(
     &mut self,
     query: &Query,
@@ -858,9 +927,12 @@ impl<TS: TokenStream<Attrs = Attributes>, H: WeightedSpanTermExtractorBase>
     Ok(terms.0)
   }
 
-  /// Uses a supplied index reader to weight terms with quasi tf/idf scores
-  /// for gradient highlighting.
-  /// If no field name is supplied, the document frequency is zero.
+  /// Returns a map of [`WeightedSpanTerm`] values from the query that caused the hit
+  /// and the token stream of the text to be highlighted. Uses `reader` to compute
+  /// approximate TF-IDF scores for gradient highlighting.
+  ///
+  /// `field_name` restricts the terms used. If no field name is supplied, the
+  /// document frequency is zero. Returns an error on low-level I/O failure.
   pub fn get_weighted_span_terms_with_scores<R: IndexReader, I: HighlighterStream<Stream = TS>>(
     &mut self,
     query: &Query,
@@ -927,7 +999,7 @@ impl<TS: TokenStream<Attrs = Attributes>, H: WeightedSpanTermExtractorBase>
 
   pub fn must_rewrite_query(&self, span_query: &SpanQueryEnum) -> bool {
     if !self.expand_multi_term_query {
-      return false; // A SpanRegexQuery will report an unsupported operation.
+      return false; // Leave wrapped multi-term queries unexpanded.
     }
     match span_query {
       SpanQueryEnum::FieldMasking(q) => H::must_rewrite_query(self, q.get_masked_query()),
@@ -1009,8 +1081,9 @@ impl<TS: TokenStream<Attrs = Attributes>, H: WeightedSpanTermExtractorBase>
     self.cached_token_stream
   }
 
-  /// Returns the stream, possibly wrapped in a caching filter. Call a
-  /// get_weighted_span_terms method first. Transfer ownership so the
+  /// Returns the stream, possibly wrapped in a [`CachingTokenFilter`]. Call
+  /// [`get_weighted_span_terms`](Self::get_weighted_span_terms) or one of its
+  /// variants first to set the stream. Transfers ownership so the
   /// caller can continue using the stream after the extractor is dropped.
   pub fn get_token_stream(self) -> Result<ExtractorStream<TS>> {
     self
@@ -1018,9 +1091,10 @@ impl<TS: TokenStream<Attrs = Attributes>, H: WeightedSpanTermExtractorBase>
       .ok_or_else(|| LuceneError::illegal_state("call get_weighted_span_terms first"))
   }
 
-  /// Wrap non-caching streams in a caching filter for efficient reset.
-  /// Disable this for another caching implementation. The setting has no
-  /// effect for term-vector streams, since they already reset efficiently.
+  /// By default, streams other than [`CachingTokenFilter`] are wrapped in one
+  /// for efficient resets. Pass `false` to avoid wrapping another caching
+  /// implementation. The setting has no effect for recognized term-vector
+  /// streams, since they already reset efficiently.
   pub fn set_wrap_if_not_caching_token_filter(&mut self, wrap: bool) {
     self.wrap_to_caching = wrap;
   }

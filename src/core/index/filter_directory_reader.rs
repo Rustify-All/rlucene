@@ -20,10 +20,16 @@ use crate::core::index::leaf_reader::LeafReader;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 
+/// Wraps a directory reader to transform its contents or add behavior.
+/// Implement [`Self::do_wrap_directory_reader`] to apply the same wrapper on
+/// reopen. Use a [`SubReaderWrapper`] to filter individual leaves as well.
 pub trait FilterDirectoryReader: DirectoryReader {
   type Delegate: DirectoryReader;
+  /// Borrows the wrapped directory reader.
   fn get_delegate(&self) -> &Self::Delegate;
   type WrapDirectoryReader: DirectoryReader;
+  /// Wraps a newly opened delegate when the index has changed.
+  /// The default `wrap_directory_reader` propagates `None` for an unchanged reader.
   fn do_wrap_directory_reader(
     &self,
     in_: Option<<Self::Delegate as DirectoryReader>::DirectoryReader>,
@@ -66,6 +72,8 @@ where
   /// Returns a wrapped/filtered [`LeafReader`].
   fn wrap(&self, reader: LR) -> Result<Self::LeafReader2>;
 }
+/// Supports long-lived caches for filtering readers. Close notifications
+/// come from the delegate but identify this wrapper by its own cache key.
 #[derive(Clone)]
 pub struct DelegatingCacheHelper<CH> {
   _delegate: CH,
@@ -73,6 +81,7 @@ pub struct DelegatingCacheHelper<CH> {
 }
 
 impl<CH> DelegatingCacheHelper<CH> {
+  /// Takes the delegate for close notifications and allocates a fresh cache key.
   pub(crate) fn new(delegate: CH) -> Self {
     Self {
       _delegate: delegate,
@@ -90,6 +99,8 @@ where
   }
 
   fn add_closed_listener(&self, listener: Arc<dyn ClosedListener>) -> Result<()> {
+    // The delegate owns the close notification, but listeners registered here must receive this
+    // wrapper's key.
     let cache_key = self.cache_key.clone();
     self
       ._delegate

@@ -50,6 +50,7 @@ where
     BytesRefHash::from_bytes_start_array(init_size, DirectBytesStartArray::new(init_size))
   }
 }
+/// Checks the number of distinct entries in a byte sequence hash.
 #[test]
 fn test_size() -> Result<()> {
   let mut random = random();
@@ -87,6 +88,7 @@ fn test_size() -> Result<()> {
   }
   Ok(())
 }
+/// Checks retrieving byte sequences by their assigned IDs.
 #[test]
 fn test_get() -> Result<()> {
   let mut random = random();
@@ -141,6 +143,7 @@ fn test_get() -> Result<()> {
   }
   Ok(())
 }
+/// Checks that compaction packs the live IDs together.
 #[test]
 fn test_compact() -> Result<()> {
   let mut random = random();
@@ -195,6 +198,7 @@ fn test_compact() -> Result<()> {
   }
   Ok(())
 }
+/// Checks that sorting the hash returns IDs in byte sequence order.
 #[test]
 fn test_sort() -> Result<()> {
   let mut random = random();
@@ -204,6 +208,8 @@ fn test_sort() -> Result<()> {
 
   let num = at_least(&mut random, 2);
   for _ in 0..num {
+    // The ordered string set supplies Unicode scalar order, which valid UTF-8 byte
+    // sequences preserve.
     let mut strings = std::collections::BTreeSet::new();
 
     for _ in 0..797 {
@@ -220,6 +226,7 @@ fn test_sort() -> Result<()> {
       strings.insert(str_value);
     }
 
+    // Sorting the same hash repeatedly should keep the same terms in the same order.
     for _ in 0..3 {
       hash.sort(&byte_block_pool)?;
       let len = hash.ids.len();
@@ -247,6 +254,7 @@ fn test_sort() -> Result<()> {
   Ok(())
 }
 
+/// Checks the IDs returned when adding new and duplicate byte sequences.
 #[test]
 fn test_add() -> Result<()> {
   let mut random = random();
@@ -322,6 +330,7 @@ fn test_find() -> Result<()> {
       let key = hash.find(ref_builder.get_bytes_mut_ref(), &byte_block_pool)?;
 
       if key >= 0 {
+        // An existing string must resolve to its original bytes without growing the hash.
         strings.reserve(1);
         assert!(strings.contains(&str_value));
         assert!((key as usize) < count);
@@ -476,6 +485,7 @@ fn test_large_value() -> Result<()> {
 
   Ok(())
 }
+/// Checks adding entries by their offsets in a shared byte pool.
 #[test]
 fn test_add_by_pool_offset() -> Result<()> {
   let mut random = random();
@@ -556,6 +566,7 @@ fn test_add_by_pool_offset() -> Result<()> {
       "Offset hash should be empty after clear."
     );
 
+    // Reinitialize both hashes before populating the shared pool again.
     hash.reinit()?;
     offset_hash.reinit()?;
   }

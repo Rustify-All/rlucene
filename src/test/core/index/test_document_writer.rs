@@ -90,6 +90,7 @@ fn test_add_document() -> Result<()> {
   DocHelper::setup_doc(&mut test_doc);
   let info = DocHelper::write_doc(&mut random, dir, &mut test_doc)?;
 
+  // Read the document back after indexing.
   let reader = SegmentReader::new(
     &info,
     LATEST.major,
@@ -120,6 +121,7 @@ fn test_add_document() -> Result<()> {
   assert_eq!(1, fields.len());
   assert_eq!(FIELD_3_TEXT, fields[0].string_value()?.unwrap().as_ref());
 
+  // Fields that omit norms should have none in the segment.
   for fi in reader.get_field_infos()?.iter() {
     if *fi.get_index_options() != IndexOptions::None {
       assert_eq!(
@@ -309,10 +311,12 @@ impl TokenStream for TokenReuseFilter {
       attrs.set_position_increment(position_increment)?;
     }
     if self.first {
+      // Attach a payload only to the first position.
       attrs.set_payload(Some(BytesRef::from_bytes(vec![100])))?;
       self.first = false;
     }
 
+    // Schedule a synonym at the same position for each token.
     self.state = true;
     Ok(true)
   }
@@ -390,12 +394,15 @@ fn test_pre_analyzed_field() -> Result<()> {
   Ok(())
 }
 
+/// A stored-only field must leave the norms, frequencies and positions of an
+/// indexed field with the same name unchanged (LUCENE-1590).
 #[test]
 fn test_lucene_1590() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let mut doc = Document::new();
 
+  // Omit norms on f1 while keeping frequencies and positions.
   let mut custom_type = FieldType::from_ref(&*crate::core::document::text_field::TYPE_NOT_STORED)?;
   custom_type.set_omit_norms(true)?;
   let mut custom_type2 = FieldType::new();
@@ -403,6 +410,7 @@ fn test_lucene_1590() -> Result<()> {
   doc.add(Field::new("f1", "v1", custom_type));
   doc.add(Field::new("f1", "v2", custom_type2.clone()));
 
+  // Omit frequencies on f2.
   let mut custom_type3 = FieldType::from_ref(&*crate::core::document::text_field::TYPE_NOT_STORED)?;
   custom_type3.set_index_options(IndexOptions::Docs)?;
   let f = Field::new("f2", "v1", custom_type3);
@@ -415,6 +423,7 @@ fn test_lucene_1590() -> Result<()> {
     new_index_writer_config_with_analyzer(&mut random, analyzer)?,
   )?;
   writer.add_document(doc)?;
+  // Inspect both fields in the same merged segment.
   writer.force_merge(1)?;
   writer.close()?;
 
@@ -426,6 +435,7 @@ fn test_lucene_1590() -> Result<()> {
   let f1 = fi
     .field_info_by_name("f1")?
     .ok_or_else(|| LuceneError::illegal_state("f1 should exist"))?;
+  // Check f1's norms and index options independently.
   assert!(!f1.has_norms(), "f1 should have no norms");
   assert_eq!(
     &IndexOptions::DocsAndFreqsAndPositions,
@@ -435,6 +445,7 @@ fn test_lucene_1590() -> Result<()> {
   let f2 = fi
     .field_info_by_name("f2")?
     .ok_or_else(|| LuceneError::illegal_state("f2 should exist"))?;
+  // The docs-only field should still have norms.
   assert!(f2.has_norms(), "f2 should have norms");
   assert_eq!(
     &IndexOptions::Docs,
@@ -445,6 +456,7 @@ fn test_lucene_1590() -> Result<()> {
   Ok(())
 }
 
+/// Checks that adding a new field costs at most 16 KiB of extra memory.
 fn do_test_ram_usage<F>(field_supplier: F) -> Result<()>
 where
   F: Fn(&str) -> Result<crate::core::document::fields::Fields>,
@@ -549,6 +561,7 @@ fn test_index_binary_value_without_token_stream() -> Result<()> {
   let mut illegal_field_types = Vec::new();
   {
     let mut illegal_ft = FieldType::new();
+    // A binary field cannot be tokenized.
     illegal_ft.set_tokenized(true)?;
     illegal_ft.set_index_options(IndexOptions::Docs)?;
     illegal_ft.freeze();
@@ -557,6 +570,7 @@ fn test_index_binary_value_without_token_stream() -> Result<()> {
   {
     let mut illegal_ft = FieldType::new();
     illegal_ft.set_tokenized(false)?;
+    // Binary fields cannot index positions.
     illegal_ft.set_index_options(IndexOptions::DocsAndFreqsAndPositions)?;
     illegal_ft.freeze();
     illegal_field_types.push(illegal_ft);
@@ -566,6 +580,7 @@ fn test_index_binary_value_without_token_stream() -> Result<()> {
     illegal_ft.set_tokenized(false)?;
     illegal_ft.set_index_options(IndexOptions::Docs)?;
     illegal_ft.set_store_term_vectors(true)?;
+    // Term-vector positions are invalid for a binary field.
     illegal_ft.set_store_term_vector_positions(true)?;
     illegal_ft.freeze();
     illegal_field_types.push(illegal_ft);
@@ -575,6 +590,7 @@ fn test_index_binary_value_without_token_stream() -> Result<()> {
     illegal_ft.set_tokenized(false)?;
     illegal_ft.set_index_options(IndexOptions::Docs)?;
     illegal_ft.set_store_term_vectors(true)?;
+    // Term-vector offsets are invalid too.
     illegal_ft.set_store_term_vector_offsets(true)?;
     illegal_ft.freeze();
     illegal_field_types.push(illegal_ft);
@@ -603,6 +619,7 @@ fn test_index_binary_value_without_token_stream() -> Result<()> {
     let mut iwc = new_index_writer_config(&mut random)?;
     iwc.set_open_mode(OpenMode::Create);
     let writer = IndexWriter::new(dir.clone(), iwc)?;
+    // Exercise a field that supplies neither a token stream nor a binary value.
     let field = MockIndexableField::new(
       "field",
       None,

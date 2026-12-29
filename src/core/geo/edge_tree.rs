@@ -27,6 +27,7 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 /// than brute force.
 #[derive(Default)]
 pub struct EdgeTree {
+  // Keep the endpoints in their original order for orientation tests.
   pub(crate) y1: f64,
   pub(crate) y2: f64,
   pub(crate) x1: f64,
@@ -59,6 +60,7 @@ impl EdgeTree {
       right: None,
     }
   }
+  /// Returns true for a point on an edge or an odd number of ray crossings.
   pub(crate) fn contains(&self, x: f64, y: f64) -> bool {
     self.contains_pn_poly(x, y) > Self::FALSE
   }
@@ -189,8 +191,8 @@ impl EdgeTree {
       let ey = self.y2;
       let dx = self.x1;
       let ex = self.x2;
-      // optimization: see if the rectangle is outside of the "bounding box" of the polyline at all
-      // if not, don't waste our time trying more complicated stuff
+      // Skip the three side tests if both endpoints lie beyond the same side of the triangle's
+      // bounding box.
       let outside = (dy < min_y && ey < min_y)
         || (dy > max_y && ey > max_y)
         || (dx < min_x && ex < min_x)
@@ -260,26 +262,25 @@ impl EdgeTree {
     max_y: f64,
     include_boundary: bool,
   ) -> bool {
-    // we just have to cross one edge to answer the question, so we descend the tree and return when
-    // we do.
+    // Test each candidate polygon edge against the box sides. One crossing suffices,
+    // so stop as soon as a side intersects.
     if min_y <= self.max {
       let cy = self.y1;
       let dy = self.y2;
       let cx = self.x1;
       let dx = self.x2;
 
+      // Either endpoint inside the rectangle suffices to establish an intersection.
       if Rectangle::contains_point(cy, cx, min_y, max_y, min_x, max_x)
         || Rectangle::contains_point(dy, dx, min_y, max_y, min_x, max_x)
       {
         return true;
       }
-      // optimization: see if either end of the line segment is contained by the rectangle
+      // Skip the side tests if both endpoints lie beyond the same side of the rectangle.
       let outside = (cy < min_y && dy < min_y)
         || (cy > max_y && dy > max_y)
         || (cx < min_x && dx < min_x)
         || (cx > max_x && dx > max_x);
-      // optimization: see if the rectangle is outside of the "bounding box" of the polyline at all
-      // if not, don't waste our time trying more complicated stuff
       if !outside {
         if include_boundary {
           if GeoUtils::line_crosses_line_with_boundary(cx, cy, dx, dy, min_x, min_y, max_x, min_y)
@@ -422,6 +423,7 @@ pub(crate) fn create_tree(x: &[f64], y: &[f64]) -> Result<EdgeTree> {
     ));
   }
 
+  // Sort the edges before taking successive medians to build a balanced tree.
   edges.sort_by(|left, right| {
     let ret = CoreHelper::compare_f64(left.low, right.low);
     if ret.is_eq() {
@@ -442,6 +444,7 @@ fn create_tree_from_edges(edges: &mut [EdgeTree], low: usize, high: usize) -> Op
     return None;
   }
 
+  // Use the midpoint as the parent of the two remaining half ranges.
   let mid = low + ((high - low) >> 1);
   let mut new_node = std::mem::take(&mut edges[mid]);
 
@@ -456,6 +459,7 @@ fn create_tree_from_edges(edges: &mut [EdgeTree], low: usize, high: usize) -> Op
     None
   };
 
+  // Include both children's highest endpoints in the bound used for pruning.
   if let Some(left) = &new_node.left {
     new_node.max = CoreHelper::max_f64(new_node.max, left.max);
   }

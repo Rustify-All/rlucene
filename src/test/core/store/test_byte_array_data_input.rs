@@ -42,7 +42,7 @@ fn test_basic() -> Result<()> {
 
 #[test]
 fn test_data_types() -> Result<()> {
-  // write some primitives using ByteArrayDataOutput:
+  // Write primitive values with `ByteArrayDataOutput`.
   let mut bytes = [0u8; 32];
   let mut out = ByteArrayDataOutput::with_bytes(bytes.as_mut_slice());
 
@@ -53,6 +53,7 @@ fn test_data_types() -> Result<()> {
   let size = out.get_position();
   assert_eq!(size, 15);
 
+  // Check the little-endian encoding independently with a cursor.
   let mut buf: Cursor<&[u8]> = Cursor::new(&out.bytes[..size]);
 
   assert_eq!(buf.read_u8()?, 43);
@@ -63,7 +64,7 @@ fn test_data_types() -> Result<()> {
   assert_eq!(position, size);
   assert_eq!(buf.get_ref().len() - position, 0);
 
-  // read the primitives using ByteArrayDataInput:
+  // Read the same values with `ByteArrayDataInput`.
   let mut data_input = ByteArrayDataInput::with_range(&out.bytes[..], 0, size);
   assert_eq!(data_input.read_byte()?, 43);
   assert_eq!(data_input.read_short()?, 12345);

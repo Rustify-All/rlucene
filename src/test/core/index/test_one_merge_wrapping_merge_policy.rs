@@ -141,7 +141,8 @@ fn impl_test_segments_are_wrapped<D>(
   for ii in 0..original_ms.len() {
     let test_om = &test_ms.merges[ii];
     let wrapped_om = &wrapped_merges[ii];
-    // Wrapping wraps.
+    // Check that the returned merge has the wrapper's ID and that it differs from the original
+    // merge.
     assert_eq!(test_om.stat.id, wrapped_om.wrapped);
     assert_ne!(wrapped_om.original, wrapped_om.wrapped);
     // And what is wrapped is what was originally passed in.
@@ -162,7 +163,7 @@ where
     return Ok(None);
   }
   let mut ms = DefaultMergeSpecification::new();
-  // Append up to 10 random non-sensical one merge objects.
+  // Append zero to nine random, synthetic `OneMerge` values.
   for _ii in 0..random.random_range(0..10) {
     let mut max_doc = random.random();
     if max_doc == -1 {
@@ -176,6 +177,9 @@ where
     .into_bytes()
     .try_into()
     .unwrap();
+    // Build a synthetic segment in this directory with current versions, a random name, ID,
+    // document count and compound-file flag. Leave the codec, diagnostics, attributes and index
+    // sort unset or empty.
     let si = SegmentInfo::new(
       dir.clone(),
       Some((*LATEST).clone()),

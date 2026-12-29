@@ -406,6 +406,7 @@ impl<D> SegmentInfo<D> {
   pub fn get_min_version_ref(&self) -> Option<&Version> {
     self.min_version.as_ref()
   }
+  /// Returns the oldest version contributing documents to this segment, or `None` if unknown.
   pub fn get_min_version(&self) -> Option<Version> {
     self.min_version.as_ref().cloned()
   }

@@ -37,6 +37,7 @@ where
       let norms_opt = reader.get_norm_values(field_name)?;
       assert_eq!(norms_opt.is_some(), !f.field_type().omit_norms());
       assert_eq!(norms_opt.is_some(), !DATA.no_norms.contains_key(field_name));
+      // Handle fields without a norms iterator.
       if norms_opt.is_none() {
         let norms2 = MultiDocValues::get_norm_values(&multi_readers, field_name)?;
         assert!(norms2.is_none());

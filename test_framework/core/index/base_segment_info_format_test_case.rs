@@ -56,6 +56,9 @@ use crate::test_framework::core::util::test_util::TestUtil;
 
 pub struct BaseSegmentInfoFormatTestCaseDefaults;
 
+/// Shared tests focused on the segment information format. They aim to catch format
+/// defects in isolation. If a format passes here but fails elsewhere because of
+/// its segment information implementation, extend this suite to cover that case.
 pub trait BaseSegmentInfoFormatTestCase:
   BaseIndexFileFormatTestCase<Defaults = BaseSegmentInfoFormatTestCaseDefaults>
 {
@@ -168,14 +171,7 @@ pub trait BaseSegmentInfoFormatTestCase:
       .segment_info_format()
       .read(dir.clone(), "_123", &id, io_context)?;
     assert_eq!(*info.files()?, *info2.files()?);
-    // `SegmentInfo::files` returns an immutably borrowed `HashSet`, so mutation
-    // cannot be attempted through this reference.
-    // let immutable_files = info2.files()?;
-    // let add_result = immutable_files.insert("bogus".to_string());
-    // assert!(
-    //     !add_result,
-    //     "Files set should be immutable, but modification was allowed."
-    // );
+    // The shared reference returned by files prevents callers from modifying the set.
     dir.as_ref().close()?;
     Ok(())
   }
@@ -214,14 +210,7 @@ pub trait BaseSegmentInfoFormatTestCase:
       .segment_info_format()
       .read(dir.clone(), "_123", &id, io_context)?;
     assert_eq!(diagnostics, *info2.get_diagnostics());
-    // `SegmentInfo::get_diagnostics` returns an immutably borrowed `HashMap`,
-    // so mutation cannot be attempted through this reference.
-    // let mut immutable_diagnostics = info2.get_diagnostics();
-    // let insert_result = immutable_diagnostics.insert("bogus".to_string(),
-    // "bogus".to_string()); assert!(
-    //     insert_result.is_none(),
-    //     "Diagnostics map should be immutable, but modification was
-    // allowed." );
+    // The diagnostics map is exposed through a shared reference, so callers cannot modify it.
     dir.as_ref().close()?;
     Ok(())
   }
@@ -260,15 +249,7 @@ pub trait BaseSegmentInfoFormatTestCase:
       .segment_info_format()
       .read(dir.clone(), "_123", &id, io_context)?;
     assert_eq!(attributes, *info2.get_attributes()?);
-    // 在 Rust Lucene 中，attributes
-    // 的返回值是不可变的，因此不需要检查修改是否被禁止。
-    // 如果需要，可以解除注释并尝试修改
-    // let mut immutable_attributes = info2.get_attributes();
-    // let insert_result = immutable_attributes.insert("bogus".to_string(),
-    // "bogus".to_string()); assert!(
-    //     insert_result.is_none(),
-    //     "Attributes map should be immutable, but modification was
-    // allowed." );
+    // The attributes map is read-only through the shared reference returned by get_attributes.
 
     dir.as_ref().close()?;
     Ok(())
@@ -842,6 +823,7 @@ pub trait BaseSegmentInfoFormatTestCase:
     );
     assert_eq!(expected.name, actual.name, "Segment names do not match");
     assert_eq!(*expected.files()?, *actual.files()?, "Files do not match");
+    // The segment list supplies the codec, so it is outside the segment-info format comparison.
     assert_eq!(
       *expected.get_diagnostics(),
       *actual.get_diagnostics(),
@@ -875,6 +857,7 @@ pub trait BaseSegmentInfoFormatTestCase:
     Ok(())
   }
 
+  /// Returns the versions to exercise with this segment info format.
   fn get_versions(&self) -> Vec<Version>;
   fn supports_index_sort(&self) -> bool {
     true

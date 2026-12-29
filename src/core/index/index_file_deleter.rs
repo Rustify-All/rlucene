@@ -78,9 +78,11 @@ where
   last_files: Option<CheckpointFiles>,
 
   /// Commits that the IndexDeletionPolicy have decided to delete.
+  // This shared flag signals pending deletions. The individual commits record which ones to remove.
   commits_to_delete: Arc<AtomicBool>,
 
   info_stream: InfoStreamMT,
+  // Commit metadata refers to the original directory.
   directory_orig: Arc<D>,
   directory: Arc<IndexWriterDir<D>>,
 
@@ -156,9 +158,7 @@ where
           // Add this file to refCounts with initial count 0:
           if is_segments {
             index_file_deleter.file_deleter.init_ref_count(&file);
-            // This is a commit (segments or segments_N), and
-            // it's valid (<= the max gen).  Load it, then
-            // incref all files it refers to:
+            // Read each segments file as a commit and retain all files it references.
             if index_file_deleter.info_stream.is_enabled("IFD") {
               index_file_deleter
                 .info_stream
@@ -242,6 +242,7 @@ where
     index_file_deleter.commits.sort_unstable();
 
     let pending = directory_orig.get_pending_deletions()?;
+    // The tracked index files exclude the write lock.
     let relevant_files = index_file_deleter.file_deleter.get_all_files();
     if !pending.is_empty() {
       let relevant_files = relevant_files.chain(pending.iter());
@@ -295,6 +296,7 @@ where
   fn ensure_open(&self, index_writer: &IndexWriter<D>) -> Result<()> {
     index_writer.do_ensure_open(false)?;
 
+    // Closing is allowed here, so the open check alone cannot rule out a tragic failure.
     let tragic_arc = index_writer.get_tragic_exception();
     let error = tragic_arc.get();
     if let Some(e) = error {
@@ -404,6 +406,7 @@ where
             &format!("refresh: removing newly created unreferenced file \"{file_name}\""),
           )?;
         }
+        // No live commit or checkpoint references this file.
         to_delete.insert(file_name);
       }
     }
@@ -487,6 +490,7 @@ where
       )?));
 
       debug_assert!(self.assert_commits_are_not_deleted(&self.commits));
+      // Let the deletion policy choose which commits to retire.
       policy.on_commit(&self.commits)?;
       // Decref files for commits that were deleted by the policy:
       self.delete_commits()?;
@@ -522,6 +526,7 @@ where
     segment_infos: &SegmentInfos<D>,
     is_commit: bool,
   ) -> Result<()> {
+    // Only a commit checkpoint also takes a reference to the segments_N file.
     let files = segment_infos.files_for_read(is_commit)?;
     self.inc_ref_files(files.iter())
   }
@@ -578,6 +583,7 @@ where
   D: Directory,
 {
   fn close(&mut self) -> Result<()> {
+    // Release the files retained by the last non-commit checkpoint.
     if let Some(files) = self.last_files.take()
       && !files.as_set().is_empty()
     {
@@ -722,6 +728,7 @@ where
 
 pub(crate) struct MessengerImpl {
   info_stream: InfoStreamMT,
+  /// Include reference count changes in diagnostics when the information stream is enabled.
   verbose_ref_counts: bool,
 }
 impl MessengerImpl {

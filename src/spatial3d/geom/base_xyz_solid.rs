@@ -45,6 +45,8 @@ pub fn glue_together<const N: usize>(point_arrays: [Vec<GeoPoint>; N]) -> Vec<Ge
   points
 }
 
+// Classifications used by the two edge membership tests.
+
 /// All edge points are inside the other shape.
 pub const ALL_INSIDE: i32 = 0;
 /// At least one edge point is inside and another is outside.
@@ -54,10 +56,13 @@ pub const NONE_INSIDE: i32 = 2;
 /// The shape has no edges, as when it covers the whole planet.
 pub const NO_EDGEPOINTS: i32 = 3;
 
-/// A solid that provides boundary samples for the two edge tests.
+/// A rectangular solid bounded by six X, Y and Z limits on its planet model.
+/// Implementations supply boundary samples for the two edge tests.
 ///
 /// [`is_shape_inside_area`] tests the other shape's points against the solid.
 /// [`is_area_inside_shape`] tests the solid's points against the other shape.
+///
+/// This is an internal implementation detail of Geo3D.
 pub trait BaseXYZSolid: XYZSolid {
   /// Returns boundary samples for the portion of the planet inside the solid.
   fn get_edge_points(&self) -> &[GeoPoint];

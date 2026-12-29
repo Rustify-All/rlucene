@@ -55,15 +55,20 @@ where
   let dir = new_directory_shared(random)?;
 
   let mut config = new_index_writer_config_with_analyzer(random, analyzer)?;
+  // Preserve document order across merges because the expected frequencies are keyed by doc ID.
   config.set_merge_policy(new_log_merge_policy(random)?);
 
   let writer = RandomIndexWriter::with_config(random, dir, config);
 
+  // For flat and nested disjunctions, all three documents contain both "lucene" and "search" in
+  // F2. Only document 0 also contains "lucene" in F1, giving totals of 3, 2 and 2.
   writer.add_document(
     random,
     doc("lucene", "lucene is a very popular search engine library")?,
   )?;
 
+  // For the F2 conjunction, "lucene" occurs once per document and "is" occurs once in document 0
+  // and twice in documents 1 and 2. The expected totals are 2, 3 and 3.
   writer.add_document(
     random,
     doc(
@@ -104,6 +109,8 @@ fn get_doc_counts(
 where
   crate::core::search::index_searcher::IndexSearcher<DefaultCRReaderShared>: Sync,
 {
+  // TODO: Share a helper that accumulates term frequencies across the scorer tree for different
+  // queries.
   // TODO: Implement the `get_children` assertions.
   todo!()
 }

@@ -41,11 +41,14 @@ use std::f64::consts::PI;
 use std::sync::Arc;
 
 /// Factory for bounding boxes, including degenerate points, lines, and full longitude zones.
+///
+/// This API is experimental.
 pub struct GeoBBoxFactory;
 
 impl GeoBBoxFactory {
   /// Choose the most specific bounding box for the given latitude and longitude limits.
-  /// Pass the northern, southern, western and eastern limits in radians.
+  /// On `planet_model`, `top_lat` and `bottom_lat` give the northern and southern limits,
+  /// and `left_lon` and `right_lon` give the western and eastern limits, all in radians.
   /// A left longitude greater than the right longitude crosses the date line.
   pub fn make_geo_bbox(
     planet_model: Arc<PlanetModel>,
@@ -54,6 +57,9 @@ impl GeoBBoxFactory {
     mut left_lon: f64,
     mut right_lon: f64,
   ) -> Result<GeoBBoxEnum> {
+    // eprintln!("Making rectangle in degrees: top={} bottom={} left={} right={}",
+    //   top_lat.to_degrees(), bottom_lat.to_degrees(),
+    //   left_lon.to_degrees(), right_lon.to_degrees());
     if top_lat > PI * 0.5 {
       top_lat = PI * 0.5;
     }
@@ -87,6 +93,7 @@ impl GeoBBoxFactory {
       }
       return Ok(GeoLatitudeZone::new(planet_model, top_lat, bottom_lat)?.into());
     }
+    // eprintln!("not a latitude zone");
     let mut extent = right_lon - left_lon;
     if extent < 0.0 {
       extent += PI * 2.0;
@@ -100,6 +107,7 @@ impl GeoBBoxFactory {
       }
       return Ok(GeoLongitudeSlice::new(planet_model, left_lon, right_lon)?.into());
     }
+    // eprintln!("not a longitude slice");
     if Self::longitudes_equals(left_lon, right_lon) {
       if Self::latitudes_equals(top_lat, bottom_lat) {
         return Ok(GeoDegeneratePoint::new(planet_model, top_lat, left_lon)?.into());
@@ -108,6 +116,7 @@ impl GeoBBoxFactory {
         GeoDegenerateVerticalLine::new(planet_model, top_lat, bottom_lat, left_lon)?.into(),
       );
     }
+    // eprintln!("not a vertical line");
     if extent >= GeoWideRectangle::MIN_WIDE_EXTENT {
       if Self::latitudes_equals(top_lat, bottom_lat) {
         if Self::is_north_pole(top_lat) {
@@ -115,6 +124,7 @@ impl GeoBBoxFactory {
         } else if Self::is_south_pole(bottom_lat) {
           return Ok(GeoDegeneratePoint::new(planet_model, bottom_lat, 0.0)?.into());
         }
+        // eprintln!("wide degenerate line");
         return Ok(
           GeoWideDegenerateHorizontalLine::new(planet_model, top_lat, left_lon, right_lon)?.into(),
         );
@@ -126,6 +136,7 @@ impl GeoBBoxFactory {
       } else if Self::is_south_pole(bottom_lat) {
         return Ok(GeoWideSouthRectangle::new(planet_model, top_lat, left_lon, right_lon)?.into());
       }
+      // eprintln!("wide rectangle");
       return Ok(
         GeoWideRectangle::new(planet_model, top_lat, bottom_lat, left_lon, right_lon)?.into(),
       );
@@ -136,6 +147,7 @@ impl GeoBBoxFactory {
       } else if Self::is_south_pole(bottom_lat) {
         return Ok(GeoDegeneratePoint::new(planet_model, bottom_lat, 0.0)?.into());
       }
+      // eprintln!("horizontal line");
       return Ok(
         GeoDegenerateHorizontalLine::new(planet_model, top_lat, left_lon, right_lon)?.into(),
       );
@@ -145,6 +157,7 @@ impl GeoBBoxFactory {
     } else if Self::is_south_pole(bottom_lat) {
       return Ok(GeoSouthRectangle::new(planet_model, top_lat, left_lon, right_lon)?.into());
     }
+    // eprintln!("rectangle");
     Ok(GeoRectangle::new(planet_model, top_lat, bottom_lat, left_lon, right_lon)?.into())
   }
 
@@ -167,7 +180,7 @@ impl GeoBBoxFactory {
     (lon1 - lon2).abs() < Vector::MINIMUM_ANGULAR_RESOLUTION
   }
 
-  /// Choose the bounding box corresponding to the specified bounds.
+  /// Returns the bounding box on `planet_model` corresponding to the supplied `bounds`.
   /// Unbounded coordinates extend to a pole or the date line. A bounded
   /// direction must have a recorded extremum.
   pub fn make_geo_bbox_from_bounds(

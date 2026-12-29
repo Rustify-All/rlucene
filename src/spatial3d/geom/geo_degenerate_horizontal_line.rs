@@ -51,6 +51,8 @@ use std::sync::Arc;
 
 /// A segment of a parallel spanning at most π radians of longitude.
 /// For larger spans, use [`GeoWideDegenerateHorizontalLine`](super::geo_wide_degenerate_horizontal_line::GeoWideDegenerateHorizontalLine).
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct GeoDegenerateHorizontalLine {
   base: BasePlanetObject,
@@ -74,6 +76,7 @@ pub struct GeoDegenerateHorizontalLine {
 
 impl GeoDegenerateHorizontalLine {
   /// Builds the segment at `latitude` from `left_lon` east to `right_lon` in radians.
+  /// Latitudes must lie in `[-π/2, π/2]` and longitudes in `[-π, π]`.
   ///
   /// # Errors
   ///
@@ -322,12 +325,16 @@ impl Bounded for GeoDegenerateHorizontalLine {
 impl GeoArea for GeoDegenerateHorizontalLine {
   /// Checks for a crossing before testing whether `path` contains a representative point.
   fn get_relationship<S: GeoShape>(&self, path: &S) -> Result<i32> {
+    // eprintln!("Relationship of {self} to {path:p}");
     if self.intersects_shape(path)? {
+      // eprintln!("overlaps");
       return Ok(OVERLAPS);
     }
     if path.is_within_vector(&self.center_point)? {
+      // eprintln!("contains");
       return Ok(CONTAINS);
     }
+    // eprintln!("disjoint");
     Ok(DISJOINT)
   }
 }

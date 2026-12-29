@@ -35,6 +35,7 @@ pub struct SortedSetDocValuesTermsEnum<S> {
   attributes: EmptyAttributeSource,
 }
 impl<S> SortedSetDocValuesTermsEnum<S> {
+  /// Creates a term iterator over the supplied sorted-set doc values.
   pub fn new(values: S) -> SortedSetDocValuesTermsEnum<S> {
     SortedSetDocValuesTermsEnum {
       values,
@@ -121,7 +122,7 @@ where
       if self.current_ord == self.values.get_value_count()? {
         Ok(SeekStatus::End)
       } else {
-        // perform lookup of next larger term
+        // Look up the term at the insertion ordinal. Could lookup_term return its bytes directly?
         let next_term = self.values.lookup_ord(self.current_ord)?;
         let next_term = next_term.as_bytes_ref();
         self

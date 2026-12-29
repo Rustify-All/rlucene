@@ -18,6 +18,9 @@ use crate::core::index::term_state::TermState;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt::{Debug, Display, Formatter};
 
+/// Marker for common term enumeration behavior. Default attribute, term
+/// state and seek implementations live on the iterator traits. Specialize
+/// them when a general implementation would take too much time or memory.
 pub struct BaseTermsEnum;
 
 #[derive(Debug, Clone, Default)]

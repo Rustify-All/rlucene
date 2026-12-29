@@ -122,6 +122,7 @@ where
 {
   fn close(&self) -> Result<()> {
     self.in_.close()?;
+    // Check that another close on the stored fields reader is harmless.
     self.in_.close()
   }
 }
@@ -303,6 +304,7 @@ where
 {
   fn close(&mut self) -> Result<()> {
     self.in_.close()?;
+    // Repeat the close to verify that the writer releases its resources only once.
     self.in_.close()
   }
 }

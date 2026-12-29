@@ -56,6 +56,10 @@ use std::borrow::Cow;
 use std::fmt::{self, Display, Formatter};
 use std::sync::Arc;
 
+/// Reads Lucene 10.1 postings lists with document IDs and, where indexed,
+/// frequencies, positions, offsets and payloads.
+///
+/// This API is experimental.
 pub struct Lucene101PostingsReader<I> {
   doc_in: I,
   doc_in_identity: Identity,
@@ -141,8 +145,7 @@ where
     // structure of the checksum footer: which looks
     // for FOOTER_MAGIC + algorithmID. This is cheap and can detect some
     // forms of corruption such as file truncation.
-    // Postings have a forward-only access pattern, so pass
-    // ReadAdvice.NORMAL to perform readahead.
+    // Document postings are read forward. Use ReadAdvice::Normal to allow read-ahead.
     let mut doc_in_opt = None;
     let mut pos_in_opt: Option<I> = None;
     let mut pay_in_opt: Option<I> = None;
@@ -442,11 +445,14 @@ pub struct BlockPostingsEnum<I> {
 
   doc_buffer: [i32; ForUtil::BLOCK_SIZE],
   freq_buffer: Option<Box<[i32; ForUtil::BLOCK_SIZE]>>,
+  // Last document ID read, or -1 before iteration starts.
   doc: i32,
 
+  // Level-zero skip data locates the end of the current document block.
   level0_last_doc_id: i32,
   level0_doc_end_fp: i64,
 
+  // Level-one skip data covers a group of document blocks.
   level1_last_doc_id: i32,
   level1_doc_end_fp: i64,
   level1_doc_count_upto: i32,
@@ -726,6 +732,8 @@ where
       .map_err(|_| LuceneError::illegal_state("term_state should be IntBlockTermState"))?;
     self.doc_freq = term_state.base.doc_freq;
     self.singleton_doc_id = term_state.singleton_doc_id;
+    // Singleton IDs live in the term dictionary. Lazily open a postings input only for longer
+    // lists.
     if self.doc_freq > 1 {
       let doc_in_util = match &mut self.doc_in_util {
         Some(doc_in_util) => doc_in_util,
@@ -867,6 +875,8 @@ where
         .as_deref_mut()
         .map(|buffer| &mut buffer[..])
         .unwrap_or_default();
+      // Decode the short final block as variable-length integers before reconstructing the
+      // document IDs.
       PostingsUtil::read_vint_block(
         doc_in,
         &mut self.doc_buffer,
@@ -989,6 +999,7 @@ where
           .as_mut()
           .ok_or_else(|| LuceneError::illegal_state("documents input is missing"))?
           .input;
+        // Consume the level-zero byte count before reading the block's document delta.
         doc_in.read_vlong()?;
         let doc_delta = read_vint15(doc_in)?;
         self.level0_last_doc_id += doc_delta;
@@ -1162,6 +1173,7 @@ where
         }
       }
     }
+    // Seek the position streams only when the caller requested positions.
     if self.positions.is_some() {
       self.seek_pos_data(pos_fp, pos_upto, pay_fp, pay_upto)?;
     }
@@ -1187,6 +1199,8 @@ where
   }
   #[inline(never)]
   fn skip_positions(&mut self, freq: i32) -> Result<()> {
+    // Leave the current document's positions unread and discard only those belonging to earlier
+    // documents.
     let mut to_skip = (self.pos_pending_count - freq) as usize;
     let left_in_block = ForUtil::BLOCK_SIZE - self.pos_buffer_upto;
 
@@ -1213,6 +1227,8 @@ where
           if let Some(ref mut pay_in) = self.pay_in_util {
             let pay_in = &mut pay_in.input;
             if self.index_has_payloads {
+              // Skip the packed lengths first, then use the stored byte count to jump over the
+              // payloads themselves.
               PForUtil::skip(pay_in)?;
               let num_bytes = pay_in.read_vint()?.try_convert()?;
               let pos = pay_in.get_file_pointer()?;
@@ -1257,6 +1273,8 @@ where
         if (code & 1) != 0 {
           payload_length = pos_in.read_vint()?;
         }
+        // An empty buffer means the caller did not request payloads. Consume the encoded bytes
+        // either way.
         if !self.payload_length_buffer.is_empty() {
           self.payload_length_buffer[i] = payload_length;
           positions.deltas[i] = ((code as u32) >> 1) as i32;
@@ -1300,6 +1318,8 @@ where
           offset_length = pos_in.read_vint()?;
         }
 
+        // Decode the lengths from the stream even when the caller does not need the offsets
+        // stored.
         if !self.offset_start_delta_buffer.is_empty() {
           self.offset_start_delta_buffer[i] = ((delta_code as u32) >> 1) as i32;
           self.offset_length_buffer[i] = offset_length;
@@ -1356,9 +1376,12 @@ where
         // this works, because when writing a vint block we always force
         // the first length to be written
         let pay_in = &mut pay_in.input;
+        // Skip the packed payload lengths, then read the total byte count to locate the next
+        // block.
         PForUtil::skip(pay_in)?;
         let num_bytes = pay_in.read_vint()?.try_convert()?;
         let pos = pay_in.get_file_pointer()?;
+        // Payload bytes need no decoding when the caller only requested offsets.
         pay_in.seek(pos + num_bytes)?;
       }
       self.payload_byte_upto = 0;
@@ -1380,6 +1403,8 @@ where
         // this works, because when writing a vint block we always force
         // the first length to be written
         let input = &mut pay_in.input;
+        // When only payloads are needed, skip both packed offset blocks, first start deltas and
+        // then lengths.
         PForUtil::skip(input)?;
         PForUtil::skip(input)?;
       }
@@ -1419,6 +1444,7 @@ where
   }
   #[inline(never)]
   fn accumulate_pending_positions(&mut self) -> Result<()> {
+    // Trigger deferred frequency decoding before summing the positions we owe.
     let freq = self.freq()?;
 
     let pending = if self.pos_doc_buffer_upto.checked_add(1) == Some(self.doc_buffer_upto) {
@@ -1503,6 +1529,8 @@ where
     debug_assert!(self.pos_doc_buffer_upto <= self.doc_buffer_upto);
 
     if self.pos_doc_buffer_upto != self.doc_buffer_upto {
+      // On the first position request for a new document, catch up with skipped documents and
+      // reset the deltas.
       self.accumulate_pending_positions()?;
       self.position = 0;
       self.last_start_offset = 0;
@@ -1818,6 +1846,7 @@ impl Impacts for ImpactsImpl<'_> {
         return Ok(level1_impacts.impacts);
       }
     }
+    // Use a conservative upper bound when the block has no usable impact data.
     Ok(vec![Impact::new(i32::MAX, 1)])
   }
 }

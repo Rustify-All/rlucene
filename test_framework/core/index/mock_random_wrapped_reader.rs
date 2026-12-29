@@ -167,6 +167,9 @@ where
   }
 }
 
+/// Lets randomized merges exercise the normal reader, a slower wrapper or
+/// a reader with shuffled field numbers. Wrapping a reader can disable bulk
+/// copying so the merge also exercises document-by-document paths.
 pub(crate) struct MockRandomWrappedReader<D>
 where
   D: Directory,
@@ -210,6 +213,7 @@ where
     })
   }
 
+  /// Renumber fields to expose assumptions that field numbers agree across segments.
   pub(crate) fn mismatched<R>(reader: DefaultLeafReader<D>, random: &mut R) -> Result<Self>
   where
     R: Rng + ?Sized,

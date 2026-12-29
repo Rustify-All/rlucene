@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Keep the bit layout in sync with Lucene's generated Packed64SingleBlock.
 use std::fmt::{Display, Formatter};
 
 use crate::core::util::accountable::Accountable;
@@ -24,6 +25,8 @@ use crate::core::util::packed::mutable_packed64_enum::MutablePacked64Enum;
 use crate::core::util::packed::{Decoder, Encoder, Format, Mutable, PackedInts, Reader};
 use crate::core::util::ram_usage_estimator::size_of_slice;
 
+/// Like `Packed64`, but trades space for speed by keeping each value within
+/// a single block. Reading or writing a value touches only that block.
 pub(crate) struct Packed64SingleBlock<T> {
   blocks: Box<[u64]>,
   value_count: usize,
@@ -35,7 +38,7 @@ impl<T> Packed64SingleBlock<T>
 where
   T: Packed64SingleBlockBase,
 {
-  /// Supported bits per value
+  /// Number of whole blocks required to hold all values.
   fn required_capacity(value_count: usize, values_per_block: usize) -> usize {
     value_count / values_per_block
       + if value_count.is_multiple_of(values_per_block) {
@@ -234,6 +237,7 @@ where
   T: Packed64SingleBlockBase,
 {
   fn ram_bytes_used(&self) -> Result<i64> {
+    // The value count, bit width and block slice handle are inline. Count the block storage.
     Ok(size_of_slice(&self.blocks))
   }
 }
@@ -347,7 +351,7 @@ where
 
     let values_per_block = (64 / self.bits_per_value) as usize;
 
-    // If the range is too small, fallback to naive setting
+    // Bulk filling is worthwhile only when at least one full block fits.
     if to_index - from_index <= (values_per_block * 2) {
       self.default_fill(from_index, to_index, val)?;
       return Ok(());

@@ -44,7 +44,7 @@ impl Clone for TopFieldDocs {
   }
 }
 impl TopFieldDocs {
-  /// Creates one of these objects.
+  /// Creates a set of top hits with the sort criteria used to collect them.
   ///
   /// # Parameters
   /// - `total_hits`: Total number of hits for the query.

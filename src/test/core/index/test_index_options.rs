@@ -59,6 +59,7 @@ fn do_test_change_index_options_via_add_document(
 
   let mut ft2 = FieldType::from_ref(&*crate::core::document::text_field::TYPE_STORED)?;
   ft2.set_index_options(to)?;
+  // This combination of field options should be accepted.
   let mut doc2 = Document::new();
   doc2.add(Field::new("foo", "bar", ft2));
 
@@ -124,6 +125,7 @@ where
   let reader = directory_reader::open_from_writer(&w2)?;
   let leaf = get_only_leaf_reader(&reader)?;
   if from == to {
+    // Importing this index should succeed.
     w1.add_indexes_from_codec_readers(vec![leaf])?;
     w1.force_merge(1)?;
     let reader = directory_reader::open_from_writer(&w1)?;
@@ -198,6 +200,7 @@ where
   drop(w2);
 
   if from == to {
+    // Importing this index should succeed.
     w1.add_indexes_from_directory(std::slice::from_ref(&dir2))?;
     w1.force_merge(1)?;
     let reader = directory_reader::open_from_writer(&w1)?;

@@ -278,9 +278,11 @@ fn test_leverage_stats() -> Result<()> {
   assert!(matches!(set, DocIdSetBuilderEnum::BitDoc(_)));
 
   let it = set.iterator()?;
-  // it thinks the same doc was added twice
+  // With 1.5 values per document, two additions give an estimated cost of round(2 / 1.5) = 1.
   assert_eq!(1, it.cost()?);
 
+  // PointValues exposes an unsigned size. Here the -1 point count fails conversion back to a
+  // signed count, while an unknown document count below uses the fallback estimate.
   let values = DummyPointValues::new(42, -1);
   let builder = DocIdSetBuilder::from_point_values(100, &values, "foo");
   assert!(builder.is_err());
@@ -321,7 +323,8 @@ fn test_leverage_stats() -> Result<()> {
   assert!(matches!(set, DocIdSetBuilderEnum::BitDoc(_)));
 
   let it = set.iterator()?;
-  // it thinks the same doc was added twice
+  // Two distinct document IDs still give an estimated cost of one after dividing by 1.5 and
+  // rounding.
   assert_eq!(1, it.cost()?);
 
   // incomplete stats: num_values unknown
@@ -343,6 +346,8 @@ fn test_leverage_stats() -> Result<()> {
 fn test_cost_is_correct_after_bit_set_upgrade() -> Result<()> {
   let max_doc = 1000000;
   let mut builder = DocIdSetBuilder::new(max_doc);
+  // The number of documents exceeds the max_doc >> 7 upgrade threshold. Switching to a bit
+  // set must preserve the iterator cost.
   for i in 0..1000000 >> 6 {
     builder.add_disi(&mut RangeDISI::new(i, i + 1)?)?;
   }

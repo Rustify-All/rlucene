@@ -21,7 +21,7 @@ use super::ParseException;
 use super::query_parser_constants::BOOST;
 use crate::core::util::error::lucene_error::LuceneError;
 
-/// Reasons for a token manager error.
+/// Numeric codes for the four reasons the token manager can report an error.
 #[allow(
   non_camel_case_types,
   reason = "Matches the names of the JavaCC token manager error codes."
@@ -31,15 +31,18 @@ use crate::core::util::error::lucene_error::LuceneError;
 pub enum TokenMgrErrorCode {
   /// Lexical error.
   LEXICAL_ERROR = 0,
-  /// A second instance of a static token manager was requested.
+  /// Reserved by JavaCC for a second attempt to initialize a shared lexer.
   STATIC_LEXER_ERROR = 1,
   /// A switch to an invalid lexical state was requested.
   INVALID_LEXICAL_STATE = 2,
-  /// An infinite loop was detected in the token manager.
+  /// The token manager detected and stopped an infinite loop.
   LOOP_DETECTED = 3,
 }
 
 /// An error reported by the classic query parser's token manager.
+///
+/// Supply a message, reason and offset to [`Self::new`]. For lexical
+/// failures the token manager builds the diagnostic from the input context.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TokenMgrError {
   message: String,
@@ -50,7 +53,8 @@ pub struct TokenMgrError {
 }
 
 impl TokenMgrError {
-  /// Escapes text in a classic parser diagnostic.
+  /// Replaces unprintable characters with their escaped or Unicode-escaped
+  /// equivalents in a classic parser diagnostic.
   pub(super) fn add_escapes(message: &mut String, text: &str) {
     for unit in text.encode_utf16() {
       match unit {
@@ -70,7 +74,13 @@ impl TokenMgrError {
     }
   }
 
-  /// Formats a lexical failure as in Java's TokenMgrError.LexicalErr.
+  /// Formats a lexical failure using the location and offending character.
+  /// Customize this method to change the detailed lexical diagnostic.
+  ///
+  /// `eof_seen` indicates whether end of input caused the failure.
+  /// `lex_state`, `error_line` and `error_column` identify the state and
+  /// position at the error. `error_after` contains the prefix seen before
+  /// the failure and `cur_char` identifies the offending character.
   fn lexical_err(
     eof_seen: bool,
     lex_state: i32,
@@ -98,6 +108,10 @@ impl TokenMgrError {
   }
 
   /// Returns the diagnostic message.
+  ///
+  /// This is another place to customize user-facing diagnostics. A release
+  /// parser could ask the user to report an internal error for
+  /// `LOOP_DETECTED` or `INVALID_LEXICAL_STATE`, for example.
   pub fn get_message(&self) -> &str {
     &self.message
   }

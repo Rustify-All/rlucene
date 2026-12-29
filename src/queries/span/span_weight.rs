@@ -91,11 +91,12 @@ where
   W: SpanWeightBase,
   SIM: Similarity,
 {
-  /// Creates a `SpanWeight` from the parent query's per-query weight and the
-  /// searcher to query against.
+  /// Creates a weight from `sub`, the parent query's specific weight, and
+  /// the `searcher` against which the query will run.
   ///
   /// `term_states` maps terms to the [`TermStates`] used to build the
-  /// similarity scorer. It may be absent when scores are unnecessary.
+  /// similarity scorer with the given `boost`. It may be absent when scores
+  /// are unnecessary. Propagates I/O errors while reading query statistics.
   pub fn new<IRC>(
     sub: W,
     searcher: &IndexSearcher<IRC, SIM>,
@@ -161,8 +162,10 @@ where
     self.sub.extract_term_states(contexts);
   }
 
-  /// Returns spans iterating over matches from this weight in the leaf
-  /// identified by `context`.
+  /// **Expert** Returns spans iterating over this weight's matches in the
+  /// leaf identified by `context`, or `None` when no iterator is available.
+  /// `required_postings` specifies the postings data needed by the caller.
+  /// Propagates I/O errors while accessing the leaf.
   pub fn get_spans<LR: LeafReader>(
     &self,
     context: &LeafReaderContext<LR>,
@@ -171,7 +174,8 @@ where
     self.sub.get_spans(context, required_postings)
   }
 
-  /// Returns the similarity scorer.
+  /// Returns the similarity scorer, or `None` if scoring is unnecessary
+  /// or none of the terms occurs in the index.
   pub fn get_sim_scorer(&self) -> Option<&Arc<SimilaritySimScorer<SIM>>> {
     self.sim_scorer.as_ref()
   }
@@ -248,8 +252,8 @@ where
       None => None,
     };
     let scorer = SpanScorer::new(spans, self.sim_scorer.clone(), norms);
-    // The Java supplier exposes this scorer's iterator cost. The Rust
-    // supplier does the same and transfers ownership on the single get call.
+    // The supplier exposes the iterator cost and transfers ownership of
+    // the scorer on the single get call.
     Ok(Some(DefaultScorerSupplier::new(scorer)))
   }
 
@@ -369,7 +373,7 @@ where
   }
 }
 
-/// The anonymous iterator returned by Java's `SpanWeight.matches` supplier.
+/// Iterates over matches supplied by a span weight for one document.
 pub(crate) struct SpanWeightMatchesIterator<S> {
   spans: RefCell<S>,
   term_collector: RefCell<SpanMatchCollector>,
@@ -500,7 +504,7 @@ impl SpanCollector for SpanMatchCollector {
   }
 }
 
-/// The anonymous iterator returned by the Java span iterator's `getSubMatches`.
+/// Iterates over the individual term matches returned by `get_sub_matches`.
 pub(crate) struct SpanWeightSubMatchesIterator<'a> {
   inner_terms: slice::Iter<'a, TermMatch>,
   current: Option<&'a TermMatch>,

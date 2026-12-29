@@ -63,6 +63,7 @@ where
   R: RngExt,
   crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
 {
+  // TODO: Exercise additional rewrite methods with these wildcard patterns.
   let wq = WildcardQuery::new(Term::from_text("field", fill_pattern(pattern, random)))?;
   let docs = searcher.search(wq, 25)?;
   assert_eq!(
@@ -127,6 +128,7 @@ fn test_wildcards() -> Result<()> {
 
     assert_pattern_hits(&searcher, &mut random, "N*N", 10)?;
 
+    // Combine a single-character wildcard with an arbitrary suffix.
     assert_pattern_hits(&searcher, &mut random, "?N*", 100)?;
     assert_pattern_hits(&searcher, &mut random, "N?*", 100)?;
 

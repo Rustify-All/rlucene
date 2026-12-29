@@ -20,6 +20,8 @@ use crate::core::util::mutable::mutable_value::MutableValue;
 use std::cmp::Ordering;
 use std::fmt::{self, Display, Formatter};
 
+/// Mutable Boolean value. When setting `exists` to false, callers must also
+/// set `value` to false.
 #[derive(Clone, Copy, Debug)]
 pub struct MutableValueBool {
   pub value: bool,

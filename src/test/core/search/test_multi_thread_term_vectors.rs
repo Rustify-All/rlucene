@@ -101,6 +101,7 @@ fn test() -> Result<()> {
     let reader = reader.clone();
     handles.push(thread::spawn(move || -> Result<()> {
       for _ in 0..num_iterations {
+        // Fetch and verify every document's term vectors against the expected content.
         let num_docs = reader.num_docs()?;
         let mut term_vectors = reader.term_vectors()?;
         for doc_id in 0..num_docs {

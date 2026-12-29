@@ -19,6 +19,16 @@ use num_bigint::{BigInt, Sign};
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
+/// Encodes numbers as lexicographically sortable bytes and decodes them again.
+///
+/// [`Self::double_to_sortable_long`] and [`Self::float_to_sortable_int`]
+/// rearrange floating-point bits into signed integers whose ordering matches
+/// the original values. The conversion preserves numeric precision. The
+/// integers are encodings and should be decoded before arithmetic. Other
+/// values such as dates can first be represented as integers, for example
+/// milliseconds since the Unix epoch.
+///
+/// This is an internal API.
 pub struct NumericUtils;
 
 impl NumericUtils {
@@ -192,6 +202,7 @@ impl NumericUtils {
 
     // Read the value as big-endian
     let x = BitUtil::get_i32_be(encoded, offset);
+    // Undo the sign-bit flip after reading the big-endian bytes.
     x ^ i32::MIN
   }
   /// Encodes an `i64` value into a sortable byte array representation.
@@ -261,6 +272,8 @@ impl NumericUtils {
     });
     let copy_source = &big_int_bytes;
     full_big_int_bytes[padding_size..][..copy_source.len()].copy_from_slice(copy_source);
+    // Flip the sign bit after sign extension so unsigned byte order places negative
+    // integers first.
     full_big_int_bytes[0] ^= 0x80;
 
     #[cfg(debug_assertions)]

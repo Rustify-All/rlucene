@@ -41,7 +41,7 @@ use std::fmt::{Display, Formatter};
 pub use binding::AttributeBinding;
 use binding::RegisteredAttribute;
 
-/// Identifies an attribute interface independently of its implementation.
+/// Identifies an attribute independently of its implementation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum AttributeKey {
   CharTerm,
@@ -61,7 +61,7 @@ pub enum AttributeKey {
 }
 
 impl AttributeKey {
-  /// Identifies a custom interface by its marker type.
+  /// Identifies a custom attribute by its marker type.
   pub fn of<A: 'static>() -> Self {
     Self::Custom(TypeId::of::<A>())
   }
@@ -103,10 +103,12 @@ impl TryClone for State {
   }
 }
 
-/// The attributes of a token stream. Each interface resolves to its first
+/// The attributes of a token stream. Each attribute key resolves to its first
 /// registered implementation. Implementations are visited in insertion order
-/// and can provide multiple interfaces.
+/// and can serve several keys.
 pub struct Attributes {
+  // Keep these lists in sync. Each key stores an index into the implementations in
+  // insertion order.
   implementations: SmallVec<Implementation, 1>,
   interfaces: SmallVec<(AttributeKey, usize), 8>,
   #[cfg(any(test, debug_assertions))]
@@ -125,19 +127,23 @@ impl Attributes {
     }
   }
 
-  /// Visits the registered interfaces in insertion order.
+  /// Visits the registered attribute keys in insertion order.
   pub fn get_attribute_classes_iterator(&self) -> impl Iterator<Item = AttributeKey> + '_ {
     self.interfaces.iter().map(|(interface, _)| *interface)
   }
 
   /// Visits each registered implementation once in insertion order.
+  /// A single implementation can serve several keys, so this iterator may
+  /// be shorter than [`Self::get_attribute_classes_iterator`].
   pub fn get_attribute_impls_iterator(&self) -> impl Iterator<Item = &dyn Any> + '_ {
     self.implementations.iter().map(Implementation::as_any)
   }
 
-  /// Registers the implementation for each of its bound interfaces that is
-  /// still missing. A binding requires the implementation's interface trait.
-  /// An implementation type already present is registered only once.
+  /// Registers the implementation for each unclaimed key in `bindings`.
+  /// A built-in key requires its corresponding attribute trait.
+  /// An implementation type already present is registered only once. If every
+  /// key is already bound, the new value is discarded. Use [`Self::get_attribute`]
+  /// after registration to check which implementation supplies the requested key.
   pub fn add_attribute_impl<A, I>(&mut self, implementation: A, bindings: I)
   where
     A: AttributeImpl<AttributeImpl = A> + TryClone + Send + Sync + 'static,
@@ -147,7 +153,7 @@ impl Attributes {
     let interfaces: SmallVec<_, 8> = bindings.iter().map(AttributeBinding::key).collect();
     let implementation = if TypeId::of::<A>() == TypeId::of::<PackedTokenAttribute>() {
       // Keep the built-in accessors available if a consumer later needs to
-      // bind another interface to this same Packed implementation.
+      // bind another key to the same packed token.
       let attribute = expect_invariant!(
         (Box::new(implementation) as Box<dyn Any>).downcast::<PackedTokenAttribute>(),
         "the type ID was checked before downcasting PackedTokenAttribute",
@@ -167,12 +173,14 @@ impl Attributes {
     !self.interfaces.is_empty()
   }
 
-  /// Returns whether this interface has already been registered.
+  /// Returns whether this attribute key has already been registered.
   pub fn has_attribute(&self, interface: AttributeKey) -> bool {
     self.implementation_index(interface).is_some()
   }
 
-  /// Borrows a registered attribute with its concrete implementation type.
+  /// Borrows a registered attribute by concrete type. Returns `None` if the key
+  /// is missing or bound to another type. Use [`Self::has_attribute`] to test for
+  /// an optional key independently of the implementation.
   pub fn get_attribute<A: 'static>(&self, interface: AttributeKey) -> Option<&A> {
     self.implementation(interface)?.as_any().downcast_ref()
   }
@@ -185,7 +193,7 @@ impl Attributes {
       .downcast_mut()
   }
 
-  /// Removes all interfaces and their implementations.
+  /// Removes all attribute keys and their implementations.
   pub fn remove_all_attributes(&mut self) {
     self.interfaces.clear();
     self.implementations.clear();
@@ -193,7 +201,9 @@ impl Attributes {
     self.names.clear();
   }
 
-  /// Captures the current values by cloning each registered implementation.
+  /// Captures the current values for [`Self::restore_state`] on this source or
+  /// another compatible source. An empty source returns `None`. Capturing a
+  /// nonempty source incurs the cost of cloning every implementation.
   pub fn capture_state(&self) -> Result<Option<State>> {
     if !self.has_attributes() {
       return Ok(None);
@@ -207,7 +217,11 @@ impl Attributes {
   }
 
   /// Copies the captured values into existing implementations of the same type.
-  /// Additional implementations in the target are allowed.
+  /// The target needs each concrete implementation in the snapshot. Sharing an
+  /// attribute key alone is insufficient. Additional target implementations,
+  /// for example one supplying offsets absent from the snapshot, stay unchanged.
+  /// Call `clear_attributes` first to reset those values to their defaults.
+  /// Passing `None` has no effect.
   pub fn restore_state(&mut self, state: Option<&State>) -> Result<()> {
     if let Some(state) = state {
       self.copy_implementations_from(&state.0)?;
@@ -215,21 +229,28 @@ impl Attributes {
     Ok(())
   }
 
-  /// Creates an independent source with the same interface mappings and values.
+  /// Creates an independent source with the same key bindings and values.
+  /// Use this for another token stream or to inspect and modify a snapshot
+  /// before copying it back. Cloning the full source also duplicates key
+  /// bindings and costs more than [`Self::capture_state`].
   pub fn clone_attributes(&self) -> Result<Self> {
     Ok(Self {
+      // Clone each implementation once and preserve its position.
       implementations: self
         .implementations
         .iter()
         .map(Implementation::try_clone)
         .collect::<Result<_>>()?,
+      // The copied key bindings now address the corresponding clones.
       interfaces: self.interfaces.clone(),
       #[cfg(any(test, debug_assertions))]
       names: self.names.clone(),
     })
   }
 
-  /// Copies attribute values into existing implementations in the target.
+  /// Copies values into the corresponding concrete implementations in `target`.
+  /// All source implementation types must already be present there. This can
+  /// restore a source saved with [`Self::clone_attributes`].
   pub fn copy_to(&self, target: &mut Self) -> Result<()> {
     target.copy_implementations_from(&self.implementations)
   }
@@ -261,6 +282,8 @@ impl Attributes {
       return;
     }
 
+    // Register the keys supplied by this implementation at its prospective slot. Only
+    // append it if it contributes at least one new binding.
     if self.register_interfaces(self.implementations.len(), interfaces) {
       #[cfg(any(test, debug_assertions))]
       if let Ok(names) = implementation.get_attribute_name() {
@@ -301,8 +324,8 @@ impl Attributes {
     self.implementations.get_mut(index)
   }
 
-  /// Adds the default token attributes if a required Packed interface is missing.
-  /// Existing implementations keep their interface bindings and values.
+  /// Adds the default token attributes if a required key is missing.
+  /// Existing implementations keep their bindings and values.
   pub(crate) fn ensure_packed_token_attributes(&mut self, required: &[AttributeKey]) {
     self.ensure_packed_interfaces(required, PACKED_INTERFACES);
   }
@@ -334,7 +357,7 @@ impl Attributes {
       return;
     }
 
-    // An earlier registration may have bound only some Packed interfaces.
+    // An earlier registration may have bound only some keys of the packed token.
     let packed_type = TypeId::of::<PackedTokenAttribute>();
     if let Some(index) = self
       .implementations
@@ -402,9 +425,9 @@ impl Attributes {
   }
 
   /// Returns the built-in pair with binary term bytes and packed token metadata.
-  /// Only the binary constructor registers a built-in BytesTerm, with its
-  /// interfaces registered before Packed. The other Packed interfaces therefore
-  /// belong to Packed when these are the only two implementations.
+  /// The binary stream registers `BytesTerm` first. When these are the only
+  /// two implementations, `BytesTerm` supplies the binary term and term bytes,
+  /// and the packed token supplies all remaining attributes.
   #[inline]
   pub(crate) fn binary_token_and_packed_mut(
     &mut self,
@@ -422,7 +445,7 @@ impl Attributes {
   }
 
   /// Clears all registered implementations and returns Packed when it owns
-  /// every interface the tokenizer writes.
+  /// every attribute the tokenizer writes.
   #[inline]
   pub(crate) fn clear_and_get_packed_for_tokenizer(
     &mut self,
@@ -798,7 +821,7 @@ macro_rules! attribute_access_signature {
   };
 }
 
-// Object-safe access to the existing attribute methods. The public
+// Dyn-compatible access to the existing attribute methods. The public
 // AttributeSource trait keeps its generic and fluent Rust methods.
 trait StoredAttribute: Attribute + Send + Sync {
   fn as_any(&self) -> &dyn Any;
@@ -957,12 +980,14 @@ impl AttributeSource for Attributes {
     }
   }
 
+  /// Calls `end` once per implementation to set its final field values.
   fn end_attributes(&mut self) {
     for implementation in &mut self.implementations {
       implementation.access_mut().end();
     }
   }
 
+  /// Resets all supplied attributes by calling `clear` once per implementation.
   fn clear_attributes(&mut self) -> Result<()> {
     if let [Implementation::PackedToken { attribute, .. }] = self.implementations.as_mut_slice() {
       AttributeImpl::clear(attribute);

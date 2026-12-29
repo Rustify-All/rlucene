@@ -25,6 +25,7 @@ use crate::test_framework::core::util::lucene_test_case::{at_least, random};
 struct TestSmallFloat;
 /// original lucene byte_to_float
 pub fn orig_byte_to_float(b: u8) -> f32 {
+  // Zero has its own encoding outside the normal exponent calculation.
   if b == 0 {
     return 0.0;
   }
@@ -36,6 +37,7 @@ pub fn orig_byte_to_float(b: u8) -> f32 {
 
 /// original lucene float_to_byte (since lucene 1.3)
 pub fn orig_float_to_byte_v13(mut f: f32) -> u8 {
+  // Clamp negative inputs to zero and handle zero before extracting float fields.
   if f < 0.0 {
     f = 0.0;
   }
@@ -43,25 +45,31 @@ pub fn orig_float_to_byte_v13(mut f: f32) -> u8 {
     return 0;
   }
 
+  // Extract the three mantissa bits and adjust the exponent bias.
   let bits = f.to_bits() as i32;
   let mut mantissa = (bits & 0x00ffffff) >> 21;
   let mut exponent = (((bits >> 24) & 0x7f) - 63) + 15;
 
+  // Saturate overflow to the largest encoded value.
   if exponent > 31 {
     exponent = 31;
     mantissa = 7;
   }
 
+  // The original underflow check misses a zero exponent paired with a zero mantissa.
   if exponent < 0 {
     exponent = 0;
     mantissa = 1;
   }
 
+  // Pack the five exponent bits above the three mantissa bits.
   ((exponent << 3) | mantissa) as u8
 }
 
 /// original lucene float_to_byte with underflow bug fixed
+// Reference encoding from Lucene 1.3 with the underflow check corrected.
 pub fn orig_float_to_byte(mut f: f32) -> u8 {
+  // Negative values and both signed zeros map to byte zero.
   if f < 0.0 {
     f = 0.0;
   }
@@ -69,20 +77,24 @@ pub fn orig_float_to_byte(mut f: f32) -> u8 {
     return 0;
   }
 
+  // Split the floating-point representation into the reduced mantissa and biased exponent.
   let bits = f.to_bits() as i32;
   let mut mantissa = (bits & 0x00ffffff) >> 21;
   let mut exponent = (((bits >> 24) & 0x7f) - 63) + 15;
 
+  // Use all ones for an overflowing exponent.
   if exponent > 31 {
     exponent = 31;
     mantissa = 7;
   }
 
+  // Reserve byte zero for zero. Every positive underflow rounds up to at least one.
   if exponent < 0 || (exponent == 0 && mantissa == 0) {
     exponent = 0;
     mantissa = 1;
   }
 
+  // Combine the exponent and mantissa into one byte.
   ((exponent << 3) | mantissa) as u8
 }
 #[test]
@@ -114,7 +126,9 @@ use crate::test_framework::core::util::test_util::TestUtil;
 #[test]
 fn test_float_to_byte() {
   let mut random = random();
+  // Reproduce the LUCENE-2937 bug where a positive value collapsed to zero.
   assert_eq!(orig_float_to_byte_v13(5.8123817e-10f32), 0);
+  // The corrected reference and the specialized encoder must both return one.
   assert_eq!(orig_float_to_byte(5.8123817e-10f32), 1);
   assert_eq!(SmallFloat::float_to_byte_3_15(5.8123817e-10f32), 1);
 
@@ -135,6 +149,7 @@ fn test_float_to_byte() {
   for _ in 0..num {
     let bits: u32 = random.random();
     let f = f32::from_bits(bits);
+    // Skip NaN bit patterns when comparing the numeric encodings.
     if f.is_nan() {
       continue;
     }

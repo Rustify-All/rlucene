@@ -70,9 +70,8 @@ fn test_tiny_vectors() -> Result<()> {
           bits,
         )?;
       }
-      // We simply assert that we created a scalar quantizer and didn't trip any assertions
-      // the quality of the quantization might be poor, but this is expected as sampling size is
-      // tiny
+      // Tiny samples can yield poor quantization. This test only checks that both construction
+      // paths can complete without errors or failed assertions.
     }
   }
   Ok(())

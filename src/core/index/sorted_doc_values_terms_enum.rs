@@ -122,6 +122,8 @@ where
       if self.current_ord == self.values.get_value_count()? {
         Ok(SeekStatus::End)
       } else {
+        // TODO: Could lookup_term also return the bytes at the insertion ordinal to avoid this
+        // second lookup?
         let next_term = self.values.lookup_ord(self.current_ord)?;
         let next_term = next_term.as_bytes_ref();
         self

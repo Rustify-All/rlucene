@@ -35,6 +35,7 @@ use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 use std::sync::LazyLock;
 
+/// Frozen field type for a sorted set of byte sequences.
 static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
   let mut ft = FieldType::new();
   expect_invariant!(

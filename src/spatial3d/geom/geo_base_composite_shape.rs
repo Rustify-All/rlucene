@@ -52,7 +52,11 @@ pub trait CompositeMember:
 /// edges, even where they lie inside another member.
 ///
 /// Writing the heterogeneous member list requires each member to supply a
-/// class header. Membership and bounds calculations need only the geometry.
+/// type tag. Membership and bounds calculations need only the geometry.
+///
+/// The type `T` determines which shapes the composite can hold.
+///
+/// This API is experimental.
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct GeoBaseCompositeShape<T: GeoShape> {
   base: BasePlanetObject,
@@ -101,7 +105,7 @@ impl<T: GeoShape> GeoBaseCompositeShape<T> {
     })
   }
 
-  /// Reads the entire array using `planet_model` and the member type `T`,
+  /// Reads the entire array from `input_stream` using `planet_model` and the member type `T`,
   /// then adds its members in stream order.
   pub fn read<R: Read + ?Sized>(
     planet_model: Arc<PlanetModel>,
@@ -120,7 +124,7 @@ impl<T: GeoShape> GeoBaseCompositeShape<T> {
 }
 
 impl<T: GeoShape + TaggedObject> SerializableObject for GeoBaseCompositeShape<T> {
-  /// Writes each member with its own class header. The enclosing shape supplies the planet.
+  /// Writes each member with its own type tag. The enclosing shape supplies the planet.
   fn write<W: Write + ?Sized>(&self, output_stream: &mut W) -> Result<()> {
     write_heterogeneous_array(output_stream, &self.shapes)
   }
@@ -150,7 +154,7 @@ impl<T: GeoShape> Membership for GeoBaseCompositeShape<T> {
 }
 
 // The area relationship test also needs edge samples from members that
-// have no class header. Keep the geometric operations available to them.
+// have no type tag. Keep the geometric operations available to them.
 impl<T: GeoShape> GeoBaseCompositeShape<T> {
   /// Concatenates the members' edge samples in insertion order.
   pub fn get_edge_points(&self) -> Cow<'_, [GeoPoint]> {
@@ -196,7 +200,7 @@ impl<T: GeoShape + TaggedObject> GeoShape for GeoBaseCompositeShape<T> {
 }
 
 impl<T: GeoShape> Bounded for GeoBaseCompositeShape<T> {
-  /// Accumulates all members' bounds in the supplied object.
+  /// Accumulates all members' bounds in the supplied accumulator.
   fn get_bounds<B: Bounds>(&self, bounds: &mut B) -> Result<()> {
     for shape in &self.shapes {
       shape.get_bounds(bounds)?;

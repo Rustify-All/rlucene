@@ -111,6 +111,8 @@ fn test_fsync_access_denied_opening_directory() -> Result<()> {
   let path = fs::canonicalize(dir.path())?;
 
   #[cfg(windows)]
+  // On Windows an existing directory returns successfully without being opened for
+  // syncing.
   IOUtils::fsync(&path, true)?;
 
   #[cfg(unix)]

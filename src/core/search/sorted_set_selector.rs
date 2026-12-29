@@ -46,6 +46,7 @@ impl SortedSetSelector {
       )));
     }
     if sorted_set.is_single_valued() {
+      // Even a sorted-set field can have at most one value per document in this segment.
       let singleton = DocValues::unwrap_singleton_sorted(&mut sorted_set)?;
       Ok(SortedDocValuesWrap::Singleton(singleton))
     } else {

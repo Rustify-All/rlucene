@@ -78,6 +78,7 @@ fn test_2b_ords() -> Result<()> {
     "dv",
     BytesRef::from_bytes(bytes.clone()),
   ));
+  // TODO: Exercise variable-length values as well.
   for i in 0..MAX_DOCS {
     bytes[0] = (i >> 24) as u8;
     bytes[1] = (i >> 16) as u8;

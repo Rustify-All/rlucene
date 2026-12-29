@@ -66,6 +66,8 @@ use std::collections::HashSet;
 const FIELD_NAME: &str = "point";
 /// Base test support for XY spatial implementations (high-level fields and queries).
 pub trait BaseXYPointTestCase {
+  // TODO: Remove these hooks once all implementations can use the same random coordinate
+  // generators.
   fn next_x<R>(&self, random: &mut R) -> f32
   where
     R: Rng + ?Sized,
@@ -161,6 +163,7 @@ pub trait BaseXYPointTestCase {
     let dir = new_directory_shared(random)?;
     let writer = RandomIndexWriter::new(random, dir)?;
 
+    // Check that a box containing the sole indexed point returns its document.
     let mut document = Document::new();
     self.add_point_to_doc("field", &mut document, 18.313694, -65.227_45)?;
     writer.add_document(random, document)?;
@@ -197,6 +200,7 @@ pub trait BaseXYPointTestCase {
     let dir = new_directory_shared(random)?;
     let writer = RandomIndexWriter::new(random, dir)?;
 
+    // Use a radius of 20 in the same Cartesian units as the indexed point.
     let mut document = Document::new();
     self.add_point_to_doc("field", &mut document, 18.313694, -65.227_45)?;
     writer.add_document(random, document)?;
@@ -267,6 +271,7 @@ pub trait BaseXYPointTestCase {
     let dir = new_directory_shared(random)?;
     let writer = RandomIndexWriter::new(random, dir)?;
 
+    // Verify that the enclosing polygon matches the single indexed point.
     let mut document = Document::new();
     self.add_point_to_doc("field", &mut document, 18.313694, -65.227_45)?;
     writer.add_document(random, document)?;
@@ -297,6 +302,7 @@ pub trait BaseXYPointTestCase {
     let dir = new_directory_shared(random)?;
     let writer = RandomIndexWriter::new(random, dir)?;
 
+    // A hole away from the indexed point must leave the match intact.
     let mut document = Document::new();
     self.add_point_to_doc("field", &mut document, 18.313694, -65.227_45)?;
     writer.add_document(random, document)?;
@@ -330,6 +336,7 @@ pub trait BaseXYPointTestCase {
     let dir = new_directory_shared(random)?;
     let writer = RandomIndexWriter::new(random, dir)?;
 
+    // The point is inside the hole, so the outer ring alone must not produce a hit.
     let mut document = Document::new();
     self.add_point_to_doc("field", &mut document, 18.313694, -65.227_45)?;
     writer.add_document(random, document)?;
@@ -363,6 +370,7 @@ pub trait BaseXYPointTestCase {
     let dir = new_directory_shared(random)?;
     let writer = RandomIndexWriter::new(random, dir)?;
 
+    // A point inside either polygon should match.
     let mut document = Document::new();
     self.add_point_to_doc("field", &mut document, 18.313694, -65.227_45)?;
     writer.add_document(random, document)?;
@@ -401,7 +409,7 @@ pub trait BaseXYPointTestCase {
   {
     let num_points = at_least_usize(random, 1000);
 
-    // Every doc has 2 points:
+    // Give every document the same (x, y) point.
     let the_x = self.next_x(random);
     let the_y = self.next_y(random);
 
@@ -548,6 +556,7 @@ pub trait BaseXYPointTestCase {
       w.add_document(random, doc)?;
     }
 
+    // TODO: Share this with verify by keeping the expected document IDs in a parallel array.
     if random.random_bool(0.5) {
       w.force_merge(random, 1)?;
     }
@@ -651,11 +660,11 @@ pub trait BaseXYPointTestCase {
         };
 
         if x == 0 {
-          // Identical x to old point
+          // Reuse the earlier y coordinate and generate a new x.
           ys[id] = ys[old_id];
           xs[id] = self.next_x(random);
         } else if x == 1 {
-          // Identical y to old point
+          // Reuse the earlier x coordinate and generate a new y.
           ys[id] = self.next_y(random);
           xs[id] = xs[old_id];
         } else {
@@ -711,7 +720,7 @@ pub trait BaseXYPointTestCase {
   where
     R: Rng + ?Sized,
   {
-    // NaN means missing for the doc!!!!!
+    // A NaN y coordinate marks a document without a point.
     self.verify_random_rectangles(random, xs, ys)?;
     self.verify_random_distances(random, xs, ys)?;
     self.verify_random_polygons(random, xs, ys)?;
@@ -723,8 +732,10 @@ pub trait BaseXYPointTestCase {
     R: Rng + ?Sized,
   {
     let mut iwc = new_index_writer_config(random)?;
+    // Use serial merges so the same seed reproduces the rectangle test.
     iwc.set_merge_scheduler(SerialMergeScheduler::new());
 
+    // Scale the flush threshold with the input to avoid quadratic merging of tiny segments.
     let mbd = iwc.get_max_buffered_docs();
     let min_buffered_docs = (xs.len() / 100) as i32;
     if mbd != -1 && mbd < min_buffered_docs {
@@ -732,7 +743,7 @@ pub trait BaseXYPointTestCase {
     }
 
     let dir = if xs.len() > 100_000 {
-      // Avoid slow codecs like SimpleText
+      // Use the default codec on large inputs to avoid the cost of slower test codecs.
       iwc.set_codec(TestUtil::get_default_codec());
       let _dir_name = std::any::type_name::<Self>();
       new_fs_directory(random, create_temp_dir()?)?
@@ -741,6 +752,7 @@ pub trait BaseXYPointTestCase {
     };
 
     let mut deleted = HashSet::new();
+    // Use the writer directly to limit overhead on large randomized inputs.
     let w = IndexWriter::new(dir.clone(), iwc)?;
     self.index_points(random, xs, ys, &mut deleted, &w)?;
     let r = directory_reader::open_from_writer(&w)?;
@@ -768,6 +780,7 @@ pub trait BaseXYPointTestCase {
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
         #[allow(clippy::if_same_then_else)]
+        // Deleted documents must be absent even if their coordinates match.
         let expected = if live_docs
           .as_ref()
           .is_some_and(|live_docs| !live_docs.get(doc_index).expect(""))
@@ -794,8 +807,10 @@ pub trait BaseXYPointTestCase {
     R: Rng + ?Sized,
   {
     let mut iwc = new_index_writer_config(random)?;
+    // Use serial merges so the same seed reproduces the distance test.
     iwc.set_merge_scheduler(SerialMergeScheduler::new());
 
+    // Scale the flush threshold with the input to avoid quadratic merging of tiny segments.
     let mbd = iwc.get_max_buffered_docs();
     let min_buffered_docs = (xs.len() / 100) as i32;
     if mbd != -1 && mbd < min_buffered_docs {
@@ -803,7 +818,7 @@ pub trait BaseXYPointTestCase {
     }
 
     let dir = if xs.len() > 100_000 {
-      // Avoid slow codecs like SimpleText
+      // Use the default codec on large inputs to avoid the cost of slower test codecs.
       iwc.set_codec(TestUtil::get_default_codec());
       new_fs_directory(random, create_temp_dir()?)?
     } else {
@@ -811,6 +826,7 @@ pub trait BaseXYPointTestCase {
     };
 
     let mut deleted = HashSet::new();
+    // Use the writer directly to limit overhead on large randomized inputs.
     let w = IndexWriter::new(dir.clone(), iwc)?;
     self.index_points(random, xs, ys, &mut deleted, &w)?;
     let r = directory_reader::open_from_writer(&w)?;
@@ -824,9 +840,11 @@ pub trait BaseXYPointTestCase {
     let max_doc = s.get_index_reader().max_doc()?;
 
     for _ in 0..iters {
+      // Check a random distance query against the expected Cartesian distances.
       let center_x = self.next_x(random);
       let center_y = self.next_y(random);
 
+      // Limit the radius to half the positive coordinate range to exercise misses too.
       let mut radius = random.random::<f32>() * f32::MAX / 2.0;
       if radius == 0.0 {
         // no meaning value, prevents 0.0:
@@ -844,6 +862,7 @@ pub trait BaseXYPointTestCase {
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
         #[allow(clippy::if_same_then_else)]
+        // Deleted documents must be absent even if their coordinates match.
         let expected = if live_docs
           .as_ref()
           .is_some_and(|live_docs| !live_docs.get(doc_index).expect(""))
@@ -876,8 +895,10 @@ pub trait BaseXYPointTestCase {
     R: Rng + ?Sized,
   {
     let mut iwc = new_index_writer_config(random)?;
+    // Use serial merges so the same seed reproduces the polygon test.
     iwc.set_merge_scheduler(SerialMergeScheduler::new());
 
+    // Scale the flush threshold with the input to avoid quadratic merging of tiny segments.
     let mbd = iwc.get_max_buffered_docs();
     let min_buffered_docs = (xs.len() / 100) as i32;
     if mbd != -1 && mbd < min_buffered_docs {
@@ -885,7 +906,7 @@ pub trait BaseXYPointTestCase {
     }
 
     let dir = if xs.len() > 100_000 {
-      // Avoid slow codecs like SimpleText
+      // Use the default codec on large inputs to avoid the cost of slower test codecs.
       iwc.set_codec(TestUtil::get_default_codec());
       new_fs_directory(random, create_temp_dir()?)?
     } else {
@@ -893,11 +914,14 @@ pub trait BaseXYPointTestCase {
     };
 
     let mut deleted = HashSet::new();
+    // Use the writer directly to limit overhead on large randomized inputs.
     let w = IndexWriter::new(dir.clone(), iwc)?;
     self.index_points(random, xs, ys, &mut deleted, &w)?;
     let r = directory_reader::open_from_writer(&w)?;
     w.close()?;
 
+    // Keep the original point values and document numbering for comparison with the reference
+    // results.
     let s = new_searcher_with_reader(r)?;
 
     let iters = at_least(random, 75);
@@ -906,6 +930,7 @@ pub trait BaseXYPointTestCase {
     let max_doc = s.get_index_reader().max_doc()?;
 
     for _ in 0..iters {
+      // Check each document against a randomly generated polygon.
       let polygon = self.next_polygon(random)?;
       let query = self.new_polygon_query(FIELD_NAME, vec![polygon.clone()])?;
 
@@ -918,6 +943,7 @@ pub trait BaseXYPointTestCase {
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
         #[allow(clippy::if_same_then_else)]
+        // Deleted documents must be absent even if their coordinates match.
         let expected = if live_docs
           .as_ref()
           .is_some_and(|live_docs| !live_docs.get(doc_index).expect(""))
@@ -945,8 +971,10 @@ pub trait BaseXYPointTestCase {
     R: Rng + ?Sized,
   {
     let mut iwc = new_index_writer_config(random)?;
+    // Use serial merges so the same seed reproduces the geometry test.
     iwc.set_merge_scheduler(SerialMergeScheduler::new());
 
+    // Scale the flush threshold with the input to avoid quadratic merging of tiny segments.
     let mbd = iwc.get_max_buffered_docs();
     let min_buffered_docs = (xs.len() / 100) as i32;
     if mbd != -1 && mbd < min_buffered_docs {
@@ -954,7 +982,7 @@ pub trait BaseXYPointTestCase {
     }
 
     let dir = if xs.len() > 100_000 {
-      // Avoid slow codecs like SimpleText
+      // Use the default codec on large inputs to avoid the cost of slower test codecs.
       iwc.set_codec(TestUtil::get_default_codec());
       new_fs_directory(random, create_temp_dir()?)?
     } else {
@@ -962,11 +990,14 @@ pub trait BaseXYPointTestCase {
     };
 
     let mut deleted = HashSet::new();
+    // Use the writer directly to limit overhead on large randomized inputs.
     let w = IndexWriter::new(dir.clone(), iwc)?;
     self.index_points(random, xs, ys, &mut deleted, &w)?;
     let r = directory_reader::open_from_writer(&w)?;
     w.close()?;
 
+    // Keep the original point values and document numbering for comparison with the reference
+    // results.
     let s = new_searcher_with_reader(r)?;
 
     let iters = at_least(random, 75);
@@ -975,6 +1006,7 @@ pub trait BaseXYPointTestCase {
     let max_doc = s.get_index_reader().max_doc()?;
 
     for _ in 0..iters {
+      // Check the geometry query against the combined component's containment test.
       let geometries = self.next_geometry(random)?;
       let query = self.new_geometry_query(FIELD_NAME, geometries.clone())?;
       let component_2d = xy_geometry::create(&geometries)?;
@@ -988,6 +1020,7 @@ pub trait BaseXYPointTestCase {
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
         #[allow(clippy::if_same_then_else)]
+        // Deleted documents must be absent even if their coordinates match.
         let expected = if live_docs
           .as_ref()
           .is_some_and(|live_docs| !live_docs.get(doc_index).expect(""))
@@ -1212,8 +1245,8 @@ pub trait BaseXYPointTestCase {
     for _ in 0..num_docs {
       let x = self.next_x(random);
       let y = self.next_y(random);
-      // Pre-normalize up front, so we can just use quantized value for testing and do simple exact
-      // comparisons.
+      // Store the same f32 coordinates that we index so the reference distance calculation can use
+      // those values directly.
 
       let mut doc = Document::new();
       self.add_point_to_doc("field", &mut doc, x, y)?;
@@ -1348,6 +1381,7 @@ pub trait BaseXYPointTestCase {
     let mock = MockAnalyzer::new(random);
     let mut iwc = new_index_writer_config_with_analyzer(random, mock)?;
     iwc.set_max_buffered_docs(TestUtil::next_int(random, 100, 1000));
+    // TODO: Can these systematic checks avoid relying on document ID order?
     iwc.set_merge_policy(new_log_merge_policy(random)?);
     // Else seeds may not reproduce:
     iwc.set_merge_scheduler(SerialMergeScheduler::new());

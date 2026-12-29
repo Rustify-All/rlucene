@@ -17,11 +17,19 @@
 use crate::core::analysis::analyzer::Analyzer;
 use crate::core::analysis::char_array_set::CharArraySet;
 
+/// Base trait for analyzers that use stop word sets, introduced in Lucene 3.1.
+///
+/// Store distinct stop words in a `CharArraySet`. When loading a list from
+/// a UTF-8 file or another reader, prepare the set before constructing the
+/// analyzer, release the reader and propagate any I/O errors.
 pub trait StopWordAnalyzerBase: Analyzer {
+  /// Returns the analyzer's immutable stop word set, or an empty set if it has none.
   fn get_stop_words(&self) -> &CharArraySet;
 }
+/// Initializes the analyzer's stop words from the supplied set or an empty set.
 pub(crate) fn init_stop_wors(stop_words: Option<&CharArraySet>) -> CharArraySet {
   match stop_words {
+    // Analyzers should store stop words in a character array set.
     Some(v) => v.clone(),
     None => CharArraySet::empty_set(),
   }

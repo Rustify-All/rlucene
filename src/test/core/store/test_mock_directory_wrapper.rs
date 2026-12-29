@@ -46,6 +46,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+// See https://issues.apache.org/jira/browse/SOLR-12028 for intermittent failures to
+// remove files on Windows.
 #[allow(dead_code)] // for quick search
 struct TestMockDirectoryWrapper;
 
@@ -122,15 +124,14 @@ impl BaseDirectoryTestCase for TestMockDirectoryWrapper {
 
 #[test]
 fn test_disk_full() -> Result<()> {
-  // test writeBytes
+  // Fill the directory with `write_bytes_with_len`.
   let mut random = random();
   let dir = new_mock_directory(&mut random)?;
   dir.set_max_size_in_bytes(3);
   let bytes = [1, 2];
   let mut out = dir.create_output("foo", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
   out.write_bytes_with_len(&bytes, bytes.len())?; // first write should succeed
-  // close() to ensure the written bytes are not buffered and counted
-  // against the directory size
+  // Flush buffered bytes on close so they count toward the directory size.
   out.close()?;
 
   let mut out2 = dir.create_output("bar", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
@@ -138,14 +139,13 @@ fn test_disk_full() -> Result<()> {
   out2.close()?;
   dir.close()?;
 
-  // test copyBytes
+  // Repeat with `copy_bytes`.
   let dir = new_mock_directory(&mut random)?;
   dir.set_max_size_in_bytes(3);
   let mut out = dir.create_output("foo", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
   let mut input = ByteArrayDataInput::with_bytes(bytes.as_slice());
   out.copy_bytes(&mut input, bytes.len())?; // first copy should succeed
-  // close() to ensure the written bytes are not buffered and counted
-  // against the directory size
+  // Flush buffered bytes on close so they count toward the directory size.
   out.close()?;
 
   let mut out3 = dir.create_output("bar", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
@@ -158,7 +158,7 @@ fn test_disk_full() -> Result<()> {
 #[test]
 fn test_mdw_inside_of_mdw() -> Result<()> {
   let mut random = random();
-  // add MDW inside another MDW
+  // Nest one `MockDirectoryWrapper` inside another.
   let inner = new_mock_directory(&mut random)?;
   let dir = Arc::new(DirEnum::custom(MockDirectoryWrapper::new(
     &mut random,
@@ -175,7 +175,7 @@ fn test_mdw_inside_of_mdw() -> Result<()> {
   dir.as_ref().close()
 }
 
-// just shields the wrapped directory from being closed
+/// Keeps the underlying directory open when the outer wrapper closes.
 struct PreventCloseDirectoryWrapper<D> {
   in_: D,
   id: Identity,
@@ -315,18 +315,17 @@ where
   {
     let wrapped = MockDirectoryWrapper::new(random, dir.clone());
 
-    // otherwise MDW sometimes randomly leaves the file intact and we'll see
-    // false test failures:
+    // Force corruption. A random choice to leave the file intact would fail the test.
     wrapped.state.always_corrupt.store(true, Ordering::Relaxed);
 
-    // MDW will only try to corrupt things if it sees an index:
+    // The wrapper only simulates corruption when it detects an index.
     {
       let iw = RandomIndexWriter::new(random, dir.clone())?;
       iw.add_document(random, Document::new())?;
       iw.close(random)?;
     }
 
-    // not sync'd!
+    // Deliberately leave this file unsynced.
     let mut out =
       wrapped.create_output("foo", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
     let write_result = (|| -> Result<()> {
@@ -337,7 +336,7 @@ where
     })();
     IOUtils::use_or_suppress_result(write_result, out.close())?;
 
-    // MDW.close now corrupts our unsync'd file (foo):
+    // Closing the wrapper now corrupts the unsynced file `foo`.
     wrapped.close()?;
   }
 
@@ -347,12 +346,12 @@ where
   {
     Ok(input) => Some(input),
     Err(LuceneErrorKind::NoSuchFile(_)) => {
-      // ok
+      // A deleted file is an expected result of the simulated crash.
       changed = true;
       None
     },
     Err(LuceneErrorKind::IoWithPath { ref source, .. }) if source.kind() == ErrorKind::NotFound => {
-      // ok
+      // Treat a path-wrapped NotFound error as a deletion too.
       changed = true;
       None
     },
@@ -563,7 +562,7 @@ mod base_directory_test_case_tests {
     run_case(|case, random| case.test_checksum(random))
   }
 
-  // we wrap the directory in slow stuff, so only run nightly
+  // The extra directory wrappers make this test slow enough to run only in nightly builds.
   #[cfg(feature = "nightly")]
   #[test]
   #[ignore = "nightly"]

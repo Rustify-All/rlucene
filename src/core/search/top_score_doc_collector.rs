@@ -168,6 +168,7 @@ impl<const CHECK_AFTER: bool> TopDocsCollector for TopScoreDocCollector<CHECK_AF
       .base
       .pq
       .iter_ref()
+      // Exclude unused queue slots by their sentinel doc ID.
       .filter(|sd| sd.doc != i32::MAX)
       .count()
   }
@@ -206,9 +207,8 @@ impl<'a, const CHECK_AFTER: bool> TopScoreDocLeafCollector<'a, CHECK_AFTER> {
       .ok_or_else(|| LuceneError::illegal_state("minimum score accumulator is missing"))?
       .get_raw();
     if max_min_score != i64::MIN {
-      // since we tie-break on doc id and collect in doc id order we can require
-      // the next float if the global minimum score is set on a document id that is
-      // smaller than the ids in the current leaf
+      // Ties favor smaller document IDs. If this leaf starts at or after the hit
+      // that set the shared threshold, require the next representable score.
       let mut score = MaxScoreAccumulator::to_score(max_min_score);
 
       if self.doc_base >= MaxScoreAccumulator::doc_id(max_min_score) {
@@ -319,6 +319,7 @@ impl<const CHECK_AFTER: bool> LeafCollector for TopScoreDocLeafCollector<'_, CHE
           // Note: for queries that match lots of hits, this is the common case: most hits are not
           // competitive.
           if hit_count_so_far == self.base.total_hits_threshold + 1 {
+            // Crossing the exact-count threshold enables pruning even if this hit cannot compete.
             self.update_min_competitive_score(scorer)?;
           }
           // Since docs are returned in-order (i.e., increasing doc Id), a document

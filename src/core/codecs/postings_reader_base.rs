@@ -28,14 +28,15 @@ use crate::core::util::error::lucene_error::Result;
 use std::fmt::Display;
 use std::sync::Arc;
 
-/// The core terms dictionaries (BlockTermsReader, BlockTreeTermsReader)
-/// interact with a single instance of This struct to manage creation of
-/// [`PostingsEnum`] and
-/// [`ImpactsEnum`] instances. It
-/// provides an index input (`terms_in`) from which the reader can load previously
-/// stored data that it had written in its corresponding
-/// [`PostingsWriterBase`](crate::core::codecs::postings_writer_base::PostingsWriterBase) at indexing time.
+/// A terms dictionary uses one postings reader to create [`PostingsEnum`] and
+/// [`ImpactsEnum`] iterators. During initialization the dictionary supplies
+/// `terms_in`, an index input containing the data written by the corresponding
+/// [`PostingsWriterBase`](crate::core::codecs::postings_writer_base::PostingsWriterBase).
+///
+/// This API is experimental.
 pub trait PostingsReaderBase: Display + CloseableRef {
+  // Keep the reader interface independent of the block tree so other term dictionaries can use
+  // it.
   type TermState: TermState + AsRef<BlockTermState> + AsMut<BlockTermState> + Into<TermStateEnum>;
   type TermStateRef<'a>: From<&'a Self::TermState>
     + TryFrom<&'a TermStateEnum, Error = &'static str>
@@ -79,9 +80,11 @@ pub trait PostingsReaderBase: Display + CloseableRef {
     S: TryInto<Self::TermStateMut<'a>, Error = E>,
     E: Display;
 
-  /// Must fully consume `state`, since after this call that [`TermState`] may
-  /// be reused.
+  /// Iterator type returned by [`Self::postings`].
   type PostingsEnum: PostingsEnum;
+  /// Returns postings for the given field and term. Consume all the required
+  /// information from `state` during this call, since the caller may immediately
+  /// reuse the term state.
   fn postings<'a, S, E>(
     &self,
     field_info: &FieldInfo,
@@ -112,8 +115,7 @@ pub trait PostingsReaderBase: Display + CloseableRef {
   }
 
   type ImpactsEnum: ImpactsEnum;
-  /// Return an [`ImpactsEnum`] that computes impacts
-  /// with `scorer`.
+  /// Returns an impacts iterator for the requested field, term state and flags.
   ///
   /// See also:
   /// - [`postings`](Self::postings)

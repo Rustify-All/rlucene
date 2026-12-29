@@ -64,15 +64,20 @@ pub struct TermQuery {
   per_reader_term_state: Option<Arc<TermStates>>,
 }
 impl TermQuery {
+  /// Creates a query that matches documents containing `term`.
   pub fn new<T>(term: T) -> Self
   where
     T: Into<Arc<Term>>,
   {
     Self::with_term_state(term, None)
   }
+  /// Returns the term searched by this query.
   pub fn get_term(&self) -> Arc<Term> {
     self.term.clone()
   }
+  /// Creates a query with optional term states collected for a particular reader.
+  /// A weight built for the same reader can reuse the supplied states and
+  /// statistics. For another reader the states are rebuilt.
   pub fn with_term_state<T>(term: T, ts: Option<Arc<TermStates>>) -> Self
   where
     T: Into<Arc<Term>>,
@@ -83,6 +88,9 @@ impl TermQuery {
       per_reader_term_state: ts,
     }
   }
+  /// Returns the term states supplied at construction, or `None`.
+  ///
+  /// This API is experimental.
   pub fn get_term_states(&self) -> Option<&TermStates> {
     self.per_reader_term_state.as_deref()
   }
@@ -111,6 +119,7 @@ impl TermQuery {
 }
 
 impl PartialEq for TermQuery {
+  /// Compares the terms. Reader-specific term states do not affect equality.
   fn eq(&self, other: &Self) -> bool {
     self.term == other.term
   }
@@ -148,6 +157,7 @@ impl QueryBase for TermQuery {
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
+  /// Formats the term for display, omitting the default field name.
   fn to_string(&self, field: &str) -> Result<String> {
     Self::format_term(self.term.field(), self.term.bytes(), field)
   }
@@ -165,6 +175,7 @@ impl QueryBase for TermQuery {
     IndexSearcher<IRC, SIM>: Sync,
   {
     let context = searcher.get_top_reader_context();
+    // Reuse precomputed states only for the reader they were built against.
     let ts = match self.per_reader_term_state.take() {
       Some(v) if { v.was_built_for_id(&context.base().identity) } => v,
       _ => Arc::new(if score_mode.needs_scores() {
@@ -236,6 +247,7 @@ where
           &[term_stats],
         )?)))
       } else {
+        // The term occurs in no segment, so we will never need to score it.
         None
       }
     } else {
@@ -252,7 +264,8 @@ where
       parent_query: query,
     })
   }
-  /// Returns a TermsEnum positioned at this weights Term or None if the term does not exist in the given context
+  /// Returns a term iterator positioned at this weight's term, or `None`
+  /// if the term does not exist in the given leaf.
   fn get_terms_enum<LR>(&self, context: &LeafReaderContext<LR>) -> Result<Option<LRTermsEnum<LR>>>
   where
     LR: LeafReader,
@@ -273,6 +286,7 @@ where
     };
     let parent_query = &self.parent_query;
 
+    // Without a term state for this leaf there are no postings to seek.
     let Some(state) = state else {
       debug_assert!(
         self.term_not_in_reader(context.reader(), parent_query.term.as_ref())?,
@@ -292,6 +306,7 @@ where
   where
     LR: LeafReader,
   {
+    // Only the debug assertion for a missing term state needs this lookup.
     Ok(LeafReader::doc_freq(reader, term)? == 0)
   }
 }
@@ -432,9 +447,11 @@ where
     IndexSearcher<IRC, SIM>: Sync,
   {
     if !context.reader().has_deletions()? {
+      // An available term state gives us an enum positioned on the term.
       if let Some(mut terms_enum) = self.get_terms_enum(context)? {
         terms_enum.doc_freq()
       } else {
+        // A term missing from the dictionary contributes no hits.
         Ok(0)
       }
     } else {
@@ -670,6 +687,7 @@ where
 pub struct SimScorerImpl;
 impl SimScorer for SimScorerImpl {
   fn score(&self, _freq: f32, _norm: i64) -> f32 {
+    // Scoring is disabled. This placeholder only satisfies the scorer interface.
     0f32
   }
 }

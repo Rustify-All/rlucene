@@ -93,6 +93,7 @@ fn test_clear() -> Result<()> {
 fn test_exceed_bounds() -> Result<()> {
   let mut pq = LongHeap::new(1)?;
   pq.push(2)?;
+  // An unrestricted push can extend the heap beyond its initial capacity.
   pq.push(0)?;
   assert_eq!(2, pq.size());
   assert_eq!(0, pq.top());
@@ -132,11 +133,14 @@ fn test_insertions() -> Result<()> {
   let mut pq = LongHeap::new(num_docs_in_pq)?;
   let mut last_least: Option<i64> = None;
 
+  // Keep inserting new values after the heap fills.
   for _ in 0..(num_docs_in_pq * 10) {
     let new_entry = random.random();
     pq.insert_with_overflow(new_entry)?;
     check_validity(&pq);
     let new_least = pq.top();
+    // If the minimum changes to an older entry, it must lie between the previous minimum
+    // and the newly inserted value.
     if let Some(last) = last_least.filter(|&last| new_least != new_entry && new_least != last) {
       assert!(new_least <= new_entry);
       assert!(new_least >= last);

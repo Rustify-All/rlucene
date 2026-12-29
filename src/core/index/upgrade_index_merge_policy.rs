@@ -187,6 +187,8 @@ where
     // remove segments that the inner policy decided to merge
     if let Some(ref spec_inner) = spec {
       for om in &spec_inner.merges {
+        // Remove by key. Searching the selected segments for every map entry could take
+        // quadratic time.
         for seg_key in om.stat.segments.iter() {
           old_segments.remove(seg_key.as_ref());
         }

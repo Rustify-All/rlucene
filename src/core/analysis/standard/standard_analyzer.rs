@@ -32,10 +32,13 @@ use std::sync::LazyLock;
 
 static EMPTY_STOP_WORDS: LazyLock<CharArraySet> = LazyLock::new(|| init_stop_wors(None));
 
-/// Default maximum allowed token length
+/// Default maximum token length in UTF-16 code units.
 pub const DEFAULT_MAX_TOKEN_LENGTH: usize = 255;
-/// Filters [`StandardTokenizer`] with `LowerCaseFilter` and `StopFilter`,
-/// using a configurable list of stop words.
+/// Processes the output of [`StandardTokenizer`] with `LowerCaseFilter`
+/// and `StopFilter`. The stop word set is empty, so all lowercased terms
+/// pass through the stop filter.
+///
+/// Introduced in Lucene 3.1.
 pub struct StandardAnalyzer {
   max_token_length: usize,
   stored_value: AnalyzerStoredValue,
@@ -48,6 +51,7 @@ impl Default for StandardAnalyzer {
 }
 
 impl StandardAnalyzer {
+  /// Builds an analyzer with no stop words.
   pub fn new() -> Self {
     Self {
       max_token_length: DEFAULT_MAX_TOKEN_LENGTH,
@@ -57,8 +61,8 @@ impl StandardAnalyzer {
   /// Sets the maximum allowed token length.
   ///
   /// Tokens longer than this value will be split at this length and emitted as
-  /// multiple tokens. To skip such large tokens instead, you can increase this
-  /// limit and then use `LengthFilter` to remove long tokens. The default value
+  /// multiple tokens. To discard long tokens, increase this limit and then
+  /// filter the resulting tokens by length. The default value
   /// is [`DEFAULT_MAX_TOKEN_LENGTH`].
   pub fn set_max_token_length(&mut self, length: usize) -> Result<()> {
     if length < 1 {
@@ -74,6 +78,7 @@ impl StandardAnalyzer {
     Ok(())
   }
 
+  /// Returns the current maximum token length. See [`Self::set_max_token_length`].
   pub fn get_max_token_length(&self) -> usize {
     self.max_token_length
   }

@@ -209,38 +209,32 @@ impl IndexingDocument for &mut Document {
 /// Then, the [`MergeScheduler`] is invoked with the requested merges
 /// and it decides when and how to run the merges. The default is
 /// [`ConcurrentMergeScheduler`](crate::core::index::concurrent_merge_scheduler::ConcurrentMergeScheduler).
-/// <a id="OOME"></a>
 ///
-/// **NOTE**: if you hit an Error, or disaster strikes during a checkpoint then [`IndexWriter`]
-/// will close itself. This is a defensive measure in case any internal state (buffered documents,
-/// deletions, reference counts) were corrupted. Any subsequent calls will return an
-/// [`LuceneErrorKind::AlreadyClosed`]. <a id="thread-safety"></a>
+/// A fatal failure during a checkpoint can leave buffered documents, deletions
+/// or reference counts inconsistent. The writer closes itself when it detects
+/// such a failure. Subsequent operations that require an open writer return
+/// [`LuceneErrorKind::AlreadyClosed`].
 ///
-/// **NOTE**: [`IndexWriter`] instances are completely thread safe, meaning multiple threads can
-/// call any of its methods, concurrently. If your application requires external synchronization,
-/// you should **not** synchronize on the [`IndexWriter`] instance as this may cause deadlock; use
-/// your own (non-Lucene) objects instead.
+/// # Thread safety
 ///
-/// **NOTE**: Rust does not provide a thread-interruption API. Callers should use explicit
-/// cancellation or timeout mechanisms when coordinating work performed by [`IndexWriter`].
+/// Threads can share a writer through `Arc` and call its shared methods
+/// concurrently. If your application needs additional coordination, use a
+/// separate lock. Taking writer locks for this purpose can cause deadlocks.
+/// Use explicit cancellation or timeouts for work that must be interruptible.
 ///
-/// Clarification: Check Points (and commits)
+/// # Checkpoints and commits
 ///
 /// [`IndexWriter`] writes new index files to the directory without writing a new `segments_N`
-/// file which references these new files. It also means that the state of the in memory
-/// [`SegmentInfos`] object is different than the most recent `segments_N` file written to the
-/// directory.
+/// file that references them. At this point the in-memory [`SegmentInfos`]
+/// differs from the most recent `segments_N` file in the directory.
 ///
-/// Each time the [`SegmentInfos`] is changed, and matches the (possibly modified) directory files,
-/// we have a new "check point".
-/// If the modified/new [`SegmentInfos`] is written to disk - as a new (generation of)
-/// `segments_N` file - this check point is also an [`IndexCommit`].
+/// Each change to [`SegmentInfos`] that matches the files in the directory
+/// establishes a checkpoint. Writing that state as a new generation of
+/// `segments_N` also makes the checkpoint an [`IndexCommit`].
 ///
-/// A new checkpoint always replaces the previous checkpoint and becomes the new "front" of the
-/// index. This allows the `IndexFileDeleter` to delete files that are referenced only by stale
-/// checkpoints (files that were created since the last commit, but are no longer referenced by the
-/// "front" of the index). For this, `IndexFileDeleter` keeps track of the last non commit
-/// checkpoint.
+/// `IndexFileDeleter` tracks the latest uncommitted checkpoint. Each new
+/// checkpoint replaces the previous one, allowing the deleter to remove
+/// files created since the last commit that only stale checkpoints reference.
 ///
 /// Document-writing methods use the shared BM25 default. Their `with_similarity`
 /// variants borrow a concrete [`Similarity`] for norm computation during that operation;
@@ -249,6 +243,7 @@ pub struct IndexWriter<D>
 where
   D: Directory,
 {
+  /// Enables test-only callbacks at selected stages of writing.
   pub(crate) enable_test_points: bool,
   // when unrecoverable disaster strikes, we populate this with the reason that we had to close
   // IndexWriter
@@ -277,14 +272,21 @@ where
   reader_pool: ReaderPool<D, LongSupplierImpl>,
   buffered_updates_stream: Arc<BufferedUpdatesStream>,
   buffered_updates_stream_lock: Mutex<()>,
+  /// Counts completed merges. When applying deletes and updates, a change
+  /// in this counter signals that a concurrent merge may have finished.
   merge_finished_gen: AtomicI64,
   pub(crate) config: IndexWriterConfig<D>,
+  /// Documents already in the index plus reservations for pending additions.
+  /// For example, adding another index reserves its document count before
+  /// publishing any of its segments, to enforce the document limit.
   pub(crate) pending_num_docs: Arc<AtomicI64>,
   soft_deletes_enabled: bool,
+  /// Receives merge diagnostics when enabled.
   info_stream: InfoStreamMT,
   pub(crate) inner: Mutex<Inner<D>>,
   pausing: Condvar,
   pub(crate) hooks: Option<IndexWriterHooksEnum>,
+  // Acquire the commit lock before the writer's inner mutex when both are needed.
   commit_lock: ReentrantMutex<CommitInner<D>>,
   full_flush_lock: Mutex<()>,
 }
@@ -294,9 +296,9 @@ pub struct Inner<D>
 where
   D: Directory,
 {
+  // SegmentInfos can retain a removed entry in dropped_segment_commit_infos
+  // while the reader pool still needs it.
   pub(crate) segment_infos: SegmentInfos<D>,
-  // After SegmentCommitInfo removed from `segment_infos`,
-  // It's ownership move to `dropped_segment_commit_infos` for some uses,
   deleter: IndexFileDeleter<D>,
   // Segment commit information to restore if the commit fails.
   rollback_segments: Vec<SegmentCommitInfo<D>>,
@@ -310,6 +312,7 @@ where
   // Tracks the segments that `force_merge` needs to merge.
   segments_to_merge: HashMap<String, Option<bool>>,
   merges: Merges,
+  // IDs of segments currently participating in merges.
   merging_segments: HashSet<Arc<str>>,
   merge_max_num_segments: i32,
   running_add_indexes_merges: HashSet<[u8; StringHelper::ID_LENGTH]>,
@@ -320,8 +323,10 @@ pub struct CommitInner<D>
 where
   D: Directory,
 {
+  // Snapshot held between preparing a commit and finishing or rolling it back.
   pending_commit: RefCell<Option<SegmentInfos<D>>>,
   files_to_commit: RefCell<Option<Arc<Vec<String>>>>,
+  /// Monotonic start time used to report the elapsed commit time in diagnostics.
   start_commit_time: Cell<Instant>,
 }
 
@@ -412,8 +417,8 @@ where
     let info_stream = conf.get_info_stream();
     let soft_deletes_enabled = conf.get_soft_deletes_field().is_some();
 
-    // obtain the write.lock. If the user configured a timeout,
-    // we wrap with a sleeper and this might take some time.
+    // Acquire the write lock before inspecting the index. A directory that retries
+    // lock acquisition may block here until its timeout expires.
     let write_lock = d.obtain_lock(WRITE_LOCK_NAME)?;
     let mut directory_for_cleanup = None;
     let mut success = false;
@@ -430,6 +435,7 @@ where
         },
         OpenMode::Append => (true, false),
         OpenMode::CreateOrAppend => {
+          // Create only when there is no existing index to append to.
           let exists = directory_reader::index_exists(directory.as_ref())?;
           (exists, !exists)
         },
@@ -445,6 +451,7 @@ where
       let _did_message_state = AtomicBool::new(false);
       let rollback_segments;
       let reader = if create {
+        // Creating a new index cannot start from an existing commit point.
         if index_commit_wrapper.commit.is_some() {
           return Err(LuceneError::illegal_argument(
             if *conf.get_open_mode() == OpenMode::Create {
@@ -473,7 +480,7 @@ where
         None
       } else if let Some(reader) = index_commit_wrapper.reader {
         if reader.segment_infos.get_index_created_version_major() < *MIN_SUPPORTED_MAJOR {
-          // second line of defence in the case somebody tries to trick us.
+          // Check the supplied reader's creation version even when opening from an existing commit.
           return Err(LuceneError::illegal_argument(format!(
             "createdVersionMajor must be >= {}, got: {}",
             *MIN_SUPPORTED_MAJOR,
@@ -505,6 +512,8 @@ where
           ));
         }
 
+        // Opening from a reader currently requires a committed generation to start from.
+        // TODO: Investigate how to support a reader opened before the first commit.
         if reader.segment_infos.get_last_generation() == 0 {
           return Err(LuceneError::illegal_argument(
             "index must already have an initial commit to open from reader",
@@ -572,6 +581,8 @@ where
 
           let old_infos =
             SegmentInfos::read_commit(directory_orig.clone(), commit.get_segments_file_name())?;
+          // Use the older commit's segments but keep the latest generation and version so files
+          // still in use cannot be overwritten.
           segment_infos.replace(old_infos)?;
           changed(&mut change_count, &mut segment_infos);
 
@@ -800,6 +811,7 @@ where
         "cannot close: prepareCommit was already called with no corresponding call to commit",
       ));
     }
+    // Only one thread may flush and commit the writer on shutdown.
     if self.should_close(true) {
       let mut result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
         if self.info_stream.is_enabled("IW") {
@@ -812,6 +824,8 @@ where
       }));
       if !matches!(&result, Ok(Ok(()))) {
         let rollback_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+          // Roll back on failure so the writer releases the index even if closing the commit
+          // failed.
           self.rollback_internal(None)
         }));
         result.add_suppressed(
@@ -820,7 +834,7 @@ where
         );
         return unwrap_caught_result!(result);
       }
-      // if we got that far lets rollback and close
+      // The commit succeeded. Use the rollback path to close the writer and release the lock.
       self.rollback_internal(None)?;
     }
     Ok(())
@@ -857,9 +871,8 @@ where
     Ok(())
   }
 
-  // Returns true if this thread should attempt to close, or
-  // false if IndexWriter is now closed; else,
-  // waits until another thread finishes closing
+  // Claim the close operation unless the writer is already closed. If another thread
+  // is closing it, wait and retry only when wait_for_close is set.
   fn should_close(&self, wait_for_close: bool) -> bool {
     let mut inner = self.inner.lock();
     loop {
@@ -1011,7 +1024,7 @@ where
   /// external reader will see all or none of the documents.
   ///
   /// **WARNING**: the index does not currently record which documents were added as a block.
-  /// Curren,tly this is fine, because merging will preserve a block. The order of documents within a
+  /// Currently this is fine, because merging will preserve a block. The order of documents within a
   /// segment will be preserved, even when child documents within a block are deleted. Most search
   /// features (like result grouping and block joining) require you to mark documents; when these
   /// documents are deleted those features will not work as expected. Adding documents to an existing
@@ -1366,6 +1379,8 @@ where
 
     let context = reader.get_context()?;
     let leaves = context.leaves()?;
+    // Locate the leaf and rebase the document ID. For a single leaf the base is zero.
+    // The modifier must use the leaf-local ID, never the incoming global ID.
     let sub_index = ReaderUtil::sub_index_with_leaves(doc_id, leaves);
     let leaf_ctx = &leaves[sub_index];
     let leaf_reader = leaf_ctx.reader();
@@ -1374,10 +1389,14 @@ where
     debug_assert!(leaf_doc_id < leaf_reader.max_doc()?);
 
     let info_id = leaf_reader.get_original_segment_info_id();
+    // This linear scan assumes the number of live segments stays small.
+    // The segment may already have been merged away since the reader opened.
     if let Some(info) = inner.segment_infos.index_of_live(info_id) {
       let rld_opt = self.get_pooled_instance(info, false)?;
       if let Some(rld) = rld_opt {
         let _guard = self.buffered_updates_stream_lock.lock();
+        // Both deletes and DocValues updates must use the leaf-local ID, never the caller's
+        // composite document ID.
         to_apply.run(leaf_doc_id, info_id, &rld, self, inner)?;
         return Ok(self.doc_writer.get_next_sequence_number());
       }
@@ -1854,6 +1873,7 @@ where
     let context = IOContext::with_merge(merge.get_store_merge_info())?;
 
     let dir_wrapper = TrackingDirectoryWrapper::new(&merge_directory);
+    // Close the merge readers on every exit until commit_merge takes over that responsibility.
     let mut success = false;
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<i32> {
       merge.init_merge_readers(|sci_id: &Arc<str>| -> Result<MergeReaderSR<D>> {
@@ -2069,6 +2089,8 @@ where
           }
           v
         } else {
+          // The reordered composite reader presents one input to MergeState. Compose its single
+          // compaction map with each original segment's reordering map.
           debug_assert!(merger.merge_state.doc_maps.len() == 1);
           let compaction_doc_map = merger.merge_state.doc_map(0);
           let len = reorder_doc_maps.len();
@@ -2082,6 +2104,7 @@ where
           v
         };
         merge.stat.set_merge_start_time(Instant::now())?;
+        // Merge the surviving documents into the output segment.
         if merger.should_merge()? {
           merger.merge()?;
         }
@@ -2090,6 +2113,7 @@ where
           .segment_info
           .replace_files(dir_wrapper.take_created_files())?;
         if !merger.should_merge()? {
+          // A merge with no surviving documents still has to remove the inputs from the index.
           debug_assert!(merger.merge_state.segment_info.max_doc()? == 0);
           success = self.commit_merge(merge, &doc_maps)?;
           return Ok(0);
@@ -2106,11 +2130,11 @@ where
       merge.stat.set_max_doc(max_doc);
       debug_assert!(max_doc > 0);
 
-      // Very important to do this before opening the reader
-      // because codec must know if prox was written for
-      // this segment:
+      // Decide on the compound layout before opening the merged reader so it reads
+      // the correct set of files.
       let use_compound_file;
       {
+        // Protect the segment list while the policy decides whether to use a compound file.
         let inner = self.inner.lock();
         use_compound_file = merge_policy.use_compound_file(&inner.segment_infos, sci, self)?;
       }
@@ -2252,6 +2276,9 @@ where
           let segment_info = Arc::get_mut(&mut sci.info)
             .ok_or_else(|| LuceneError::illegal_state("Arc not unique"))?;
 
+          // This write fixes the merged segment metadata on disk. Later changes to the
+          // in-memory SegmentInfo would be lost on reopen.
+          // TODO: Consider freezing the metadata once the segment info file has been written.
           self.config.get_codec().segment_info_format().write(
             self.directory.as_ref(),
             segment_info,
@@ -2312,6 +2339,7 @@ where
       success = true;
       Ok(0)
     }));
+    // A successful commit already closed the readers.
     if !success {
       self.close_merge_readers(merge, true, false, None)?;
     }
@@ -2333,6 +2361,7 @@ where
   }
 
   pub(crate) fn new_segment_name(&self, inner: Option<&mut Inner<D>>) -> Arc<str> {
+    // Reuse the caller's guard when available. Locking the writer mutex again would deadlock.
     let inner = match inner {
       Some(i) => i,
       None => &mut *self.inner.lock(),
@@ -2495,6 +2524,8 @@ where
           return Err(error);
         }
 
+        // Check the requested merges individually so unrelated background merges do not prolong
+        // this wait.
         let mut running = false;
         for merge_stat in &requested_merges {
           if inner
@@ -2527,6 +2558,7 @@ where
       }
     }
 
+    // With a concurrent scheduler and do_wait disabled, deletion merges may still be running.
     Ok(())
   }
   /// Just like [`IndexWriter::force_merge`](crate::core::index::index_writer::IndexWriter::force_merge), except you can specify whether the call
@@ -2649,6 +2681,7 @@ where
           }
         }
 
+        // Wait while any of the requested merges are pending or running.
         if self.max_num_segments_merges_pending(&inner) {
           self.test_point("forceMergeBeforeWait")?;
           self.do_wait(&mut inner);
@@ -2849,6 +2882,7 @@ where
     }
     match inner.pending_merges.pop_front() {
       Some(merge) => {
+        // Move the selected merge from the pending queue to the running set.
         inner.running_merges.insert(merge.stat.clone());
         Ok(Some(merge))
       },
@@ -2913,6 +2947,7 @@ where
     let cleanup_and_notify = || -> Result<()> {
       self.closed.store(true, Ordering::SeqCst);
       self.closing.store(false, Ordering::SeqCst);
+      // Wake concurrent closers after publishing the final closed state.
       self.pausing.notify_all();
       Ok(())
     };
@@ -2922,6 +2957,7 @@ where
         let mut inner = self.inner.lock();
         // must be synced otherwise register merge might return an error if merges
         // change concurrently; abort_merges is synced as well.
+        // Rollback closes the writer, so merges stay disabled after the abort.
         self.abort_merges(&mut inner)?;
         debug_assert!(
           inner.merging_segments.is_empty(),
@@ -2936,11 +2972,13 @@ where
           .message("IW", "rollback: done finish merges")?;
       }
 
-      // Must pre-close in case it increments change_count so that we can then
-      // set it to false before calling rollback_internal.
+      // Close the scheduler outside the writer lock so merge threads can finish.
+      // Any final changes made during scheduler shutdown must also be rolled back.
       self.config.get_merge_scheduler().close()?;
 
       self.doc_writer.close()?;
+      // Block new indexing first. Wait for in-flight flushes and drain their tickets
+      // before closing the event queue, without holding the writer lock.
       self.doc_writer.abort(self.get_config()?)?;
       self.doc_writer.flush_control.wait_for_flush();
       self.publish_flushed_segments(true)?;
@@ -2973,9 +3011,8 @@ where
         .segment_infos
         .rollback_segment_infos(rollback_segments)?;
       let rollback_max_doc = inner.segment_infos.total_max_doc()?;
-      // now we need to adjust this back to the rolled back SI but don't set it to the absolute
-      // value
-      // otherwise we might hide internal bugsf
+      // Subtract the difference between the current and restored segment totals.
+      // Assigning the restored total directly could hide an earlier accounting error.
       self.adjust_pending_num_docs(-((total_max_doc - rollback_max_doc) as i64));
 
       if self.info_stream.is_enabled("IW") {
@@ -3028,12 +3065,14 @@ where
 
     let cleanup_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       IOUtils::close_while_handling_exception_with(0..2, |operation| match operation {
+        // A merge thread may need the writer lock to exit. Close the scheduler first.
         0 => self.config.get_merge_scheduler().close(),
         _ => {
           let mut inner = self.inner.lock();
 
           let mut pending_commit = commit_lock.pending_commit.borrow_mut();
           if let Some(pending_commit_ref) = pending_commit.as_mut() {
+            // Even if rollback failed, release the pending commit and its file references.
             let pending_result =
               std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
                 pending_commit_ref.rollback_commit(self.directory.as_ref());
@@ -3047,6 +3086,7 @@ where
             throwable.add_suppressed(pending_result, "panic while rolling back pending commit");
           }
 
+          // Keep closing independent resources so a failure cannot leak the reader pool or write lock.
           IOUtils::close_while_handling_exception_with(0..4, |operation| match operation {
             0 => self.reader_pool.close(&mut inner.segment_infos),
             1 => inner.deleter.close(),
@@ -3097,17 +3137,10 @@ where
   {
     self.ensure_open()?;
 
-    // Remove any buffered docs. Hold the full flush lock to prevent concurrent commits / NRT
-    // reopens from getting in our way and doing unnecessary work.
-    /* hold the full flush lock to prevent concurrency commits / NRT reopens to
-     * get in our way and do unnecessary work. -- if we don't lock this here we might
-     * get in trouble if */
-    /*
-     * We first abort and trash everything we have in-memory
-     * and keep the thread states locked. `lock_and_abort_all` establishes a
-     * point-in-time checkpoint for the documents writer. Clearing the global
-     * field numbers during the abort makes this equivalent to a fresh index.
-     */
+    // Hold the full flush lock to keep concurrent commits and NRT reopens
+    // from flushing documents we are about to discard. lock_and_abort_all
+    // establishes a checkpoint and keeps the thread states locked while we
+    // discard buffered documents and reset the global field numbers.
     let mut success = false;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<i64> {
       let _full_flush_guard = self.full_flush_lock.lock();
@@ -3134,6 +3167,8 @@ where
               Ok(())
             }));
 
+          // abort_merges disables merging. Re-enable it even on failure so the
+          // writer can accept subsequent work after delete_all.
           inner.merges.enable(self)?;
           unwrap_caught_result!(abort_result)?;
 
@@ -3142,7 +3177,9 @@ where
           // Remove all segments.
           inner.segment_infos.clear();
 
-          // Ask deleter to locate unreferenced files & remove them:
+          // Checkpoint the empty list to release the previous files and delete those now
+          // unreferenced. Avoid a directory refresh that could remove files opened by
+          // concurrent indexing. Normal cleanup can remove stale files incrementally.
           let (deleter, segment_infos) = {
             let v = &mut *inner;
             (&mut v.deleter, &v.segment_infos)
@@ -3291,6 +3328,7 @@ where
   where
     D: 'static,
   {
+    // Give the scheduler a last chance to pick up pending merges before we wait.
     let merge_source = self.new_merge_source()?;
     self
       .config
@@ -3330,6 +3368,8 @@ where
       .revisit_policy(self.config.get_index_deletion_policy())
   }
 
+  /// Records a change to the segment list once all referenced files exist
+  /// in the index directory and updates the file deleter's references.
   fn checkpoint(&self, inner: &mut Inner<D>) -> Result<()> {
     changed(&mut inner.change_count, &mut inner.segment_infos);
     let (deleter, segment_infos) = {
@@ -3403,8 +3443,8 @@ where
       {
         let _ = self.publish_frozen_updates(gp, Some(&inner))?;
       }
-      // Publishing the segment must be sync'd on IW -> BDS to make the sure
-      // that no merge prunes away the seg. private delete packet
+      // Publish the segment and its private updates under the writer lock, taking the
+      // buffered updates lock second so a merge cannot prune the packet prematurely.
       let packet_any = match packet {
         Some(ref p) => p.any(),
         None => false,
@@ -3442,6 +3482,10 @@ where
         .index_of(&new_segment_id)
         .ok_or_else(|| LuceneError::illegal_state("newly published segment is missing"))?;
       if packet_any && let Some(sort_map) = sort_map {
+        // Keep this entry in the reader pool. Pending updates still need the mapping from
+        // pre-sort to post-sort document IDs.
+        // This work can be expensive under the writer lock, but only sorted segments with
+        // pending updates need it.
         let _ = self.get_pooled_instance_with_sort_map(new_segment, true, sort_map)?;
       }
       // this is a corner case where documents delete them-self with soft deletes. This is used to
@@ -3537,6 +3581,8 @@ where
 
     Ok(())
   }
+  /// Acquires write locks on every incoming directory. Close the returned
+  /// locks on all exit paths. A partial acquisition closes the locks already held.
   fn acquire_write_locks<SD>(&self, dirs: &[Arc<SD>]) -> Result<smallvec::SmallVec<SD::Lock, 1>>
   where
     SD: Directory,
@@ -3550,6 +3596,7 @@ where
         Ok(())
       }));
       if !success {
+        // Release all previously acquired locks while preserving the acquisition error.
         IOUtils::close_while_handling_exception_with(&locks, CloseableRef::close);
       }
       unwrap_caught_result!(result)?;
@@ -3558,9 +3605,7 @@ where
   }
   /// Copies all segments from the provided directories into this index without re-merging them.
   ///
-  /// This is the Rust counterpart of Lucene's `addIndexes(Directory...)` and follows the
-  /// same coarse-grained flow:
-  /// flush current in-memory changes, validate incoming commits, copy segment files as-is,
+  /// Flush current in-memory changes, validate incoming commits, copy segment files as-is,
   /// reserve document ids, publish the new segments, and finally trigger merges if needed.
   pub fn add_indexes_from_directory<SD>(&self, dirs: &[Arc<SD>]) -> Result<i64>
   where
@@ -3581,6 +3626,7 @@ where
       }
       self.flush_with_apply_merge_deletes(false, true)?;
 
+      // Accumulate in i64 so a sum beyond the document ID range is detectable.
       let mut total_max_doc = 0_i64;
       let mut commits = smallvec::SmallVec::<SegmentInfos<SD>, 1>::with_capacity(dirs.len());
       let index_created_version_major = self.get_index_major_version_created();
@@ -3591,6 +3637,7 @@ where
             .info_stream
             .message("IW", &format!("addIndexes: process directory {}", dir))?;
         }
+        // Read each directory's latest commit before validating its segments.
         let sis = SegmentInfos::read_latest_commit(dir.clone())?;
         if index_created_version_major != sis.get_index_created_version_major() {
           return Err(LuceneError::illegal_argument(format!(
@@ -3603,6 +3650,7 @@ where
         commits.push(sis);
       }
 
+      // Check the document limit before copying. Concurrent additions can still exhaust it.
       self.test_reserve_docs(total_max_doc)?;
 
       let segment_count = commits.iter().map(SegmentInfos::size).sum();
@@ -3652,6 +3700,7 @@ where
 
             let fis = read_field_infos(info)?;
             for fi in fis.iter() {
+              // Reject incompatible schema changes before copying this segment.
               self.global_field_number_map.lock().add_or_get(fi)?;
             }
             infos.push(self.copy_segment_as_is(info, new_seg_name, &context)?);
@@ -3663,6 +3712,7 @@ where
 
       if !success {
         for sipc in &infos {
+          // Remove the files of segments already copied before the failure.
           self.delete_new_files(sipc.files_for_read()?.iter(), None)?;
         }
       }
@@ -3674,6 +3724,7 @@ where
         let publish_result =
           std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<i64> {
             self.ensure_open()?;
+            // Reserve document IDs under the writer lock just before publishing the new segments.
             self.reserve_docs(total_max_doc)?;
             let seq_no = self.doc_writer.get_next_sequence_number();
             success = true;
@@ -3681,6 +3732,7 @@ where
           }));
         if !success {
           for sipc in &infos {
+            // The copies are complete but unpublished, so their files can be removed.
             self.delete_new_files(sipc.files_for_read()?.iter(), Some(&inner))?;
           }
         }
@@ -3791,6 +3843,7 @@ where
     self.ensure_open()?;
     let readers: Vec<_> = readers.into_iter().map(Arc::new).collect();
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<i64> {
+      // Use a wide count so overflow of the document ID range cannot go unnoticed.
       let mut num_docs = 0_i64;
       for leaf in &readers {
         self.validate_merge_reader(leaf)?;
@@ -3917,12 +3970,14 @@ where
             let register_segment_result =
               std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
                 self.ensure_open()?;
+                // Reserve the incoming document count just before registering the segments.
                 self.reserve_docs(total_docs)?;
                 register_segment_success = true;
                 Ok(())
               }));
             if !register_segment_success {
               for sipc in &infos {
+                // Registration failed after the merged segments were written. Remove their files.
                 self.delete_new_files(sipc.files_for_read()?.iter(), Some(&inner))?;
               }
             }
@@ -3948,6 +4003,7 @@ where
             return IOUtils::rethrow_always(result);
           }
         }
+        // A failed merge without a recorded exception must still fail the entire import.
         Err(LuceneError::illegal_state(
           "failed to successfully merge all provided readers in addIndexes(CodecReader...)",
         ))
@@ -3967,7 +4023,7 @@ where
   ///
   /// # Arguments
   ///
-  /// * `merge` - OneMerge object initialized from readers.
+  /// * `merge` - a `OneMerge` initialized from readers.
   ///
   /// # Errors
   ///
@@ -3980,6 +4036,7 @@ where
     merge.merge_init();
     merge.check_aborted()?;
 
+    // Accumulate in i64 before converting to the merge context’s document count.
     let mut num_docs = 0_i64;
     if self.info_stream.is_enabled("IW") {
       self
@@ -4032,6 +4089,7 @@ where
     ))?;
 
     let tracking_dir = TrackingDirectoryWrapper::new(&merge_directory);
+    // Leave the minimum version unset until SegmentMerger examines the input readers.
     let mut seg_info = SegmentInfo::new(
       self.directory_orig.clone(),
       Some((*LATEST).clone()),
@@ -4124,6 +4182,7 @@ where
     }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
       merge.stat.set_merge_start_time(Instant::now())?;
+      // Merge the incoming readers into one segment.
       merger.merge()?;
       Ok(())
     }));
@@ -4174,6 +4233,7 @@ where
         .ok_or_else(|| LuceneError::illegal_state("merge info is none"))?;
       let info =
         Arc::get_mut(&mut sci.info).ok_or_else(|| LuceneError::illegal_state("Arc not unique"))?;
+      // Track compound files separately so a partial write can be cleaned up.
       let mut tracking_cfs_dir = TrackingDirectoryWrapper::new(&merge_directory);
       let files_to_delete = create_compound_file(
         &self.info_stream,
@@ -4182,6 +4242,8 @@ where
         &context,
         IOConsumerImpl1::new(self),
       )?;
+      // The segment now lists the compound files. Delete the original files returned by the
+      // conversion.
       self.delete_new_files(files_to_delete.iter(), None)?;
       info.set_use_compound_file(true);
     }
@@ -4196,11 +4258,14 @@ where
       .ok_or_else(|| LuceneError::illegal_state("merge info is none"))?;
     let info =
       Arc::get_mut(&mut info.info).ok_or_else(|| LuceneError::illegal_state("Arc not unique"))?;
+    // Write .si after compound-file creation so it stays outside the compound
+    // file and records the final compound-file flag.
     self
       .config
       .get_codec()
       .segment_info_format()
       .write(&tracking_dir, info, &context)?;
+    // Collect files here. The writer registers all segments from this add_indexes call together.
     info.add_files(tracking_dir.take_created_files())?;
 
     Ok(())
@@ -4215,6 +4280,7 @@ where
   where
     SD: Directory,
   {
+    // Preserve the source segment's metadata under its new name in the destination directory.
     let mut new_info = SegmentInfo::new(
       self.directory_orig.clone(),
       info.info.get_version_ref().cloned(),
@@ -4261,6 +4327,7 @@ where
       Ok(())
     }));
     if !matches!(&result, Ok(Ok(()))) {
+      // Only the successfully copied prefix is known to exist under the new segment name.
       let copied_files: HashSet<_> = files
         .iter()
         .take(copied_count)
@@ -4311,6 +4378,7 @@ where
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<bool> {
           if self.doc_writer.flush_one_dwpt(self)? {
             self.process_events(true)?;
+            // This flush wrote a segment.
             Ok(true)
           } else {
             Ok(false)
@@ -4394,8 +4462,7 @@ where
                 seq_no = -seq_no;
               }
               if !any_changes {
-                // Prevent a double increment because `doc_writer::do_flush` increments the flush count.
-                // if we flushed anything.
+                // do_flush already increments the count if it flushed any documents.
                 self.flush_count.fetch_add(1, Ordering::SeqCst);
               }
 
@@ -4555,6 +4622,14 @@ where
     unwrap_caught_result!(ret)
   }
 
+  /// Allows a commit or near-real-time reader to wait for small segments to
+  /// merge, reducing the number of tiny segments in its snapshot.
+  ///
+  /// Acquire merge readers while holding the writer lock so concurrent
+  /// deletions and updates cannot leak into the snapshot. When a wrapped
+  /// merge finishes in time, replace its source segments in `merging_segment_infos`
+  /// with the merged segment as it stood at the snapshot boundary. Changes
+  /// made while the merge was running belong to a later view of the index.
   fn prepare_point_in_time_merge(
     &self,
     merging_segment_infos: Arc<Mutex<SegmentInfos<D>>>,
@@ -4572,6 +4647,8 @@ where
       trigger
     );
 
+    // Wrap each selected merge so it can update the point-in-time view as well as the live
+    // index.
     let mut point_in_time_merges = self.update_pending_merges(
       &OneMergeWrappingMergePolicy::new(
         self.config.get_merge_policy().as_ref().clone(),
@@ -4613,6 +4690,8 @@ where
       }));
 
       if close_readers {
+        // Reader setup failed. Remove these pending merges and release the readers already
+        // acquired.
         point_in_time_merges.for_each_merge_mut_removing_pending(inner, |merge, inner| {
           let abort_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.abort_one_merge(merge, inner)
@@ -4650,6 +4729,7 @@ where
       }
     }
     // now do some best effort to check if a segment is fully deleted
+    // Collect fully deleted segments before modifying the segment list we are iterating.
     let mut to_drop = smallvec::SmallVec::<Arc<str>, 1>::new();
 
     for info in inner.segment_infos.iter() {
@@ -4893,6 +4973,7 @@ where
       self.finish_commit(&commit_lock)?;
     }
 
+    // Schedule follow-up merges after releasing the commit lock to avoid deadlock.
     if self.maybe_merge.swap(false, Ordering::SeqCst) {
       self.maybe_merge_with_max_num_segments(
         merge_policy,
@@ -4933,7 +5014,7 @@ where
               }
 
               let committed_segments_file_name = pending.finish_commit(self.directory.as_ref())?;
-              // we committed, if anything goes wrong after this, we are screwed and it's a tragedy:
+              // The commit is visible now. A subsequent failure is tragic for this writer.
               commit_completed = true;
 
               if self.info_stream.is_enabled("IW") {
@@ -5224,7 +5305,7 @@ where
       .info
       .as_ref()
       .ok_or_else(|| LuceneError::illegal_state("merge segment info is missing"))?;
-    // Lazy init (only when we find a delete or update to carry over):
+    // Get the merged segment's pooled state before collecting late deletes and updates.
     let merged_deletes_and_updates = self.get_pooled_instance(sci, true)?.ok_or_else(|| {
       LuceneError::illegal_state("failed to get pooled instance for a merged segment")
     })?;
@@ -5244,6 +5325,8 @@ where
 
       let max_doc = info.info.max_doc()?;
 
+      // Opening the merge readers retained a reference, so this entry must still be in the
+      // pool.
       let rld = self.get_pooled_instance(info, false)?.ok_or_else(|| {
         LuceneError::illegal_state(format!("seg={} not found in reader pool", info.info.name))
       })?;
@@ -5324,6 +5407,7 @@ where
               break;
             }
             let mapped_doc = seg_doc_map.get(doc)?;
+            // Carry over updates only for documents that survived the merge.
             if mapped_doc != -1 {
               if it.has_value()? {
                 mapped_updates.add_iterator(mapped_doc, &it)?;
@@ -5477,10 +5561,7 @@ where
     } else {
       Some(self.commit_merged_deletes_and_updates(merge, doc_maps, &mut inner)?)
     };
-    // If the doc store we are using has been closed and
-    // is in now compound format (but wasn't when we
-    // started), then we will switch to the compound
-    // format as well:
+    // The merge output must still be private while we reconcile changes to its inputs.
     let sci = merge
       .info
       .as_ref()
@@ -5718,6 +5799,7 @@ where
             && (merge.stat.max_num_segments() != UNBOUNDED_MAX_MERGE_SEGMENTS
               || (!self.closed.load(SeqCst) && !self.closing.load(SeqCst)))
           {
+            // The new segment layout may make other merges worthwhile.
             self.update_pending_merges(
               &*merge_policy,
               MergeTrigger::MergeFinished,
@@ -5730,6 +5812,8 @@ where
       IOUtils::finally_caught_result(inner_result, finally_result)
     }));
     if !matches!(&result, Ok(Ok(()))) {
+      // Report a tragic failure only after removing this merge from the running set. Otherwise
+      // rollback could wait for its own merge thread.
       self.tragic_event(&result, "merge", None)?;
     }
     unwrap_caught_result!(result)
@@ -5779,6 +5863,8 @@ where
 
     let mut is_external = false;
 
+    // Reject overlapping or obsolete proposals before queueing the merge. A busy scheduler may
+    // already have registered some of the same segments.
     for info_id in merge.stat.segments.iter() {
       if inner.merging_segments.contains(info_id.as_ref()) {
         return Ok(false);
@@ -5920,6 +6006,10 @@ where
       )?;
     }
 
+    // Persist pending updates before opening merge readers so the merged segment sees the
+    // latest DocValues.
+    // TODO: Without reader pooling, consider reusing readers opened for updates when the merge
+    // starts.
     if self.reader_pool.write_doc_values_updates_for_merge(
       merge.stat.segments.as_ref(),
       &mut inner.segment_infos,
@@ -5944,6 +6034,7 @@ where
     // names.
     let merge_segment_name = self.new_segment_name(Some(&mut inner));
 
+    // SegmentMerger will derive the minimum version from the input readers.
     let mut si = SegmentInfo::new(
       self.directory_orig.clone(),
       Some((*LATEST).clone()),
@@ -6021,6 +6112,7 @@ where
             .ok_or_else(|| {
               LuceneError::illegal_state("merge reader's original segment info could not be found")
             })?;
+          // The merge still owns a reference, so its pool entry must exist.
           match self.get_pooled_instance(original_si, false)? {
             Some(rld) => {
               if drop {
@@ -6048,6 +6140,7 @@ where
           .dec_ref(sr.get_segment_info().files_for_read()?.iter())?;
         Ok(())
       };
+      // Run the merge completion callback before cleanup can release the last reader reference.
       merge.close(inner, !suppress_error, dropper_segment, c)?;
     } else {
       debug_assert!(
@@ -6123,6 +6216,7 @@ where
     // wait at most 1s
     self.pausing.wait_for(guard, Duration::from_millis(1000));
   }
+  // Only used by assertions that verify the files referenced by the commit.
   pub(crate) fn files_exist(
     to_sync: &SegmentInfos<D>,
     deleter: &IndexFileDeleter<D>,
@@ -6250,8 +6344,8 @@ where
           pending_commit_set = true;
           *commit_lock.pending_commit.borrow_mut() = to_sync.take();
         }
-        // This call can take a long time -- 10s of seconds
-        // or more.  We do it without syncing on this:
+        // Syncing the commit files can take tens of seconds. Release the writer's inner
+        // lock for this I/O while retaining the commit lock.
         let mut files_to_sync_list = None;
         let mut success = false;
         let sync_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
@@ -6314,6 +6408,7 @@ where
             .borrow_mut()
             .take()
             .ok_or_else(|| LuceneError::illegal_state("files to commit are missing"))?;
+          // Release the failed commit's file references without hiding the original failure.
           let dec_ref_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             inner.deleter.dec_ref(files.iter())
           }));
@@ -6378,6 +6473,7 @@ where
         &format!("hit tragic {:?} inside {}", tragedy, location),
       )?;
     }
+    // Keep the first tragic failure even if another thread fails during cleanup.
     let _ = self.tragedy.set(tragedy);
     Ok(())
   }
@@ -6404,6 +6500,8 @@ where
   where
     D: 'static,
   {
+    // Release the writer and full-flush locks before rollback to avoid deadlock.
+    // A writer already closed by rollback needs no further cleanup.
     if self.tragedy.get().is_some() && self.should_close(false) {
       self.rollback_internal(commit_lock)?;
     }
@@ -6421,7 +6519,9 @@ where
     !self.closing.load(Ordering::SeqCst) && !self.closed.load(Ordering::SeqCst)
   }
 
+  // Tests use these named points to observe operations in progress.
   fn test_point(&self, message: &str) -> Result<()> {
+    // Enable the TP channel only when a test requires it.
     if self.enable_test_points {
       debug_assert!(self.info_stream.is_enabled("TP"));
       self.info_stream.message("TP", message)?;
@@ -6463,6 +6563,8 @@ where
     inner.deleter.is_closed(self)
   }
 
+  /// Asks the file deleter to remove newly created files that are still
+  /// unreferenced. Propagates I/O failures.
   fn delete_new_files<'a, I>(&self, files: I, inner: Option<&Inner<D>>) -> Result<()>
   where
     I: IntoIterator<Item = &'a String>,
@@ -6475,10 +6577,18 @@ where
   }
 
   fn flush_failed(&self, files: HashSet<String>) -> Result<()> {
+    // A failed flush leaves new files to delete. TODO: Should this failure also put the writer
+    // into a tragic state?
     let inner = self.inner.lock();
     inner.deleter.delete_new_files(files.iter())
   }
 
+  /// Publishes flushed segments with any segment-private deletes and global
+  /// updates. Publish the global packet before the segment so the segment's
+  /// delete generation follows the packet's generation by one.
+  ///
+  /// When `forced`, wait for the ticket queue's purge lock. Otherwise try
+  /// the lock and return if another thread is already purging the queue.
   fn publish_flushed_segments(&self, forced: bool) -> Result<()> {
     let c = |mut ticket: FlushTicket<D>| {
       let buffered_updates = ticket.take_frozen_updates();
@@ -6487,6 +6597,8 @@ where
       match new_segment {
         // this is a flushed global deletes package - not a segment
         None => {
+          // A ticket can lack a frozen update packet. Only publish nonempty updates.
+          // TODO: Determine which flush paths can produce a ticket without a packet.
           if let Some(buffered_updates) = buffered_updates
             && buffered_updates.any()
           {
@@ -6522,6 +6634,7 @@ where
           }
           let segment_updates = seg.segment_updates.take();
           let sort_map = seg.sort_map.take();
+          // Publish this segment together with its private updates and the global packet.
           self.publish_flushed_segment(
             seg.segment_info,
             seg.field_infos,
@@ -6718,8 +6831,7 @@ where
       merge_info,
       &self.global_field_number_map,
     )? {
-      // if we write anything here we have to hold the lock otherwise IDF will delete files
-      // underneath us
+      // Checkpoint while holding the writer lock so the file deleter cannot remove the new files.
       self.check_point_no_sis(inner)?;
     }
     Ok(())
@@ -6777,6 +6889,7 @@ where
   {
     let _guard = updates.lock();
 
+    // Another thread may already have applied this packet.
     if updates.is_applied() {
       return Ok(());
     }
@@ -6886,14 +6999,15 @@ where
       let mut del_count = 0;
       {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
-          // TODO IMPORTANT 这里需要用到 IndexWriter 的锁
-          // don't hold IW monitor lock here so threads are free concurrently resolve
-          // deletes/updates:
+          // TODO: Allow concurrent resolution of deletes and updates. Borrowing
+          // segment_infos from the guard currently holds the writer lock throughout apply.
           del_count = updates.apply(&seg_states, &self.inner.lock().segment_infos)?;
           success = true;
           Ok(())
         }));
         let close_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+          // Serialize the final handoff with commit_merge so a finishing merge sees the
+          // resolved delete generations.
           let mut inner = self.inner.lock();
           self.finish_apply(&mut seg_states, success, del_files, &mut inner)
         }));
@@ -7021,6 +7135,8 @@ where
     let close_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       self.close_segment_states(seg_states, success, inner)
     }));
+    // Match the earlier increment only after closing the segment states so open handles do not
+    // prevent the deleter from removing the files.
     inner.deleter.dec_ref(del_files.as_set().iter())?;
     let result = unwrap_caught_result!(close_res)?;
 
@@ -7326,6 +7442,7 @@ where
     let stop_collecting_merged_readers = Arc::new(AtomicBool::new(false));
     let merged_readers = Arc::new(Mutex::new(HashMap::new()));
     let opened_read_only_clones = Arc::new(Mutex::new(HashMap::new()));
+    // Track the readers opened for this snapshot so we can reuse them if we wait for merges.
     let reader_factory = IOFunctionImpl::new(
       Arc::downgrade(self),
       Arc::clone(&opened_read_only_clones),
@@ -7358,12 +7475,16 @@ where
             */
 
             {
+              // Serialize the full flush with other flushes and commit preparation.
               let _full_flush_lock = self.full_flush_lock.lock();
               let mut success = false;
               let flush_result =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+                  // TODO: Consider exposing the full flush sequence number through the returned
+                  // near-real-time reader.
                   any_changes = self.doc_writer.flush_all_threads(self, &self.config.base)? < 0;
                   if !any_changes {
+                    // A flush that wrote segments already advanced the counter.
                     self.flush_count.fetch_add(1, Ordering::SeqCst);
                   }
                   self.publish_flushed_segments(true)?;
@@ -7372,6 +7493,11 @@ where
                     self.apply_all_deletes_and_updates()?;
                   }
                   {
+                    // Hold the writer lock from writing DocValues updates through opening the
+                    // reader. A merge completing in between could otherwise publish a new
+                    // segment with updates still in memory.
+                    // TODO: Could we clone the segment metadata and retain the readers under
+                    // the lock, then finish opening the snapshot outside it?
                     let mut inner = self.inner.lock();
                     // NOTE: we cannot carry doc values updates in memory yet, so we always must write them
                     // through to disk and re-open each
@@ -7441,6 +7567,9 @@ where
                       let stop_collecting_merged_readers =
                         Arc::clone(&stop_collecting_merged_readers);
                       let merged_readers = Arc::clone(&merged_readers);
+                      // Stop collecting before closing readers and releasing file references.
+                      // Readers already removed from the map were handed off to the new
+                      // snapshot.
                       on_get_reader_merge_resources = Some(move || {
                         let mut inner = writer.inner.lock();
                         stop_collecting_merged_readers.store(true, Ordering::SeqCst);
@@ -7462,6 +7591,7 @@ where
                   success = true;
                   Ok(())
                 }));
+              // Finish the full flush after the NRT reader opens or the attempt fails.
               self
                 .doc_writer
                 .finish_full_flush(success, &self.config.base)?;
@@ -7619,6 +7749,8 @@ where
         write_all_deletes,
       )
     }));
+    // Release the temporary file references after the open attempt. A successful reader now
+    // holds its own references.
     inner.deleter.dec_ref(files.iter())?;
     unwrap_caught_result!(result).map(Some)
   }
@@ -8183,6 +8315,8 @@ where
     sci: &SegmentCommitInfo<D>,
     _inner: &mut Inner<D>,
   ) -> Result<DefaultLeafReader<D>> {
+    // Removing a merged reader transfers responsibility for closing it to the new directory
+    // reader.
     let merged = self.merged_readers.lock().remove(&sci.info.name);
     if let Some(remove) = merged {
       match remove.get_segment_info().files_for_read()? {
@@ -8197,6 +8331,7 @@ where
       .lock()
       .remove(&sci.info.name)
       .ok_or_else(|| LuceneError::illegal_state("point-in-time reader clone is missing"))?;
+    // A reused reader is still owned by the old snapshot and needs another reference.
     reader.inc_ref()?;
     Ok(reader)
   }
@@ -8341,6 +8476,7 @@ impl FlushNotifications for FlushNotificationsImpl {
   fn flush_failed<D>(&self, mut info: SegmentInfo<D>) -> Result<()> {
     match info.take_files() {
       Ok(files) => self.event_queue.add(Event::FlushFailed(files)),
+      // There are no files to clean up if the segment's file set was never initialized.
       Err(error) if error.is_illegal_state_error() => Ok(()),
       Err(error) => Err(error),
     }
@@ -8479,11 +8615,13 @@ use std::sync::atomic::Ordering::SeqCst;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
-/// Maximum number of documents: `i32::MAX - 128`, leaving headroom below
-/// the signed integer limit.
+/// Hard limit on the number of documents in an index. Adding more returns
+/// an `IllegalArgument` error. The 128 slots of headroom match Lucene's
+/// portable limit, which allows for variation in maximum array lengths.
 pub const MAX_DOCS: i32 = i32::MAX - 128;
 /// Maximum value for the token position in an indexed field.
 pub const MAX_POSITION: i32 = i32::MAX - 128;
+// Tests can lower the limit per thread to exercise overflow without building a huge index.
 #[cfg(not(test))]
 static ACTUAL_MAX_DOCS: AtomicI32 = AtomicI32::new(MAX_DOCS);
 #[cfg(test)]
@@ -8491,8 +8629,12 @@ thread_local! {
   static ACTUAL_MAX_DOCS: Cell<i32> = const { Cell::new(MAX_DOCS) };
 }
 
+/// Maximum encoded term length in bytes. For text terms this is the UTF-8
+/// length. An oversized term from the analyzer causes an `IllegalArgument`
+/// error containing the field name, byte limit and a prefix of the term.
 pub const MAX_TERM_LENGTH: i32 = BYTE_BLOCK_SIZE - 2;
 const UNBOUNDED_MAX_MERGE_SEGMENTS: i32 = -1;
+/// Name of the exclusive index write lock.
 pub const WRITE_LOCK_NAME: &str = "write.lock";
 /// Key for the source of a segment in [`SegmentInfo::get_diagnostics`].
 pub const SOURCE: &str = "source";
@@ -8502,6 +8644,7 @@ pub const SOURCE_MERGE: &str = "merge";
 pub const SOURCE_ADDINDEXES_READERS: &str = "addIndexes(CodecReader...)";
 /// Source of a segment which results from a flush.
 pub const SOURCE_FLUSH: &str = "flush";
+/// Maximum length of a stored string, measured in UTF-16 code units.
 pub const MAX_STORED_STRING_LENGTH: usize =
   ArrayUtil::MAX_ARRAY_LENGTH / UnicodeUtil::MAX_UTF8_BYTES_PER_CHAR as usize;
 pub(crate) fn get_actual_max_docs() -> i32 {
@@ -8514,6 +8657,7 @@ pub(crate) fn get_actual_max_docs() -> i32 {
     ACTUAL_MAX_DOCS.load(Ordering::Relaxed)
   }
 }
+/// Sets a smaller document limit for tests.
 #[cfg(test)]
 pub(crate) fn set_max_docs(max_docs: i32) -> Result<()> {
   if max_docs > MAX_DOCS {
@@ -8646,6 +8790,7 @@ where
   }));
   let filename = directory.take_created_files();
   if !success {
+    // Delete only the files tracked during this attempt to create the compound file.
     delete_files.accept(filename)?;
     return unwrap_caught_result!(write_result).and_then(|()| {
       Err(LuceneError::illegal_state(
@@ -9411,13 +9556,17 @@ where
     success: bool,
     segment_dropped: bool,
   ) -> Result<()> {
+    // Only collect successful, nonempty outputs while the snapshot is still accepting merge
+    // results.
     if !segment_dropped && success && !self.stop_collecting_merge_results.load(Ordering::SeqCst) {
+      // The merge completion callback must have recorded the original segment info by now.
       let orig_info = self
         .orig_info
         .lock()
         .clone()
         .ok_or_else(|| LuceneError::illegal_state("point-in-time merge origInfo is none"))?;
 
+      // Pin the new files for a commit. A reader refresh manages its own file references.
       if self.trigger == MergeTrigger::Commit {
         inner
           .deleter
@@ -9445,6 +9594,7 @@ where
               sci.info.id_key.clone(),
               sci.info.max_doc()?,
             ));
+            // Release the commit's references to the inputs replaced by this merge.
             if self.trigger == MergeTrigger::Commit {
               let files = sci.files_for_read()?;
               inner.deleter.dec_ref(files.iter())?;
@@ -9478,6 +9628,7 @@ where
   }
 
   fn wrap_for_merge(&self, reader: CR) -> Result<CR> {
+    // Preserve the wrapped merge's reader customization.
     self.wrapped.wrap_for_merge(reader)
   }
 
@@ -9486,6 +9637,7 @@ where
     CR1: CodecReader,
     D1: Directory,
   {
+    // Delegate document reordering to the wrapped merge as well.
     self.wrapped.reorder(reader, dir)
   }
 
@@ -9513,6 +9665,7 @@ where
       && info.info.max_doc()? > 0
     {
       self.merge_finished.accept(inner, info)?;
+      // Capture the original output metadata before the wrapped merge can change it.
       *self.orig_info.lock() = Some(info.clone());
     }
     self
@@ -9530,6 +9683,7 @@ where
   where
     F: FnMut(&Arc<str>) -> Result<MergeReader<CR>>,
   {
+    // Open the readers just once to preserve the point in time chosen for this merge.
     if self
       .only_once
       .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)

@@ -250,6 +250,7 @@ impl QueryBase for SynonymQuery {
     Self: Sized,
     IndexSearcher<IRC, SIM>: Sync,
   {
+    // Avoid building a synonym scorer for an empty query or a single unboosted term.
     if self.data.terms.is_empty() {
       return Ok(Some(boolean_query::Builder::new().build().into()));
     }
@@ -384,6 +385,7 @@ where
         &[pseudo_stats],
       )?)))
     } else {
+      // No synonym occurs in the index, so no document will need a similarity score.
       None
     };
 
@@ -515,6 +517,7 @@ where
 
     let parent_query = &self.parent_query;
 
+    // Prepare all dictionary lookups before resolving any of them in the scorer supplier.
     let mut prepare_states = Vec::with_capacity(parent_query.data.terms.len());
     for term_states in self.term_states.iter() {
       prepare_states.push(term_states.get(context)?);
@@ -807,6 +810,8 @@ where
 
   fn get_impacts(&self) -> Result<Self::Impacts<'_>> {
     let mut impacts = SmallVec::with_capacity(self.impacts_enums.len());
+    // Use the earliest level-zero block boundary so we can refresh bounds as soon as any term
+    // crosses it.
     let mut lead = 0;
     let mut lead_doc_id_up_to = None;
 
@@ -838,6 +843,8 @@ pub struct SynonymImpacts<'a, I, IE> {
 }
 
 impl<I: Impacts, IE> SynonymImpacts<'_, I, IE> {
+  /// Returns the lowest impact level valid through `doc_id_up_to`, or `None`
+  /// if no level covers that document.
   fn get_level(impacts: &I, doc_id_up_to: i32) -> Option<usize> {
     (0..impacts.num_levels()).find(|&level| impacts.get_doc_id_upto(level) >= doc_id_up_to)
   }
@@ -894,6 +901,7 @@ impl<I: Impacts, IE> SynonymImpacts<'_, I, IE> {
 
 impl<I: Impacts, IE: ImpactsEnum> Impacts for SynonymImpacts<'_, I, IE> {
   fn num_levels(&self) -> usize {
+    // The lead defines the levels and their boundaries for all synonyms.
     self.impacts[self.lead].num_levels()
   }
 
@@ -924,7 +932,9 @@ impl<I: Impacts, IE: ImpactsEnum> Impacts for SynonymImpacts<'_, I, IE> {
       }
     }
 
+    // At least the lead must still be positioned at or before this boundary.
     debug_assert!(!to_merge.is_empty());
+    // A rare synonym may be beyond the current block, leaving only the common term.
     if to_merge.len() == 1 {
       return Ok(to_merge.remove(0));
     }
@@ -977,6 +987,7 @@ struct SynonymSubIteratorCmp;
 
 impl Compare<SynonymSubIterator> for SynonymSubIteratorCmp {
   fn less_than(&self, a: &SynonymSubIterator, b: &SynonymSubIterator) -> Result<bool> {
+    // An exhausted iterator has no current impact and sorts after all remaining norms.
     match (a.current_opt(), b.current_opt()) {
       (None, _) => Ok(false),
       (_, None) => Ok(true),
@@ -1874,6 +1885,7 @@ where
     let query = self.query.as_ref();
     let norms = context.reader().get_norm_values(&query.field)?;
 
+    // Some synonyms may be absent from this leaf. A disjunction needs at least two iterators.
     if iterators.len() == 1 {
       let iterator = iterators.remove(0);
       let boost = term_boosts.remove(0);
@@ -1888,6 +1900,7 @@ where
       };
     }
 
+    // Use a disjunction to find matching terms, then combine their frequencies for scoring.
     let mut wrappers = Vec::with_capacity(iterators.len());
     let mut queue = DisiPriorityQueue::new(iterators.len());
     for (idx, (iterator, boost)) in iterators
@@ -1905,9 +1918,11 @@ where
       queue.add(idx, &wrappers);
     }
 
+    // The approximation is exact here because none of the term scorers needs a second phase.
     let iterator = DisjunctionDISIApproximation::new(queue, wrappers)?;
     let impacts_source = SynonymQuery::merge_impacts(impacts, term_boosts);
     let max_score_cache = MaxScoreCache::new(impacts_source, sim_weight);
+    // TODO: Only wrap for a top-level scoring clause when the minimum score can drive skipping.
     let impacts_disi = SeparateImpactsDISI::new(iterator, max_score_cache);
 
     Ok(SynonymScorerEnum::A(SynonymScorer::new(

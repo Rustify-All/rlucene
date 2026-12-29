@@ -67,6 +67,7 @@ impl XYLine {
       ));
     }
 
+    // Accumulate the bounding box while checking the coordinates.
     let mut min_x = f32::MAX;
     let mut min_y = f32::MAX;
     let mut max_x = -f32::MAX;

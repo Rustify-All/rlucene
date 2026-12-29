@@ -51,7 +51,7 @@ where
 }
 
 impl BaseExplanationTestCase for TestSimpleExplanationsOfNonMatches {
-  /// Overrides the super-trait to ignore matches and focus on non-matches.
+  /// Checks explanations only for documents that do not match.
   ///
   /// See [`CheckHits::check_no_match_explanations`].
   fn q_test<R, Q>(

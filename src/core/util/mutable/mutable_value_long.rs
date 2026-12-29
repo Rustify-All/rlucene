@@ -20,6 +20,8 @@ use crate::core::util::mutable::mutable_value::MutableValue;
 use std::cmp::Ordering;
 use std::fmt::{self, Display, Formatter};
 
+/// Mutable 64-bit integer. When setting `exists` to false, callers must also
+/// reset `value` to zero.
 #[derive(Clone, Copy, Debug)]
 pub struct MutableValueLong {
   pub value: i64,

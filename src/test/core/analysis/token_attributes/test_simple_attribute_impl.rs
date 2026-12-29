@@ -19,6 +19,7 @@ use crate::core::util::error::lucene_error::Result;
 #[allow(dead_code)] // for quick search
 struct TestSimpleAttributeImpl;
 
+// Enumerating attribute implementations by reflection has no equivalent here.
 #[test]
 #[ignore = "Java-only: attribute defaults are enumerated through Java reflection"]
 fn test_attributes() -> Result<()> {

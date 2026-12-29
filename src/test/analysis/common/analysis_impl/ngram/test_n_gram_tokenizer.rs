@@ -33,6 +33,7 @@ use crate::test_framework::core::util::test_util::TestUtil;
 use rand::{Rng, RngExt};
 use std::sync::Arc;
 
+/// Tests [`NGramTokenizer`] for correctness.
 #[allow(dead_code)] // for quick search
 struct TestNGramTokenizer;
 
@@ -70,7 +71,7 @@ fn test_unigrams() -> Result<()> {
     &["a", "b", "c", "d", "e"],
     Some(&[0, 1, 2, 3, 4]),
     Some(&[1, 2, 3, 4, 5]),
-    Some(5),
+    Some(5), // Final offset of "abcde".
   )
 }
 
@@ -84,7 +85,7 @@ fn test_bigrams() -> Result<()> {
     &["ab", "bc", "cd", "de"],
     Some(&[0, 1, 2, 3]),
     Some(&[2, 3, 4, 5]),
-    Some(5),
+    Some(5), // Final offset of "abcde".
   )
 }
 
@@ -103,7 +104,7 @@ fn test_ngrams() -> Result<()> {
     None,
     None,
     None,
-    Some(5),
+    Some(5), // Final offset of "abcde".
     false,
   )
 }
@@ -113,6 +114,7 @@ fn test_oversized_ngrams() -> Result<()> {
   let input = set_up();
   let mut tokenizer = NGramTokenizer::with_grams(6, 7)?;
   tokenizer.set_reader(input.into())?;
+  // The final offset of "abcde" is 5 even when no gram fits.
   assert_token_stream_contents16(&mut tokenizer, &[], Some(&[]), Some(&[]), Some(5))
 }
 
@@ -126,7 +128,7 @@ fn test_reset() -> Result<()> {
     &["a", "b", "c", "d", "e"],
     Some(&[0, 1, 2, 3, 4]),
     Some(&[1, 2, 3, 4, 5]),
-    Some(5),
+    Some(5), // Final offset of "abcde".
   )?;
   tokenizer.set_reader(StringReader::new("abcde").into())?;
   assert_token_stream_contents16(
@@ -134,7 +136,7 @@ fn test_reset() -> Result<()> {
     &["a", "b", "c", "d", "e"],
     Some(&[0, 1, 2, 3, 4]),
     Some(&[1, 2, 3, 4, 5]),
-    Some(5),
+    Some(5), // Final offset of "abcde".
   )
 }
 
@@ -302,7 +304,7 @@ fn test_large_input() -> Result<()> {
 fn test_large_max_gram() -> Result<()> {
   let _input = set_up();
   let mut random = random();
-  // Test sliding with maxGram > 1024.
+  // Test sliding with max_gram > 1024.
   let min_gram = TestUtil::next_int(&mut random, 1290, 1300);
   let max_gram = TestUtil::next_int(&mut random, min_gram, 1300);
   let length = TestUtil::next_int(&mut random, 3 * 1024, 4 * 1024);

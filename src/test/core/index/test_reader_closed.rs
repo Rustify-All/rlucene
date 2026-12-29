@@ -71,6 +71,7 @@ where
   config.set_max_buffered_docs(TestUtil::next_int(random, 50, 1000));
   let writer = RandomIndexWriter::with_config(random, dir.clone(), config);
 
+  // Limit the iterations because the generated prefixes can be expensive to enumerate.
   let num = at_least(random, 10);
   let mut field_to_type = HashMap::new();
   let mut doc = Document::new();
@@ -106,6 +107,7 @@ fn test() -> Result<()> {
   reader.close()?;
   match searcher.search(query, 5) {
     Ok(_) => {},
+    // A search after closing the reader can report that it is already closed.
     Err(error) if matches!(error.kind(), LuceneErrorKind::AlreadyClosed(_)) => {},
     Err(e) => return Err(e),
   }
@@ -115,6 +117,7 @@ fn test() -> Result<()> {
 #[test]
 fn test_reader_chaining() -> Result<()> {
   let mut random = random();
+  // Check how closing a child affects a wrapped reader (LUCENE-3800).
   let (dir, reader) = set_up(&mut random)?;
   assert!(reader.get_ref_count() > 0);
   let wrapped_reader = ParallelLeafReader::new(vec![get_only_leaf_reader(reader.clone())?])?;
@@ -126,6 +129,7 @@ fn test_reader_chaining() -> Result<()> {
 
   let query = TermRangeQuery::new_string_range("field", Some("a"), Some("z"), true, true)?;
   searcher.search(query.clone(), 5)?;
+  // Close the underlying child first.
   reader.close()?;
   match (searcher.search(query, 5)).map_err(LuceneError::into_kind) {
     Ok(_) => {},
@@ -137,6 +141,7 @@ fn test_reader_chaining() -> Result<()> {
     },
     Err(e) => return Err(e.into()),
   }
+  // Close the outer reader as well, including any wrappers installed by the searcher.
   searcher.get_index_reader().close()?;
   if is_light_mode() { Ok(()) } else { dir.close() }
 }

@@ -44,6 +44,11 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+/// Controls flushing of per-thread document writers during indexing.
+/// Tracks memory consumption per writer and consults the configured flush
+/// policy. A writer exceeding the hard per-thread RAM limit can also be
+/// marked for flushing independently of the policy to avoid exhausting
+/// its address space.
 pub struct DocumentsWriterFlushControl<D>
 where
   D: Directory,
@@ -417,6 +422,9 @@ where
     let limit = self.stall_limit_bytes(config);
     let active = inner.active_bytes;
     let flush = inner.flush_bytes;
+    // Stall only when completing flushes can bring memory below the limit. A large document can
+    // put active bytes alone over a small buffer's limit. Waiting then would prevent the
+    // indexing work needed to start another flush.
     let stall = (active + flush) > limit && active < limit && !self.closed.load(Ordering::SeqCst);
 
     if self.info_stream.is_enabled("DWFC") && stall != self.stall_control.any_stalled_threads() {
@@ -477,6 +485,8 @@ where
     };
     debug_assert!(!state.is_flush_pending());
     if state.get_num_docs_in_ram() > 0 {
+      // Move the writer's bytes from active to flushing and update the pending count under the
+      // same lock.
       state.set_flush_pending()?;
       let bytes = state.get_last_committed_bytes_used();
       inner.flush_bytes += bytes;
@@ -490,6 +500,8 @@ where
   where
     L: LiveIndexWriterConfig,
   {
+    // An abort can race with flush selection, so the selected writer need not have documents
+    // left.
     let mut inner = self.inner.lock();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
       let dwpt = per_thread.dwpt.lock();
@@ -501,7 +513,7 @@ where
         inner.active_bytes -= bytes;
       };
       debug_assert!(self.assert_memory(&mut inner, config));
-      // Take it out of the loop this DWPT is stale
+      // This aborted writer is stale. Remove it from the pool after updating the stall state.
       Ok(())
     }));
 
@@ -514,7 +526,8 @@ where
 
     unwrap_caught_result!(result)
   }
-  /// To be called only by the owner of this object's monitor lock
+  /// Call while holding the per-thread writer lock and exclusive access to
+  /// the flush control state.
   fn checkout_and_block(
     &self,
     per_thread: &MutexGuard<'_, DocumentsWriterPerThread<D>>,
@@ -527,6 +540,7 @@ where
       "can not block non-pending threadstate"
     );
     debug_assert!(inner.full_flush, "can not block if fullFlush == false");
+    // A blocked writer leaves the pending count now, even though it cannot flush yet.
     inner.num_pending -= 1;
     match self.per_thread_pool.checkout(per_thread) {
       Some(v) => {
@@ -551,6 +565,8 @@ where
     debug_assert!(self.per_thread_pool.is_registered(&per_thread.state.id));
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
       || -> Result<Arc<DwptWrapper<D>>> {
+        // Check the writer out and adjust the pending count while holding the flush-control
+        // lock.
         inner.num_pending -= 1;
         let v = match self.per_thread_pool.checkout(per_thread) {
           Some(v) => {
@@ -597,6 +613,8 @@ where
       full_flush = inner.full_flush;
       num_pending = inner.num_pending;
     }
+    // During a full flush the queue already identifies eligible writers. Scanning the pool
+    // could pick one from the next generation.
     if num_pending > 0 && !full_flush {
       let dwpts = self.per_thread_pool.iterator();
       for next in &dwpts {
@@ -623,6 +641,7 @@ where
 
   pub(crate) fn close(&self) {
     let _inner = self.inner.lock();
+    // Stop stalling producers while the writer is closing.
     self.closed.store(true, Ordering::SeqCst);
   }
 
@@ -631,6 +650,7 @@ where
     L: LiveIndexWriterConfig,
   {
     let mut inner = self.inner.lock();
+    // A global deletion has no per-thread writer to pass to the flush policy.
     config
       .get_flush_policy()
       .on_change(self, &mut inner, None, config)?;
@@ -681,6 +701,9 @@ where
         // progress full flush.
         return Ok(per_thread);
       } else {
+        // A full flush advanced the delete queue. Check the marking phase before unlocking,
+        // since the flush can progress as soon as we release this stale writer. Then retry with
+        // another writer.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
           #[cfg(debug_assertions)]
           {
@@ -773,10 +796,8 @@ where
     }
 
     {
-      // make sure we move all DWPT that are where concurrently marked as
-      // pending and moved to blocked are moved over to the flush_queue. There is
-      // a chance that this happens since we marking DWPT for full flush without
-      // blocking indexing
+      // Indexing continues during full-flush marking. Move writers from the old
+      // delete queue that became blocked meanwhile into the ready flush queue.
       let delete_queue = self.delete_queue.lock().clone();
       let mut inner = self.inner.lock();
       self.prune_blocked_queue(&flushing_queue, &mut inner);
@@ -786,6 +807,8 @@ where
       inner.full_flush_mark_done = true;
     }
 
+    // All writers attached to the old delete queue must have left the active pool by now. Only
+    // writers using the new queue may remain.
     debug_assert!(self.assert_active_delete_queue());
     debug_assert!(flushing_queue.get_last_sequence_number() <= flushing_queue.get_max_seq_no());
 
@@ -819,6 +842,7 @@ where
     for _ in 0..num_blocked {
       if let Some(dwpt) = inner.blocked_flushes.pop_front() {
         if Arc::ptr_eq(&dwpt.state.delete_queue, flushing_queue) {
+          // Blocking already removed this writer from the pending count.
           self.add_flushing_dwpt(dwpt.clone(), inner);
           inner.flush_queue.push_back(dwpt);
         } else {
@@ -905,6 +929,7 @@ where
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
       let flush_queue = std::mem::take(&mut inner.flush_queue);
 
+      // Abort pending writers and run the usual flush accounting even when an abort fails.
       for dwpt_wrapper in flush_queue {
         let abort_result =
           std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
@@ -923,6 +948,7 @@ where
 
       let blocked_flushes = std::mem::take(&mut inner.blocked_flushes);
 
+      // Blocked writers also need cleanup, even though they never reached the flush queue.
       for dwpt_wrapper in blocked_flushes {
         let abort_result =
           std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
@@ -1039,6 +1065,8 @@ where
     L: LiveIndexWriterConfig,
   {
     if let Some(largest_non_pending_writer) = self.find_largest_non_pending_writer(None)? {
+      // Lock the chosen writer directly for checkout, bypassing the pool's free queue. It may
+      // have left the pool since selection, so recheck registration.
       largest_non_pending_writer.lock();
       let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let per_thread = largest_non_pending_writer.dwpt.lock();

@@ -115,6 +115,7 @@ impl Polygon {
       }
     }
 
+    // Compute the bounds of the outer ring.
     let mut min_lat = poly_lats[0];
     let mut max_lat = poly_lats[0];
     let mut min_lon = poly_lons[0];
@@ -128,6 +129,7 @@ impl Polygon {
       max_lat = CoreHelper::max_f64(poly_lats[i], max_lat);
       min_lon = CoreHelper::min_f64(poly_lons[i], min_lon);
       max_lon = CoreHelper::max_f64(poly_lons[i], max_lon);
+      // Accumulate signed area relative to the closing vertex to determine the winding order.
       winding_sum += (poly_lons[j] - poly_lons[num_pts]) * (poly_lats[i] - poly_lats[num_pts])
         - (poly_lats[j] - poly_lats[num_pts]) * (poly_lons[i] - poly_lons[num_pts]);
     }

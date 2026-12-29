@@ -47,6 +47,7 @@ fn test_index_too_many_docs() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let num_max_doc = 25;
   let mut config = IndexWriterConfig::new()?;
+  // Force many small segments while deletes run concurrently.
   config.set_ram_buffer_size_mb(0.000001);
   let writer = IndexWriter::new(dir.clone(), config)?;
 

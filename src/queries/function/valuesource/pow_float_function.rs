@@ -54,7 +54,7 @@ impl DualFloatFunction for PowFloatFunction {
   ) -> Result<f32> {
     let a = f64::from(a_vals.float_val(doc)?);
     let b = f64::from(b_vals.float_val(doc)?);
-    // Java Math.pow returns NaN for these exponents even when the base is 1.
+    // These exponents must produce NaN even when the base is 1.
     if b.is_nan() || (a.abs() == 1.0 && b.is_infinite()) {
       return Ok(f32::NAN);
     }

@@ -14,6 +14,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Support for testing indexes.
+//!
+//! `RandomIndexWriter` randomizes indexing operations. `MockRandomMergePolicy`
+//! makes random merge decisions.
+
 pub mod alcoholic_merge_policy;
 pub mod all_deleted_filter_reader;
 pub mod asserting_directory_reader;

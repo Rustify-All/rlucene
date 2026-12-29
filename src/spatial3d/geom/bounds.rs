@@ -30,6 +30,8 @@ use crate::spatial3d::geom::planet_model::PlanetModel;
 /// or lower latitude limit independently. Once the shape rules out a limit,
 /// adding more points cannot restore it. These signals leave Cartesian limits
 /// unchanged.
+///
+/// This API is experimental.
 pub trait Bounds {
   /// Adds the arc where `plane` cuts the surface of `planet_model`.
   ///

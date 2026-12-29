@@ -165,6 +165,7 @@ impl StoredFieldsInts {
 
     Ok(())
   }
+  /// Reads `count` integers from `input` into `values` starting at `offset`.
   pub(crate) fn read_ints<II>(
     input: &mut II,
     count: usize,

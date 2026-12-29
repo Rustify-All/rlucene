@@ -31,7 +31,10 @@ use crate::core::util::hnsw::hnsw_util::HnswUtil;
 struct TestHnswUtil;
 #[test]
 fn test_tree_with_cycle() -> Result<()> {
+  // Node 0 reaches the whole tree. The edge from 6 back to 0 creates a
+  // cycle, but the graph is still not strongly connected.
   let nodes: Vec<Vec<Option<Vec<usize>>>> = vec![vec![
+    // The first three rows list the children of nodes 0, 1 and 2.
     Some(vec![1, 2]),
     Some(vec![3, 4]),
     Some(vec![5, 6]),
@@ -50,7 +53,10 @@ fn test_tree_with_cycle() -> Result<()> {
 }
 #[test]
 fn test_back_linking() -> Result<()> {
+  // The backward links from nodes 5 and 6 lead into the tree. No edge
+  // leads from the entry node back to either of them.
   let nodes: Vec<Vec<Option<Vec<usize>>>> = vec![vec![
+    // Node 0 branches to 1 and 2. Node 1 leads to 3 and 4, while node 2 links back to 0.
     Some(vec![1, 2]),
     Some(vec![3, 4]),
     Some(vec![0]),
@@ -63,12 +69,15 @@ fn test_back_linking() -> Result<()> {
   let mut graph = MockGraph::new(&nodes);
 
   assert!(!HnswUtil::is_rooted(&mut graph)?);
+  // The reachable component contains nodes 0 through 4. Nodes 5 and 6 each form a singleton.
   assert_eq!(HnswUtil::component_sizes(&mut graph)?, [5, 1, 1]);
 
   Ok(())
 }
 #[test]
 fn test_chain() -> Result<()> {
+  // Starting at the head reaches the entire directed chain.
+  // The last node links back to zero, so the chain is also reachable from any other node.
   let nodes: Vec<Vec<Option<Vec<usize>>>> = vec![vec![
     Some(vec![1]),
     Some(vec![2]),
@@ -85,6 +94,7 @@ fn test_chain() -> Result<()> {
 }
 #[test]
 fn test_two_chains() -> Result<()> {
+  // A single entry point cannot reach both disjoint chains.
   let nodes: Vec<Vec<Option<Vec<usize>>>> = vec![vec![
     Some(vec![2]),
     Some(vec![3]),
@@ -101,6 +111,7 @@ fn test_two_chains() -> Result<()> {
 }
 #[test]
 fn test_levels() -> Result<()> {
+  // Upper levels supply entry points for the next lower level.
   let nodes: Vec<Vec<Option<Vec<usize>>>> = vec![
     vec![
       Some(vec![1, 2]),
@@ -121,6 +132,7 @@ fn test_levels() -> Result<()> {
 }
 #[test]
 fn test_levels_not_rooted() -> Result<()> {
+  // The bottom-level link from 2 to 0 cannot be followed in reverse.
   let nodes: Vec<Vec<Option<Vec<usize>>>> = vec![
     vec![Some(vec![1]), Some(vec![0]), Some(vec![0])],
     vec![Some(vec![]), None, None],
@@ -141,11 +153,16 @@ fn test_random_graph_rooted_check() -> Result<()> {
     let num_levels = (num_nodes as f64).ln().ceil() as usize;
     let mut nodes: Vec<Vec<Option<Vec<usize>>>> = vec![vec![None; num_nodes]; num_levels];
 
+    // Build from the top down. A node on an upper level must also exist
+    // on every level below it.
     for level in (0..num_levels).rev() {
       for node in 0..num_nodes {
         if level > 0 {
+          // Keep the entry node on the highest level. Other nodes may be absent.
           let higher = level == num_levels - 1;
           let not_on_above = level < num_levels - 1 && nodes[level + 1][node].is_none();
+          // Include a new node with probability exp(-level). Keep node zero and every node
+          // already present on a higher level.
           if ((higher && node > 0) || not_on_above)
             && random.random::<f32>() > (-(level as f32)).exp()
           {
@@ -161,7 +178,10 @@ fn test_random_graph_rooted_check() -> Result<()> {
         nodes[level][node] = Option::from(vec![0; num_nbrs]);
         for nbr in 0..num_nbrs {
           loop {
+            // Allow self-links in this general directed graph test, even though HNSW
+            // construction avoids them.
             let random_nbr = random.random_range(0..num_nodes);
+            // Only connect nodes present at this level.
             if nodes[level][random_nbr].is_some() {
               nodes[level][node].as_mut().unwrap()[nbr] = random_nbr;
               break;
@@ -173,6 +193,8 @@ fn test_random_graph_rooted_check() -> Result<()> {
 
     let mut graph = MockGraph::new(&nodes);
 
+    // Compare the HNSW reachability check against an exhaustive traversal of the generated
+    // directed graph.
     let expected = is_rooted(&nodes)?;
     let actual = HnswUtil::is_rooted(&mut graph)?;
     assert_eq!(expected, actual);
@@ -191,6 +213,8 @@ fn is_rooted(nodes: &[Vec<Option<Vec<usize>>>]) -> Result<bool> {
 }
 
 fn is_rooted_with_level(nodes: &[Vec<Option<Vec<usize>>>], level: usize) -> Result<bool> {
+  // The highest level starts at node zero. Each lower level can start
+  // at every node present on the level above it.
   let entry_points: std::borrow::Cow<'_, [usize]> = if level == nodes.len() - 1 {
     std::borrow::Cow::Borrowed(&[0])
   } else {
@@ -215,6 +239,7 @@ fn is_rooted_with_level(nodes: &[Vec<Option<Vec<usize>>>], level: usize) -> Resu
       continue;
     }
 
+    // Traverse outgoing edges and count each reachable node only once.
     let mut stack = VecDeque::new();
     stack.push_back(entry_point);
 
@@ -246,6 +271,7 @@ fn level_size(nodes: &[Option<Vec<usize>>]) -> usize {
   count
 }
 
+/// A graph backed by explicit neighbor lists for testing graph traversal.
 pub struct MockGraph<'a> {
   nodes: &'a [Vec<Option<Vec<usize>>>],
   current_level: usize,

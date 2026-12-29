@@ -29,6 +29,8 @@ use crate::core::util::automation::run_automaton::RunAutomaton;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::sync::Arc;
 
+// TODO: Support two-phase matching and searches that do not need scores.
+// Could a ConjunctionDISI help internally?
 pub struct TermAutomatonScorer<PE, SS, N> {
   // The original EnumAndScorer values used to create this scorer. The matching queues refer to
   // these values by index; direct access is only exposed for explain purposes.
@@ -38,9 +40,9 @@ pub struct TermAutomatonScorer<PE, SS, N> {
   pos_queue: PositionQueue,
   run_automaton: RunAutomaton,
 
-  // We reuse this array to check for matches starting from an initial
-  // position; we increase pos_shift every time we move to a new possible
-  // start:
+  // Reuse the vector for matches starting at different positions. Index it
+  // relative to pos_shift and move the origin when no pending match needs
+  // the current position or the next one.
   positions: Vec<PosState>,
   pos_shift: i32,
 
@@ -92,6 +94,7 @@ where
     norms: Option<N>,
   ) -> Result<Self> {
     let mut cost = 0i64;
+    // Initialize the document ID queue by staging all subs on the initial document.
     for sub in &subs {
       cost = cost.saturating_add(sub.pos_enum.cost()?);
     }
@@ -188,6 +191,7 @@ where
     for &index in &self.subs_on_doc {
       self.pos_queue.add(index, &self.subs);
     }
+    // When a reader is available, also log the stored "id" field for this document.
     // println!("\ncount_matches: {} terms in doc={} any_term_id={}",
     //   self.subs_on_doc.len(), self.doc_id, self.any_term_id);
 
@@ -213,6 +217,7 @@ where
         self.positions.resize_with(new_len, PosState::new);
       }
 
+      // Resolve term_id through the query's id_to_term table to inspect the term as UTF-8.
       // println!("  term_id={} pos={} (count={} last_pos={}) pos_queue.size={} pos_shift={}",
       //   self.subs[index].term_id, pos, self.positions[(pos - self.pos_shift) as usize].count,
       //   last_pos, self.pos_queue.heap.len(), self.pos_shift);
@@ -223,7 +228,7 @@ where
         while last_pos < pos {
           let current_index = (last_pos - self.pos_shift) as usize;
           if self.positions[current_index].count == 0 && last_pos > start_last_pos {
-            // Petered out...
+            // No active states remain to carry across the gap.
             last_pos = pos;
             break;
           }
@@ -233,6 +238,7 @@ where
             let (left, right) = self.positions.split_at_mut(current_index + 1);
             (&left[current_index], &mut right[0])
           };
+          // Advance each state with an ANY arc one step from last_pos toward pos.
           for &state in &current.states[..current.count] {
             let state = self.run_automaton.step(state, self.any_term_id);
             if state != -1 {
@@ -247,8 +253,8 @@ where
       let current_index = (pos - self.pos_shift) as usize;
       let next_index = current_index + 1;
 
-      // If there are no pending matches at neither this position or the
-      // next position, then it's safe to shift back to positions[0]:
+      // If neither this position nor the next has pending matches, we can safely
+      // shift back to positions[0].
       if self.positions[current_index].count == 0 && self.positions[next_index].count == 0 {
         self.shift(pos);
       }
@@ -297,13 +303,15 @@ where
     }
 
     let limit = (last_pos + 1 - self.pos_shift) as usize;
-    // reset
+    // Clear the active counts through the last destination position for reuse on the next document.
     for position in &mut self.positions[..=limit] {
       position.count = 0;
     }
     Ok(())
   }
 
+  /// Returns the original postings iterators for explanations only. Matching and
+  /// scoring must follow the queues instead of using this accessor.
   pub(crate) fn original_subs_on_doc(&mut self) -> &mut [EnumAndScorer<PE>] {
     &mut self.subs
   }
@@ -389,6 +397,8 @@ where
     Self: 'a;
 
   fn score(&mut self) -> Result<f32> {
+    // TODO: Consider scoring with the frequencies of the individual terms that
+    // participated in matches in this document.
     let mut norm = 1i64;
     if let Some(norms) = &mut self.norms
       && norms.advance_exact(self.doc_id)?

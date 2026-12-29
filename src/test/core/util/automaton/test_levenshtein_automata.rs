@@ -45,6 +45,7 @@ fn test_lev2() -> Result<()> {
 }
 
 #[test]
+// Regression test for LUCENE-3094.
 fn test_no_wasted_states() -> Result<()> {
   let automaton = LevenshteinAutomata::new("abc", false)?
     .to_automaton(1)?
@@ -54,7 +55,8 @@ fn test_no_wasted_states() -> Result<()> {
 }
 
 impl TestLevenshteinAutomata {
-  /// Tests all possible characteristic vectors for some n This exhaustively tests the parametric transitions tables.
+  /// Exhaustively tests the parametric transition tables by trying every
+  /// characteristic vector for distance `n`.
   fn assert_char_vectors(n: usize) -> Result<()> {
     let k = 2 * n + 1;
     // use k + 2 as the exponent: the formula generates different transitions
@@ -91,6 +93,8 @@ impl TestLevenshteinAutomata {
       assert!(!Operations::has_dead_states_from_initial(&automata[n])?);
       assert!(!Operations::has_dead_states_from_initial(&tautomata[n])?);
 
+      // Increasing the maximum edit distance must preserve every previously
+      // accepted string, with and without transpositions.
       if n > 0 {
         let a1 = Operations::remove_dead_states(&automata[n - 1])?;
         let a2 = Operations::remove_dead_states(&automata[n])?;
@@ -108,10 +112,13 @@ impl TestLevenshteinAutomata {
         let a2 = Operations::remove_dead_states(&tautomata[n])?;
         assert!(AutomatonTestUtil::subset_of(&a1, &a2)?);
       }
+      // Allowing transpositions may add matches but must not remove any.
       let a1 = Operations::remove_dead_states(&automata[n])?;
       let a2 = Operations::remove_dead_states(&tautomata[n])?;
       assert!(AutomatonTestUtil::subset_of(&a1, &a2)?);
 
+      // At distance zero only the original string matches. For distance one,
+      // compare the entire language with a naive enumeration of edits.
       match n {
         0 => {
           let expected = Automata::make_string(s)?;
@@ -300,6 +307,8 @@ impl TestLevenshteinAutomata {
   fn get_distance(target: &str, other: &str) -> i32 {
     let sa: Vec<char> = target.chars().collect();
     let n = sa.len();
+    // As in the Apache Commons Lang edit-distance algorithm, keep just
+    // the previous row (p) and current row (d).
     let mut p = vec![0; n + 1];
     let mut d = vec![0; n + 1];
 
@@ -319,9 +328,11 @@ impl TestLevenshteinAutomata {
     }
 
     for j in 1..=m {
+      // Process one character of the second string per row.
       let t_j = other_chars[j - 1];
       d[0] = j as i32;
 
+      // Each column extends the prefix of the first string by one character.
       for i in 1..=n {
         let cost = if sa[i - 1] == t_j { 0 } else { 1 };
 
@@ -329,7 +340,7 @@ impl TestLevenshteinAutomata {
         d[i] = (d[i - 1] + 1).min(p[i] + 1).min(p[i - 1] + cost);
       }
 
-      // copy current distance counts to 'previous row' distance counts
+      // Reuse the old row as scratch for the next iteration.
       std::mem::swap(&mut p, &mut d);
     }
 
@@ -344,6 +355,7 @@ impl TestLevenshteinAutomata {
     let other_chars: Vec<char> = other.chars().collect();
     let m = other_chars.len();
 
+    // Keep the cost matrix so a transposition can look back two positions.
     let mut d = vec![vec![0; m + 1]; n + 1];
 
     if n == 0 || m == 0 {
@@ -362,6 +374,8 @@ impl TestLevenshteinAutomata {
       *value = j as i32;
     }
 
+    // For each character j of the second string, update the costs for successive prefixes i of
+    // the first string.
     for j in 1..=m {
       let t_j = other_chars[j - 1];
 
@@ -380,8 +394,7 @@ impl TestLevenshteinAutomata {
       }
     }
 
-    // our last action in the above loop was to switch d and p, so p now
-    // actually has the most recent cost counts
+    // The last matrix cell contains the cost for both complete strings.
     d[n][m].abs()
   }
 

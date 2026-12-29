@@ -17,10 +17,9 @@
 use crate::core::search::matches_iterator::MatchesIterator;
 use crate::core::util::error::lucene_error::Result;
 
-/// An extension of [`MatchesIterator`] so it can be treated as an
-/// [`IntervalIterator`](super::IntervalIterator).
-///
-/// This exposes gaps and width when constructing interval matches.
+/// Extends [`MatchesIterator`] with the gap and width information needed to
+/// treat matches as intervals. This lets a source wrap the matches in an
+/// [`IntervalIterator`](super::IntervalIterator) when constructing other matches.
 pub trait IntervalMatchesIterator: MatchesIterator {
   /// The number of top-level gaps inside the current match.
   /// See [`IntervalIterator::gaps`](super::IntervalIterator::gaps).

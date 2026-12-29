@@ -26,6 +26,10 @@ use crate::core::util::bits::Bits;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
+/// Looks up a unique primary key by segment, reusing term and postings iterators.
+/// Use one lookup per thread because each lookup mutates the cursors. A term
+/// must identify at most one document. If there are multiple matches, only
+/// the first one found is returned.
 pub struct PerThreadPKLookup<LR>
 where
   LR: LeafReader,
@@ -91,11 +95,13 @@ where
         .as_ref()
         .and_then(|key| prev_enum_indexes.get(key))
       {
+        // Reuse both iterators for a segment retained from the previous reader.
         (
           reusable_terms_enums.get_mut(*seg).and_then(Option::take),
           reusable_postings_enums.get_mut(*seg).and_then(Option::take),
         )
       } else if let Some(terms) = leaf_reader.terms(id_field_name)? {
+        // Initialize terms for a new segment and leave both iterators absent if it lacks the field.
         (Some(terms.iterator()?), None)
       } else {
         (None, None)

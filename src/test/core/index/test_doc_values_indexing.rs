@@ -71,6 +71,7 @@ use std::thread;
 #[allow(dead_code)] // for quick search
 struct TestDocValuesIndexing;
 
+// TODO: Cover deletes across multiple segments and concurrent indexing.
 #[test]
 fn test_add_indexes() -> Result<()> {
   let mut random = random();
@@ -142,11 +143,11 @@ fn test_multi_valued_doc_values_field() -> Result<()> {
   let mut doc = Document::new();
   doc.add(NumericDocValuesField::new("field", 17));
 
+  // Index the document with the configured values.
   w.add_document(&mut random, &mut doc)?;
 
   doc.add(NumericDocValuesField::new("field", 17));
-  // Index doc values are single-valued so we should not
-  // be able to add same field more than once:
+  // Adding a second numeric value under the same field name must fail when the document is indexed.
   let res = w.add_document(&mut random, doc);
   assert!(
     matches!(
@@ -183,8 +184,7 @@ fn test_different_typed_doc_values_field() -> Result<()> {
   doc.add(NumericDocValuesField::new("field", 17));
   w.add_document(&mut random, &mut doc)?;
 
-  // Index doc values are single-valued so we should not
-  // be able to add same field more than once:
+  // A document cannot supply another DocValues value for this single-valued field.
   doc.add(BinaryDocValuesField::new(
     "field",
     new_bytes_ref_from_string(&mut random, "blah")?,
@@ -224,8 +224,7 @@ fn test_different_typed_doc_values_field2() -> Result<()> {
   let mut doc = Document::new();
   doc.add(NumericDocValuesField::new("field", 17));
   w.add_document(&mut random, &mut doc)?;
-  // Index doc values are single-valued so we should not
-  // be able to add same field more than once:
+  // A document cannot supply another DocValues value for this single-valued field.
   doc.add(SortedDocValuesField::new(
     "field",
     new_bytes_ref_from_string(&mut random, "hello")?,
@@ -255,6 +254,7 @@ fn test_different_typed_doc_values_field2() -> Result<()> {
 
   Ok(())
 }
+// Exercise a length prefix split across two pages (LUCENE-3870).
 #[test]
 fn test_length_prefix_across_two_pages() -> Result<()> {
   let mut random = random();
@@ -335,13 +335,14 @@ fn test_doc_values_unstored() -> Result<()> {
     assert_eq!(i as i64, dv.long_value()?);
 
     let d = stored_fields.document(i)?;
-    // cannot use d.get("dv") due to another bug!
+    // Check the field itself. DocValues alone must not produce a stored field.
     assert!(d.get_field("dv").is_none());
     assert_eq!(&i.to_string(), d.get("docId")?.unwrap().as_ref());
   }
   writer.close()?;
   Ok(())
 }
+// Assign different DocValues types to one field in a single document.
 #[test]
 fn test_mixed_types_same_document() -> Result<()> {
   let mut random = random();
@@ -376,6 +377,7 @@ fn test_mixed_types_same_document() -> Result<()> {
 
   Ok(())
 }
+// Assign conflicting types to the same field in separate documents.
 #[test]
 fn test_mixed_types_different_documents() -> Result<()> {
   let mut random = random();
@@ -418,6 +420,7 @@ fn test_add_sorted_twice() -> Result<()> {
   let directory = new_directory_shared(&mut random)?;
 
   let mock = MockAnalyzer::new(&mut random);
+  // Use a plain writer so the fixture controls exactly which DocValues fields are present.
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, mock)?;
   iwc.set_merge_policy(new_log_merge_policy(&mut random)?);
   let iwriter = IndexWriter::new(directory.clone(), iwc)?;
@@ -458,6 +461,7 @@ fn test_add_binary_twice() -> Result<()> {
   let directory = new_directory_shared(&mut random)?;
 
   let mock = MockAnalyzer::new(&mut random);
+  // Use a plain writer so the fixture controls exactly which DocValues fields are present.
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, mock)?;
   iwc.set_merge_policy(new_log_merge_policy(&mut random)?);
   let iwriter = IndexWriter::new(directory.clone(), iwc)?;
@@ -499,6 +503,7 @@ fn test_add_numeric_twice() -> Result<()> {
 
   let directory = new_directory_shared(&mut random)?;
   let mock = MockAnalyzer::new(&mut random);
+  // Use a plain writer so the fixture controls exactly which DocValues fields are present.
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, mock)?;
   iwc.set_merge_policy(new_log_merge_policy(&mut random)?);
   let iwriter = IndexWriter::new(directory.clone(), iwc)?;
@@ -534,6 +539,7 @@ fn test_too_large_sorted_bytes() -> Result<()> {
 
   let directory = new_directory_shared(&mut random)?;
   let mock = MockAnalyzer::new(&mut random);
+  // Use a plain writer so the fixture controls exactly which DocValues fields are present.
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, mock)?;
   iwc.set_merge_policy(new_log_merge_policy(&mut random)?);
   let iwriter = IndexWriter::new(directory.clone(), iwc)?;
@@ -574,6 +580,7 @@ fn test_too_large_term_sorted_set_bytes() -> Result<()> {
 
   let directory = new_directory_shared(&mut random)?;
   let mock = MockAnalyzer::new(&mut random);
+  // Use a plain writer so the fixture controls exactly which DocValues fields are present.
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, mock)?;
   iwc.set_merge_policy(new_log_merge_policy(&mut random)?);
   let iwriter = IndexWriter::new(directory.clone(), iwc)?;
@@ -613,6 +620,7 @@ fn test_too_large_term_sorted_set_bytes() -> Result<()> {
 
   Ok(())
 }
+// Try conflicting types in different segments.
 #[test]
 fn test_mixed_types_different_segments() -> Result<()> {
   let mut random = random();
@@ -647,6 +655,7 @@ fn test_mixed_types_different_segments() -> Result<()> {
   Ok(())
 }
 
+// Change the type after deleting all documents.
 #[test]
 fn test_mixed_types_after_delete_all() -> Result<()> {
   let mut random = random();
@@ -671,6 +680,7 @@ fn test_mixed_types_after_delete_all() -> Result<()> {
   w.close()?;
   Ok(())
 }
+// Change the type after reopening the writer in create mode.
 #[test]
 fn test_mixed_types_after_reopen_create() -> Result<()> {
   let mut random = random();
@@ -767,9 +777,8 @@ fn test_mixed_types_after_reopen_append2() -> Result<()> {
   ));
 
   let res = w2.add_document(doc2);
-  // NOTE: this case follows a different code path inside
-  // DefaultIndexingChain/FieldInfos, because the field (foo)
-  // is first added without DocValues:
+  // The first occurrence of foo has no DocValues, so adding them later exercises the schema check
+  // for an existing field.
   assert!(
     matches!(
       res.as_ref().map_err(LuceneError::kind),
@@ -813,6 +822,7 @@ fn test_mixed_types_after_reopen_append3() -> Result<()> {
     new_bytes_ref_from_string(&mut random, "foo")?,
   ));
 
+  // This takes a different field-metadata path because the field was first added without DocValues.
   let res = w2.add_document(doc2);
   assert!(
     matches!(
@@ -830,6 +840,7 @@ fn test_mixed_types_after_reopen_append3() -> Result<()> {
 
   Ok(())
 }
+// Race two threads assigning different types to the same field.
 #[test]
 fn test_mixed_types_different_threads() -> Result<()> {
   let mut random = random();
@@ -872,6 +883,7 @@ fn test_mixed_types_different_threads() -> Result<()> {
         match res {
           Ok(_) => Ok(()),
           Err(error) if matches!(error.kind(), LuceneErrorKind::IllegalArgument(_)) => {
+            // Record the expected type conflict.
             hit_exc.store(true, Ordering::SeqCst);
             Ok(())
           },
@@ -897,6 +909,7 @@ fn test_mixed_types_different_threads() -> Result<()> {
   w.close()?;
   Ok(())
 }
+// Check type consistency when importing an index.
 #[test]
 fn test_mixed_types_via_add_indexes() -> Result<()> {
   let mut random = random();
@@ -1269,6 +1282,8 @@ fn test_type_change_via_add_indexes_ir_2() -> Result<()> {
 fn test_same_field_name_for_posting_and_doc_value() -> Result<()> {
   let mut random = random();
 
+  // Register the DocValues type globally even when the field already exists. Otherwise a later
+  // document could assign a different type (LUCENE-5192).
   let dir = new_directory_shared(&mut random)?;
   let mock = MockAnalyzer::new(&mut random);
   let conf = new_index_writer_config_with_analyzer(&mut random, mock)?;
@@ -1295,6 +1310,7 @@ fn test_same_field_name_for_posting_and_doc_value() -> Result<()> {
   Ok(())
 }
 
+// Exercise a document that fails before its DocValues are indexed (LUCENE-6049).
 #[test]
 fn test_exc_indexing_doc_before_doc_values() -> Result<()> {
   let mut random = random();

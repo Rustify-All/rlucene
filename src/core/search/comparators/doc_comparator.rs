@@ -60,6 +60,7 @@ impl FieldComparator for DocComparator {
   type V = i32;
 
   fn compare(&self, slot1: usize, slot2: usize) -> i32 {
+    // Nonnegative document IDs make this subtraction safe.
     self.doc_ids[slot1] - self.doc_ids[slot2]
   }
 
@@ -85,6 +86,7 @@ impl FieldComparator for DocComparator {
   where
     LR: LeafReader,
   {
+    // TODO: Consider translating the comparison bounds to leaf-local IDs once per segment.
     DocLeafComparator::new(context, self)
   }
 }
@@ -137,14 +139,14 @@ impl DocLeafComparator {
     }
 
     if comparator.bottom_value_set {
+      // The queue is full. Later document IDs cannot improve the ascending sort,
+      // so stop collecting this leaf. TopFieldCollector can also terminate early
+      // until all bulk scorers use the collector's competitive iterator.
       self.competitive_iterator = Some(DocComparatorIterator::new(
         DocComparatorCompetitiveIterator::B(EmptyDISI::default()),
       ));
     } else if comparator.top_value_set {
-      // since we've collected top N matches, we can early terminate
-      // Currently early termination on _doc is also implemented in TopFieldCollector, but this
-      // will be removed
-      // once all bulk scores uses collectors' iterators
+      // Skip to the paging boundary. A leaf ending before min_doc has no candidates.
       if self.doc_base + self.max_doc <= self.min_doc {
         self.competitive_iterator = Some(DocComparatorIterator::new(
           DocComparatorCompetitiveIterator::B(EmptyDISI::default()),
@@ -218,6 +220,7 @@ impl LeafFieldComparator for DocLeafComparator {
   where
     S: Scorable + ?Sized,
   {
+    // Recompute the competitive range for this leaf.
     self.update_iterator(comparator)?;
     Ok(())
   }

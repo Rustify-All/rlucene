@@ -56,8 +56,8 @@ where
   }
 }
 
-/// Used to create an output stream that returns an I/O error on fake disk
-/// full, track max disk space actually used, and maybe return random I/O errors.
+/// Wraps an index output to simulate a full disk, record peak storage usage
+/// and inject random I/O errors.
 pub(crate) struct MockIndexOutputWrapper<D>
 where
   D: Directory,
@@ -75,7 +75,7 @@ impl<D> MockIndexOutputWrapper<D>
 where
   D: Directory,
 {
-  /// Construct an empty output buffer.
+  /// Starts tracking a new output before its first write.
   pub(crate) fn new<T>(dir: MockDirectoryWrapper<D>, out: D::IndexOutput, name: T) -> Self
   where
     T: Into<Arc<str>>,
@@ -128,8 +128,7 @@ where
 
     dir.remove_index_output(handle_id, &handle.name);
     if dir.state.track_disk_usage.load(Ordering::SeqCst) {
-      // Now compute actual disk usage & track the maxUsedSize
-      // in the MockDirectoryWrapper:
+      // Update the peak using the actual disk usage after the output has closed.
       let size = dir.size_in_bytes()?;
       if size > dir.state.max_used_size.load(Ordering::SeqCst) {
         dir.state.max_used_size.store(size, Ordering::SeqCst);
@@ -150,7 +149,7 @@ where
   }
 
   fn check_crashed(&self) -> Result<()> {
-    // If crashed since we were opened, then don't write anything
+    // Reject writes if the directory has crashed since this output was opened.
     if self.dir.state.crashed.load(Ordering::SeqCst) {
       return Err(LuceneError::io_with_path(
         self.handle.name.as_ref(),
@@ -284,8 +283,7 @@ where
       .maybe_throw_deterministic_exception(FailurePoint::WriteOutput)?;
 
     if self.first {
-      // Maybe return a random error; only do this on the first write to a new
-      // file:
+      // Only the first write to a new file can trigger a random write error.
       self.first = false;
       self.dir.maybe_throw_io_exception(Some(&self.handle.name))?;
     }

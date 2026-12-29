@@ -39,6 +39,8 @@ fn test_growth() -> Result<()> {
   let mut current_size = 0;
   let mut copy_cost = 0;
 
+  // Grow one element past each capacity up to the maximum. The total copying cost should
+  // stay linear in the number of elements.
   while current_size != ArrayUtil::MAX_ARRAY_LENGTH {
     let next_size = ArrayUtil::oversize(1 + current_size, size_of::<usize>())?;
     assert!(next_size > current_size);
@@ -60,6 +62,7 @@ fn test_growth() -> Result<()> {
 
 #[test]
 fn test_max_size() -> Result<()> {
+  // Deliberately include zero and unusual element widths in the limit checks.
   for elem_size in 0..10 {
     assert_eq!(
       ArrayUtil::MAX_ARRAY_LENGTH,
@@ -198,6 +201,7 @@ fn test_intro_sort() -> Result<()> {
     a2.sort_by(|x, y| y.cmp(x)); // reverse order
     assert_eq!(a1, a2);
 
+    // Sort the descending result again in ascending order to exercise reverse-sorted input.
     ArrayUtil::intro_sort(&mut a1)?;
     a2.sort();
     assert_eq!(a1, a2);
@@ -216,8 +220,8 @@ where
   }
   array
 }
-// This is a test for LUCENE-3054 (which fails without the merge sort fall
-// back with stack overflow in most cases)
+// LUCENE-3054 exposed excessive recursion on inputs with many duplicate keys. Exercise introsort
+// on two-valued arrays. Its depth limit triggers a heap-sort fallback if needed.
 #[test]
 fn test_quick_to_heap_sort_fallback() -> Result<()> {
   let mut random = random();
@@ -249,8 +253,7 @@ fn test_tim_sort() -> Result<()> {
     ArrayUtil::tim_sort_with_comparator(&mut a1, ReverseOrder::new())?;
     a2.sort_by(|a, b| b.cmp(a));
     assert_eq!(a1, a2);
-    // reverse back, so we can test that completely backwards sorted
-    // array (worst case) is working:
+    // Re-sort the descending result in ascending order to test TimSort on reverse-sorted input.
     ArrayUtil::tim_sort(&mut a1)?;
     a2.sort();
     assert_eq!(a1, a2);
@@ -300,11 +303,8 @@ fn test_merge_sort_stability() -> Result<()> {
   let mut items = Vec::with_capacity(100);
 
   for i in 0..100 {
-    // half of the items have value but same order. The value of this
-    // items is sorted, so they should always be in order
-    // after sorting. The other half has defined order, but
-    // no (-1) value (they should appear after all above,
-    // when sorted).
+    // Give about half the items key zero and an increasing insertion number. The rest have
+    // positive keys and a marker of -1, so they sort after the equal-key group.
     let equal = random.random_bool(0.5);
     if equal {
       items.push(Item::new(i + 1, 0));
@@ -315,7 +315,7 @@ fn test_merge_sort_stability() -> Result<()> {
   if cfg!(feature = "test_log_verbose") {
     println!("Before: {:?}", items);
   }
-  // Replacing this with `ArrayUtil::quick_sort` should make the test fail.
+  // An unstable sort could reorder the equal keys and fail the insertion-order check.
   ArrayUtil::tim_sort(&mut items)?;
 
   if cfg!(feature = "test_log_verbose") {
@@ -326,6 +326,7 @@ fn test_merge_sort_stability() -> Result<()> {
 
   for item in &items[1..] {
     if item.order == 0 {
+      // Equal keys must retain their original insertion order.
       assert!(item.val > last.val);
     }
     assert!(item.order >= last.order);
@@ -340,11 +341,8 @@ fn test_tim_sort_stability() -> Result<()> {
   let mut items = Vec::with_capacity(100);
 
   for i in 0..100 {
-    // half of the items have value but same order. The value of this
-    // items is sorted, so they should always be in order
-    // after sorting. The other half has defined order, but
-    // no (-1) value (they should appear after all above,
-    // when sorted).
+    // Give about half the items key zero and an increasing insertion number. The rest have
+    // positive keys and a marker of -1, so they sort after the equal-key group.
     let equal = random.random_bool(0.5);
     if equal {
       items.push(Item::new(i + 1, 0)); // "equal" items
@@ -356,6 +354,7 @@ fn test_tim_sort_stability() -> Result<()> {
   if cfg!(feature = "test_log_verbose") {
     println!("Before: {:?}", items);
   }
+  // An unstable sort can reorder the equal keys and fail the insertion-order checks below.
   ArrayUtil::tim_sort(&mut items)?;
 
   if cfg!(feature = "test_log_verbose") {
@@ -366,7 +365,7 @@ fn test_tim_sort_stability() -> Result<()> {
 
   for item in &items[1..] {
     if item.order == 0 {
-      // order of "equal" items should be not mixed up
+      // Equal keys must retain their original insertion order.
       assert!(item.val > last.val, "Expected sorted value for equal items");
     }
     assert!(item.order >= last.order, "Expected sorted order");

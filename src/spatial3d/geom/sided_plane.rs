@@ -31,6 +31,8 @@ use std::ops::Deref;
 /// A check point selects the side by the sign of `A*x + B*y + C*z + D`.
 /// A zero value leaves the side ambiguous. Once a side has been chosen,
 /// points on the plane itself belong to both sides.
+///
+/// This API is experimental.
 #[derive(Clone, Copy, Debug)]
 pub struct SidedPlane {
   /// Boundary plane, including the normal and constant term.
@@ -392,6 +394,7 @@ impl Membership for SidedPlane {
   /// selected side.
   fn is_within(&self, x: f64, y: f64, z: f64) -> Result<bool> {
     let eval_result = self.evaluate_xyz(x, y, z);
+    // println!("{}", eval_result.abs());
     if eval_result.abs() < Vector::MINIMUM_RESOLUTION {
       return Ok(true);
     }

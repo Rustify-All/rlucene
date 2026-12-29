@@ -86,6 +86,7 @@ fn test_too_many_allocs() -> Result<()> {
     result.as_ref().map_err(LuceneError::kind),
     Err(LuceneErrorKind::NumberOverflow(_))
   ));
+  // The final attempt to allocate a block overflows the integer offset.
   assert!(pool.int_offset.wrapping_add(INT_BLOCK_SIZE) < pool.int_offset);
 
   Ok(())

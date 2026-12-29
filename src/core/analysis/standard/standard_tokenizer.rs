@@ -83,6 +83,7 @@ pub const TOKEN_TYPES: [&str; 8] = [
   "<EMOJI>",
 ];
 
+// This tokenizer produces term text, offsets, position increments and token types.
 const REQUIRED_ATTRIBUTES: &[AttributeKey] = &[
   AttributeKey::CharTerm,
   AttributeKey::Offset,
@@ -100,6 +101,7 @@ impl StandardTokenizer<Attributes> {
     Ok(Self::with_att(default_attribute()?))
   }
 
+  /// Creates a standard tokenizer using the supplied attributes.
   pub fn with_att(att: Attributes) -> Self {
     Self::with_attributes(att)
   }
@@ -123,6 +125,7 @@ impl StandardTokenizer<Attributes> {
 }
 
 impl<A: TokenStreamAttributes> StandardTokenizer<A> {
+  /// Creates the scanner and registers its required token attributes.
   pub fn with_attributes(mut att: A) -> Self {
     att.ensure_packed_token_attributes(REQUIRED_ATTRIBUTES);
     let tokenizer_base = TokenizerBase::new(att);
@@ -139,8 +142,8 @@ impl<A: TokenStreamAttributes> StandardTokenizer<A> {
   /// Sets the maximum allowed token length.
   ///
   /// Tokens longer than this value will be split at this length and emitted as
-  /// multiple tokens. To skip such large tokens instead, you can increase this
-  /// limit and then use `LengthFilter` to remove long tokens. The default value
+  /// multiple tokens. To discard long tokens, increase this limit and then
+  /// filter the resulting tokens by length. The default value
   /// is [`DEFAULT_MAX_TOKEN_LENGTH`].
   ///
   /// # Errors
@@ -164,7 +167,7 @@ impl<A: TokenStreamAttributes> StandardTokenizer<A> {
     }
     Ok(())
   }
-  /// Returns the current maximum token length
+  /// Returns the current maximum token length. See [`Self::set_max_token_length`].
   pub fn get_max_token_length(&self) -> usize {
     self.state.max_token_length
   }
@@ -201,6 +204,7 @@ impl StandardTokenizerState {
         return Ok(true);
       }
 
+      // A term skipped for being too long still contributes to the position increment.
       self.skipped_positions += 1;
     }
   }
@@ -208,10 +212,13 @@ impl StandardTokenizerState {
   #[inline]
   fn finish<A: AttributeSource>(&self, input: &ReaderEnum, att: &mut A) -> Result<()> {
     att.end_attributes();
+    // Set the final offset.
     let final_offset =
       input.correct_offset(self.scanner.yychar() + self.scanner.match_length_units as i32);
     att.set_offset(final_offset, final_offset)?;
+    // Account for any tokens skipped at the end of the stream.
     let position_increment = att.get_position_increment()?;
+    // Include positions skipped after the final emitted token.
     att.set_position_increment(position_increment + self.skipped_positions)
   }
 }

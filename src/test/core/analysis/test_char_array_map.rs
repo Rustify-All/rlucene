@@ -46,6 +46,7 @@ where
     let o1 = cmap.put(&key, val);
     let o2 = hmap.insert(hmap_key, val);
     assert_eq!(o1, o2, "put return value mismatch");
+    // Insert the same key again through the string API.
     assert_eq!(
       val,
       cmap.put_str(&key_str, val).unwrap(),
@@ -68,6 +69,7 @@ where
 #[test]
 fn test_char_array_map() {
   let mut random = random();
+  // Increase the multiplier for more randomized coverage.
   let num = 5 * random_multiplier();
   for i in 0..num {
     do_random(&mut random, i, false);
@@ -97,8 +99,9 @@ fn test_put_all_variants() {
 }
 #[test]
 fn test_methods() {
-  // TODO
+  // TODO: Cover the map operations, including the restriction that key views cannot add keys.
 }
+// TODO: Split the original sequence of operations into smaller independent tests.
 #[test]
 fn test_modify_on_unmodifiable() -> crate::core::util::error::lucene_error::Result<()> {
   test_not_required_in_rust_lucene!();

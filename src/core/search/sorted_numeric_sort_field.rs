@@ -65,6 +65,7 @@ use std::hash::{Hash, Hasher};
 /// See also: [`SortedNumericSelector`]
 #[derive(Clone)]
 pub struct SortedNumericSortField {
+  /// Selects the representative value of a document with multiple values.
   selector: SortedNumericSelectorType,
   pub(crate) base: SortField,
   pub(crate) type_: SortFieldType,
@@ -143,6 +144,7 @@ impl SortedNumericSortField {
     }
   }
 
+  /// Returns the numeric type used by this sort.
   pub fn get_numeric_type(&self) -> SortFieldType {
     self.type_
   }
@@ -378,6 +380,7 @@ impl Hash for SortedNumericSortField {
   }
 }
 
+/// Reads and writes the sort configuration for [`SortedNumericSortField`].
 pub struct NumericProvider;
 impl NumericProvider {
   /// The name this Provider is registered under.

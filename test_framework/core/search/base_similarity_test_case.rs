@@ -41,12 +41,12 @@ pub trait BaseSimilarityTestCase {
   where
     R: Rng + ?Sized,
   {
-    // lower bound of tokens in the collection (you produced this norm somehow)
+    // The collection must contain enough tokens to account for the sampled norm.
     let lower_bound = if norm == 0 {
-      // norms are omitted, but there must have been at least one token to produce that norm
+      // With norms omitted, allow at least one token for the matching document.
       1i64
     } else {
-      // minimum value that would decode to such a norm
+      // Decode the smallest length represented by this norm byte.
       SmallFloat::byte4_to_int(norm as u8)? as i64
     };
 
@@ -72,7 +72,7 @@ pub trait BaseSimilarityTestCase {
         TestUtil::next_long(random, 100_000, MAXDOC_FORTESTING)
       },
       _ => {
-        // yuge collection
+        // Largest collection tested.
         MAXDOC_FORTESTING
       },
     };
@@ -141,6 +141,7 @@ pub trait BaseSimilarityTestCase {
       sum_doc_freq,
     )
   }
+  /// Generates a random term whose statistics fit within the corpus bounds.
   fn new_term<R>(random: &mut R, corpus: &CollectionStatistics) -> Result<TermStatistics>
   where
     R: Rng + ?Sized,
@@ -208,7 +209,7 @@ pub trait BaseSimilarityTestCase {
     assert!(!max_score.is_nan(), "maxScore is NaN");
 
     let score = scorer.score(freq, norm.into());
-    // check that score isn't infinite or negative
+    // Check for NaN and infinity. The nonnegative-score assertion below is disabled.
     assert!(score.is_finite(), "infinite/NaN score: {score}");
     // if !similarity.is_indri_dirichlet() {
     //     assert!(score >= 0.0, "negative score: {score}");
@@ -238,22 +239,27 @@ pub trait BaseSimilarityTestCase {
       CheckHits::verify_explanation("<test query>", 0, score, true, &explanation)?;
     }
 
+    // With the norm fixed, reducing frequency must not increase the score.
     let prev_freq = if random.random_bool(0.5)
       && freq == (freq as i32) as f32
       && freq > 1.0
       && term[0].get_doc_freq() > 1
     {
+      // For integral frequencies, also try taking away one occurrence.
       freq - 1.0
     } else {
+      // Fractional frequencies such as sloppy phrase frequencies use the previous float.
       freq.next_down()
     };
 
     let prev_score = scorer.score(prev_freq, norm as i64);
+    // The score must remain finite at the lower frequency.
     assert!(prev_score.is_finite());
     // if !similarity.is_indri_dirichlet() {
     //     assert!(prev_score >= 0.0);
     // }
 
+    // The explanation must still reproduce the score at the lower frequency.
     let prev_explanation = scorer.explain(
       Explanation::match_no_details(prev_freq, "freq, occurrences of term within document"),
       norm as i64,
@@ -288,11 +294,13 @@ pub trait BaseSimilarityTestCase {
     // as docs get shorter]
     if norm > 1 {
       let prev_norm_score = scorer.score(freq, (norm - 1) as i64);
+      // Check that the score for the shorter document is finite.
       assert!(prev_norm_score.is_finite());
       // if !similarity.is_indri_dirichlet() {
       //     assert!(prev_norm_score >= 0.0);
       // }
 
+      // Verify the explanation independently for the preceding norm.
       let prev_norm_explanation = scorer.explain(
         Explanation::match_no_details(freq, "freq, occurrences of term within document"),
         norm as i64 - 1,
@@ -343,11 +351,13 @@ pub trait BaseSimilarityTestCase {
       let prev_term_scorer = similarity.scorer(boost, corpus, prev_term.as_slice())?;
 
       let prev_term_score = prev_term_scorer.score(freq, norm.into());
+      // Check that the score for the rarer term is finite.
       assert!(prev_term_score.is_finite());
       // if !similarity.is_indri_dirichlet() {
       //     assert!(prev_term_score >= 0.0);
       // }
 
+      // Check that the explanation uses the new term statistics too.
       let prev_term_explanation = prev_term_scorer.explain(
         Explanation::match_no_details(freq, "freq, occurrences of term within document"),
         norm.into(),
@@ -385,6 +395,7 @@ pub trait BaseSimilarityTestCase {
     Ok(())
   }
   type Similarity: Similarity;
+  /// Returns a similarity with parameters randomized within their valid ranges.
   fn get_similarity<R>(&self, random: &mut R) -> Result<Self::Similarity>
   where
     R: Rng + ?Sized;
@@ -413,9 +424,11 @@ pub trait BaseSimilarityTestCase {
     let iterations = at_least(random, 1);
 
     for _i in 0..iterations {
+      // Draw fresh similarity parameters on each pass.
       let similarity = self.get_similarity(random)?;
 
       for _j in 0..3 {
+        // Exercise every nonzero norm byte.
         for k in 1..256 {
           let corpus = Self::new_corpus(random, k)?;
           for _ in 0..10 {
@@ -435,6 +448,7 @@ pub trait BaseSimilarityTestCase {
 
               if random.random_bool(0.5) {
                 // integer freq
+                // Sample both legal extremes and an arbitrary integral frequency in between.
                 match random.random_range(0..3) {
                   0 => 1.0,
                   1 => upper_bound as f32,
@@ -442,6 +456,7 @@ pub trait BaseSimilarityTestCase {
                 }
               } else {
                 // float freq
+                // Try the smallest positive float as well as a random fractional frequency.
                 let mut freq_candidate: f32 = match random.random_range(0..2) {
                   0 => BitUtil::F32_MIN_VALUE,
                   _ => {
@@ -465,6 +480,8 @@ pub trait BaseSimilarityTestCase {
             // definitely possible)
             // for now, we just want to detect overflow where its a real bug/hazard in the
             // computation with reasonable inputs.
+            // Exercise zero, a tiny boost, the identity boost used specially in some
+            // explanations, the test maximum and a random value. These are test bounds only.
             let boost: f32 = match random.random_range(0..5) {
               0 => 0.0,
               1 => BitUtil::F32_MIN_VALUE,

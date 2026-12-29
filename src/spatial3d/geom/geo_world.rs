@@ -46,6 +46,8 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 
 /// Bounding box including the entire world.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct GeoWorld {
   base: BasePlanetObject,
@@ -64,7 +66,7 @@ impl GeoWorld {
     Self { base, origin_point }
   }
 
-  /// Constructor for deserialization.
+  /// Reconstructs the whole surface of `planet_model` without consuming any bytes.
   pub fn read<R: Read + ?Sized>(
     planet_model: Arc<PlanetModel>,
     _input_stream: &mut R,

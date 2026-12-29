@@ -29,7 +29,9 @@ use crate::core::util::hnsw::blocking_float_heap::BlockingFloatHeap;
 /// concurrency is supported, the [`BlockingFloatHeap`] is used to track the global top scores
 /// collected across all leaves.
 pub struct TopKnnCollectorManager {
+  // Number of nearest neighbors requested across leaves.
   k: usize,
+  // Store the best scores across leaves in a shared heap only when there are multiple leaves.
   global_score_queue: Option<BlockingFloatHeap>,
 }
 impl TopKnnCollectorManager {

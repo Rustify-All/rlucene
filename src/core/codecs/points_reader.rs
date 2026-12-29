@@ -20,7 +20,7 @@ use crate::core::index::point_values::PointValues;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
-/// Abstract API to visit point values.
+/// Experimental trait for visiting indexed point values.
 pub trait PointsReader: CloseableRef {
   /// Checks consistency of this reader.
   ///
@@ -29,6 +29,8 @@ pub trait PointsReader: CloseableRef {
   fn check_integrity(&self) -> Result<()>;
 
   type PointValuesType: PointValues;
+  /// Returns the point values for `field`. The field metadata must indicate
+  /// that points are indexed. Behavior for other fields is unspecified.
   fn get_values(&self, field: &str) -> Result<Option<Self::PointValuesType>>;
 
   /// Whether this is a Lucene90 points reader whose leaves are sorted in the
@@ -37,10 +39,9 @@ pub trait PointsReader: CloseableRef {
     false
   }
 
-  /// Returns an instance optimized for merging. This instance may only be
-  /// cloned
-  /// # Note
-  /// Returning None means returning itself.
+  /// Returns a reader optimized for merging. Only the thread that acquires
+  /// this reader may use it. The default, `Ok(None)`, tells the caller to
+  /// keep using the original reader.
   fn get_merge_instance(&self) -> Result<Option<Self>>
   where
     Self: Sized,

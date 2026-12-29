@@ -49,6 +49,7 @@ use std::sync::Arc;
 
 const FIELD: &str = "field";
 
+/// Tests `SpanMultiTermQueryWrapper` with wildcard, prefix, and fuzzy queries.
 struct TestSpanMultiTermQueryWrapper {
   directory: Arc<DirEnum>,
   reader: DefaultCRReaderShared,
@@ -146,7 +147,8 @@ fn test_fuzzy2() -> Result<()> {
 #[test]
 fn test_no_such_multi_terms_in_near() -> Result<()> {
   let test = TestSpanMultiTermQueryWrapper::set_up()?;
-  // Check that a multi-term query with no matching terms can be searched successfully.
+  // An empty expansion must yield no matches for the near query without
+  // failing when the clause returns no spans.
   let fuzzy_no_such = FuzzyQuery::with_options(Term::from_text(FIELD, "noSuch"), 1, 0, 1, false)?;
   let span_no_such: SpanQueryEnum = SpanMultiTermQueryWrapper::new(fuzzy_no_such).into();
   let term: SpanQueryEnum = SpanTermQuery::new(Term::from_text(FIELD, "brown")).into();
@@ -184,7 +186,8 @@ fn test_no_such_multi_terms_in_near() -> Result<()> {
 #[test]
 fn test_no_such_multi_terms_in_not_near() -> Result<()> {
   let test = TestSpanMultiTermQueryWrapper::set_up()?;
-  // Multi-term queries without matching terms still retain their field in a `SpanNotQuery`.
+  // An empty expansion in either clause of SpanNotQuery must not trigger a
+  // field mismatch error.
   let fuzzy_no_such = FuzzyQuery::with_options(Term::from_text(FIELD, "noSuch"), 1, 0, 1, false)?;
   let span_no_such: SpanQueryEnum = SpanMultiTermQueryWrapper::new(fuzzy_no_such).into();
   let term: SpanQueryEnum = SpanTermQuery::new(Term::from_text(FIELD, "brown")).into();
@@ -219,7 +222,8 @@ fn test_no_such_multi_terms_in_not_near() -> Result<()> {
 #[test]
 fn test_no_such_multi_terms_in_or() -> Result<()> {
   let test = TestSpanMultiTermQueryWrapper::set_up()?;
-  // Check that a multi-term query with no matching terms can be searched successfully.
+  // Ignore an empty expansion and keep hits from the other OR clause.
+  // A missing spans iterator must not cause a failure.
   let fuzzy_no_such = FuzzyQuery::with_options(Term::from_text(FIELD, "noSuch"), 1, 0, 1, false)?;
   let span_no_such: SpanQueryEnum = SpanMultiTermQueryWrapper::new(fuzzy_no_such).into();
   let term: SpanQueryEnum = SpanTermQuery::new(Term::from_text(FIELD, "brown")).into();
@@ -256,7 +260,7 @@ fn test_no_such_multi_terms_in_or() -> Result<()> {
 #[test]
 fn test_no_such_multi_terms_in_span_first() -> Result<()> {
   let test = TestSpanMultiTermQueryWrapper::set_up()?;
-  // This hasn't been a problem.
+  // SpanFirstQuery has historically handled empty expansions correctly.
   let fuzzy_no_such = FuzzyQuery::with_options(Term::from_text(FIELD, "noSuch"), 1, 0, 1, false)?;
   let span_no_such = SpanMultiTermQueryWrapper::new(fuzzy_no_such);
   let span_first = SpanFirstQuery::new(span_no_such.into(), 10);

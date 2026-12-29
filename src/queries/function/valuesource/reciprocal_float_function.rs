@@ -31,17 +31,19 @@ use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use std::fmt::{self, Display};
 use std::hash::{Hash, Hasher};
 
-/// Computes `f(x) = a / (m * x + b)` from the float value of a field or function.
+/// Computes `f(x) = a / (m * x + b)` from the float value that a [`ValueSource`]
+/// supplies for a field or function.
 ///
-/// When `a` and `b` are equal and `x >= 0`, the maximum value is 1 and the
+/// For positive `m`, equal positive `a` and `b`, and `x >= 0`, the maximum is 1 and the
 /// value drops as `x` increases. Increasing `a` and `b` together flattens the curve.
 ///
 /// This is useful for boosting recent documents. For example,
-/// `recip(ms(NOW,mydatefield),3.16e-11,1,1)` converts milliseconds to years.
-/// A recent date scores close to 1, a date one year ago scores about 1/2,
-/// and a date two years ago scores about 1/3.
+/// `recip(ms(NOW,mydatefield),3.16e-11,1,1)` scales an age in milliseconds
+/// to years because a year contains about `3.16e10` milliseconds. A recent
+/// date scores close to `1/(0+1) = 1`, a date one year ago scores about
+/// `1/(1+1) = 1/2`, and a date two years ago scores about `1/(2+1) = 1/3`.
 ///
-/// See also `FunctionQuery`.
+/// See also [`FunctionQuery`](crate::queries::function::function_query::FunctionQuery).
 #[derive(Clone, Debug)]
 pub struct ReciprocalFloatFunction {
   source: Box<ValueSourceEnum>,
@@ -203,7 +205,7 @@ impl Hash for ReciprocalFloatFunction {
 
 impl PartialEq for ReciprocalFloatFunction {
   fn eq(&self, other: &Self) -> bool {
-    // Keep Eq reflexive for NaN and use Java's primitive == for distinct sources.
+    // Keep Eq reflexive for NaN and use floating-point equality for distinct sources.
     std::ptr::eq(self, other)
       || (self.m == other.m
         && self.a == other.a

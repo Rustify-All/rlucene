@@ -166,6 +166,7 @@ fn test_pre_assigned_shard_index() -> Result<()> {
   let mut num_hits_total = 0usize;
 
   for i in 0..num_top_docs {
+    // Give hits their shard IDs before shuffling the input list.
     let shard_index = i as i32;
     let num_hits = 1 + random.random_range(0..10);
     num_hits_total += num_hits;
@@ -187,10 +188,12 @@ fn test_pre_assigned_shard_index() -> Result<()> {
     shard_result_mapping.insert(shard_index, shard_top_docs);
   }
 
+  // Break the correspondence between shard IDs and positions in the merge input.
   top_docs.shuffle(&mut random);
   let from = random.random_range(0..(num_hits_total - 1));
   let size = 1 + random.random_range(0..(num_hits_total - from));
 
+  // The merged hits must retain their original shard IDs.
   let merge = top_docs::merge_top_docs_with_start(from, size, &top_docs)?;
   assert!(!merge.score_docs.is_empty());
   for score_doc in &merge.score_docs {
@@ -205,6 +208,7 @@ fn test_pre_assigned_shard_index() -> Result<()> {
     assert!(found);
   }
 
+  // Another permutation must produce the same page, including ties.
   top_docs.shuffle(&mut random);
   let merge2 = top_docs::merge_top_docs_with_start(from, size, top_docs)?;
   assert_eq!(merge.score_docs, merge2.score_docs);
@@ -297,6 +301,7 @@ fn test_sort(use_from: bool) -> Result<()> {
     ))
     .into();
 
+    // TODO: Include custom field comparators in the merge tests.
     let sort = if random.random_range(0..10) == 4 {
       // Sort by score.
       None

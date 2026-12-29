@@ -68,6 +68,8 @@ where
   DVF: DocValuesFormat,
 {
   fn get_name(&self) -> &str {
+    // Keep the delegate's format name on disk so readers can open the index
+    // without registering this test wrapper as a separate format.
     self.delegate.get_name()
   }
 

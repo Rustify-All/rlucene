@@ -23,5 +23,7 @@ struct TestFilterWeight;
 #[test]
 #[ignore = "Java-only: method override declarations are inspected through Java reflection"]
 fn test_declared_methods_overridden() -> Result<()> {
+  // A weight wrapper may need custom bulk scoring. The reflection check for an unconditional
+  // forwarding implementation has no counterpart in Rust.
   test_not_required_in_rust_lucene!();
 }

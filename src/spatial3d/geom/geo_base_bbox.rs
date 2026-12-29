@@ -19,4 +19,6 @@ use crate::spatial3d::geom::geo_bbox::GeoBBox;
 
 /// Bounding boxes that share the area relationship and outside distance
 /// calculations and provide their own angular expansion.
+///
+/// This is an internal implementation detail of Geo3D.
 pub trait GeoBaseBBox: GeoBaseAreaShape + GeoBBox {}

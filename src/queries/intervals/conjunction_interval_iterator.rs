@@ -29,7 +29,7 @@ impl<P: PostingsEnum> ConjunctionIntervalIterator<P> {
         "Cannot make a ConjunctionDISI of less than 2 iterators",
       ));
     }
-    // ConjunctionUtils.intersectIterators. The approximation owns the same
+    // Intersect the document iterators. The approximation owns the same
     // sub-iterators used for positions and keeps them in source order.
     let ConjunctionDISIEnum::A(approximation) = ConjunctionDISI::create_conjunction(sub_iterators)?
     else {
@@ -48,9 +48,9 @@ impl<P: PostingsEnum> ConjunctionIntervalIterator<P> {
   }
 }
 
-// The Java base invokes the concrete iterator's reset only after a successful
-// document advance. Implement the inherited methods on each concrete Rust type.
-// The optional parent supplies the reset inherited from FilteringIntervalIterator.
+// Reset the position iterator only after a successful document advance.
+// Generate these methods for each concrete iterator. An optional embedded
+// FilteringIntervalIterator can supply the reset operation.
 macro_rules! impl_conjunction_doc_iterator {
   ($iterator:ident $(, $parent:ident)?) => {
     impl<P> DocIdSetIteratorExtensions for $iterator<P> {}

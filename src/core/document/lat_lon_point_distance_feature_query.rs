@@ -296,6 +296,7 @@ where
   {
     let query = self.parent_query.as_ref();
     let reader = context.reader();
+    // There are no indexed points for this field in this segment.
     if reader.get_point_values(&query.field)?.is_none() {
       return Ok(None);
     }
@@ -459,7 +460,7 @@ impl<PV, ND> DistanceScorer<PV, ND> {
     debug_assert!(self.score_with_distance(0.0) >= min_score);
 
     if self.score_with_distance(previous_max_distance) >= min_score {
-      // min_score did not decrease enough to require an update to the max distance
+      // The minimum score has not increased enough to shrink the search radius.
       return previous_max_distance;
     }
 
@@ -468,6 +469,7 @@ impl<PV, ND> DistanceScorer<PV, ND> {
     let mut min = 0.0f64;
     let mut max = previous_max_distance;
 
+    // The score at min is at least min_score, while the score at max is below it.
     while max - min > 1.0 {
       let mid = (min + max) / 2.0;
       let score = self.score_with_distance(mid);
@@ -524,10 +526,13 @@ where
 
     let previous_max_distance = self.max_distance;
     self.max_distance = self.compute_max_distance(min_score, self.max_distance);
+    // A tighter score threshold may still produce the same distance bound.
     if self.max_distance == previous_max_distance {
       return Ok(());
     }
 
+    // Use an enclosing box for a cheaper candidate filter. The scorer still computes exact
+    // distances for the surviving documents.
     let box_ = Rectangle::from_point_distance(
       self.query_meta.origin_lat,
       self.query_meta.origin_lon,
@@ -552,6 +557,9 @@ where
     );
 
     let current_query_cost = self.lead_cost.min(self.disi.cost()?);
+    // Rebuild the iterator only if the box is estimated to visit fewer than one eighth of the
+    // cheaper current traversal.
+    // TODO: Check whether eight is the best factor for this trade-off.
     let threshold = ((current_query_cost as u64) >> 3) as i64;
     if is_estimated_point_count_greater_than_or_equal_to(
       &visitor,
@@ -576,6 +584,8 @@ where
   PV: PointValues,
 {
   fn doc_id(&self) -> i32 {
+    // Delegate to the current iterator because a higher competitive score can replace it during
+    // collection.
     DocIdSetIterator::doc_id(&self.disi)
   }
   fn next_doc(&mut self) -> Result<i32> {
@@ -715,6 +725,7 @@ impl IntersectVisitor for DistanceScorerIntersectVisitor {
   }
 
   fn visit(&mut self, doc_id: i32) -> Result<()> {
+    // Ignore documents the scorer already visited or skipped.
     if doc_id > self.doc {
       self.result.add_doc(doc_id)?;
     }
@@ -722,16 +733,19 @@ impl IntersectVisitor for DistanceScorerIntersectVisitor {
   }
 
   fn visit_with_packed_value(&mut self, doc_id: i32, packed_value: &[u8]) -> Result<()> {
+    // Rebuilding the candidate set must never move the scorer backwards.
     if doc_id <= self.doc {
       return Ok(());
     }
 
     let lat = NumericUtils::sortable_bytes_to_int(packed_value, 0);
+    // Reject by latitude before decoding longitude.
     if lat > self.max_lat || lat < self.min_lat {
       return Ok(());
     }
 
     let lon = NumericUtils::sortable_bytes_to_int(packed_value, LatLonPoint::BYTES);
+    // For a box crossing the dateline, the gap between the endpoints lies outside the box.
     if self.cross_dateline {
       if lon < self.min_lon && lon > self.max_lon {
         return Ok(());
@@ -782,6 +796,8 @@ pub struct DocIdSetIteratorImpl<ND> {
 impl<ND> DocIdSetIteratorImpl<ND> {
   fn new(it: ND) -> Self {
     Self {
+      // Start on DocValues to visit every document with a value. A competitive bound may later
+      // supply a narrower iterator.
       it: None,
       doc_values: it,
       doc: -1,
@@ -919,6 +935,8 @@ where
   if count == 1 {
     return Ok(value);
   }
+  // Compare haversine sort keys to select the nearest point without evaluating asin for every
+  // value.
   let mut distance = get_distance_key_from_encoded(value, origin_lat, origin_lon);
   for _ in 1..count {
     let next_value = multi_doc_values.next_value()?;

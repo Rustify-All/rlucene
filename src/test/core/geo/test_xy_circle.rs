@@ -22,6 +22,7 @@ use crate::test_framework::core::util::lucene_test_case::random;
 #[allow(dead_code)] // for quick search
 struct TestXYCircle;
 
+/// Rejects NaN coordinates.
 #[test]
 fn test_nan() {
   let err = XYCircle::new(f32::NAN, 45.23, 35.5);
@@ -43,6 +44,7 @@ fn test_nan() {
   }
 }
 
+/// Rejects positive infinite coordinates.
 #[test]
 fn test_positive_inf() {
   let err = XYCircle::new(f32::INFINITY, 45.23, 35.5);
@@ -64,6 +66,7 @@ fn test_positive_inf() {
   }
 }
 
+/// Rejects negative infinite coordinates.
 #[test]
 fn test_negative_inf() {
   let err = XYCircle::new(f32::NEG_INFINITY, 45.23, 35.5);
@@ -85,6 +88,7 @@ fn test_negative_inf() {
   }
 }
 
+/// Rejects a negative radius.
 #[test]
 fn test_negative_radius() {
   let err = XYCircle::new(43.5, 45.23, -1000.0);
@@ -101,6 +105,7 @@ fn test_negative_radius() {
   }
 }
 
+/// Rejects an infinite radius.
 #[test]
 fn test_infinite_radius() {
   let err = XYCircle::new(43.5, 45.23, f32::INFINITY);
@@ -117,6 +122,7 @@ fn test_infinite_radius() {
   }
 }
 
+/// Checks equality and hash consistency for copies and distinct geometries.
 #[test]
 fn test_equals_and_hash_code() -> Result<()> {
   let mut rng = random();

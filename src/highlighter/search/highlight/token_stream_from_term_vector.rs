@@ -30,32 +30,42 @@ use crate::core::util::sortable_bytes_ref_array::SortableBytesRefArray;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-/// A token stream created from a term vector field with positions or offsets, or both.
-/// Register the payload attribute before the first call to `increment_token` if payloads
-/// are wanted. Resetting the stream is efficient and requires no caching wrapper.
+/// A [`TokenStream`] created from a term vector field with positions or offsets, or both.
+/// Register [`AttributeKey::Payload`] before the first call to
+/// [`increment_token`](TokenStream::increment_token) if payloads are wanted.
+/// Having payloads in the vector does not register the attribute. The first call
+/// checks whether the consumer requested it and skips loading payloads otherwise.
+/// [`reset`](TokenStream::reset) is efficient and requires no caching wrapper.
 ///
 /// The implementation indexes tokens by position. It assumes there are no massive gaps
 /// and few tokens per position, since inserting into each sorted linked list takes
 /// O(N²) time in total. Without positions, start offsets divided by eight temporarily
 /// stand in for positions. Tokens with equal start offsets share a final position,
 /// and tokens at different offsets are adjacent.
+///
+/// # Internal
+/// This API is for internal use.
 pub struct TokenStreamFromTermVector<T> {
   vector: Arc<T>,
+  // Offset and payload attributes are optional.
   attributes: Attributes,
   max_start_offset: i32,
   has_offsets: bool,
+  // Shared storage for term text.
   term_chars_builder: Vec<char>,
+  // Only used when the payload attribute is present.
   payloads_bytes_ref_array: Option<BytesRefArray>,
   // Links are indices into the token array, with -1 denoting the end of a list.
   tokens: Vec<TokenLL>,
-  first_token: i32,
+  first_token: i32, // Head of the linked list.
   increment_token: i32,
-  initialized: bool,
+  initialized: bool, // Initialized lazily.
 }
 
 impl<T: Terms> TokenStreamFromTermVector<T> {
-  /// Un-inversion is delayed until the first call to `increment_token`.
-  /// Tokens starting beyond `max_start_offset` are excluded. Use -1 for no limit.
+  /// Creates a stream from `vector`, which must supply positions, offsets or both.
+  /// Un-inversion is delayed until the first call to [`increment_token`](TokenStream::increment_token).
+  /// Tokens starting beyond `max_start_offset` are excluded. Use `-1` for no limit.
   pub fn new(vector: T, max_start_offset: i32) -> Result<Self> {
     let max_start_offset = if max_start_offset < 0 {
       i32::MAX
@@ -70,7 +80,7 @@ impl<T: Terms> TokenStreamFromTermVector<T> {
     debug_assert!(vector.has_freqs());
     let mut attributes = Attributes::new();
     // The test framework's default packed token also binds Payload. Here the
-    // consumer must be able to request it independently, just as in Java.
+    // consumer must be able to request it independently.
     attributes.ensure_packed_interfaces(
       &[AttributeKey::CharTerm, AttributeKey::PositionIncrement],
       &[
@@ -106,7 +116,7 @@ impl<T: Terms> TokenStreamFromTermVector<T> {
     Arc::clone(&self.vector)
   }
 
-  // Java's reset is implemented in the TokenStream trait block below.
+  // The TokenStream implementation below handles reset.
   // Delay initialization so we can see which attributes the consumer wants,
   // particularly payloads.
   fn init(&mut self) -> Result<()> {
@@ -121,7 +131,7 @@ impl<T: Terms> TokenStreamFromTermVector<T> {
       self.payloads_bytes_ref_array = Some(BytesRefArray::new(new_counter(true).into())?);
     }
 
-    // Seven is an overestimate of the average term length.
+    // Store term data here. Seven is an overestimate of the average term length.
     self.term_chars_builder = Vec::with_capacity(self.vector.size()?.max(0) as usize * 7);
 
     // Step 1. Iterate over the terms, placing each token in an array by position.
@@ -129,11 +139,15 @@ impl<T: Terms> TokenStreamFromTermVector<T> {
     let mut last_position = -1;
     let mut terms_enum = self.vector.iterator()?;
     let mut dp_enum = None;
+    // let mut sum_freq = 0;
     loop {
       let Some(term_bytes_ref) = terms_enum.next()? else {
         break;
       };
-      // Decode into the shared character buffer without an intermediate string.
+      // Decode UTF-8 directly into the shared character buffer, avoiding the temporary
+      // UTF-16 conversion buffer and the String that utf8_to_string would allocate.
+      // If term vectors supported seeking by ordinal, we could keep just the ordinal
+      // and look up the term on demand.
       let term_chars_off = self.term_chars_builder.len();
       self
         .term_chars_builder
@@ -141,8 +155,10 @@ impl<T: Terms> TokenStreamFromTermVector<T> {
       let term_chars_len = self.term_chars_builder.len() - term_chars_off;
       drop(term_bytes_ref);
       let mut postings = terms_enum.postings_with_flags(dp_enum, i32::from(dp_enum_flags))?;
+      // TokenSources is expected to have checked the available vector features.
       postings.next_doc()?;
       let freq = postings.freq()?;
+      // Emit one token per occurrence of the term.
       for _ in 0..freq {
         let mut pos = postings.next_position()?;
         let mut token = TokenLL {
@@ -176,7 +192,8 @@ impl<T: Terms> TokenStreamFromTermVector<T> {
             "Missing token position and offset",
           ));
         }
-        // Grow by less than 2x since the original estimate should be close.
+        // Add the token to the array indexed by position. Grow by less than 2x
+        // since the original estimate should be close.
         if positioned_tokens.len() <= pos as usize {
           positioned_tokens.resize((pos as usize + 1) * 3 / 2, -1);
         }
@@ -186,6 +203,10 @@ impl<T: Terms> TokenStreamFromTermVector<T> {
       }
       dp_enum = Some(postings);
     }
+
+    // To check the position estimate, log sum_freq, vector.size(), sum_freq / size,
+    // last_position, last_position / sum_freq and the allocation ratio
+    // original_position_estimate / (last_position + 1.0).
 
     // Step 2. Link the tokens and set position increments as we go.
     let mut prev_token_pos = -1;
@@ -199,6 +220,7 @@ impl<T: Terms> TokenStreamFromTermVector<T> {
       if token == -1 {
         continue;
       }
+      // Link the list for this position to the preceding list.
       if prev_token != -1 {
         debug_assert_eq!(self.tokens[prev_token as usize].next, -1);
         self.tokens[prev_token as usize].next = token;
@@ -206,6 +228,7 @@ impl<T: Terms> TokenStreamFromTermVector<T> {
         debug_assert_eq!(self.first_token, -1);
         self.first_token = token;
       }
+      // Set position increments.
       if has_positions {
         self.tokens[token as usize].position_increment = pos as i32 - prev_token_pos;
         while self.tokens[token as usize].next != -1 {
@@ -291,6 +314,7 @@ impl<T: Terms> TokenStream for TokenStreamFromTermVector<T> {
         token.start_offset + i32::from(token.end_offset_inc),
       )?;
     }
+    // Only fetch the payload bytes when the consumer requested the attribute.
     if let Some(payloads) = &self.payloads_bytes_ref_array {
       self.attributes.set_payload(if token.payload_index == -1 {
         None
@@ -316,6 +340,8 @@ impl<T: Terms> TokenStream for TokenStreamFromTermVector<T> {
 
 impl<T> Closeable for TokenStreamFromTermVector<T> {}
 
+// The Vec stores these entries inline. An index links each token to the next.
+// The memory per token is the size of TokenLL, including any alignment padding.
 struct TokenLL {
   term_chars_off: usize, // Index in term_chars_builder.
   term_chars_len: i16,
@@ -327,7 +353,8 @@ struct TokenLL {
 }
 
 impl TokenLL {
-  /// Insert in sorted order and return the head, which may now be this token.
+  /// Inserts the token in sorted order into the list starting at `head` (`-1` for
+  /// an empty list). Returns the new head, which is this token if it sorts first.
   /// Inserting N tokens costs O(N²), but N should be a handful at most.
   fn insert_into_sorted_linked_list(mut self, tokens: &mut Vec<Self>, head: i32) -> i32 {
     debug_assert_eq!(self.next, -1);

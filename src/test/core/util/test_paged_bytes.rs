@@ -42,6 +42,8 @@ fn test_data_input_output() -> Result<()> {
   let mut random = random();
   let num_iters = at_least(&mut random, 1);
 
+  // Write random bytes to a file, copy them into paged storage and compare reads with the
+  // original input.
   for _ in 0..num_iters {
     let dir = new_fs_directory(&mut random, create_temp_dir_with_prefix("testOverflow")?)?;
     if let DirEnum::B(mock) = dir.as_ref() {
@@ -191,14 +193,17 @@ fn test_data_input_output_2() -> Result<()> {
       }
     }
 
+    // Use a fresh input to test skipping independently of the sequential read.
     let mut input2 = get_data_input(&paged_bytes)?;
     let mut curr = 0;
     let max_skip_to = num_bytes - 1;
+    // Skip random distances and verify the next byte until the last position is reached.
     while curr < max_skip_to {
       let skip_to = TestUtil::next_usize(&mut random, curr, max_skip_to);
       let step = skip_to - curr;
       input2.skip_bytes(step as i64)?;
       assert_eq!(answer[skip_to], input2.read_byte()?);
+      // The verification read consumed one more byte.
       curr = skip_to + 1;
     }
   }
@@ -223,6 +228,8 @@ fn test_overflow() -> Result<()> {
   }
 
   let extra = TestUtil::next_usize(&mut random, 1, block_size * 3);
+  // Cross the signed 32-bit offset boundary. The copy needs more than two GiB of paged
+  // storage.
   let num_bytes = (1 << 31) + extra;
 
   let mut paged_bytes = PagedBytes::new(block_bits);

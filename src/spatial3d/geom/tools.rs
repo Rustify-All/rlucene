@@ -15,6 +15,8 @@
  * limitations under the License.
  */
 /// Shared operations for 3D geometry.
+///
+/// This API is experimental.
 pub struct Tools;
 
 impl Tools {

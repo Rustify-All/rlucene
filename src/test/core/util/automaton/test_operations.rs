@@ -43,6 +43,7 @@ use crate::test_framework::core::util::test_util::TestUtil;
 #[allow(dead_code)]
 pub(crate) struct TestOperations;
 
+/// Tests the union of a set of strings.
 #[test]
 fn test_string_union() -> Result<()> {
   let mut random = random();
@@ -128,6 +129,7 @@ fn test_topo_sort_states() -> Result<()> {
     let count = a.init_transition(state, &mut transition);
     for _ in 0..count {
       a.get_next_transition(&mut transition)?;
+      // Every edge must point to a state later in the topological order.
       assert!(state_map[transition.dest as usize] > state_map[state as usize]);
     }
   }
@@ -281,7 +283,7 @@ fn test_is_total() -> Result<()> {
 ///   if `false`, it won't.
 ///
 /// Returns:
-/// - A randomly generated [`Automaton`] instance.
+/// - A randomly generated [`Automaton`].
 pub(crate) fn generate_random_automaton<R>(has_cycle: bool, random: &mut R) -> Result<Automaton>
 where
   R: Rng + ?Sized,
@@ -436,6 +438,8 @@ fn test_duel_repeat() -> Result<()> {
   Ok(())
 }
 
+// Use the original repetition construction as a reference for the optimized
+// implementation.
 fn naive_repeat(a: &Automaton) -> Result<Cow<'_, Automaton>> {
   if a.get_num_states() == 0 {
     return Ok(Cow::Borrowed(a));

@@ -43,7 +43,7 @@ fn test() -> Result<()> {
 
 fn check(expected: bool) -> Result<()> {
   // Use a constant for each numeric type that yields the expected boolean value.
-  // The Java anonymous classes have a null ValueSource, so to_string is never called.
+  // These constant values need no source description or string conversion.
   struct FloatValues(bool);
 
   impl FloatDocValues for FloatValues {

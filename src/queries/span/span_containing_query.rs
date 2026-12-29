@@ -48,7 +48,8 @@ pub struct SpanContainingQuery {
 
 impl SpanContainingQuery {
   /// Matches spans from `big` that contain at least one span from `little`.
-  /// Both clauses must match the same field.
+  /// Both clauses must match the same field. This query uses the same
+  /// boost as `big`. Weight creation passes that boost to both clauses.
   pub fn new(big: SpanQueryEnum, little: SpanQueryEnum) -> Result<Self> {
     let containment = SpanContainQuery::new(big, little)?;
     Ok(Self {
@@ -169,7 +170,7 @@ impl Accountable for SpanContainingQuery {
 
 /// Creates scorer instances for a [`SpanContainingQuery`].
 ///
-/// [`SpanWeight`] supplies the scorer path that Java overrides here. It requests
+/// [`SpanWeight`] constructs the scorer for this query. It requests
 /// position postings, reads the field norms, and wraps the scorer in a supplier.
 ///
 /// This API is for internal use.
@@ -189,8 +190,9 @@ impl<SIM: Similarity> SpanWeightBase for SpanContainingWeight<SIM> {
     self.containment.extract_term_states(contexts);
   }
 
-  /// Returns positions and widths from the containing `big` spans.
-  /// Collection delegates to both clauses through `ContainSpans`.
+  /// Returns the positions and widths of the containing `big` spans.
+  /// Their payloads are available during collection. `ContainSpans` also
+  /// forwards the other clause's postings to the collector.
   fn get_spans<LR: LeafReader>(
     &self,
     context: &LeafReaderContext<LR>,

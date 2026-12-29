@@ -228,6 +228,8 @@ fn test_random_ints_n_dims() -> Result<()> {
     }
 
     let iters = at_least(&mut random, 100);
+    // Pick a random rectangle and keep both integer bounds and their sortable byte
+    // encodings for each dimension.
     let mut query_min: Vec<i32> = Vec::new();
     let mut query_min_bytes: Vec<Vec<u8>> = Vec::new();
     let mut query_max: Vec<i32> = Vec::new();
@@ -355,6 +357,8 @@ fn test_big_int_n_dims() -> Result<()> {
     let point_values = sub_point_values;
 
     let iters = at_least(&mut random, 100);
+    // Build a multidimensional range query and keep the original big integers for an
+    // independent comparison.
     let mut query_min: Vec<BigInt> = Vec::new();
     let mut query_min_bytes: Vec<Vec<u8>> = Vec::new();
     let mut query_max: Vec<BigInt> = Vec::new();
@@ -444,8 +448,8 @@ fn test_with_exceptions() -> Result<()> {
   }
 
   let mut max_mb_heap = 0.05;
-  // Keep retrying until we 1) we allow a big enough heap, and 2) we hit a
-  // random IOExc from MDW:
+  // Increase the heap budget until a leaf fits, then keep trying until the mock directory injects
+  // a random I/O error.
   let mut done = false;
   while !done {
     let dir = new_mock_fs_directory(&mut random, create_temp_dir()?)?;
@@ -478,7 +482,6 @@ fn test_with_exceptions() -> Result<()> {
       },
       Err(ioe) => {
         if ioe.to_string().contains("a random I/O error") {
-          // BKDWriter should fully clean up after itself:
           done = true;
         } else {
           return Err(ioe.into());
@@ -486,6 +489,7 @@ fn test_with_exceptions() -> Result<()> {
       },
     }
 
+    // Even after an injected I/O failure, the writer must leave no temporary files behind.
     let files = dir.list_all()?;
     assert!(files.is_empty(), "files={:?}", files);
     dir.close()?;
@@ -665,6 +669,7 @@ fn test_one_dim_equal() -> Result<()> {
     }
   }
 
+  // Use small leaves to force repeated splits even with a constant dimension.
   let max_points_in_leaf_node = TestUtil::next_usize(&mut random, 20, 50);
 
   verify_full(
@@ -690,6 +695,8 @@ fn test_one_dim_low_card() -> Result<()> {
   );
 
   let num_docs = at_least_usize(&mut random, 10_000);
+  // Give one dimension few distinct values to exercise split selection based on the number
+  // of earlier splits per dimension.
   let the_low_card_dim = random.random_range(0..num_data_dims);
 
   let mut value1 = vec![0u8; num_bytes_per_dim];
@@ -719,6 +726,7 @@ fn test_one_dim_low_card() -> Result<()> {
     }
   }
 
+  // Small leaves force the split heuristic to make many choices.
   let max_points_in_leaf_node = TestUtil::next_usize(&mut random, 20, 50);
   verify_full(
     &mut random,
@@ -743,6 +751,7 @@ fn test_one_dim_two_values() -> Result<()> {
   );
 
   let num_docs = at_least_usize(&mut random, 1000);
+  // Restrict one dimension to two values to exercise run lengths larger than 255.
   let the_dim = random.random_range(0..num_data_dims);
 
   let mut value1 = vec![0u8; num_bytes_per_dim];
@@ -777,6 +786,7 @@ fn test_one_dim_two_values() -> Result<()> {
 }
 
 #[test]
+// A small pool of distinct values should exercise low-cardinality leaf encoding.
 fn test_random_few_different_values() -> Result<()> {
   let mut random = random();
 
@@ -932,6 +942,7 @@ where
   let mut doc_maps = None;
   let mut seg = 0;
 
+  // Sometimes supply an upper bound greater than the actual point count.
   let max_docs = if random.random_bool(0.5) {
     num_values as i64
   } else {
@@ -967,6 +978,8 @@ where
     let mut last_doc_id_base = 0;
     let use_merge = num_data_dims == 1 && num_values >= 10 && random.random_bool(0.5);
     let mut values_in_this_seg = if use_merge {
+      // Allow the entire input to fall in the first segment so merging a single segment is
+      // covered too.
       TestUtil::next_usize(random, num_values / 10, num_values)
     } else {
       0
@@ -1125,6 +1138,8 @@ where
 
     let iters = at_least(random, 100);
     for _ in 0..iters {
+      // Generate the bounds of a random multidimensional rectangle for the intersection
+      // check.
       let mut query_min = vec![vec![0u8; num_bytes_per_dim]; num_data_dims];
       let mut query_max = vec![vec![0u8; num_bytes_per_dim]; num_data_dims];
 
@@ -1225,7 +1240,7 @@ where
   // let mut clone = tree.clone();
   // assert_eq!(clone.size()?, tree.size()?);
 
-  // Rarely continue with the clone tree
+  // The disabled variant occasionally continues traversal on the cloned tree.
   // let tree = if rarely(random) { &mut clone } else { tree };
 
   let mut visit_doc_id_size = [0; 1];
@@ -1458,6 +1473,8 @@ where
     }
   }
 }
+/// Checks that a corrupt sort input file is detected even when the BKD writer
+/// can otherwise process the damaged point data.
 #[test]
 fn test_bit_flipped_on_partition1() -> Result<()> {
   let mut random = random();
@@ -1869,6 +1886,8 @@ fn test_wasted_leading_bytes() -> Result<()> {
   let mut random = random();
   let num_dims = TestUtil::next_usize(&mut random, 1, MAX_INDEX_DIMENSIONS);
   let num_index_dims = TestUtil::next_usize(&mut random, 1, num_dims);
+  // Declare the widest dimension but vary only its last one to three bytes, as when narrow
+  // integers are indexed with a wider point type.
   let bytes_per_dim = MAX_NUM_BYTES;
   let bytes_used = TestUtil::next_usize(&mut random, 1, 3);
 
@@ -1984,6 +2003,7 @@ impl IntersectVisitor for IntersectVisitorMock8<'_> {
 fn test_estimate_point_count() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
+  // Use enough points for multiple leaves even at the largest leaf size selected here.
   let num_values = at_least(&mut random, 10_000);
   let max_points_in_leaf_node = TestUtil::next_usize(&mut random, 50, 500);
   let num_bytes_per_dim = TestUtil::next_usize(&mut random, 1, 4);
@@ -2124,6 +2144,8 @@ impl MutablePointTree for MutablePointTreeMock1 {
     Ok(0)
   }
 
+  // The mock exposes identical points. Swapping, saving and restoring them require no
+  // work.
   fn swap(&mut self, _i: usize, _j: usize) {}
 
   fn save(&mut self, _i: usize, _j: usize) {}
@@ -2162,6 +2184,7 @@ fn test_total_point_count_validation() -> Result<()> {
   )?;
   let mut out = dir.create_output("bkd", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
 
+  // The reader reports more points than the total supplied to the writer.
   let result = writer.write_field(&mut out, &mut reader, "test_field_name");
 
   assert!(matches!(

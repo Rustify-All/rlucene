@@ -18,6 +18,8 @@
 #[allow(dead_code)] // for quick search
 struct TestFilterSpans;
 
+// Lucene uses reflection to verify that FilterSpans overrides every
+// method declared by Spans.
 #[test]
 #[ignore = "Java-only: checks method declaring classes through reflection"]
 fn test_overrides() {}

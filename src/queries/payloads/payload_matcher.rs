@@ -21,7 +21,9 @@ use crate::core::util::error::lucene_error::Result;
 
 /// Determines whether two payloads match.
 pub(super) trait PayloadMatcher {
-  /// Tests whether `payload` satisfies the comparison against the reference `source`.
+  /// Returns `true` if the two [`BytesRef`] values match and `false` otherwise.
+  /// The first argument, `source`, is the reference. The second, `payload`,
+  /// is the value tested against that reference.
   fn compare_payload<S: ByteSource, P: ByteSource>(
     &self,
     source: &BytesRef<S>,

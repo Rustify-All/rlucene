@@ -18,6 +18,7 @@
 use crate::core::document::double_range::DoubleRange;
 use crate::core::util::error::lucene_error::Result;
 
+/// Tests range field validation for [`DoubleRange`].
 #[allow(dead_code)] // for quick search
 struct TestDoubleRangeField;
 

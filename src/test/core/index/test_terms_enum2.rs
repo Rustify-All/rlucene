@@ -98,6 +98,7 @@ where
   Ok((
     num_iterations,
     (!light_mode).then_some(dir),
+    // Return the indexed terms for direct comparisons.
     terms,
     terms_automaton,
     reader,
@@ -140,12 +141,14 @@ where
     writer.add_document(random, &mut doc)?;
   }
   let v: Vec<&BytesRef<Vec<u8>>> = terms.iter().collect();
+  // Build an automaton accepting exactly that set.
   let terms_automaton = Automata::make_string_union(v.as_slice())?;
 
   writer.close(random)?;
 
   Ok((num_iterations, dir, terms, terms_automaton))
 }
+/// Compares a pre-intersected automaton with the original automaton.
 #[test]
 fn test_finite_versus_infinite() -> Result<()> {
   let mut random = random();
@@ -184,6 +187,7 @@ fn test_finite_versus_infinite() -> Result<()> {
   }
   Ok(())
 }
+/// Seeks to every term accepted by the test automata.
 #[test]
 fn test_seeking() -> Result<()> {
   let mut random = random();
@@ -206,9 +210,12 @@ fn test_seeking() -> Result<()> {
 
     for term in unsorted_terms {
       if Operations::run_str(&v, &term.utf8_to_string()?) {
+        // The automaton accepts this term. Exercise both seek methods.
         if random.random_bool(0.5) {
+          // Seek to the exact term.
           assert!(te.seek_exact(term)?);
         } else {
+          // A ceiling seek should also land on the term itself.
           let status = te.seek_ceil(term)?;
           assert_eq!(SeekStatus::Found, status);
           assert_eq!(term.as_byte_slice(), te.term()?.as_bytes());
@@ -224,6 +231,7 @@ fn test_seeking() -> Result<()> {
   }
   Ok(())
 }
+/// Mixes exact seeks and sequential iteration over the terms.
 #[test]
 fn test_seeking_and_nexting() -> Result<()> {
   let mut random = random();
@@ -254,6 +262,7 @@ fn test_seeking_and_nexting() -> Result<()> {
   }
   Ok(())
 }
+/// Tests intersection with the term dictionary. TODO: Also start at a random term.
 #[test]
 fn test_intersect() -> Result<()> {
   let mut random = random();

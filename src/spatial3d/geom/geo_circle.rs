@@ -20,4 +20,6 @@ pub use crate::spatial3d::geom::standard_objects::GeoCircleEnum;
 
 /// A circular area with a center and radius that can measure distances
 /// to points within it.
+///
+/// This API is experimental.
 pub trait GeoCircle: GeoDistanceShape + GeoSizeable {}

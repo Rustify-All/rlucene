@@ -152,8 +152,7 @@ fn test_diverse_docs() -> Result<()> {
 
   for _ in 0..n {
     for _j in 0..100 {
-      // First, docs where every term is unique (heavy on
-      // Posting instances)
+      // Use many random terms per document to create a large number of distinct postings.
       let mut doc = Document::new();
       for _k in 0..100 {
         let v = random.random::<i32>().to_string();
@@ -206,6 +205,7 @@ fn test_diverse_docs() -> Result<()> {
 
   Ok(())
 }
+// Exercise a rotating set of field names (LUCENE-4398).
 #[test]
 fn test_rotating_field_names() -> Result<()> {
   let mut random = random();
@@ -264,6 +264,7 @@ current segment flushed after docCount={}, iter={} (ratio={})",
     );
 
     if upto > 5000 {
+      // Reuse field names to bound the memory consumed by field metadata.
       upto = 0;
     }
   }

@@ -298,6 +298,7 @@ fn test_extract_matching_term_set() -> Result<()> {
   minimum_term_set.clear();
   extractor2.collect_terms(&mut minimum_term_set);
   assert_eq!(expected3, minimum_term_set);
+  // Computing the weight forces the child nodes into their display order.
   extractor2.get_weight();
   assert_eq!(
     "AND(AND(OR(AND(TERM(f:3333),TERM(f:44444)),AND(TERM(f:1),TERM(f:61),AND(TERM(f:211))))))",

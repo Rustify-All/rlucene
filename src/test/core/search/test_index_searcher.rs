@@ -133,6 +133,7 @@ static LIGHT_DIR: std::sync::LazyLock<Arc<DirEnum>> = std::sync::LazyLock::new(|
 
 #[test]
 fn test_huge_n() -> Result<()> {
+  // Every search and paging variant should accept usize::MAX as the hit limit.
   let mut random = random();
   let TestIndexSearcher { dir: _dir, reader } = TestIndexSearcher::set_up(&mut random)?;
 
@@ -201,6 +202,8 @@ fn test_huge_n() -> Result<()> {
 
 #[test]
 fn test_search_after_passed_max_doc() -> Result<()> {
+  // LUCENE-5128: A cursor at or beyond max_doc should produce a meaningful
+  // invalid-argument error. Here we check the error kind.
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let w = RandomIndexWriter::new(&mut random, dir.clone())?;
@@ -256,6 +259,8 @@ fn test_count() -> Result<()> {
     boolean_query.add(TermQuery::new(Term::from_text("foo", "bar")), Occur::Should)?;
     boolean_query.add(TermQuery::new(Term::from_text("foo", "baz")), Occur::Should)?;
 
+    // Include queries for which IndexSearcher::count can use a shortcut
+    // and compare the counts against search results, also after deletions.
     let queries: Vec<Query> = vec![
       MatchAllDocsQuery::new().into(),
       MatchNoDocsQuery::new().into(),
@@ -335,12 +340,14 @@ fn test_get_slices() -> Result<()> {
 
   for _ in 0..10 {
     w.add_document(&mut random, Document::new())?;
+    // Flush each document so most runs have several segments to slice.
     w.flush()?;
   }
 
   let r = Arc::new(w.get_reader(&mut random)?);
   w.close(&mut random)?;
 
+  // Without an executor, all leaves share a single slice.
   let context = r.clone().get_context()?;
   let leaves_len = context.leaves()?.len();
   let searcher = IndexSearcher::new(context)?;
@@ -348,6 +355,7 @@ fn test_get_slices() -> Result<()> {
   assert_eq!(1, slices.len());
   assert_eq!(leaves_len, slices[0].partitions.len());
 
+  // Supply an executor and force a separate slice for each leaf.
   let context = r.get_context()?;
   let searcher = IndexSearcher::with_executor(context, new_search_executor(2)?)?
     .with_hook(IndexSearcherHook::GetSlices(GetSlicesIndexSearcher));

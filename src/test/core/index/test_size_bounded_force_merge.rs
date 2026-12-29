@@ -65,18 +65,23 @@ where
   R: Rng + ?Sized,
 {
   let mut conf = new_index_writer_config(random)?;
+  // Use the default codec for reproducible segment sizes.
   conf.set_codec(TestUtil::get_default_codec());
   conf.set_max_buffered_docs(DISABLE_AUTO_FLUSH);
   conf.set_ram_buffer_size_mb(DEFAULT_RAM_BUFFER_SIZE_MB);
+  // Avoid compound-file overhead that could distort size comparisons.
   conf.set_use_compound_file(false);
+  // Suppress automatic merges while building the fixture.
   conf.set_merge_policy(NoMergePolicy::default());
   Ok(conf)
 }
 #[test]
 fn test_byte_size_limit() -> Result<()> {
   let mut random = random();
+  // Check the byte limit on forced merges.
   let dir = DirEnum::for_test(ByteBuffersDirectory::new());
 
+  // Build several small segments around a larger one.
   let conf = new_writer_config(&mut random)?;
   let num_segments = 15;
   {
@@ -109,6 +114,7 @@ fn test_byte_size_limit() -> Result<()> {
   writer.force_merge(1)?;
   writer.close()?;
 
+  // The oversized segment separates two mergeable groups, leaving three segments.
   sis = SegmentInfos::read_latest_commit(dir)?;
   assert_eq!(3, sis.size());
 
@@ -118,9 +124,11 @@ fn test_byte_size_limit() -> Result<()> {
 #[test]
 fn test_num_docs_limit() -> Result<()> {
   let mut random = random();
+  // Check the document-count limit on forced merges.
   let dir = DirEnum::for_test(ByteBuffersDirectory::new());
 
   {
+    // Build several small segments around a larger one.
     let conf = new_writer_config(&mut random)?;
     let writer = IndexWriter::new(dir.clone(), conf)?;
     add_docs(&writer, 3)?;
@@ -142,6 +150,7 @@ fn test_num_docs_limit() -> Result<()> {
   writer.force_merge(1)?;
   writer.close()?;
 
+  // The segment over the document limit should leave three segments in all.
   let sis = SegmentInfos::read_latest_commit(dir)?;
   assert_eq!(3, sis.size());
   Ok(())
@@ -319,6 +328,7 @@ fn test_merge_factor() -> Result<()> {
   writer.force_merge(1)?;
   writer.close()?;
 
+  // The merge factor and document limit together should leave four segments.
   let sis = SegmentInfos::read_latest_commit(dir)?;
   assert_eq!(4, sis.size());
   Ok(())
@@ -335,6 +345,7 @@ fn test_single_mergeable_segment() -> Result<()> {
     add_docs_with_id(&writer, 3, true)?;
     add_docs_with_id(&writer, 5, true)?;
     add_docs_with_id(&writer, 3, true)?;
+    // Delete the final document to make the last segment a merge candidate.
     writer.delete_documents_with_terms(vec![Term::from_text("id", "10")])?;
     writer.close()?;
   }
@@ -348,6 +359,7 @@ fn test_single_mergeable_segment() -> Result<()> {
   writer.force_merge(1)?;
   writer.close()?;
 
+  // The last segment should have reclaimed its deletions.
   let sis = SegmentInfos::read_latest_commit(dir)?;
   assert_eq!(3, sis.size());
   assert!(!sis.info(2).unwrap().has_deletions());
@@ -375,6 +387,7 @@ fn test_single_non_mergeable_segment() -> Result<()> {
   writer.force_merge(1)?;
   writer.close()?;
 
+  // The last segment should have reclaimed its deletions.
   let sis = SegmentInfos::read_latest_commit(dir)?;
   assert_eq!(1, sis.size());
   Ok(())
@@ -389,6 +402,7 @@ fn test_single_mergeable_too_large_segment() -> Result<()> {
     let conf = new_writer_config(&mut random)?;
     let writer = IndexWriter::new(dir.clone(), conf)?;
     add_docs_with_id(&writer, 5, true)?;
+    // Delete the last document.
     writer.delete_documents_with_terms(vec![Term::from_text("id", "4")])?;
     writer.close()?;
   }
@@ -402,6 +416,7 @@ fn test_single_mergeable_too_large_segment() -> Result<()> {
   writer.force_merge(1)?;
   writer.close()?;
 
+  // The last segment should have reclaimed its deletions.
   let sis = SegmentInfos::read_latest_commit(dir)?;
   assert_eq!(1, sis.size());
   assert!(sis.info(0).unwrap().has_deletions());

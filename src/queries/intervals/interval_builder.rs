@@ -40,7 +40,8 @@ use crate::core::search::index_searcher;
 
 /// Constructs an [`IntervalsSource`] from analyzed text.
 ///
-/// Adapted from the Apache-licensed [Elasticsearch implementation](https://github.com/elastic/elasticsearch/blob/7.10/server/src/main/java/org/elasticsearch/index/query/IntervalBuilder.java).
+/// Adapted from the Apache-licensed [Elasticsearch](https://github.com/elastic/elasticsearch)
+/// implementation of [IntervalBuilder](https://github.com/elastic/elasticsearch/blob/7.10/server/src/main/java/org/elasticsearch/index/query/IntervalBuilder.java).
 pub struct IntervalBuilder;
 
 const NO_INTERVALS_REASON: &str = "No terms in analyzed text";
@@ -61,8 +62,8 @@ impl IntervalBuilder {
       return Ok(Intervals::no_intervals(NO_INTERVALS_REASON).into());
     }
 
-    // Phase 1: read through the stream, counting tokens and positions and
-    // checking for synonyms.
+    // First pass. Count tokens and inspect their positions. Stacked tokens
+    // indicate synonyms, and tokens spanning multiple positions form a graph.
     let mut num_tokens = 0;
     let mut has_synonyms = false;
     let mut is_graph = false;
@@ -80,8 +81,8 @@ impl IntervalBuilder {
       }
     }
 
-    // Phase 2: based on token count, presence of synonyms, and options
-    // formulate a single term, boolean, or phrase.
+    // Second pass. Use the token count, synonyms, and ordering and gap
+    // options to build a single term, a Boolean combination, or a phrase.
     if num_tokens == 0 {
       Ok(Intervals::no_intervals(NO_INTERVALS_REASON).into())
     } else if num_tokens == 1 {
@@ -91,7 +92,7 @@ impl IntervalBuilder {
       // Graph
       Self::combine_sources(Self::analyze_graph(stream)?, max_gaps, ordered)
     } else if has_synonyms {
-      // Phrase with single-term synonyms
+      // Phrase with single-term synonyms at one or more positions.
       Self::analyze_synonyms(stream, max_gaps, ordered)
     } else {
       // Simple phrase
@@ -145,8 +146,8 @@ impl IntervalBuilder {
     ts.reset()?;
     while ts.increment_token()? {
       let attrs = ts.get_attribute_source_mut();
-      // Copy while the bytes borrow the attributes, but keep Java's getter
-      // order and check the copy result only after reading the position.
+      // Copy while the bytes borrow the attributes. Preserve the getter order
+      // by checking the copy result only after reading the position.
       let term = attrs
         .get_bytes_ref()?
         .ok_or_else(|| LuceneError::illegal_state("missing term bytes"))

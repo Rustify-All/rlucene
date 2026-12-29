@@ -80,7 +80,22 @@ impl MMapPreload {
   }
 }
 
-/// File-system directory implementation that uses mmap for reading.
+/// An [`FSDirectory`] backend that maps files into memory for reads and uses
+/// the directory's buffered filesystem output for writes.
+///
+/// Each mapping consumes virtual address space equal to the mapped file range.
+/// Make sure the index fits, especially on 32-bit targets. If mapping fails
+/// because the address space is fragmented, reduce the maximum chunk size.
+/// Mappings remain valid while any input, clone or slice owns them.
+///
+/// [`Self::set_preload`] can improve search performance with a cold page cache
+/// at the cost of slower index opening. On supported systems the backend can
+/// also use `madvise` to tell the kernel how a file is likely to be read.
+///
+/// Use a separate application lock for external synchronization to avoid
+/// deadlocks with directory operations.
+///
+/// See [Lucene's overview of memory mapping](https://blog.thetaphi.de/2012/07/use-lucenes-mmapdirectory-on-64bit.html).
 pub struct MMapDirectory {
   preload: MMapPreload,
   chunk_size_power: u32,
@@ -108,6 +123,7 @@ impl MMapDirectory {
   /// the default lock factory.
   ///
   /// The directory is created at the named location if it does not yet exist.
+  /// Propagates filesystem errors. Uses [`DEFAULT_MAX_CHUNK_SIZE`].
   pub fn new<P>(directory: P) -> Result<FSDirectory<NativeFSLockFactory, Self>>
   where
     P: Into<PathBuf>,
@@ -119,6 +135,7 @@ impl MMapDirectory {
   /// the provided lock factory.
   ///
   /// The directory is created at the named location if it does not yet exist.
+  /// Propagates filesystem errors. Uses [`DEFAULT_MAX_CHUNK_SIZE`].
   pub fn with_lock_factory<D, P>(directory: P, lock_factory: D) -> Result<FSDirectory<D, Self>>
   where
     D: LockFactory,
@@ -131,6 +148,7 @@ impl MMapDirectory {
   /// the default lock factory and the provided maximum mmap chunk size.
   ///
   /// The chunk size is rounded down to a power of two.
+  /// See [`Self::with_lock_factory_and_max_chunk_size`] for sizing and errors.
   pub fn with_max_chunk_size<P>(
     directory: P,
     max_chunk_size: u64,
@@ -148,8 +166,15 @@ impl MMapDirectory {
   /// Creates a new mmap-backed [`FSDirectory`] for the named location,
   /// specifying both the lock factory and the maximum mmap chunk size.
   ///
-  /// Using a smaller chunk size can help on address-space constrained
-  /// platforms. The chunk size is rounded down to a power of two.
+  /// Creates the directory if needed. `max_chunk_size` limits each mapping in bytes
+  /// and is rounded down to a power of two. See [`DEFAULT_MAX_CHUNK_SIZE`].
+  ///
+  /// On 32-bit targets a smaller chunk can fit a fragmented address space, at the
+  /// cost of resolving the chunk more often when seeking. With ample address
+  /// space, larger chunks such as 1 GiB or more reduce the number of mappings
+  /// for large indexes but require larger contiguous address ranges.
+  ///
+  /// Returns `IllegalArgument` for a zero chunk size and propagates filesystem errors.
   pub fn with_lock_factory_and_max_chunk_size<D, P>(
     directory: P,
     lock_factory: D,
@@ -168,6 +193,8 @@ impl MMapDirectory {
   ///
   /// The default is [`MMapPreload::NoFiles`]. The behavior is best effort and
   /// operating-system dependent.
+  /// Choose [`Self::ALL_FILES`], [`Self::NO_FILES`] or a policy that considers
+  /// the file name and the [`IOContext`] supplied when opening it.
   pub fn set_preload(&mut self, preload: MMapPreload) {
     self.preload = preload;
   }

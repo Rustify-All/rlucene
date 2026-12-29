@@ -73,6 +73,7 @@ pub struct TextField {
   parent_field: Field,
   has_stored_value: bool,
 }
+// TODO: Consider convenience constructors for text fields with term vectors.
 impl TextField {
   /// Creates a new un-stored [`TextField`] with a [`ReaderEnum`] value.
   ///

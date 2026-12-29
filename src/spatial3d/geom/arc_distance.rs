@@ -23,10 +23,12 @@ use crate::spatial3d::geom::planet_model::PlanetModel;
 
 /// Measures the angle in radians between two position vectors.
 ///
-/// The point overload uses each point's own magnitude. For a bounded plane,
+/// The point-to-point calculation uses each point's own magnitude. For a bounded plane,
 /// [`Plane::arc_distance`] compares the angular distances to the eligible
 /// intersections on the planet. The distance itself is both the minimum
 /// and the maximum arc distance for reverse mapping.
+///
+/// This API is experimental.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ArcDistance;
 

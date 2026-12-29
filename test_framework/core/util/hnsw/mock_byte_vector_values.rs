@@ -49,6 +49,7 @@ impl TryClone for MockByteVectorValues {
 }
 
 impl MockByteVectorValues {
+  // Used by tests that build an HNSW graph directly from byte vectors.
   pub fn from_values(values: Vec<Vec<u8>>, seed: u64) -> Self {
     let first_non_empty = values
       .iter()
@@ -130,6 +131,8 @@ impl ByteVectorValues for MockByteVectorValues {
     Self: 'v;
 
   fn vector_value(&self, ord: usize) -> Result<Self::VectorValue<'_>> {
+    // Both paths return owned bytes. Reading this source twice in one computation
+    // cannot expose aliasing caused by a codec reusing a scratch buffer.
     let mut random = random_from_seed(self.seed);
     if random.random_bool(0.5) {
       Ok(

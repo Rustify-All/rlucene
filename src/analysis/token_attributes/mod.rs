@@ -14,4 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! General-purpose attributes for text analysis.
+
 pub mod payload_attribute_impl;

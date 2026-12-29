@@ -29,6 +29,7 @@ pub struct PhrasePositions {
   pub(crate) offset: i32,
   /// Unique ordinal across all `PhrasePositions` instances.
   pub(crate) ord: usize,
+  // Index into the matcher's postings streams for document and position advances.
   pub(crate) postings_idx: usize,
   /// Repetition group identifier.
   /// None indicates that this is not a repeating `PhrasePositions`.

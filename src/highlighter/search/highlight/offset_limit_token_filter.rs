@@ -21,7 +21,7 @@ use crate::core::util::attribute_source::AttributeSource;
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// Limits the number of tokens by adding up the lengths of their offset ranges.
+/// Limits the number of tokens during indexing by adding up the lengths of their offset ranges.
 pub struct OffsetLimitTokenFilter<TS> {
   token_filter_base: TokenFilterBase<TS>,
   offset_count: i32,

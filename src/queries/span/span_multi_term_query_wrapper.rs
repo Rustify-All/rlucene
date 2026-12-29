@@ -43,10 +43,26 @@ use std::fmt::{Debug, Formatter};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Wraps a multi-term query so it can be used as a clause of a span query.
+/// Wraps a [`MultiTermQuery`] as a [`SpanQuery`] for use inside other span queries.
 ///
-/// The default rewrite builds a [SpanOrQuery] of the expanded terms. For a
-/// top-terms rewrite, only the configured number of competitive terms is used.
+/// The default rewrite builds a [`SpanOrQuery`] from the expanded terms. If
+/// the wrapped query uses a top-terms rewrite, the wrapper keeps its limit
+/// on the number of competitive terms. Use [`Self::set_rewrite_method`] to
+/// choose a different span rewrite.
+///
+/// For example, a wildcard query for `bro?n` can be restricted to matches
+/// ending within the first two positions of the field.
+///
+/// ```
+/// # use rlucene::core::index::term::Term;
+/// # use rlucene::core::search::wildcard_query::WildcardQuery;
+/// # use rlucene::queries::span::span_first_query::SpanFirstQuery;
+/// # use rlucene::queries::span::span_multi_term_query_wrapper::SpanMultiTermQueryWrapper;
+/// let wildcard = WildcardQuery::new(Term::from_text("field", "bro?n"))?;
+/// let span_wildcard = SpanMultiTermQueryWrapper::new(wildcard);
+/// let query = SpanFirstQuery::new(span_wildcard.into(), 2);
+/// # Ok::<(), rlucene::core::util::error::lucene_error::LuceneError>(())
+/// ```
 #[derive(Clone)]
 pub struct SpanMultiTermQueryWrapper {
   id: Identity,
@@ -73,12 +89,13 @@ impl SpanMultiTermQueryWrapper {
     }
   }
 
-  /// Returns the rewrite method of this wrapper.
+  /// **Expert** Returns the rewrite method of this wrapper.
   pub fn get_rewrite_method(&self) -> &SpanRewriteMethod {
     &self.rewrite_method
   }
 
-  /// Sets the span rewrite method of this wrapper.
+  /// **Expert** Sets the rewrite method. Only methods that produce a span
+  /// query are valid here.
   pub fn set_rewrite_method(&mut self, rewrite_method: SpanRewriteMethod) {
     self.rewrite_method = rewrite_method;
   }
@@ -201,7 +218,11 @@ impl RewriteMethod for SpanRewriteMethod {
   }
 }
 
-/// Rewrites every expanded term to a [SpanTermQuery] in a [SpanOrQuery].
+/// Rewrites each expanded term to a [`SpanTermQuery`] in a [`SpanOrQuery`].
+/// The clauses are alternatives, like `SHOULD` clauses in a Boolean query.
+/// The resulting span query computes the scores.
+///
+/// See [`SpanMultiTermQueryWrapper::set_rewrite_method`].
 pub const SCORING_SPAN_QUERY_REWRITE: SpanRewriteMethod = SpanRewriteMethod::Scoring;
 
 struct ScoringSpanQueryRewrite;
@@ -244,12 +265,17 @@ impl TermCollectingRewrite for ScoringSpanQueryRewrite {
 
 impl ScoringRewrite for ScoringSpanQueryRewrite {
   fn check_max_clause_count(&self, _count: usize) -> Result<()> {
-    // SpanOrQuery accepts all terms.
+    // SpanOrQuery has no Boolean clause limit, so accept all terms.
     Ok(())
   }
 }
 
-/// Rewrites the top scoring terms to [SpanTermQuery] clauses in a [SpanOrQuery].
+/// Rewrites the highest-scoring terms to [`SpanTermQuery`] clauses in a
+/// [`SpanOrQuery`]. They act like `SHOULD` clauses in a Boolean query, and
+/// the resulting span query computes the scores. Limiting the expansion
+/// bounds the number of clauses without relying on the Boolean clause limit.
+///
+/// See [`SpanMultiTermQueryWrapper::set_rewrite_method`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TopTermsSpanBooleanQueryRewrite {
   size: usize,

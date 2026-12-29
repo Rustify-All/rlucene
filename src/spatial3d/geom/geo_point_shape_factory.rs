@@ -23,7 +23,7 @@ use std::sync::Arc;
 pub struct GeoPointShapeFactory;
 
 impl GeoPointShapeFactory {
-  /// Creates the point shape at `lat` and `lon` on the given planet.
+  /// Returns a point shape at latitude `lat` and longitude `lon` on `planet_model`.
   pub fn make_geo_point_shape(
     planet_model: Arc<PlanetModel>,
     lat: f64,

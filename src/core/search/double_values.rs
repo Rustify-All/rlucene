@@ -21,8 +21,8 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 pub trait DoubleValues {
   /// Get the `f64` value for the current document.
   ///
-  /// Java can retain the scores passed to getValues. Borrow them here instead
-  /// so the scorer can own its values without borrowing itself.
+  /// Borrow the scores for this call only so the scorer can own its values
+  /// without borrowing itself.
   /// Pass `None` when the source does not need scores.
   fn double_value(&mut self, scores: Option<&mut dyn DoubleValues>) -> Result<f64>;
 
@@ -117,4 +117,5 @@ impl DoubleValues for EmptyDoubleValues {
   }
 }
 
+/// Empty double values. `advance_exact` always returns `Ok(false)`.
 pub const EMPTY: EmptyDoubleValues = EmptyDoubleValues;

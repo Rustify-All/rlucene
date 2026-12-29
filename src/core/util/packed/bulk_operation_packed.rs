@@ -20,6 +20,7 @@ use std::cmp::Ordering;
 use crate::core::util::packed::bulk_operation::BulkOperation;
 use crate::core::util::packed::{Decoder, Encoder, PackedInts};
 
+/// General-purpose bulk encoder and decoder for the packed format.
 pub(crate) struct BulkOperationPacked {
   bits_per_value: i32,
   long_block_count: usize,
@@ -152,6 +153,7 @@ impl Decoder for BulkOperationPacked {
           values_offset += 1;
         }
 
+        // Buffer the remaining bits for the next value.
         bits_left = self.bits_per_value - bits;
         next_value =
           ((bytes as u64 & (1u64 << bits).wrapping_sub(1)).wrapping_shl(bits_left as u32)) as i64;
@@ -367,6 +369,7 @@ impl Encoder for BulkOperationPacked {
         next_block |= (v << (bits_left - self.bits_per_value)) as i32;
         bits_left -= self.bits_per_value;
       } else {
+        // Flush as many complete bytes as the current value supplies.
         let mut bits = self.bits_per_value - bits_left;
         debug_assert!(bits >= 0);
         blocks[blocks_offset] = (next_block as u64 | ((v as u64) >> bits as u64)) as u8;
@@ -377,6 +380,7 @@ impl Encoder for BulkOperationPacked {
           blocks[blocks_offset] = (v as u64 >> bits) as u8;
           blocks_offset += 1;
         }
+        // Buffer any remaining bits at the high end of the next byte.
         bits_left = 8 - bits;
         debug_assert!(bits_left >= 0);
         next_block = ((v as u64 & ((1u64 << bits) - 1)) << bits_left as u64) as i32;
@@ -416,6 +420,7 @@ impl Encoder for BulkOperationPacked {
           bits_left = 64;
         },
         Ordering::Less => {
+          // The value spans two blocks. Flush its high bits and keep the low bits.
           next_block |=
             (values[values_offset] as u64 & 0xFFFFFFFF).wrapping_shr((-bits_left) as u32);
           blocks[blocks_offset] = next_block;
@@ -449,9 +454,11 @@ impl Encoder for BulkOperationPacked {
         "Value requires more bits than allowed by bits_per_value"
       );
       if self.bits_per_value < bits_left {
+        // Buffer the value until the byte is full.
         next_block |= v << (bits_left - self.bits_per_value);
         bits_left -= self.bits_per_value;
       } else {
+        // Flush as many complete bytes as the current value supplies.
         let mut bits = self.bits_per_value - bits_left;
         blocks[blocks_offset] = (next_block as u32 | (v as u32).wrapping_shr(bits as u32)) as u8;
         blocks_offset += 1;
@@ -461,6 +468,7 @@ impl Encoder for BulkOperationPacked {
           blocks[blocks_offset] = (v as u32).wrapping_shr(bits as u32) as u8;
           blocks_offset += 1;
         }
+        // Buffer any remaining bits at the high end of the next byte.
         bits_left = 8 - bits;
         next_block = (v & ((1 << bits) - 1)) << bits_left;
       }

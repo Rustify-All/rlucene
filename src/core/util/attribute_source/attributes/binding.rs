@@ -45,8 +45,8 @@ macro_rules! attribute_bindings {
       $($method:ident: $signature:ty => $callback:expr),+ $(,)?
     }
   ),+ $(,)?) => {
-    /// Binds an attribute implementation to an interface that it implements.
-    /// Use the named constructor for a built-in interface, or [`Self::custom`]
+    /// Binds an attribute key to an implementation.
+    /// Use the named constructor for a built-in key, or [`Self::custom`]
     /// to look up a custom attribute by its marker type.
     pub struct AttributeBinding<$attribute>(Binding<$attribute>);
 
@@ -106,7 +106,7 @@ macro_rules! attribute_bindings {
 
 attribute_bindings! {
   A;
-  /// Binds the character term interface.
+  /// Binds the character term key to the type's `CharTermAttribute` implementation.
   CharTerm, char_term: CharTermAttribute {
     length: fn(&A) -> Result<usize> => |value| Ok(value.length()),
     copy_buffer: fn(&mut A, &[char], usize, usize) -> Result<()> => A::copy_buffer,
@@ -123,22 +123,22 @@ attribute_bindings! {
     append_char: fn(&mut A, char) -> Result<()> => |value, ch| value.append_char(ch).map(|_| ()),
     append_str: fn(&mut A, Option<&str>) -> Result<()> => |value, text| value.append_str(text).map(|_| ()),
   },
-  /// Binds the offset interface.
+  /// Binds the offset key to the type's `OffsetAttribute` implementation.
   Offset, offset: OffsetAttribute {
     start_offset: fn(&A) -> Result<i32> => |value| Ok(value.start_offset()),
     set_offset: fn(&mut A, i32, i32) -> Result<()> => A::set_offset,
     end_offset: fn(&A) -> Result<i32> => |value| Ok(value.end_offset()),
   },
-  /// Binds the mutable byte term interface.
+  /// Binds the mutable byte term key to the type's `BytesTermAttribute` implementation.
   BytesTerm, bytes_term: BytesTermAttribute {
     set_bytes_ref: fn(&mut A, Option<BytesRef<Vec<u8>>>) -> Result<()> => A::set_bytes_ref,
   },
-  /// Binds the position increment interface.
+  /// Binds the position increment key to the type's `PositionIncrementAttribute` implementation.
   PositionIncrement, position_increment: PositionIncrementAttribute {
     get_position_increment: fn(&A) -> Result<i32> => |value| Ok(value.get_position_increment()),
     set_position_increment: fn(&mut A, i32) -> Result<()> => A::set_position_increment,
   },
-  /// Binds the payload interface.
+  /// Binds the payload key to the type's `PayloadAttribute` implementation.
   Payload, payload: PayloadAttribute {
     get_payload: fn(&A) -> Result<Option<&BytesRef<Vec<u8>>>> => |value| Ok(value.get_payload()),
     set_payload: fn(&mut A, Option<BytesRef<Vec<u8>>>) -> Result<()> => |value, payload| {
@@ -146,26 +146,26 @@ attribute_bindings! {
       Ok(())
     },
   },
-  /// Binds the term-to-bytes interface.
+  /// Binds the term-to-bytes key to the type's `TermToBytesRefAttribute` implementation.
   TermToBytesRef, term_to_bytes_ref: TermToBytesRefAttribute {
     get_bytes_ref: fn(&mut A) -> Result<Option<&BytesRef<Vec<u8>>>> => A::get_bytes_ref,
   },
-  /// Binds the term frequency interface.
+  /// Binds the term frequency key to the type's `TermFrequencyAttribute` implementation.
   TermFrequency, term_frequency: TermFrequencyAttribute {
     set_term_frequency: fn(&mut A, i32) -> Result<()> => A::set_term_frequency,
     get_term_frequency: fn(&A) -> Result<i32> => |value| Ok(value.get_term_frequency()),
   },
-  /// Binds the position length interface.
+  /// Binds the position length key to the type's `PositionLengthAttribute` implementation.
   PositionLength, position_length: PositionLengthAttribute {
     set_position_length: fn(&mut A, i32) -> Result<()> => A::set_position_length,
     get_position_length: fn(&A) -> Result<i32> => |value| Ok(value.get_position_length()),
   },
-  /// Binds the keyword interface.
+  /// Binds the keyword key to the type's `KeywordAttribute` implementation.
   Keyword, keyword: KeywordAttribute {
     is_keyword: fn(&A) -> Result<bool> => A::is_keyword,
     set_keyword: fn(&mut A, bool) -> Result<()> => A::set_keyword,
   },
-  /// Binds the flags interface.
+  /// Binds the flags key to the type's `FlagsAttribute` implementation.
   Flags, flags: FlagsAttribute {
     get_flags: fn(&A) -> Result<i32> => |value| Ok(value.get_flags()),
     set_flags: fn(&mut A, i32) -> Result<()> => |value, flags| {
@@ -173,7 +173,7 @@ attribute_bindings! {
       Ok(())
     },
   },
-  /// Binds the boost interface.
+  /// Binds the boost key to the type's `BoostAttribute` implementation.
   Boost, boost: BoostAttribute {
     set_boost: fn(&mut A, f32) -> Result<()> => |value, boost| {
       value.set_boost(boost);
@@ -181,7 +181,7 @@ attribute_bindings! {
     },
     get_boost: fn(&A) -> Result<f32> => |value| Ok(value.get_boost()),
   },
-  /// Binds the maximum non-competitive boost interface.
+  /// Binds the maximum non-competitive boost key to the type's `MaxNonCompetitiveBoostAttribute` implementation.
   MaxNonCompetitiveBoost, max_non_competitive_boost: MaxNonCompetitiveBoostAttribute {
     set_max_non_competitive_boost: fn(&mut A, f32) -> Result<()> => |value, boost| {
       value.set_max_non_competitive_boost(boost);
@@ -196,7 +196,7 @@ attribute_bindings! {
     get_competitive_term: fn(&A) -> Result<Option<&BytesRef<Vec<u8>>>> =>
       |value| Ok(value.get_competitive_term()),
   },
-  /// Binds the token type interface.
+  /// Binds the token type key to the type's `TypeAttribute` implementation.
   Type, type_: TypeAttribute {
     type_: fn(&A) -> Result<&str> => |value| Ok(value.type_()),
     set_type: fn(&mut A, &str) -> Result<()> => |value, type_| {

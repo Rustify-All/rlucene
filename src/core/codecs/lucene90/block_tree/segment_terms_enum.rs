@@ -52,17 +52,21 @@ where
   I: IndexInput,
   PR: PostingsReaderBase,
 {
-  // Lazy init: input stream
+  // Clone the dictionary input only when a block must be prefetched or read.
   pub(crate) input: Option<I>,
-  // Dynamic frame indices equal their ordinals; the cached frame is separate.
+  // Stack indices are frame ordinals. The cached frame lives outside the stack.
   pub(crate) stack: Vec<SegmentTermsEnumFrame<PR::TermState>>,
   pub(crate) static_frame: Box<SegmentTermsEnumFrame>,
   pub(crate) current_frame_idx: usize,
   pub(crate) term_exists: bool,
   pub(crate) fr: std::sync::Arc<FieldReader<I, PR>>,
+  // Rewind reused frames deeper than this ordinal. A value of -1 includes the root.
   target_before_current_length: i32,
   output_accumulator: OutputAccumulator,
+  // Number of bytes of the current term backed by a reusable path in the index.
+  // Only seeks establish this prefix. Pure sequential iteration leaves it at zero.
   valid_index_prefix: usize,
+  // Used only by assertions.
   eof: bool,
   pub(crate) term: BytesRefBuilder<Vec<u8>>,
   fst_reader: Option<ReverseRandomAccessReader<I::RandomAccessSlice>>,
@@ -75,7 +79,7 @@ where
   PR: PostingsReaderBase,
 {
   pub fn new(fr: std::sync::Arc<FieldReader<I, PR>>) -> Result<Self> {
-    // Construct SegmentTerms first
+    // Sequential iteration can start from the root code without a loaded terms index.
     let fst_reader = match &fr.index {
       Some(index) => Some(index.get_bytes_reader()?),
       None => None,
@@ -84,6 +88,7 @@ where
     let arc = match fr.index.as_ref() {
       Some(index) => {
         let arc = index.get_first_arc_owned();
+        // The empty prefix must have an output identifying the root block.
         debug_assert!(arc.is_final());
         arc
       },
@@ -91,7 +96,7 @@ where
     };
     let arcs = vec![arc];
 
-    // Used to hold seek by TermState, or cached seek.
+    // Keep a saved term state separate from the frames used to walk the dictionary.
     let static_frame = Box::new(SegmentTermsEnumFrame::new(-1, &fr)?);
     Ok(Self {
       input: None,
@@ -139,6 +144,7 @@ where
     self.current_frame_idx = STATIC_FRAME_IDX;
     let arc = if let Some(index) = self.fr.index.as_ref() {
       index.get_first_arc(&mut self.arcs[0]);
+      // The empty prefix identifies the root of the field's block tree.
       debug_assert!(self.arcs[0].is_final());
       Some(0)
     } else {
@@ -152,11 +158,13 @@ where
     stats.start_block(&self.stack[self.current_frame_idx], is_floor);
 
     'all_terms: loop {
+      // Pop exhausted blocks until a parent has another entry or the root is done.
       while self.stack[self.current_frame_idx].next_ent
         == self.stack[self.current_frame_idx].ent_count
       {
         stats.end_block(&self.stack[self.current_frame_idx])?;
         if !self.stack[self.current_frame_idx].is_last_in_floor {
+          // A floor group occupies consecutive blocks. Count each block separately.
           SegmentTermsEnumFrame::load_next_floor_block(self.current_frame_idx, self)?;
           stats.start_block(&self.stack[self.current_frame_idx], true);
           break;
@@ -177,6 +185,8 @@ where
           let last_sub_fp = self.stack[self.current_frame_idx]
             .last_sub_fp
             .ok_or_else(|| LuceneError::illegal_state("term block has no current sub-block"))?;
+          // Descend through the child pointer. A sequential walk visits every floor
+          // block in order, so there is no floor label to look up in the index.
           self.current_frame_idx = self.push_frame(None, last_sub_fp, self.term.length())?;
           self.stack[self.current_frame_idx].fp_orig = self.stack[self.current_frame_idx].fp;
           SegmentTermsEnumFrame::load_block(self.current_frame_idx, self)?;
@@ -191,6 +201,7 @@ where
 
     stats.finish();
 
+    // Restore the root before returning so iteration can start again at the first term.
     self.current_frame_idx = STATIC_FRAME_IDX;
     let arc = if let Some(index) = self.fr.index.as_ref() {
       index.get_first_arc(&mut self.arcs[0]);
@@ -234,6 +245,8 @@ where
     self.output_accumulator.push(&self.fr.root_code);
     self.push_frame_with_length(arc, 0)
   }
+  // A seek reaches a block through the FST. Decode its pointer and flags from
+  // the accumulated output, then retain the floor data for selecting a block.
   pub(crate) fn push_frame_with_length(
     &mut self,
     arc: Option<usize>,
@@ -261,6 +274,8 @@ where
     debug_assert_eq!(pushed_frame_idx, frame_idx);
     Ok(frame_idx)
   }
+  // Seeks and sequential iteration share the frame stack. Defer reading the
+  // block until the caller needs its entries.
   pub(crate) fn push_frame(
     &mut self,
     arc: Option<usize>,
@@ -278,11 +293,14 @@ where
     f.arc = arc;
 
     if f.fp_orig == fp && f.next_ent != -1 {
+      // A forward seek may resume scanning the loaded block. A frame beyond
+      // the reusable part of the old path must start from its first entry.
       if f.ord > self.target_before_current_length {
         f.rewind()?;
       }
       debug_assert_eq!(length, f.prefix_length);
     } else {
+      // This stack slot now represents a different block or needs to be loaded.
       f.next_ent = -1;
       f.prefix_length = length;
       f.state.as_mut().term_block_ord = 0;
@@ -293,17 +311,22 @@ where
 
     Ok(frame_idx)
   }
+  // Only debug assertions reset the end-of-terms marker.
   #[cfg(any(test, debug_assertions))]
   fn clear_eof(&mut self) -> bool {
     self.eof = false;
     true
   }
+  // Only debug assertions set this marker when iteration ends.
   #[cfg(any(test, debug_assertions))]
   fn set_eof(&mut self) -> bool {
     self.eof = true;
     true
   }
 
+  /// Walks the terms index and optionally prefetches the candidate block.
+  /// Returns `None` if the index rules out the target. Otherwise the caller
+  /// can complete the seek with the returned operation and the same target.
   pub fn prepare_seek_exact<BS: ByteSource>(
     &mut self,
     target: &BytesRef<BS>,
@@ -340,16 +363,11 @@ where
     self.target_before_current_length = target_before_current_length;
     self.output_accumulator.reset();
 
-    // -1 means equal to static_frame
     let mut arc_index;
     if self.current_frame_idx != STATIC_FRAME_IDX {
       let mut arc;
-      // We are already seek'd; find the common
-      // prefix of new seek term vs current term and
-      // re-use the corresponding seek state.  For
-      // example, if app first seeks to foobar, then
-      // seeks to foobaz, we can re-use the seek state
-      // for the first 5 bytes.
+      // Reuse the indexed part of the common prefix. For example, a seek from
+      // `foobar` to `foobaz` can reuse up to five bytes of the previous path.
       arc_index = 0;
       arc = &mut self.arcs[arc_index];
       debug_assert!(arc.is_final());
@@ -365,6 +383,8 @@ where
 
       let mut cmp = 0;
 
+      // Rebuild the output from matching arcs only as far as the last valid
+      // seek frame. Each final arc marks another indexed prefix.
       while target_upto < target_limit {
         let term_byte = self.term.byte_at(target_upto) as i32;
         let target_byte = target.as_byte_slice()[target_upto] as i32;
@@ -387,27 +407,24 @@ where
       }
 
       if cmp == 0 {
-        // Second compare the rest of the term, but
-        // don't save arc/output/frame; we only do this
-        // to find out if the target term is before,
-        // equal or after the current term
+        // Compare the unindexed tail only to determine the direction of the seek.
+        // It contributes no arcs, outputs or frames.
         let a = &self.term.bytes_ref.bytes[target_upto..self.term.length()];
         let b = &target.as_byte_slice()[target_upto..];
         cmp = a.cmp(b).to_int();
       }
 
       if cmp < 0 {
+        // Sorted seeks usually move forward. Continue at the last shared frame.
         self.current_frame_idx = last_frame;
       } else if cmp > 0 {
-        // Uncommon case: target term
-        // is before current term; this means we can
-        // keep the current_frame, but we must rewind it
-        // (so we scan from the start)
+        // A backward seek can keep the common frame but must scan from its start.
         self.target_before_current_length = self.stack[last_frame].ord;
         self.current_frame_idx = last_frame;
         self.stack[last_frame].rewind()?;
       } else {
         debug_assert_eq!(self.term.length(), target.length);
+        // Equal bytes are conclusive only if they represent an actual term.
         if self.term_exists {
           return Ok(Some(SegmentPreparedSeek::Found));
         }
@@ -424,6 +441,7 @@ where
           .as_ref()
           .ok_or_else(|| LuceneError::illegal_state("terms index was not loaded"))?
           .get_first_arc(arc);
+        // Without a reusable path, start at the output for the empty prefix.
         debug_assert!(arc.is_final());
 
         if let Some(output) = arc.output.as_ref() {
@@ -442,8 +460,7 @@ where
         self.output_accumulator.pop(output);
       }
     }
-    // We are done sharing the common prefix with the incoming target and where we
-    // are currently seek'd; now continue walking the index:
+    // Walk the FST from the end of the shared prefix.
     while target_upto < target.length {
       let target_label = target.as_byte_slice()[target_upto] as i32;
 
@@ -468,7 +485,8 @@ where
       )?;
 
       if v.is_none() {
-        // index exhausted
+        // No arc matches the next byte. Only the deepest indexed block can
+        // contain this term, possibly in one of its floor blocks.
         {
           self.valid_index_prefix = self.stack[self.current_frame_idx].prefix_length;
         }
@@ -479,6 +497,8 @@ where
           true,
         )?;
         if !self.stack[self.current_frame_idx].has_terms {
+          // A block containing only child pointers cannot match. The index
+          // would have led us to the matching child, so avoid reading the block.
           self.term_exists = false;
           self.term.set_byte_at(target_upto, target_label as u8);
           self.term.set_length(target_upto + 1);
@@ -490,6 +510,7 @@ where
         }
         return Ok(Some(SegmentPreparedSeek::LoadBlock));
       } else {
+        // Follow the arc and accumulate its output for longer prefixes.
         arc_index = next_arc_idx;
 
         let arc = &mut self.arcs[next_arc_idx];
@@ -499,6 +520,8 @@ where
         }
         target_upto += 1;
         if arc.is_final() {
+          // The final output belongs only to this prefix. Remove it after
+          // decoding the frame so it does not affect a longer key.
           if let Some(output) = arc.next_final_output.as_ref() {
             self.output_accumulator.push(output);
           }
@@ -509,6 +532,8 @@ where
         }
       }
     }
+    // The entire target follows arcs in the index. Check the selected block
+    // because an indexed prefix need not itself be a term.
     {
       self.valid_index_prefix = self.stack[self.current_frame_idx].prefix_length;
     }
@@ -565,9 +590,15 @@ where
   where
     Self: 'a;
 
+  /// Decodes only the next term's bytes. Requests for document frequency,
+  /// total term frequency or postings decode metadata through the current term on demand.
   fn next(&mut self) -> Result<Option<Self::Value<'_>>> {
+    // Iteration needs only term bytes. A later statistics or postings request decodes the block
+    // metadata up to the current term.
     let input_none = { self.input.is_none() };
     if input_none {
+      // Start a fresh iterator at the root. The empty prefix must be final
+      // whenever the field has a loaded terms index.
       let arc = if let Some(index) = self.fr.index.as_ref() {
         let arc = &mut self.arcs[0];
         index.get_first_arc(arc);
@@ -587,17 +618,14 @@ where
     debug_assert!(!self.eof);
 
     if self.current_frame_idx == STATIC_FRAME_IDX {
-      // If seek was previously called and the term was
-      // cached, or seek(TermState) was called, usually
-      // caller is just going to pull a D/&PEnum or get
-      // doc_freq, etc.  But, if they then call next(),
-      // this method catches up all internal state so next()
-      // works properly:
+      // A saved term state suffices for statistics and postings. To advance
+      // from the cached frame, first rebuild the path to that term.
       let v = std::mem::take(&mut self.term.bytes_ref);
       let found = self.seek_exact(&v)?;
       self.term.bytes_ref = v;
       debug_assert!(found);
     }
+    // Pop finished blocks until there is another entry or floor block.
     loop {
       let res = {
         let current_frame = &self.stack[self.current_frame_idx];
@@ -606,6 +634,7 @@ where
       if res {
         let is_last_in_floor = { self.stack[self.current_frame_idx].is_last_in_floor };
         if !is_last_in_floor {
+          // The next floor block starts immediately after this one.
           SegmentTermsEnumFrame::load_next_floor_block(self.current_frame_idx, self)?;
           break;
         } else {
@@ -629,12 +658,13 @@ where
           };
 
           if next_ent == -1 || last_sub_fp != Some(last_fp) {
-            // We popped into a frame that's not loaded
-            // yet or not scan'd to the right entry
+            // A seek can jump directly into a child, leaving the parent unloaded
+            // or at another entry. Resume just after the completed child.
             SegmentTermsEnumFrame::scan_to_floor_frame(self.current_frame_idx, self)?;
             SegmentTermsEnumFrame::load_block(self.current_frame_idx, self)?;
             SegmentTermsEnumFrame::scan_to_sub_block(self.current_frame_idx, last_fp, self)?;
           }
+          // The old seek path is no longer valid below this parent.
           self.valid_index_prefix = self
             .valid_index_prefix
             .min(self.stack[self.current_frame_idx].prefix_length);
@@ -652,9 +682,8 @@ where
           .ok_or_else(|| LuceneError::illegal_state("term block has no current sub-block"))?;
         let length = { self.term.length() };
         self.current_frame_idx = self.push_frame(None, last_sub_fp, length)?;
-        // This is a "next" frame -- even if it's
-        // floor'd we must pretend it isn't so we don't
-        // try to scan to the right floor frame:
+        // Sequential descent starts at the first child block. Follow any
+        // subsequent floor blocks in order instead of looking up a target label.
         SegmentTermsEnumFrame::load_block(self.current_frame_idx, self)?;
         continue;
       } else {
@@ -727,12 +756,8 @@ where
     let mut arc_index;
     if self.current_frame_idx != STATIC_FRAME_IDX {
       let mut arc;
-      // We are already seek'd; find the common
-      // prefix of new seek term vs current term and
-      // re-use the corresponding seek state.  For
-      // example, if app first seeks to foobar, then
-      // seeks to foobaz, we can re-use the seek state
-      // for the first 5 bytes.
+      // As in an exact seek, reuse the indexed part of the common prefix.
+      // For `foobar` followed by `foobaz`, up to five bytes can be shared.
       arc_index = 0;
       arc = &self.arcs[arc_index];
       debug_assert!(arc.is_final());
@@ -747,6 +772,8 @@ where
       let target_limit = std::cmp::min(target.length, self.valid_index_prefix);
       let mut cmp = 0;
 
+      // Only matching arcs within the valid prefix can contribute outputs
+      // and frames to the new seek.
       while target_upto < target_limit {
         let term_byte = self.term.byte_at(target_upto) as i32;
         let target_byte = target.as_byte_slice()[target_upto] as i32;
@@ -769,19 +796,24 @@ where
       }
 
       if cmp == 0 {
+        // Compare the remaining bytes for ordering only, without saving seek state.
         cmp = self.term.bytes_ref.bytes[target_upto..self.term.length()]
           .cmp(&target.as_byte_slice()[target_upto..])
           .to_int();
       }
 
       if cmp < 0 {
+        // The target follows the current term. Resume at the deepest shared frame.
         self.current_frame_idx = last_frame_index;
       } else if cmp > 0 {
+        // The target precedes the current term. Rewind the shared frame and
+        // reset deeper frames as they are reused.
         self.target_before_current_length = 0;
         self.stack[last_frame_index].rewind()?;
         self.current_frame_idx = last_frame_index;
       } else {
         debug_assert_eq!(self.term.length(), target.length);
+        // An equal prefix can also denote a child block. Only a term is a hit.
         if self.term_exists {
           return Ok(SeekStatus::Found);
         }
@@ -797,6 +829,7 @@ where
         .ok_or_else(|| LuceneError::illegal_state("terms index was not loaded"))?
         .get_first_arc(arc);
 
+      // A fresh seek starts at the root block for the empty prefix.
       debug_assert!(arc.is_final());
 
       if let Some(output) = arc.output.as_ref() {
@@ -815,6 +848,7 @@ where
       }
     }
     let mut next_arc_idx;
+    // Continue walking the index past the shared prefix.
     while target_upto < target.length {
       let target_label = target.as_byte_slice()[target_upto] as i32;
 
@@ -840,6 +874,8 @@ where
       )?;
 
       if v.is_none() {
+        // No further arc matches. A ceiling seek must still visit this block
+        // to find the next term, even if every entry is a child pointer.
         self.valid_index_prefix = self.stack[self.current_frame_idx].prefix_length;
         SegmentTermsEnumFrame::scan_to_floor_frame_with_target(
           self.current_frame_idx,
@@ -852,6 +888,8 @@ where
         let result =
           SegmentTermsEnumFrame::scan_to_term(self.current_frame_idx, target, false, self)?;
         return if result == SeekStatus::End {
+          // The target falls beyond this block. Advance to the next term in
+          // the dictionary, which may require returning to an ancestor.
           {
             self.term.copy_bytes_from_ref(target)?;
             self.term_exists = false;
@@ -866,6 +904,7 @@ where
           Ok(result)
         };
       } else {
+        // Follow the arc and append its output to the current path.
         arc_index = next_arc_idx;
         let arc = &self.arcs[arc_index];
         self.term.set_byte_at(target_upto, target_label as u8);
@@ -875,6 +914,7 @@ where
 
         target_upto += 1;
         if arc.is_final() {
+          // Only this block uses the final output. Pop it before extending the path.
           if let Some(output) = arc.next_final_output.as_ref() {
             self.output_accumulator.push(output);
           }
@@ -885,6 +925,7 @@ where
         }
       }
     }
+    // Every target byte matched an arc. Search the block for the term or its successor.
     self.valid_index_prefix = self.stack[self.current_frame_idx].prefix_length;
     SegmentTermsEnumFrame::scan_to_floor_frame_with_target(
       self.current_frame_idx,
@@ -897,6 +938,7 @@ where
 
     match result {
       SeekStatus::End => {
+        // Only `next` can distinguish the end of this block from the end of the field.
         {
           self.term.copy_bytes_from_ref(target)?;
           self.term_exists = false;
@@ -1111,6 +1153,7 @@ where
   }
 }
 
+/// Reads a path's FST outputs as a single byte sequence without concatenating them.
 pub struct OutputAccumulator {
   pub(crate) outputs: Vec<BytesRef<std::sync::Arc<Vec<u8>>>>,
   pub(crate) num: usize,
@@ -1165,8 +1208,8 @@ impl OutputAccumulator {
     self.index = 0;
     self.current_index = 0;
   }
-  /// Sets the last arc as the source for `floor_data`.
-  /// This won't change the reading position of this [`OutputAccumulator`].
+  /// Points `floor_data` at the unread tail of the final arc's output without
+  /// changing this accumulator's read position.
   pub(crate) fn set_floor_data(&self, floor_data: &mut ByteArrayDataInput<FloorData>) {
     debug_assert!(
       self.current_index == self.num - 1,
@@ -1179,6 +1222,7 @@ impl OutputAccumulator {
     let start = output.offset + self.index;
     let length = output.length - self.index;
 
+    // A new range in the same allocation needs no additional shared owner.
     if floor_data.bytes.shares_storage_with(&output.bytes) {
       floor_data.reset_meta(start, length);
     } else {

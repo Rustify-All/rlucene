@@ -50,10 +50,12 @@ fn test_skip_bytes() -> Result<()> {
   let is = dir.open_input("foo", &new_io_context(&mut random)?)?;
   let mut checksum_index_input = InterceptingChecksumIndexInput::new(is, num_test_bytes);
 
+  // Skip random chunks until the entire input has been consumed.
   let mut skipped = 0;
   while skipped < num_test_bytes {
     let remaining = num_test_bytes - skipped;
     let step = if remaining < 10 {
+      // Skip the rest once the remaining chunk is small.
       remaining
     } else {
       random.random_range(0..remaining)
@@ -62,12 +64,14 @@ fn test_skip_bytes() -> Result<()> {
     skipped += step;
   }
 
+  // All skipped bytes must still pass through the reader to update the checksum.
   assert_eq!(test_bytes, checksum_index_input.read_bytes);
   checksum_index_input.close()?;
   dir.close()?;
   Ok(())
 }
 
+/// Records bytes read into a separate buffer to verify that `skip_bytes` uses `read_bytes`.
 struct InterceptingChecksumIndexInput<T> {
   base: BufferedChecksumIndexInput<T>,
   read_bytes: Vec<u8>,

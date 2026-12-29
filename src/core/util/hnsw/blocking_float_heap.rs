@@ -110,6 +110,7 @@ impl BlockingFloatHeap {
       return Err(LuceneError::illegal_state("The heap is empty"));
     }
 
+    // Save the minimum, fill its slot with the last element, then restore heap order.
     let result = inner.heap[1];
     inner.heap[1] = inner.heap[inner.size];
     inner.size -= 1;
@@ -170,6 +171,7 @@ impl BlockingFloatHeap {
   }
   fn up_heap(inner: &mut MutexGuard<'_, Inner>, orig_pos: usize) {
     let mut i = orig_pos;
+    // Keep the inserted value aside while moving larger parents down into the vacant slot.
     let value = inner.heap[i];
     let mut j = i >> 1;
     while j > 0 && value < inner.heap[j] {

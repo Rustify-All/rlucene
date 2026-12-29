@@ -24,6 +24,7 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 
+/// A byte-oriented automaton for matching UTF-8 input.
 #[derive(Clone)]
 pub struct ByteRunAutomaton {
   pub base: RunAutomaton,
@@ -65,6 +66,8 @@ impl ByteRunAutomaton {
       ));
     }
     let converted = UTF32ToUTF8::default().convert(a)?;
+    // The input is already deterministic. Restoring determinism after expanding labels to
+    // UTF-8 bytes should not cause exponential growth.
     match Operations::determinize(&converted, i32::MAX as usize)? {
       Cow::Borrowed(_) => Ok(converted),
       Cow::Owned(o) => Ok(Cow::Owned(o)),

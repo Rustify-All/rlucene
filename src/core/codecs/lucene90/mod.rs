@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Lucene 9.0 file format.
+
 pub mod block_tree;
 pub mod compressing;
 pub mod deflate_with_preset_dict_compression_mode;

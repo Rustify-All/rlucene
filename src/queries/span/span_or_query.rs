@@ -312,7 +312,8 @@ fn disjunction<P: PostingsEnum>(
   let by_position_queue = SpanPositionQueue::new(sub_spans_len, SpanPositionComparator)?;
   let spans = if has_two_phase {
     // The child cursors and their cost weights are fixed. Accumulate in the
-    // initial document queue order, as in Java's asTwoPhaseIterator.
+    // initial document queue order for the two-phase view.
+    // Compare the two-phase view of DisjunctionScorer.
     let mut sum_match_cost = 0.0;
     let mut sum_approx_cost = 0i64;
     for index in by_doc_queue.iterator() {
@@ -332,6 +333,7 @@ fn disjunction<P: PostingsEnum>(
       sum_match_cost / sum_approx_cost as f32,
     ))
   } else {
+    // None of the child spans supports an approximation.
     SpanQuerySpans::from_or(SpanOrIterator::new(
       query,
       wrappers,
@@ -352,6 +354,7 @@ pub(super) struct SpanOrIterator<P: PostingsEnum, const TWO_PHASE: bool> {
   sub_spans: Vec<SpanDisiWrapper<SpanOrSpans<P>>>,
   by_doc_queue: SpanDisiPriorityQueue,
   by_position_queue: SpanPositionQueue,
+  // Until the position queue is populated, both position accessors return -1.
   top_position_spans: Option<usize>,
   positions_cost: OnceCell<f32>,
   match_cost: f32,
@@ -562,7 +565,8 @@ impl<P: PostingsEnum, const TWO_PHASE: bool> SpanOrIterator<P, TWO_PHASE> {
       let mut spans_match = true;
       // When the disjunction found this document by approximation, confirm each
       // approximated child before taking its positions. Reuse matches or failures
-      // recorded by two_phase_current_doc_matches.
+      // recorded by two_phase_current_doc_matches. A failed matches() check
+      // excludes that child from the position queue for this document.
       if self.last_doc_two_phase_matched == wrapper.doc && wrapper.has_two_phase {
         spans_match = wrapper.last_approx_non_match_doc != wrapper.doc
           && (wrapper.last_approx_match_doc == wrapper.doc || wrapper.spans.matches()?);

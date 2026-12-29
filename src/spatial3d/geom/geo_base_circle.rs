@@ -19,4 +19,6 @@ use crate::spatial3d::geom::geo_circle::GeoCircle;
 
 /// Circles that use the common distance calculations and supply the
 /// center and radius of their enclosing circle.
+///
+/// This is an internal implementation detail of Geo3D.
 pub trait GeoBaseCircle: GeoBaseDistanceShape + GeoCircle {}

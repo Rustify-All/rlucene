@@ -70,6 +70,7 @@ fn test_against_brzozowski() -> Result<()> {
 
   Ok(())
 }
+/// Exercises a large input that could require quadratic space during Hopcroft minimization.
 #[cfg(feature = "nightly")]
 #[test]
 #[ignore = "nightly"]

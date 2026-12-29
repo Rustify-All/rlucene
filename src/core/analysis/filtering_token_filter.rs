@@ -21,6 +21,10 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
+/// Filters an input token stream using [`FilteringTokenFilterBase::accept`].
+/// [`TokenStream::increment_token`] carries the position increments of skipped
+/// tokens over to the next accepted token. Any trailing gap is applied at
+/// the end of the stream.
 pub struct FilteringTokenFilter<T, V>
 where
   T: TokenStream,
@@ -35,6 +39,7 @@ where
   T: TokenStream,
   V: FilteringTokenFilterBase,
 {
+  /// Creates a filter that consumes `input` and uses `sub` to decide which tokens to keep.
   pub fn new(mut input: T, sub: V) -> Self {
     input
       .get_attribute_source_mut()
@@ -102,6 +107,7 @@ where
       }
       self.skipped_positions += att.get_position_increment()?;
     }
+    // End of stream reached.
     Ok(false)
   }
 
@@ -140,9 +146,7 @@ where
 {
 }
 
-/// Base trait for token filters that may remove tokens.
-/// Implement [`accept`](FilteringTokenFilterBase::accept) and return a `bool` indicating whether the current token should be preserved.
-/// [`increment_token`](TokenStream::increment_token) uses this method to decide if a token should be passed to the caller.
+/// Supplies the token selection predicate for [`FilteringTokenFilter`].
 pub trait FilteringTokenFilterBase {
   /// Returns whether the current input token should be emitted by `increment_token`.
   fn accept<A: TokenStreamAttributes>(&self, att: &A) -> Result<bool>;

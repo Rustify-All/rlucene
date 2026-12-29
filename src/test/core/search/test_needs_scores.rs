@@ -83,6 +83,7 @@ impl TestNeedsScores {
     }
     let reader = iw.get_reader(&mut random)?;
     let mut searcher = new_searcher_with_reader(reader)?;
+    // Disable caching so a cache fill cannot request an extra weight in CompleteNoScores mode.
     searcher.set_query_cache(None);
     iw.close(&mut random)?;
     Ok(Self { dir, searcher })
@@ -94,6 +95,7 @@ static LIGHT_CONTEXT: LazyLock<Arc<TestNeedsScores>> = LazyLock::new(|| {
 });
 
 #[test]
+/// Prohibited Boolean clauses need no scores.
 fn test_prohibited_clause() -> Result<()> {
   let case = TestNeedsScores::set_up()?;
   let required = TermQuery::new(Term::from_text("field", "this"));
@@ -107,15 +109,19 @@ fn test_prohibited_clause() -> Result<()> {
     AssertNeedsScores::new(prohibited, ScoreMode::CompleteNoScores),
     Occur::MustNot,
   )?;
+  // Excluding the document containing 3 leaves four hits.
   assert_eq!(4, case.searcher.search(bq.build(), 5)?.total_hits.value());
   Ok(())
 }
 
 #[test]
+/// The query wrapped in a constant-score query need not compute scores.
 fn test_constant_score_query() -> Result<()> {
   let case = TestNeedsScores::set_up()?;
   let term = TermQuery::new(Term::from_text("field", "this"));
 
+  // Counts and top-score searches requiring exact hit counts can run the inner query in
+  // CompleteNoScores mode.
   let constant_score = ConstantScoreQuery::new(AssertNeedsScores::new(
     term.clone(),
     ScoreMode::CompleteNoScores,
@@ -128,6 +134,7 @@ fn test_constant_score_query() -> Result<()> {
     .search_with_collector_manager(constant_score, &manager)?;
   assert_eq!(5, hits.total_hits.value());
 
+  // When an exact hit count is unnecessary, TopDocs lets the inner query use dynamic pruning.
   let constant_score = ConstantScoreQuery::new(AssertNeedsScores::new(term, ScoreMode::TopDocs));
   assert_eq!(
     5,
@@ -166,6 +173,7 @@ fn test_constant_score_query() -> Result<()> {
 }
 
 #[test]
+/// Sorting by document order requires no scores.
 fn test_sort_by_field() -> Result<()> {
   let case = TestNeedsScores::set_up()?;
   let query = AssertNeedsScores::new(MatchAllDocsQuery::new(), ScoreMode::TopDocs);
@@ -182,6 +190,7 @@ fn test_sort_by_field() -> Result<()> {
 }
 
 #[test]
+/// Sorting by relevance requires scores.
 fn test_sort_by_score() -> Result<()> {
   let case = TestNeedsScores::set_up()?;
   let query = AssertNeedsScores::new(MatchAllDocsQuery::new(), ScoreMode::TopScores);

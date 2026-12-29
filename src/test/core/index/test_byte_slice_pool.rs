@@ -125,10 +125,10 @@ impl SliceWriter {
     R: Rng + ?Sized,
   {
     let size: usize = if random.random_bool(0.5) {
-      // size < ByteBlockPool.BYTE_BLOCK_SIZE
+      // Keep the data within one byte block.
       TestUtil::next_usize(random, 100, 1000)
     } else {
-      // size > ByteBlockPool.BYTE_BLOCK_SIZE
+      // Force the data to span multiple byte blocks.
       TestUtil::next_usize(random, 50000, 100000)
     };
 
@@ -160,9 +160,11 @@ impl SliceWriter {
   ) -> Result<bool> {
     // The first slice is special
     if !self.has_started {
+      // Track the offset in the underlying byte buffer.
       self.data_offset = 0;
       self.slice_length = ByteSlicePool::FIRST_LEVEL_SIZE;
       self.slice_offset = slice_pool.new_slice(self.slice_length, block_pool)? as usize;
+      // Remember the first slice and its offset so a reader can find the start later.
       self.first_slice_offset = self.slice_offset;
       self.first_slice = block_pool.buffer_upto()?;
       self.slice = self.first_slice;
@@ -281,7 +283,7 @@ impl SliceReader {
     self.slice_offset = (global_slice_offset % BYTE_BLOCK_SIZE) as usize;
     self.slice_length = (ByteSlicePool::LEVEL_SIZE_ARRAY[self.slice_size_idx] - 4) as usize;
     let read_length = if self.data_offset + self.slice_length + 3 >= self.size {
-      // Reading the last slice
+      // The last slice has no forwarding address. Read only the remaining data.
       self.size - self.data_offset
     } else {
       self.slice_length
@@ -298,6 +300,8 @@ impl SliceReader {
     true
   }
 }
+/// Interleave writes to several slice chains, then read each chain back
+/// and compare it with the data supplied to its writer.
 #[test]
 fn test_random_interleaved_slices() -> Result<()> {
   let mut random = random();
@@ -308,6 +312,7 @@ fn test_random_interleaved_slices() -> Result<()> {
 
   let n_iterations = random.random_range(1..=3); // 1-3 iterations with buffer resets
   for _ in 0..n_iterations {
+    // Exercise two or three writer and reader pairs.
     let n = TestUtil::next_usize(&mut random, 2, 3);
     let mut slice_writers: Vec<SliceWriter> = Vec::with_capacity(n);
     let mut slice_readers: Vec<SliceReader> = Vec::with_capacity(n);

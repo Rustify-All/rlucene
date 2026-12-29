@@ -78,6 +78,7 @@ fn test_fixed_sorted() -> Result<()> {
     "dv",
     BytesRef::from_bytes(bytes.clone()),
   ));
+  // TODO: Exercise variable-length values as well.
   for i in 0..MAX_DOCS {
     bytes[0] = (i >> 8) as u8;
     bytes[1] = i as u8;

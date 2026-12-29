@@ -110,6 +110,7 @@ fn test_wrapped_2_times() -> Result<()> {
   writer.close(&mut random)?;
 
   let mut searcher = new_searcher_with_reader(reader)?;
+  // Avoid wrapping the weight in a query cache for the scorer checks.
   searcher.set_query_cache(None);
 
   let csq1 = BoostQuery::new(
@@ -134,6 +135,8 @@ fn test_wrapped_2_times() -> Result<()> {
   let boost = csq2.get_boost();
   check_hits(&searcher, csq2.into(), boost)?;
 
+  // The combined Boolean query must expose the outer constant score regardless of its internal
+  // scorer.
   let boost = csqbq.get_boost();
   check_hits(&searcher, csqbq.into(), boost)?;
 

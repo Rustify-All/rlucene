@@ -100,6 +100,7 @@ fn test_triangle_date_line_intersects() -> Result<()> {
   let by = -1f64;
   let cx = -178f64;
   let cy = 0f64;
+  // Touching the edge across the dateline counts as an intersection.
   assert!(circle_2d.intersects_triangle_values(ax, ay, bx, by, cx, cy));
   assert!(circle_2d.intersects_line_values(ax, ay, bx, by));
   assert!(!circle_2d.contains_triangle_values(ax, ay, bx, by, cx, cy));
@@ -244,7 +245,10 @@ fn test_line_intersects() -> Result<()> {
   let by = 0.25f64;
   let cx = 0.2f64;
   let cy = 0.25f64;
+  // The circle touches the midpoint of AB.
   assert!(circle_2d.intersects_line_values(ax, ay, bx, by));
+  // The extension of BC passes through the contact point, but the finite segment misses it in
+  // either direction.
   assert!(!circle_2d.intersects_line_values(bx, by, cx, cy));
   assert!(!circle_2d.intersects_line_values(cx, cy, bx, by));
   Ok(())

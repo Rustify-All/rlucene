@@ -129,6 +129,7 @@ where
   {
     let mut inner = self.inner.lock();
     debug_assert!(inner.taken_writer_permits >= 0);
+    // Wait until all permits have been returned before creating another writer.
     while inner.taken_writer_permits > 0 {
       #[cfg(test)]
       {
@@ -149,6 +150,7 @@ where
     self.ensure_open()?;
     let delete_queue = delete_queue_supplier();
     let dwpt = Self::new_dwpt(writer, delete_queue)?;
+    // Lock the new writer before making it available to other threads.
     dwpt.lock();
 
     inner.dwpts.insert(Arc::clone(&dwpt.state.id), dwpt.clone());
@@ -207,10 +209,14 @@ where
       self.contains(&wrap_dwpt.state.id),
       "Tried to add a DWPT back to the pool but the pool doesn't know about this DWPT"
     );
+    // TODO: Consider balancing document, delete and DocValues update counts as well as RAM
+    // usage to keep parallel flush workloads comparable.
     self.free_list.add_and_unlock(wrap_dwpt, ram_bytes_used)
   }
   pub(crate) fn iterator(&self) -> smallvec::SmallVec<Arc<DwptWrapper<D>>, 4> {
     let inner = self.inner.lock();
+    // The pool is small. Copy its handles under lock and let callers iterate the snapshot
+    // without holding the pool lock.
     let mut snapshot = smallvec::SmallVec::with_capacity(inner.dwpts.len());
     snapshot.extend(inner.dwpts.values().cloned());
     snapshot
@@ -233,6 +239,7 @@ where
         if self.is_registered_with_state(&state.state.id, None) {
           list.push(state);
         } else {
+          // Another thread checked this writer out between the snapshot and lock acquisition.
           state.state.unlock()?;
         }
       }
@@ -248,6 +255,7 @@ where
     &self,
     per_thread: &MutexGuard<'_, DocumentsWriterPerThread<D>>,
   ) -> Option<Arc<DwptWrapper<D>>> {
+    // Holding the writer lock prevents a concurrent checkout of the same writer.
     debug_assert!(per_thread.state.is_held_by_current_thread());
     let mut inner = self.inner.lock();
     match inner.dwpts.remove(&per_thread.state.id) {

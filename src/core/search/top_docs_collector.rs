@@ -22,6 +22,9 @@ use crate::core::search::total_hits::{Relation, TotalHits};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use std::sync::LazyLock;
+/// Shared empty results for requests with no hits to return, including
+/// pages beyond the available hits. Invalid negative arguments to the
+/// collector's paging method return an error.
 pub static EMPTY_TOP_DOCS: LazyLock<TopDocs<ScoreDoc>> =
   LazyLock::new(|| TopDocs::new(TotalHits::new(0, EqualTo), vec![]));
 /// A base trait for all collectors that return a [`TopDocs`] output.
@@ -57,6 +60,7 @@ pub trait TopDocsCollector: Collector {
   ) -> Result<()> {
     let pq = self.pq_mut();
     debug_assert!(how_many <= pq.size());
+    // The least competitive hit comes out first, so fill the result backwards.
     for i in (0..how_many).rev() {
       results[i] = pq.pop_unchecked()?.into()
     }
@@ -94,7 +98,9 @@ pub trait TopDocsCollector: Collector {
     }
   }
 
+  /// Returns the number of actual hits in the queue, excluding sentinels.
   fn top_docs_size(&self) -> usize {
+    // A prefilled queue may still hold sentinels. Cap its size at the number of hits seen.
     let total = self.total_hits();
     let pq_size = self.pq().size();
     if total < pq_size { total } else { pq_size }
@@ -105,6 +111,7 @@ pub trait TopDocsCollector: Collector {
   where
     Self: Sized,
   {
+    // Request only real hits, even when the queue was prefilled with sentinels.
     let size = self.top_docs_size() as i32;
     self.top_docs_with_start_limit(0, size)
   }
@@ -117,15 +124,13 @@ pub trait TopDocsCollector: Collector {
   ///
   /// **NOTE:** you cannot call this method more than once for each search execution.
   /// If you need to call it more than once, passing each time a different `start`,
-  /// you should call [`TopDocsCollector::top_docs`] and work with the returned [`TopDocs`] object,
-  /// which will contain all the results this search execution collected.
+  /// call [`TopDocsCollector::top_docs`] once and select pages from the
+  /// complete set of collected hits.
   fn top_docs_with_start(&mut self, start: i32) -> Result<Self::TopDocsLike>
   where
     Self: Sized,
   {
-    // In case pq was populated with sentinel values, there might be less
-    // results than pq.size(). Therefore return all results until either
-    // `pq.size()` or `total_hits`.
+    // Use the real hit count as the limit so the page cannot include sentinels.
     let size = self.top_docs_size() as i32;
     self.top_docs_with_start_limit(start, size)
   }
@@ -139,8 +144,8 @@ pub trait TopDocsCollector: Collector {
   ///
   /// **NOTE:** you cannot call this method more than once for each search execution.
   /// If you need to call it more than once, passing each time a different range,
-  /// you should call [`TopDocsCollector::top_docs`] and work with the returned [`TopDocs`] object,
-  /// which will contain all the results this search execution collected.
+  /// call [`TopDocsCollector::top_docs`] once and select ranges from the
+  /// complete set of collected hits.
   fn top_docs_with_start_limit(
     &mut self,
     start: i32,
@@ -149,6 +154,7 @@ pub trait TopDocsCollector: Collector {
   where
     Self: Sized,
   {
+    // Bound the requested range by the real hits in the queue, excluding sentinels.
     let size = self.top_docs_size() as i32;
 
     if how_many < 0 {
@@ -169,6 +175,7 @@ pub trait TopDocsCollector: Collector {
       return Ok(self.new_top_docs(None, start));
     }
 
+    // The start is valid. Clip the requested page to the remaining hits.
     how_many = std::cmp::min(size - start, how_many);
 
     let result_len = how_many as usize;
@@ -180,6 +187,7 @@ pub trait TopDocsCollector: Collector {
       pq.pop_unchecked()?;
     }
 
+    // After discarding lower-ranked hits, pop just the requested page.
     self.populate_results(&mut results, result_len)?;
 
     Ok(self.new_top_docs(Some(results), start))

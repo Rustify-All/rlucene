@@ -23,6 +23,7 @@ use crate::core::util::error::lucene_error::Result;
 use parking_lot::lock_api::Mutex;
 use std::sync::Arc;
 
+/// Exposes index internals used by the test framework.
 pub(crate) trait IndexPackageAccess {
   // type CacheKey;
   type FieldInfosBuilder: FieldInfosBuilder;
@@ -35,6 +36,7 @@ pub(crate) trait IndexPackageAccess {
   ) -> Result<Self::FieldInfosBuilder>;
   fn check_impacts(&self, impacts: &dyn Impacts, max: i32) -> Result<()>;
 }
+/// Exposes the internal field information builder to tests.
 pub(crate) trait FieldInfosBuilder {
   fn add(&mut self, fi: Arc<FieldInfo>) -> Result<&mut Self>;
   fn finish(&self) -> Result<FieldInfos>;

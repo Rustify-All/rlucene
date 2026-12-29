@@ -95,10 +95,12 @@ where
   let analyzer = MockAnalyzer::new(random);
   let mut iwc = new_index_writer_config_with_analyzer(random, analyzer)?;
 
+  // Serialize merges for reproducible segment layouts during index sorting.
   iwc.set_merge_scheduler(SerialMergeScheduler::new());
   iwc.set_index_sort(sort)?;
 
   let iw = RandomIndexWriter::with_config(random, dir.clone(), iwc);
+  // Avoid additional forced merges so the test can exercise multiple segments.
   iw.set_do_random_force_merge(false);
 
   for i in 0..num_docs {
@@ -164,6 +166,7 @@ where
       let mut max_slice_size = 0;
 
       for slice in searcher.get_slices()?.as_slice() {
+        // Sum the number of live documents across the partitions of this slice.
         let mut num_docs_slice = 0;
 
         for partition in &slice.partitions {

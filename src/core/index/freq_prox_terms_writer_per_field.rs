@@ -357,11 +357,11 @@ impl FreqProxTermsWriterPerField {
   {
     #[cfg(debug_assertions)]
     debug_assert!(self.base.assert_doc_id(doc_id));
-    // We are first in the chain so we must "intern" the
-    // term text into text_start address
-    // Get the text & hash of this term.
+    // The first stage interns the term bytes once. The vector writer can reuse their
+    // pool offset instead of copying the text into a second dictionary.
     let term_id = self.base.bytes_hash.add(term_bytes, byte_pool)?;
     let term_id = if term_id >= 0 {
+      // A new term needs its own stream slices before the first posting is written.
       let term_id = term_id as usize;
       self
         .base
@@ -542,8 +542,8 @@ impl TermsHashPerFieldBase for FreqProxTermsWriterPerField {
       // Term not yet seen in the current doc but previously
       // seen in other doc(s) since the last flush
 
-      // Now that we know doc freq for previous doc,
-      // write it & lastDocCode
+      // Encode the previous document's code and final term frequency. A low bit of
+      // one folds a frequency of one into the document code.
       if freq == 1 {
         v[0] = Some(postings.last_docs[term_id][1] | 1);
       } else {
@@ -663,7 +663,7 @@ pub(crate) struct FreqProxPostingsArray {
   pub(crate) last_docs: Vec<[i32; 2]>,
   pub(crate) last_positions: Option<Vec<i32>>, /* Last position where this term
                                                 * occurred  */
-  pub(crate) last_offsets: Option<Vec<i32>>, // Last endOffset where this term occurred
+  pub(crate) last_offsets: Option<Vec<i32>>, // Last start offset for this term.
   pub(crate) parent: ParallelPostingsArray,
 }
 impl FreqProxPostingsArray {

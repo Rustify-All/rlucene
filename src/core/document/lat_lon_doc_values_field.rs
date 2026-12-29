@@ -66,7 +66,7 @@ pub(crate) static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
 /// Sorting by distance is efficient. Multiple values for the same field in one document are
 /// allowed.
 ///
-/// This field defines static factory methods for common operations:
+/// The following associated functions cover common operations.
 ///
 /// - [`new_distance_sort`](Self::new_distance_sort) for ordering documents by distance from a specified
 ///   location.
@@ -124,6 +124,7 @@ impl LatLonDocValuesField {
 
   /// Checks field information and returns an error if it is definitely not a [`LatLonDocValuesField`].
   pub(crate) fn check_compatible(field_info: &FieldInfo) -> Result<()> {
+    // A stored-only field of this name can have no DocValues type yet.
     if *field_info.get_doc_values_type() != DocValuesType::None
       && field_info.get_doc_values_type() != TYPE.doc_values_type()
     {
@@ -181,12 +182,18 @@ impl LatLonDocValuesField {
     mut min_longitude: f64,
     max_longitude: f64,
   ) -> Result<Query> {
+    // The largest encodable latitude is just below 90 degrees. Rounding a lower bound of 90
+    // down would admit points outside the box.
+    // TODO: Should rounding up to an unrepresentable coordinate return an error so callers
+    // cannot silently widen the box?
     if min_latitude == 90.0 {
       return Ok(
         MatchNoDocsQuery::with_reason("LatLonDocValuesField.newBoxQuery with minLatitude=90.0")
           .into(),
       );
     }
+    // The positive dateline endpoint is also outside the encoded grid. A range restricted to
+    // that endpoint cannot match.
     if min_longitude == 180.0 {
       if max_longitude == 180.0 {
         return Ok(
@@ -196,6 +203,8 @@ impl LatLonDocValuesField {
           .into(),
         );
       } else if max_longitude < min_longitude {
+        // For a wrapped range, resume at the negative dateline before rounding the lower bound
+        // up.
         min_longitude = -180.0;
       }
     }

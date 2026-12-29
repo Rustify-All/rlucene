@@ -28,14 +28,12 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicI64};
 
-///  Access to the Field Info file that describes document fields and whether or
-/// not they are indexed.  Each segment has a separate Field Info file. Objects
-/// of this struct are thread-safe for multiple  readers, but only one thread
-/// can be adding documents at a time, with no other reader or writer
-///  threads accessing this object.
-/// # Note
-/// FieldInfo Implement trait Default for padding using
-#[derive(Default)] // for padding using
+/// Describes a document field and whether it is indexed. Each segment has
+/// its own field information file. Multiple threads can read this metadata
+/// concurrently. Adding documents requires exclusive access during updates.
+///
+/// The [`Default`] implementation supplies padding for unused field numbers.
+#[derive(Default)]
 pub struct FieldInfo {
   /// Field's name
   pub name: String,
@@ -48,8 +46,9 @@ pub struct FieldInfo {
   pub(crate) index_options: IndexOptions,
   attributes: Mutex<Arc<HashMap<String, String>>>,
   dv_gen: AtomicI64,
-  ///  If both of these are positive it means this field indexed points (see
-  /// [`PointsFormat`](crate::core::codecs::points_format::PointsFormat)).
+  /// Point dimension count, indexed dimension count and bytes per dimension.
+  /// Positive dimensions indicate indexed points. See
+  /// [`PointsFormat`](crate::core::codecs::points_format::PointsFormat).
   point_dimensions: [u8; 3],
   // The public constructor also accepts dimensions outside the normal codec limits.
   wide_point_dimensions: Option<Box<[usize; 3]>>,
@@ -102,6 +101,7 @@ impl FieldInfo {
     let (store_term_vector, store_payloads, omit_norms) = if index_options != IndexOptions::None {
       (store_term_vector, store_payloads, omit_norms)
     } else {
+      // Keep postings-related flags at their defaults when the field is not indexed.
       (false, false, false)
     };
     let attributes = Mutex::new(attributes.into());
@@ -656,6 +656,8 @@ impl FieldInfo {
   {
     let value = value.into();
     let key = key.into();
+    // Concurrent writers may update different attributes. Serialize the copy-on-write step with
+    // insertion so neither update is lost.
     let mut attributes = self.attributes.lock();
     Arc::make_mut(&mut attributes).insert(key, value)
   }

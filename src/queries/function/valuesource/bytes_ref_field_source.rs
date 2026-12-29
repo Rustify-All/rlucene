@@ -70,7 +70,7 @@ impl ValueSource for BytesRefFieldSource {
     let field_infos = reader_context.reader().get_field_infos()?;
     let field_info = field_infos.field_info_by_name(field)?;
 
-    // To be sorted or not to be sorted, that is the question.
+    // Use binary values for binary fields and the sorted term index otherwise.
     // TODO: Do it cleaner?
     if field_info.is_some_and(|info| *info.get_doc_values_type() == DocValuesType::Binary) {
       let arr = DocValues::get_binary(reader_context.reader(), field)?;

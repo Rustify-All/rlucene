@@ -47,6 +47,7 @@ const FIELD: &str = "field";
 fn test() -> Result<()> {
   let mut random = random();
 
+  // Exercise both directions of insertion and deletion within the edit limit.
   let a = get_analyzer(&mut random);
   count_hits(
     &mut random,
@@ -79,6 +80,7 @@ fn test() -> Result<()> {
     FuzzyQuery::with_max_edits(Term::from_text(FIELD, "abcde"), 2)?,
     1,
   )?;
+  // LUCENE-7439 also covers edits equal to or greater than the length of the shorter term.
   let a = get_analyzer(&mut random);
   count_hits(
     &mut random,

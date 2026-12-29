@@ -156,6 +156,7 @@ where
     Lucene99HnswVectorsFormat::new()?.into(),
     Lucene99HnswScalarQuantizedVectorsFormat::new()?.into(),
   ];
+  // Only byte-encoded vectors can use the HNSW bit-vector format.
   if matches!(vector_encoding, VectorEncoding::BYTE(_)) {
     available_formats.push(HnswBitVectorsFormat::new()?.into());
   }
@@ -193,6 +194,7 @@ impl fmt::Display for EnvConfig {
   }
 }
 
+/// Default compressed line file used by `LineFileDocs` tests.
 pub const DEFAULT_LINE_DOCS_FILE: &str = "europarl.lines.txt.gz";
 
 #[derive(Clone, Copy)]
@@ -203,8 +205,11 @@ pub(crate) enum DirectoryImpl {
   ByteBuffersDirectory,
 }
 
+/// Directory implementation selected for tests. The default chooses randomly.
 pub(crate) const TEST_DIRECTORY: DirectoryImpl = DirectoryImpl::Random;
 
+/// Throttling applied to mock directories. Nightly tests sometimes throttle
+/// I/O and other test runs leave throttling disabled.
 pub(crate) static TEST_THROTTLING: LazyLock<Throttling> = LazyLock::new(|| {
   if is_night_mode() {
     Throttling::Sometimes
@@ -213,9 +218,12 @@ pub(crate) static TEST_THROTTLING: LazyLock<Throttling> = LazyLock::new(|| {
   }
 });
 
+/// File-system directory implementations available to randomized tests.
 const FS_DIRECTORIES: [DirectoryImpl; 2] =
   [DirectoryImpl::NioFsDirectory, DirectoryImpl::MMapDirectory];
 
+/// All directory implementations available to randomized tests, including
+/// the in-memory byte buffer directory.
 const CORE_DIRECTORIES: [DirectoryImpl; 3] = [
   FS_DIRECTORIES[0],
   FS_DIRECTORIES[1],
@@ -238,6 +246,7 @@ pub(crate) fn random_multiplier() -> i32 {
     .unwrap_or(default_random_multiplier())
 }
 
+/// Returns the default random multiplier, doubled for nightly tests.
 fn default_random_multiplier() -> i32 {
   if is_night_mode() { 2 } else { 1 }
 }
@@ -294,6 +303,7 @@ pub(crate) fn get_seed_from_env() -> u64 {
   current_seed()
 }
 
+/// Creates a pseudorandom generator initialized from the configured test seed.
 pub(crate) fn random() -> StdRng {
   StdRng::seed_from_u64(get_seed_from_env())
 }
@@ -302,6 +312,8 @@ pub(crate) fn random_from_seed(seed: u64) -> StdRng {
   StdRng::seed_from_u64(seed)
 }
 
+/// Returns the only leaf reader for tests that require a single segment.
+/// An empty index or more than one segment produces an error.
 pub fn get_only_leaf_reader<IR>(
   reader: IR,
 ) -> Result<<IndexReaderContextType<IR> as IndexReaderContext>::LeafReader>
@@ -389,16 +401,10 @@ where
 {
   let mut config = IndexWriterConfig::with_analyzer(analyzer)?;
 
-  // The Rust test framework does not yet have the suite-level randomized
-  // similarity supplied by TestRuleSetupAndRestoreClassEnv, so the config
-  // retains the default similarity selected by IndexWriterConfig.
+  // Leave the default similarity selected by IndexWriterConfig in place.
   if std::env::var("tests.verbose").is_ok_and(|value| value == "true") {
-    // Even though TestRuleSetupAndRestoreClassEnv calls
-    // InfoStream::set_default, we do it again here so that
-    // the PrintStreamInfoStream message ID increments so
-    // that when there are separate instances of
-    // IndexWriter created we see "IW 0", "IW 1", "IW 2",
-    // ... instead of just always "IW 0":
+    // Give each writer its own PrintStreamInfoStream so its messages have
+    // a distinct ID ("IW 0", "IW 1", "IW 2", ...).
     config.set_info_stream(Arc::new(InfoStreamEnum::from(
       PrintStreamInfoStream::stdout(),
     )));
@@ -426,17 +432,15 @@ where
     concurrent_merge_scheduler.set_force_merge_mb_per_sec(10.0 + 10.0 * random.random::<f64>())?;
     config.set_merge_scheduler(concurrent_merge_scheduler);
   } else {
-    // Always use consistent settings, else CMS's dynamic (SSD or not)
-    // defaults can change, hurting reproducibility:
+    // Set explicit merge limits so machine-dependent defaults cannot affect reproducibility.
     let concurrent_merge_scheduler = if random.random_bool(0.5) {
       ConcurrentMergeScheduler::with_hook(ConcurrentMergeSchedulerHook::AlwaysParallelIntraMerge)
     } else {
       ConcurrentMergeScheduler::new()
     };
 
-    // Only 1 thread can run at once (should maybe help reproducibility),
-    // with up to 3 pending merges before segment-producing threads are
-    // stalled:
+    // Run at most one large merge at a time. With three merges in flight, stall segment producers
+    // if another merge is pending.
     concurrent_merge_scheduler.set_max_merges_and_threads(3, 1)?;
     config.set_merge_scheduler(concurrent_merge_scheduler);
   }
@@ -506,6 +510,7 @@ impl ConcurrentMergeSchedulerBase for AlwaysProceedConcurrentMergeScheduler {
     D: Directory,
     CR: CodecReader,
   {
+    // Always supply the parallel executor here so tests exercise work within a merge.
     scheduler.get_parallel_merge_executor()
   }
 
@@ -745,6 +750,10 @@ where
   R: Rng + ?Sized,
   C: LiveIndexWriterConfig + ?Sized,
 {
+  // Live settings currently stay unchanged. Randomizing them would require coordinating
+  // flush thresholds so one stays enabled throughout a switch (LUCENE-5661). Changes to
+  // warmers, compound flushes or concurrent merges may also select an existing value and
+  // leave no difference to report.
   Ok(())
 }
 
@@ -756,6 +765,8 @@ where
   Ok(Arc::new(dir))
 }
 
+/// Randomly chooses between a temporary file-system directory and the
+/// standard randomized directory. No virus-checking wrapper is installed.
 pub(crate) fn new_maybe_virus_checking_directory<R>(random: &mut R) -> Result<Arc<DirEnum>>
 where
   R: Rng + ?Sized,
@@ -909,6 +920,8 @@ where
   let directory_impl = match TEST_DIRECTORY {
     DirectoryImpl::NioFsDirectory | DirectoryImpl::MMapDirectory => TEST_DIRECTORY,
     DirectoryImpl::Random | DirectoryImpl::ByteBuffersDirectory => {
+      // If the requested implementation does not select a filesystem directory, choose one
+      // at random.
       FS_DIRECTORIES[random.random_range(0..FS_DIRECTORIES.len())]
     },
   };
@@ -955,8 +968,7 @@ where
     MaybeNrtDirEnum::Raw(directory)
   };
 
-  // The Rust test framework does not yet have a suite-level close registry equivalent to
-  // Java's `closeAfterSuite`. Directory owners explicitly close the wrapper.
+  // The directory owner explicitly closes the wrapper at the end of the test.
   if bare {
     DirEnum::A(Box::new(RawDirectoryWrapper::new(random, directory)))
   } else {
@@ -1070,6 +1082,8 @@ where
   let name = name.into();
 
   let map = field_to_type;
+  // Randomize a field type only once per name. Repeated occurrences must keep the same
+  // term vector settings.
   if let Some(prev_type) = map.get(&name) {
     return create_field(name, value, prev_type.clone());
   }
@@ -1078,6 +1092,7 @@ where
     new_type.set_stored(true)?; // randomly store it
   }
 
+  // TODO: Consider varying postings offsets once every test codec can index them.
   if *new_type.index_options() != IndexOptions::None
     && !new_type.store_term_vectors()
     && random.random_bool(0.5)
@@ -1104,6 +1119,8 @@ where
       );
     }
   }
+  // TODO: Consider varying norms occasionally while keeping the usual settings consistent
+  // for each field.
   new_type.freeze();
   map.insert(name.clone(), new_type.clone());
   create_field(name, value, new_type)
@@ -1203,6 +1220,7 @@ where
   match directory_impl {
     DirectoryImpl::Random => unreachable!("random directory implementation must be resolved"),
     DirectoryImpl::NioFsDirectory | DirectoryImpl::MMapDirectory => {
+      // Filesystem implementations need a temporary path as well as the lock factory.
       let prefix = match directory_impl {
         DirectoryImpl::NioFsDirectory => "index-NIOFSDirectory",
         DirectoryImpl::MMapDirectory => "index-MMapDirectory",
@@ -1212,6 +1230,8 @@ where
       new_fs_directory_impl(directory_impl, dir.keep(), lf)
     },
     DirectoryImpl::ByteBuffersDirectory => {
+      // An in-memory directory has no path for filesystem locks. Substitute a
+      // single-instance factory for those lock types.
       let lock_factory = if matches!(
         lf.as_ref(),
         LockFactoryEnum::Simple(_) | LockFactoryEnum::Native(_)
@@ -1403,6 +1423,8 @@ where
   }
 }
 
+/// Checks file existence by opening and closing the input. A missing file
+/// returns `false`. Other I/O errors are propagated.
 pub(crate) fn slow_file_exists<D>(dir: &D, name: &str) -> Result<bool>
 where
   D: Directory,
@@ -1449,6 +1471,8 @@ where
     conf.set_use_compound_file(true);
     let mut mp = conf.get_merge_policy_mut();
 
+    // Raise the randomized merge limits for nightly workloads to avoid creating excessive
+    // numbers of small segments.
     match &mut *mp {
       MergePolicyEnum::Tiered(mp) => {
         mp.set_max_merged_segment_mb(5000.0)?;
@@ -1465,6 +1489,8 @@ where
       _ => {},
     }
 
+    // Together with compound flushes, a minimum compound-file ratio limits the file count
+    // even with many per-field codecs.
     let no_cfs_ratio = mp.get_base().get_no_cfs_ratio();
     mp.get_base_mut()
       .set_no_cfs_ratio(CoreHelper::max_f64(no_cfs_ratio, 0.25))?;
@@ -1588,6 +1614,8 @@ where
   };
   assert!(it.is_valid()?);
 
+  // Occasionally feed the padded slice back through this helper to exercise its handling
+  // of nonzero offsets.
   if random.random_range(1..=17) == 7 {
     return it
       .bytes

@@ -166,6 +166,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
       Some(filter1.clone()),
     )?;
 
+    // Rebuilding with identical arguments preserves equality. A present query differs from None.
     assert_eq!(
       query,
       self.get_vector_query(
@@ -179,6 +180,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
 
     assert_ne!(Some(&query), None);
 
+    // Vary one input at a time, including each similarity threshold independently.
     assert_ne!(
       query,
       self.get_vector_query(
@@ -241,6 +243,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
   where
     R: Rng + ?Sized,
   {
+    // Build an index with no vectors.
     self.get_base_mut().num_docs = 0;
     let (num_docs, dim, vector_field) = {
       let base = self.get_base();
@@ -258,6 +261,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
       None,
     )?;
 
+    // An empty index has no vector hits, even with no similarity cutoff.
     assert_eq!(0, searcher.count(query)?);
     Ok(())
   }
@@ -278,6 +282,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
     }
     let searcher = new_searcher_with_reader(reader)?;
 
+    // Every vector clears a threshold of negative infinity.
     let query1 = self.get_vector_query(
       vector_field,
       self.get_random_vector(random, dim),
@@ -285,8 +290,10 @@ pub trait BaseVectorSimilarityQueryTestCase {
       f32::NEG_INFINITY,
       None,
     )?;
+    // The search should recover every indexed vector.
     assert_eq!(num_docs as i32, searcher.count(query1)?);
 
+    // No vector clears a threshold of positive infinity.
     let query2 = self.get_vector_query(
       vector_field,
       self.get_random_vector(random, dim),
@@ -306,6 +313,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
       let base = self.get_base();
       (base.num_docs, base.dim, &base.vector_field, &base.id_field)
     };
+    // Select an inclusive subrange of the indexed IDs.
     let start_index = random.random_range(0..num_docs);
     let end_index = random.random_range(start_index..num_docs);
     let start_id = start_index as i32;
@@ -330,8 +338,10 @@ pub trait BaseVectorSimilarityQueryTestCase {
     let score_docs = searcher.search(query, num_docs)?.score_docs;
     for score_doc in &score_docs {
       let id = self.get_id(&searcher, id_field, score_doc.doc)?;
+      // Verify each returned ID lies in the selected range.
       assert!(id >= start_id && id <= end_id);
     }
+    // Both endpoints count. Every vector in the filter should be returned.
     assert_eq!(end_index - start_index + 1, score_docs.len());
     Ok(())
   }
@@ -349,6 +359,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
     let reader = directory_reader::open(index_store.into())?;
     let searcher = new_searcher_with_reader(reader)?;
 
+    // The absent filter field rules out every vector.
     let filter1: Query = TermQuery::new(Term::from_text("random_field", "random_value")).into();
     let query1 = self.get_vector_query(
       vector_field,
@@ -359,6 +370,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
     )?;
     assert_eq!(0, searcher.count(query1)?);
 
+    // The field exists, but no vector matches its unindexed ID of -1.
     let filter2: Query = IntField::new_exact_query(id_field, -1)?.into();
     let query2 = self.get_vector_query(
       vector_field,
@@ -379,6 +391,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
       let base = self.get_base();
       (base.num_docs, base.dim, &base.vector_field, &base.id_field)
     };
+    // Query with a longer vector and verify that the dimension mismatch is rejected.
     let new_dim = at_least_usize(random, dim + 1);
     let vectors = self.get_random_vectors(random, num_docs, dim);
     let index_store = self.get_index_store(random, vectors)?;
@@ -414,6 +427,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
     let reader = directory_reader::open(index_store.into())?;
     let searcher = new_searcher_with_reader(reader)?;
 
+    // A missing vector field produces no matches.
     let query1 = self.get_vector_query(
       "random_field",
       self.get_random_vector(random, dim),
@@ -423,6 +437,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
     )?;
     assert_eq!(0, searcher.count(query1)?);
 
+    // The ID field exists, but it stores integer values only.
     let query2 = self.get_vector_query(
       id_field,
       self.get_random_vector(random, dim),
@@ -443,6 +458,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
       let base = self.get_base();
       (base.num_docs, base.dim, &base.vector_field, &base.id_field)
     };
+    // Delete an inclusive subrange of the indexed IDs.
     let start_index = random.random_range(0..num_docs);
     let end_index = random.random_range(start_index..num_docs);
     let start_id = start_index as i32;
@@ -524,6 +540,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
       let base = self.get_base();
       (base.num_docs, base.dim, &base.vector_field, &base.id_field)
     };
+    // Match hits by ID and compare boosted scores with the scaled originals within delta.
     let boost = 5.0 + random.random::<f32>() * 5.0;
     let delta = 1e-3;
     let vectors = self.get_random_vectors(random, num_docs, dim);
@@ -564,12 +581,14 @@ pub trait BaseVectorSimilarityQueryTestCase {
       let base = self.get_base();
       (base.num_docs, base.dim, &base.vector_field, &base.id_field)
     };
+    // Find a threshold admitting at least this many vectors. Ties can admit more.
     let num_accepted = random.random_range((num_docs / 3)..(num_docs / 2));
     let delta = 1e-3;
     let vectors = self.get_random_vectors(random, num_docs, dim);
     let query_vector = self.get_random_vector(random, dim);
     let result_similarity = self.get_similarity(&vectors, &query_vector, num_accepted)?;
 
+    // Cache the exact score for every vector that reaches the threshold.
     let mut scores = HashMap::new();
     assert_eq!(vectors.len(), num_docs);
     for (id, vector) in vectors.iter().enumerate() {
@@ -593,6 +612,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
     let score_docs = searcher.search(query, num_docs)?.score_docs;
     for score_doc in &score_docs {
       let id = self.get_id(&searcher, id_field, score_doc.doc)? as usize;
+      // Membership checks the threshold. Compare the reported score with the exact value too.
       assert!(scores.contains_key(&id));
       assert!(f32_equals(
         *scores.get(&id).unwrap(),
@@ -600,6 +620,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
         delta
       ));
     }
+    // Check for missing hits as well as unexpected hits.
     assert_eq!(scores.len(), score_docs.len());
     Ok(())
   }
@@ -653,6 +674,8 @@ pub trait BaseVectorSimilarityQueryTestCase {
     let dim = base.dim;
     let vector_field = &base.vector_field;
     let id_field = &base.id_field;
+    // Let the filter accept all but one document and use similarity to limit the number of nodes
+    // visited.
     let num_filtered = base.num_docs - 1;
     let target_visited = random.random_range(1..(num_filtered / 10));
 
@@ -685,6 +708,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
     Ok(())
   }
 
+  /// Checks that the vector similarity query responds to a timeout.
   fn test_timeout<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -700,6 +724,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
     let reader = directory_reader::open(index_store.into())?;
     let mut searcher = new_searcher_with_reader(reader)?;
 
+    // Prevent a cached count from bypassing the timeout checks on subsequent searches.
     searcher.set_query_cache(None);
 
     let query: Query = CountingQuery::new(self.get_vector_query(
@@ -711,12 +736,15 @@ pub trait BaseVectorSimilarityQueryTestCase {
     )?)
     .into();
 
+    // Without a timeout every vector should match.
     let expected_count = num_docs as i32;
     assert_eq!(expected_count, searcher.count(query.clone())?);
 
+    // An immediate timeout should return no hits.
     searcher.set_timeout(QueryTimeoutEnum::custom(AlwaysTimeout));
     assert_eq!(0, searcher.count(query.clone())?);
 
+    // Stop before all documents are scored and check for a nonempty partial result.
     searcher.set_timeout(QueryTimeoutEnum::custom(CountingQueryTimeout::new(
       num_docs - 1,
     )));
@@ -726,6 +754,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
       "0 < count={count} < num_docs={num_docs}"
     );
 
+    // Repeat with a filter that accepts only part of the index.
     let num_filtered = random.random_range((num_docs / 2)..num_docs);
     let filter: Query =
       IntField::new_set_query(id_field, self.get_filtered(random, num_filtered))?.into();
@@ -738,6 +767,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
     )?)
     .into();
 
+    // A timeout that never fires should leave the filtered count intact.
     searcher.set_timeout(QueryTimeoutEnum::custom(NeverTimeout));
     let expected_filtered_count = num_filtered as i32;
     assert_eq!(
@@ -745,6 +775,7 @@ pub trait BaseVectorSimilarityQueryTestCase {
       searcher.count(filtered_query.clone())?
     );
 
+    // Stop just before finishing the filtered set and expect partial results.
     searcher.set_timeout(QueryTimeoutEnum::custom(CountingQueryTimeout::new(
       num_filtered - 1,
     )));
@@ -886,6 +917,9 @@ impl QueryTimeout for CountingQueryTimeout {
 }
 
 #[derive(Clone, Debug)]
+/// Emulates a per-leaf weight count by iterating the delegate's scorer.
+/// This lets the test count partial matches after a timeout, when the
+/// time-limiting bulk scorer would otherwise discard them.
 pub struct CountingQuery {
   id: Identity,
   delegate: Box<Query>,

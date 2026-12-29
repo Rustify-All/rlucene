@@ -56,7 +56,7 @@ impl Analyzer for StandardTokenizerAnalyzer {
 crate::impl_analyzer_close!(StandardTokenizerAnalyzer);
 
 fn set_up() -> StandardTokenizerAnalyzer {
-  // TODO IMPORTANT 应该支持跟多的 attribute factory
+  // TODO: Support more attribute factories.
   StandardTokenizerAnalyzer {
     stored_value: AnalyzerStoredValue::new(),
   }
@@ -66,6 +66,7 @@ fn set_up() -> StandardTokenizerAnalyzer {
 // (\p{WB:ExtendNumLet}[\p{WB:Format}\p{WB:Extend}]*)+
 #[test]
 fn test_large_partially_matching_token() -> Result<()> {
+  // TODO: Derive these character lists from the Unicode word break properties.
   // http://www.unicode.org/Public/6.3.0/ucd/auxiliary/WordBreakProperty.txt
   let word_break_extend_num_let_chars = [
     '_', '\u{203f}', '\u{2040}', '\u{2054}', '\u{fe33}', '\u{fe34}', '\u{fe4d}', '\u{fe4e}',
@@ -73,12 +74,14 @@ fn test_large_partially_matching_token() -> Result<()> {
   ];
 
   // http://www.unicode.org/Public/6.3.0/ucd/auxiliary/WordBreakProperty.txt
+  // Only the first code point of each range.
   let word_break_format_chars = [
     0xAD, 0x600, 0x61C, 0x6DD, 0x70F, 0x180E, 0x200E, 0x202A, 0x2060, 0x2066, 0xFEFF, 0xFFF9,
     0x110BD, 0x1D173, 0xE0001, 0xE0020,
   ];
 
   // http://www.unicode.org/Public/6.3.0/ucd/auxiliary/WordBreakProperty.txt
+  // Only the first code point of each range.
   let word_break_extend_chars = [
     0x300, 0x483, 0x591, 0x5bf, 0x5c1, 0x5c4, 0x5c7, 0x610, 0x64b, 0x670, 0x6d6, 0x6df, 0x6e7,
     0x6ea, 0x711, 0x730, 0x7a6, 0x7eb, 0x816, 0x81b, 0x825, 0x829, 0x859, 0x8e4, 0x900, 0x93a,
@@ -132,6 +135,7 @@ fn test_large_partially_matching_token() -> Result<()> {
   tokenizer.end()?;
   tokenizer.close()?;
 
+  // Repeat with a different scanner buffer size.
   let new_buffer_size = TestUtil::next_usize(&mut random, 200, 8192);
   tokenizer.set_max_token_length(new_buffer_size)?;
   tokenizer.set_reader(builder.into())?;
@@ -457,6 +461,7 @@ fn test_tibetan() -> Result<()> {
 
   a.close()
 }
+// Tokenize Chinese one character at a time. Later filters may form bigrams.
 #[test]
 fn test_chinese() -> Result<()> {
   let mut a = set_up();
@@ -484,16 +489,21 @@ fn test_empty() -> Result<()> {
   a.close()
 }
 
+// Regression tests for issues reported against this analyzer.
 #[test]
 fn test_lucene1545() -> Result<()> {
   let mut a = set_up();
   let mut random = random();
 
+  // LUCENE-1545. Dropping U+0364 COMBINING LATIN SMALL LETTER E used to
+  // split “moͤchte” into “mo” and “chte”. Keep the whole word in one token.
   assert_analyzes_to6(&mut random, &a, "moͤchte", &["moͤchte"])?;
 
   a.close()
 }
 
+// Compare with the original StandardAnalyzer tests to show similar behavior.
+/// Checks alphanumeric tokens.
 #[test]
 fn test_alphanumeric_sa() -> Result<()> {
   let mut a = set_up();
@@ -505,6 +515,7 @@ fn test_alphanumeric_sa() -> Result<()> {
   a.close()
 }
 
+/// Checks the additional delimiters `-`, `/` and `,`.
 #[test]
 fn test_delimiters_sa() -> Result<()> {
   let mut a = set_up();
@@ -527,6 +538,7 @@ fn test_delimiters_sa() -> Result<()> {
   a.close()
 }
 
+/// Checks internal apostrophes in words such as O'Reilly, you're and O'Reilly's.
 #[test]
 fn test_apostrophes_sa() -> Result<()> {
   let mut a = set_up();
@@ -541,6 +553,7 @@ fn test_apostrophes_sa() -> Result<()> {
 
   a.close()
 }
+/// Checks floating-point numbers, serial numbers, model numbers and IP addresses.
 #[test]
 fn test_numeric_sa() -> Result<()> {
   let mut a = set_up();
@@ -552,6 +565,7 @@ fn test_numeric_sa() -> Result<()> {
   assert_analyzes_to6(&mut random, &a, "216.239.63.104", &["216.239.63.104"])?;
   a.close()
 }
+/// Checks numbers within text.
 #[test]
 fn test_text_with_numbers_sa() -> Result<()> {
   let mut a = set_up();
@@ -566,6 +580,7 @@ fn test_text_with_numbers_sa() -> Result<()> {
 
   a.close()
 }
+/// Checks assorted input text.
 #[test]
 fn test_various_text_sa() -> Result<()> {
   let mut a = set_up();
@@ -593,6 +608,7 @@ fn test_various_text_sa() -> Result<()> {
 
   a.close()
 }
+/// Checks Korean words.
 #[test]
 fn test_korean_sa() -> Result<()> {
   let mut a = set_up();
@@ -642,7 +658,7 @@ fn test_types() -> Result<()> {
 }
 #[test]
 fn test_unicode_word_breaks() -> Result<()> {
-  // TODO IMPORTANT
+  // TODO: Port WordBreakTestUnicode_12_1_0 from the Lucene test framework.
   Ok(())
 }
 #[test]
@@ -709,36 +725,43 @@ fn test_combining_marks() -> Result<()> {
   let mut a = set_up();
   let mut random = random();
 
-  check_one_term(&mut random, &a, "ざ", "ざ")?;
-  check_one_term(&mut random, &a, "ザ", "ザ")?;
-  check_one_term(&mut random, &a, "壹゙", "壹゙")?;
-  check_one_term(&mut random, &a, "아゙", "아゙")?;
+  check_one_term(&mut random, &a, "ざ", "ざ")?; // Hiragana
+  check_one_term(&mut random, &a, "ザ", "ザ")?; // Katakana
+  check_one_term(&mut random, &a, "壹゙", "壹゙")?; // Ideographic
+  check_one_term(&mut random, &a, "아゙", "아゙")?; // Hangul
 
   a.close()
 }
 
+// Consecutive MidLetter, MidNumLet or MidNum characters should split tokens.
 #[test]
 fn test_mid() -> Result<()> {
   let mut a = set_up();
   let mut random = random();
 
+  // The colon has Word_Break=MidLetter and requires a letter on either side.
   assert_analyzes_to6(&mut random, &a, "A:B", &["A:B"])?;
   assert_analyzes_to6(&mut random, &a, "A::B", &["A", "B"])?;
 
+  // A period has Word_Break=MidNumLet and requires letters or digits on both sides.
   assert_analyzes_to6(&mut random, &a, "1.2", &["1.2"])?;
   assert_analyzes_to6(&mut random, &a, "A.B", &["A.B"])?;
   assert_analyzes_to6(&mut random, &a, "1..2", &["1", "2"])?;
   assert_analyzes_to6(&mut random, &a, "A..B", &["A", "B"])?;
 
+  // A comma has Word_Break=MidNum and requires digits on both sides.
   assert_analyzes_to6(&mut random, &a, "1,2", &["1,2"])?;
   assert_analyzes_to6(&mut random, &a, "1,,2", &["1", "2"])?;
 
+  // Adjacent MidLetter and MidNumLet characters should force a split.
   assert_analyzes_to6(&mut random, &a, "A.:B", &["A", "B"])?;
   assert_analyzes_to6(&mut random, &a, "A:.B", &["A", "B"])?;
 
+  // Adjacent MidNum and MidNumLet characters should force a split.
   assert_analyzes_to6(&mut random, &a, "1,.2", &["1", "2"])?;
   assert_analyzes_to6(&mut random, &a, "1.,2", &["1", "2"])?;
 
+  // The underscore has Word_Break=ExtendNumLet.
   assert_analyzes_to6(&mut random, &a, "A:B_A:B", &["A:B_A:B"])?;
   assert_analyzes_to6(&mut random, &a, "A:B_A::B", &["A:B_A", "B"])?;
 
@@ -758,6 +781,7 @@ fn test_mid() -> Result<()> {
 
   a.close()
 }
+/// Checks simple emoji.
 #[test]
 fn test_emoji() -> Result<()> {
   let mut a = set_up();
@@ -773,6 +797,7 @@ fn test_emoji() -> Result<()> {
 
   a.close()
 }
+/// Checks an emoji zero-width joiner sequence.
 #[test]
 fn test_emoji_sequence() -> Result<()> {
   let mut a = set_up();
@@ -783,6 +808,7 @@ fn test_emoji_sequence() -> Result<()> {
   a.close()
 }
 
+/// Checks an emoji zero-width joiner sequence with a Fitzpatrick modifier.
 #[test]
 fn test_emoji_sequence_with_modifier() -> Result<()> {
   let mut a = set_up();
@@ -793,6 +819,7 @@ fn test_emoji_sequence_with_modifier() -> Result<()> {
   a.close()
 }
 
+/// Checks regional indicators.
 #[test]
 fn test_emoji_regional_indicator() -> Result<()> {
   let mut a = set_up();
@@ -808,6 +835,7 @@ fn test_emoji_regional_indicator() -> Result<()> {
 
   a.close()
 }
+/// Checks variation sequences.
 #[test]
 fn test_emoji_variation_sequence() -> Result<()> {
   let mut a = set_up();
@@ -816,7 +844,9 @@ fn test_emoji_variation_sequence() -> Result<()> {
   assert_analyzes_to7(&mut random, &a, "#️⃣", &["#️⃣"], Some(&["<EMOJI>"]))?;
   assert_analyzes_to7(&mut random, &a, "3️⃣", &["3️⃣"], Some(&["<EMOJI>"]))?;
 
+  // Text presentation sequences.
   assert_analyzes_to7(&mut random, &a, "#\u{FE0E}", &[], Some(&[]))?;
+  // U+FE0E has Word_Break=Extend.
   assert_analyzes_to7(
     &mut random,
     &a,
@@ -824,6 +854,7 @@ fn test_emoji_variation_sequence() -> Result<()> {
     &["3\u{FE0E}"],
     Some(&["<NUM>"]),
   )?;
+  // U+2B55 is HEAVY BLACK CIRCLE.
   assert_analyzes_to7(
     &mut random,
     &a,
@@ -862,6 +893,7 @@ fn test_emoji_tokenization() -> Result<()> {
   let mut a = set_up();
   let mut random = random();
 
+  // Simple emoji surrounded by Latin text.
   assert_analyzes_to7(
     &mut random,
     &a,
@@ -869,6 +901,7 @@ fn test_emoji_tokenization() -> Result<()> {
     &["poo", "💩", "poo"],
     Some(&["<ALPHANUM>", "<EMOJI>", "<ALPHANUM>"]),
   )?;
+  // Simple emoji with non-Latin text.
   assert_analyzes_to7(
     &mut random,
     &a,
@@ -885,22 +918,24 @@ fn test_unicode_emoji_tests() -> Result<()> {
   Ok(())
 }
 
+// Pending coverage for analysis of random strings.
 #[test]
 fn test_random_strings() -> Result<()> {
-  // TODO: BaseTokenStreamTestCase::check_random_data is not implemented yet.
+  // TODO: Exercise this analyzer with the check_random_data test helper.
   Ok(())
 }
 
+// Pending coverage for analysis of large random strings.
 #[test]
 fn test_random_huge_strings() -> Result<()> {
-  // TODO: BaseTokenStreamTestCase::check_random_data is not implemented yet.
+  // TODO: Exercise this analyzer with the check_random_data test helper.
   Ok(())
 }
 
+// Pending coverage for a random token graph after tokenizing large random strings.
 #[test]
 fn test_random_huge_strings_graph_after() -> Result<()> {
-  // TODO: BaseTokenStreamTestCase::check_random_data and MockGraphTokenFilter are not implemented
-  // for this analyzer path yet.
+  // TODO: Exercise the tokenizer with MockGraphTokenFilter and check_random_data.
   Ok(())
 }
 
@@ -956,9 +991,12 @@ fn test_split_surrogate_pair_with_spoon_feed_reader() -> Result<()> {
   ts.close()?;
   drop(ts);
 
+  // The ninth UTF-16 unit is a high surrogate. A nine-unit read would split
+  // the surrogate pair U+D800 U+DF00 across reads.
   // Tokens from a spoon-feed reader should be the same as from a normal reader.
   // Rust Reader values are Unicode scalar values rather than UTF-16 code units, so limiting the
   // first read to 8 chars puts U+10300 at the next read boundary without splitting the scalar.
+  // The wrapper supplies the configured number of characters when available.
   let reader = SpoonFeedMaxCharsReaderWrapper::new(8, StringReader::new(text).into());
   let mut token_stream =
     analyzer.token_stream("dummy", ReaderEnum::SpoonFeedMaxCharsReaderWrapper(reader))?;

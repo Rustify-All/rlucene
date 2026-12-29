@@ -23,6 +23,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 #[allow(dead_code)] // for quick search
 struct TestCircle;
+/// Rejects a center outside the legal latitude range.
 #[test]
 fn test_invalid_lat() {
   let err = Circle::new(134.14, 45.23, 1000.0);
@@ -38,6 +39,7 @@ fn test_invalid_lat() {
   );
 }
 
+/// Rejects a center outside the legal longitude range.
 #[test]
 fn test_invalid_lon() {
   let err = Circle::new(43.5, 180.5, 1000.0);
@@ -53,6 +55,7 @@ fn test_invalid_lon() {
   );
 }
 
+/// Rejects a negative radius.
 #[test]
 fn test_negative_radius() {
   let err = Circle::new(43.5, 45.23, -1000.0);
@@ -68,6 +71,7 @@ fn test_negative_radius() {
   );
 }
 
+/// Rejects an infinite radius.
 #[test]
 fn test_infinite_radius() {
   let err = Circle::new(43.5, 45.23, f64::INFINITY);
@@ -83,6 +87,7 @@ fn test_infinite_radius() {
   );
 }
 
+/// Checks equality and hash consistency for copies and distinct geometries.
 #[test]
 fn test_equals_and_hash_code() -> Result<()> {
   let mut rng = random();

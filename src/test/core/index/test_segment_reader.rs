@@ -62,6 +62,7 @@ impl TestSegmentReader {
     LR: LeafReader + Clone,
   {
     let multi_readers = MultiReader::new(vec![reader.clone()])?;
+    // Check which indexed fields omit norms.
     for f in FIELDS.iter() {
       let f = f();
       if *f.field_type().index_options() != IndexOptions::None {
@@ -91,6 +92,7 @@ static LIGHT_CONTEXT: LazyLock<TestContext> = LazyLock::new(|| {
   build_set_up(&mut random).expect("failed to initialize TestSegmentReader")
 });
 
+// TODO: Extend the reader fixture to multiple documents.
 fn set_up<R>(random: &mut R) -> Result<(Arc<DirEnum>, Document, SegmentReader<DirEnum>)>
 where
   R: Rng + ?Sized,
@@ -138,6 +140,7 @@ fn test_document() -> Result<()> {
   assert!(reader.max_doc()? >= 1);
   let mut stored_fields = reader.stored_fields()?;
   let result = stored_fields.document(0)?;
+  // Two unstored fields are absent after writing and reading the document.
   assert_eq!(
     DocHelper::num_fields(&result),
     DocHelper::num_fields(&test_doc) - DATA.unstored.len()
@@ -189,6 +192,7 @@ fn test_get_field_name_variations() -> Result<()> {
   }
 
   assert_eq!(not_indexed_field_names.len(), DATA.unindexed.len());
+  // Compare the number of fields with term vectors against the fixture.
   assert_eq!(tv_field_names.len(), DATA.term_vector.len());
   assert_eq!(no_tv_field_names.len(), DATA.no_term_vector.len());
 
@@ -246,6 +250,7 @@ fn test_terms() -> Result<()> {
     &BytesRef::from_string("field"),
   )?
   .expect("positions should be some");
+  // Advance to the document before reading its first position.
   assert_ne!(positions.next_doc()?, NO_MORE_DOCS);
   assert_eq!(positions.doc_id(), 0);
   assert!(positions.next_position()? >= 0);

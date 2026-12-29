@@ -24,12 +24,9 @@ use std::fmt::{Display, Formatter};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-/// Implements [`LockFactory`] for a single in-process instance, meaning all locking will take
-/// place through this one instance. Only use this [`LockFactory`] when you are certain all
-/// IndexWriters for a given index are running against a single shared in-process Directory instance.
-///
-///
-/// See also: [`LockFactory`]
+/// A [`LockFactory`] that tracks lock names in one process.
+/// Use it only when all index writers for an index share the same directory
+/// and lock factory. A separate factory has its own independent set of locks.
 pub struct SingleInstanceLockFactory {
   inner: Arc<Mutex<Inner>>,
 }
@@ -136,6 +133,7 @@ impl Lock for SingleInstanceLock {
       )));
     }
 
+    // Confirm that the factory still records this name as held.
     let inner = self.inner.lock();
     if !inner.locks.contains(&self.lock_name) {
       return Err(LuceneError::already_closed(format!(

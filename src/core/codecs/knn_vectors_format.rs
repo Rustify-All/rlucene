@@ -30,6 +30,8 @@ use std::sync::Arc;
 /// The maximum number of vector dimensions.
 pub const DEFAULT_MAX_DIMENSIONS: usize = 1024;
 
+/// Encodes and decodes per-document vectors and their associated index
+/// structures for nearest-neighbor search.
 pub trait KnnVectorsFormat: Display + HasIdentity {
   /// Returns this vectors format's name.
   fn get_name(&self) -> &str;
@@ -44,7 +46,7 @@ pub trait KnnVectorsFormat: Display + HasIdentity {
   where
     D1: Directory;
   type KnnVectorsReader<T: IndexInput>: KnnVectorsReader;
-  /// Returns a [`KnnVectorsReader`] to write the vectors to the index.
+  /// Returns a [`KnnVectorsReader`] to read the vectors from the index.
   fn fields_reader<D1, D2>(
     &self,
     state: &SegmentReadState<D1>,

@@ -163,6 +163,7 @@ fn test() -> Result<()> {
 
   Ok(())
 }
+// Exercise failures while reading stored fields (LUCENE-1262).
 #[test]
 fn test_exceptions() -> Result<()> {
   let mut random = random();
@@ -361,6 +362,7 @@ where
   where
     Self: Sized,
   {
+    // Clone the delegate at its current position and share the failure switch.
     Ok(FaultyIndexInput::new(
       self.do_fail.clone(),
       self.delegate.lock().try_clone()?,

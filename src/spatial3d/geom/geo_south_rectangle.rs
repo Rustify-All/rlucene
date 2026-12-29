@@ -51,6 +51,8 @@ use std::sync::Arc;
 
 /// A rectangle bounded by an upper parallel and two meridians that meet at the south pole.
 /// Its longitude span cannot exceed π. For larger spans use `GeoWideSouthRectangle`.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct GeoSouthRectangle {
   /// Planet on which the boundary planes and corner points are defined.
@@ -386,6 +388,8 @@ impl Bounded for GeoSouthRectangle {
         &self.right_plane,
         &[&self.top_plane, &self.left_plane],
       )?
+      // Omit the intersection of the two meridian planes. The points below
+      // account for the endpoints of the bounded edges.
       .add_point(&self.urhc)
       .add_point(&self.ulhc)
       .add_point(&self.base.planet_model.south_pole);

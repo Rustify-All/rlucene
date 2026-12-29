@@ -20,16 +20,16 @@ use parking_lot::Mutex;
 use std::borrow::Cow;
 use std::fmt::Display;
 
-/// Random Access Index API. Unlike [`IndexInput`],
-/// this has no concept of file position; all reads are absolute.
+/// Reads at absolute positions without exposing a sequential cursor.
 /// Implementations may keep internal caches. Sharing across threads requires
 /// an implementation that is also `Sync`.
 pub trait RandomAccessInput {
   /// The number of bytes in the file.
   fn length(&self) -> Result<usize>;
-  /// Reads a byte at the given position in the file
+  /// Reads the byte at `pos`. See [`DataInput::read_byte`](crate::core::store::DataInput::read_byte).
   fn read_byte(&self, pos: usize) -> Result<u8>;
-  /// Returns bytes borrowed from the input or owned by the result.
+  /// Reads `len` bytes starting at `pos`, borrowing them from the input or
+  /// returning an owned copy.
   /// Borrowed bytes must remain valid and unchanged for the lifetime of the result,
   /// including across other shared reads. Mutable caches return owned snapshots.
   fn read_bytes(&self, pos: usize, len: usize) -> Result<Cow<'_, [u8]>> {
@@ -48,12 +48,16 @@ pub trait RandomAccessInput {
     Ok(Cow::Owned(bytes))
   }
   /// Reads an `i16` (little-endian byte order) at the given file position.
+  /// See [`DataInput::read_short`](crate::core::store::DataInput::read_short).
   fn read_short(&self, pos: usize) -> Result<i16>;
   /// Reads an `i32` (little-endian byte order) at the given file position.
+  /// See [`DataInput::read_int`](crate::core::store::DataInput::read_int).
   fn read_int(&self, pos: usize) -> Result<i32>;
   /// Reads an `i64` (little-endian byte order) at the given file position.
+  /// See [`DataInput::read_long`](crate::core::store::DataInput::read_long).
   fn read_long(&self, pos: usize) -> Result<i64>;
-  ///  Prefetch data in the background.
+  /// Hints that `len` bytes starting at `pos` will be needed soon.
+  /// See [`IndexInput::prefetch`].
   fn prefetch(&self, pos: usize, len: usize) -> Result<()>;
 
   /// Returns a hint whether all the contents of this input are resident in physical memory.

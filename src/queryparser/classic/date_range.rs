@@ -90,6 +90,8 @@ pub(super) fn convert_bounds<'a>(
       .and_then(|date| resolve_local_datetime(&Local, date.and_hms_opt(0, 0, 0)?))
       .and_then(|date| {
         if inclusive_upper {
+          // The query supplies only a date. Include documents through
+          // the last possible instant of that day in the configured zone.
           inclusive_end_of_day(&date, time_zone)
         } else {
           Some(date.to_utc())
@@ -111,7 +113,7 @@ fn locale_name(locale: &str) -> &str {
   locale.split(['.', '@']).next().unwrap_or(locale)
 }
 
-/// Numeric SHORT date patterns used by Java for the supported locales.
+/// Numeric short-date patterns for the supported locales.
 fn short_date_pattern(locale: &str) -> Option<(&'static str, i32)> {
   let locale = locale_name(locale).to_ascii_lowercase();
   let mut parts = locale.split(['-', '_']);

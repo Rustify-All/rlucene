@@ -86,7 +86,7 @@ impl TestCrashCausesCorruptIndex {
 
     crash_after_create_output.set_crash_after_create_output("pending_segments_2");
     index_writer.add_document(self.get_document(random)?)?;
-    // tries to write segments_2 but hits fake exc:
+    // Inject a failure while creating pending_segments_2, before publishing the commit.
     assert!(matches!(
       (index_writer.commit()).as_ref().map_err(LuceneError::kind),
       Err(LuceneErrorKind::IllegalState(_))
@@ -105,17 +105,16 @@ impl TestCrashCausesCorruptIndex {
   fn index_after_restart(&mut self, random: &mut StdRng) -> Result<()> {
     let real_directory = new_fs_directory_from_path(random, self.path.clone())?;
 
-    // LUCENE-3627 (before the fix): this line fails because
-    // it doesn't know what to do with the created but empty
-    // segments_2 file
+    // LUCENE-3627. Reopening must tolerate an interrupted commit even if it left an empty segments
+    // file behind.
     let analyzer = MockAnalyzer::new(random);
     let index_writer = IndexWriter::new(
       real_directory.clone(),
       new_index_writer_config_with_analyzer(random, analyzer)?,
     )?;
 
-    // currently the test fails above.
-    // however, to test the fix, the following lines should pass as well.
+    // After reopening, another document must commit successfully without recreating the failed
+    // segments_2 file.
     index_writer.add_document(self.get_document(random)?)?;
     index_writer.close()?;
     assert!(!slow_file_exists(real_directory.as_ref(), "segments_2")?);

@@ -19,7 +19,8 @@ use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use crate::queries::span::spans::Spans;
 
 /// A priority queue of spans ordered by start position, with end position
-/// breaking ties.
+/// breaking ties. Start with an empty queue and add the matching spans
+/// only when the first position is requested for a document.
 pub(super) type SpanPositionQueue = PriorityQueue<SpanPosition, SpanPositionComparator>;
 
 /// The child span remains in its wrapper. The queue stores its index and

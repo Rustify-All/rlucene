@@ -27,13 +27,16 @@ use crate::queries::function::value_source::ValueSource;
 use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use std::marker::PhantomData;
 
-/// Base behavior for float functions of multiple arguments.
+/// Wraps several value sources and applies an implementation-defined
+/// float function to their values.
 pub trait MultiFloatFunction: ValueSource {
   fn name() -> &'static str;
 
   fn func<V: FunctionValues>(doc: i32, values: &mut [V]) -> Result<f32>;
 
-  /// By default, a document has a value only if all arguments have a value.
+  /// Called by [`FunctionValues::exists`] for each document. The default
+  /// returns `true` exactly when all arguments have a value for `doc`.
+  /// See [`multi_function::all_exists`].
   fn exists<V: FunctionValues>(doc: i32, values: &mut [V]) -> Result<bool> {
     multi_function::all_exists(doc, values)
   }

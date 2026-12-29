@@ -14,8 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-/// Not thorough, but tries to test determinism correctness somewhat randomly,
-/// by determinizing a huge random lexicon.
 #[cfg(test)]
 use crate::test_framework::core::util::lucene_test_case::{at_least, is_night_mode, random};
 use rand::Rng;
@@ -30,6 +28,8 @@ use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::util::automaton::automaton_test_util::AutomatonTestUtil;
 use crate::test_framework::core::util::test_util::TestUtil;
 
+/// Not thorough, but tries to test determinism correctness somewhat randomly,
+/// by determinizing a huge random lexicon.
 #[allow(dead_code)] // for quick search
 struct TestDeterminizeLexicon;
 #[test]
@@ -66,6 +66,7 @@ where
     assert!(Operations::run_str(&lex, s));
   }
   if is_night_mode() {
+    // TODO: Building the byte automaton without minimizing first wastes a lot of RAM.
     let mut lex_byte = ByteRunAutomaton::new(lex.into_owned())?;
     for s in terms {
       let bytes = s.as_bytes();

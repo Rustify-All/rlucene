@@ -14,6 +14,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! [`TermAutomatonQuery`](term_automaton_query::TermAutomatonQuery) is a flexible graph-based
+//! proximity query. For geospatial queries, see
+//! [`LatLonBoundingBox`](super::document::lat_lon_bounding_box::LatLonBoundingBox).
+
 pub mod large_num_hits_top_docs_collector;
 pub mod phrase_wildcard_query;
 pub mod term_automaton_query;

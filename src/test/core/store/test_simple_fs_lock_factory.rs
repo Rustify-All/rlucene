@@ -59,6 +59,7 @@ mod simple_fs_lock_factory_tests {
       dir.delete_file("test.lock")?;
 
       assert!(lock.ensure_valid().is_err());
+      // Clean up the now-invalid lock. The missing file can make `close` fail.
       let _ = lock.close();
 
       let dir = dir;

@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Helpers for constructing matches and ordered iterators over matching terms.
+
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
 use crate::core::search::disjunction_matches_iterator::from_sub_iterators;
 use crate::core::search::matches::Matches;
@@ -27,6 +29,7 @@ use std::sync::LazyLock;
 #[allow(dead_code)] // for quick search
 pub struct MatchesUtils;
 
+/// A match with no term positions, such as a point or doc values match.
 pub static MATCH_WITH_NO_TERMS: LazyLock<MatchWithNoTerms> = LazyLock::new(|| MatchWithNoTerms);
 pub struct MatchWithNoTerms;
 impl Matches for MatchWithNoTerms {
@@ -98,6 +101,7 @@ where
 
   fn field(&self) -> &[String] {
     self.fields.get_or_init(|| {
+      // Gather the distinct fields across all submatches, preserving the order first seen.
       let mut fields = Vec::new();
       for matches in &self.sub {
         for field in matches.field() {
@@ -111,6 +115,8 @@ where
   }
 }
 
+/// Combines subquery matches into one result. An empty input yields `None`.
+/// If all matches lack term details, the combined result preserves that fact.
 pub fn from_sub_matches<'a, IRC: IndexReaderContext + 'static, SIM>(
   mut sub_matches: Vec<QueryWeightMatches<'a, IRC, SIM>>,
 ) -> Option<QueryWeightMatches<'a, IRC, SIM>>
@@ -211,6 +217,8 @@ impl From<String> for FieldName<'_> {
   }
 }
 
+/// Creates matches for a single field, retaining the first iterator
+/// returned by the supplier. Returns `None` if it supplies no matches.
 pub fn for_field<'a, IRC: IndexReaderContext + 'static, FName, SIM>(
   field: FName,
   supplier: FieldMatchesSupplier<'a, IRC, SIM>,
@@ -220,6 +228,8 @@ where
   FName: Into<FieldName<'a>>,
 {
   let field = field.into();
+  // Fetch the first iterator eagerly to detect a miss. Keep the supplier so repeated requests can
+  // each obtain a fresh iterator.
   let first = supplier.get()?;
   let Some(first) = first else {
     return Ok(None);

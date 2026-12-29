@@ -115,7 +115,7 @@ impl StringsToAutomaton {
     Ok(converted)
   }
   /// Called after adding all terms. Performs final minimization and converts
-  /// to a standard [`Automaton`] instance.
+  /// the result to an [`Automaton`].
   fn complete_and_convert(&mut self) -> Result<Automaton> {
     if self.all_states[self.root].has_children() {
       self.replace_or_register(self.root)?;
@@ -198,6 +198,7 @@ impl StringsToAutomaton {
       )));
     }
     self.set_previous(current)?;
+    // Reuse the decoded code point when traversing non-binary input.
     let mut code_point = UTF8CodePoint::default();
 
     let mut pos = current.offset;
@@ -205,6 +206,8 @@ impl StringsToAutomaton {
     let mut state = self.root;
     let mut next;
 
+    // Follow the common prefix. Sorted input guarantees that any matching edge is the last
+    // child of its parent.
     if as_binary {
       while pos < max {
         let b = bytes[pos] as i32;
@@ -233,6 +236,7 @@ impl StringsToAutomaton {
       self.replace_or_register(state)?;
     }
 
+    // The unmatched suffix requires new states, one per byte or code point.
     if as_binary {
       while pos < max {
         let b = bytes[pos] as i32;
@@ -276,6 +280,7 @@ impl StringsToAutomaton {
   }
 }
 
+/// A deterministic automaton state with an integer label on each outgoing transition.
 #[derive(Debug, Clone)]
 pub(crate) struct State {
   /// Labels of outgoing transitions. Indexed identically to [`State::states`].
@@ -359,6 +364,8 @@ impl State {
 
 impl PartialEq for State {
   fn eq(&self, other: &Self) -> bool {
+    // Interned child indices identify entire right languages. Comparing them avoids
+    // recursively comparing all suffix paths.
     self.is_final == other.is_final && self.labels == other.labels && self.states == other.states
   }
 }

@@ -288,6 +288,7 @@ impl SearcherThread {
         Ok(())
       })();
       if let Err(error) = open_result {
+        // A close listener may wrap the injected failure. Recognize it by its message.
         if !error.to_string().contains("on purpose") {
           return Err(error);
         }
@@ -341,7 +342,8 @@ fn init_index(
 fn test_transactions() -> Result<()> {
   let mut random = random();
 
-  // we cant use non-ramdir on windows, because this test needs to double-write.
+  // Use in-memory directories so the test can open both writers even on platforms with restrictive
+  // file sharing.
   let dir1 = Arc::new(MockDirectoryWrapper::new(
     &mut random,
     ByteBuffersDirectory::new(),

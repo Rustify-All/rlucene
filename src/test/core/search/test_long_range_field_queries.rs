@@ -206,6 +206,7 @@ fn test_basics() -> Result<()> {
 }
 
 #[derive(Clone)]
+/// Reference range used to validate queries on `LongRange` fields.
 pub(crate) struct LongTestRange {
   pub(crate) base: RangeBase,
   pub(crate) min: Vec<i64>,
@@ -285,6 +286,7 @@ impl Range for LongTestRange {
 
   fn is_within(&self, other: &Self) -> bool {
     for d in 0..self.min.len() {
+      // Being within the other range requires both endpoints to fit on every axis.
       if !(self.min[d] >= other.min[d] && self.max[d] <= other.max[d]) {
         return false;
       }
@@ -294,6 +296,7 @@ impl Range for LongTestRange {
 
   fn contains(&self, other: &Self) -> bool {
     for d in 0..self.min.len() {
+      // Reverse the endpoint checks to test containment.
       if !(self.min[d] <= other.min[d] && self.max[d] >= other.max[d]) {
         return false;
       }

@@ -19,12 +19,11 @@ use crate::core::util::attribute_source::AttributeSource;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::sandbox::search::term_automaton_query::TermAutomatonQuery;
 
-/// Consumes a [`TokenStream`] and creates a [`TermAutomatonQuery`] where the transition labels are
-/// tokens from the [`TermToBytesRefAttribute`](crate::core::analysis::token_attributes::term_to_bytes_ref_attribute::TermToBytesRefAttribute).
+/// Consumes a [`TokenStream`] and creates a [`TermAutomatonQuery`] whose transition labels are
+/// tokens from the
+/// [`TermToBytesRefAttribute`](crate::core::analysis::token_attributes::term_to_bytes_ref_attribute::TermToBytesRefAttribute).
 ///
-/// This code is very new and likely has exciting bugs!
-///
-/// Experimental: this API follows the original Lucene experimental status.
+/// This API is experimental. The implementation is new and may still contain bugs.
 pub struct TokenStreamToTermAutomatonQuery {
   preserve_position_increments: bool,
 }
@@ -43,13 +42,20 @@ impl TokenStreamToTermAutomatonQuery {
     }
   }
 
-  /// Whether to generate holes in the automaton for missing positions, `true` by default.
+  /// Sets whether to preserve gaps for missing token positions. The default is `true`.
+  /// [`Self::to_query`] rejects such gaps. Setting this to `false` collapses them.
   pub fn set_preserve_position_increments(&mut self, enable_position_increments: bool) {
     self.preserve_position_increments = enable_position_increments;
   }
 
-  /// Pulls the graph (including [`PositionLengthAttribute`](crate::core::analysis::token_attributes::position_length_attribute::PositionLengthAttribute)) from the provided [`TokenStream`], and
-  /// creates the corresponding automaton where arcs are bytes from each term.
+  /// Reads the graph from the supplied [`TokenStream`], including each token's
+  /// [`PositionLengthAttribute`](crate::core::analysis::token_attributes::position_length_attribute::PositionLengthAttribute).
+  /// Each arc represents a whole term's bytes. Use a `*` token to match any term
+  /// at an interior position.
+  ///
+  /// # Errors
+  ///
+  /// Returns an error if a preserved position increment exceeds one.
   pub fn to_query<TS, F>(&self, field: F, input: &mut TS) -> Result<TermAutomatonQuery>
   where
     TS: TokenStream,
@@ -104,9 +110,11 @@ impl TokenStreamToTermAutomatonQuery {
 
     input.end()?;
 
+    // TODO: Should we check the final offset as TokenStreamToAutomaton does?
     let _ = max_offset;
     let _ = max_pos;
 
+    // TODO: Is it too simplistic to make only the last state accepting?
     query.set_accept(state, true);
     query.finish()?;
 

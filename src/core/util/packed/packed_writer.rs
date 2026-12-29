@@ -21,6 +21,8 @@ use crate::core::util::packed::bulk_operation_packed_enum::BulkOperationPackedEn
 use crate::core::util::packed::format_behavior::FormatBehavior;
 use crate::core::util::packed::{Encoder, Format, PackedInts, Writer};
 
+// Packed blocks emit the high-order byte first. Write the encoded bytes
+// directly because the fixed-width integer methods on DataOutput are little-endian.
 pub(crate) struct PackedWriter<'a, T> {
   finished: bool,
   format: Format,

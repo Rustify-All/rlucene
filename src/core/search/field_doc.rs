@@ -19,32 +19,24 @@ use crate::core::search::score_doc::{ScoreDoc, ScoreDocLike};
 use std::fmt;
 
 pub type FieldsValue = FieldComparatorValue;
-/// Expert: A [`ScoreDoc`] which also contains information about how to sort the referenced document.
-/// In addition to the document number and score, this object contains an array of values for the
-/// document from the field(s) used to sort. For example, if the sort criteria was to sort by fields
-/// `"a"`, `"b"` then `"c"`, the `fields` object array will have three elements, corresponding
-/// respectively to the term values for the document in fields `"a"`, `"b"` and `"c"`. The type of
-/// each element in the array will be a corresponding [`FieldComparatorValue`] variant depending
-/// on the value type of each field.
+/// A [`ScoreDoc`] together with the values used to sort the document.
 ///
-/// See also:
-/// - [`ScoreDoc`]
-/// - [`TopFieldDocs`](crate::core::search::top_field_docs::TopFieldDocs)
+/// When sorting by `"a"`, `"b"` and `"c"`, [`Self::fields`] contains the
+/// document's values for those three fields in that order. Each
+/// [`FieldComparatorValue`] variant reflects the corresponding field type.
+///
+/// See also [`TopFieldDocs`](crate::core::search::top_field_docs::TopFieldDocs).
 #[derive(Clone, Default, Debug)]
 pub struct FieldDoc {
   pub base: ScoreDoc,
-  /// Expert: The values which are used to sort the referenced document. The order of these will
-  /// match the original sort criteria given by a [`Sort`](crate::core::search::sort::Sort) object. Each Object will have been returned
-  /// from the `value` method corresponding [`FieldComparator`](crate::core::search::field_comparator::FieldComparator) used to sort this field.
-  ///
-  /// See also:
-  /// - [`Sort`](crate::core::search::sort::Sort)
-  /// - [`IndexSearcher::search`](crate::core::search::index_searcher::IndexSearcher::search)
+  /// Sort values in the order specified by [`Sort`](crate::core::search::sort::Sort).
+  /// Each comes from the corresponding comparator's `value` method.
+  /// See [`IndexSearcher::search_with_sort`](crate::core::search::index_searcher::IndexSearcher::search_with_sort).
   pub fields: Vec<FieldsValue>,
 }
 
 impl FieldDoc {
-  /// Creates one of these objects with empty sort information.
+  /// Creates a hit with no sort values.
   pub fn new(doc: i32, score: f32) -> Self {
     Self {
       base: ScoreDoc::new(doc, score),
@@ -52,7 +44,7 @@ impl FieldDoc {
     }
   }
 
-  /// Creates one of these objects with the given sort information.
+  /// Creates a hit with the supplied sort values.
   pub fn with_fields<I>(doc: i32, score: f32, fields: I) -> Self
   where
     I: IntoIterator<Item = FieldsValue>,
@@ -64,7 +56,7 @@ impl FieldDoc {
     }
   }
 
-  /// Creates one of these objects with the given sort information and shard_index.
+  /// Creates a hit with the supplied sort values and shard index.
   pub fn with_fields_and_shard_index<I>(doc: i32, score: f32, fields: I, shard_index: i32) -> Self
   where
     I: IntoIterator<Item = FieldsValue>,
@@ -100,6 +92,7 @@ impl ScoreDocLike for FieldDoc {
 
 impl fmt::Display for FieldDoc {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    // The base already prints the document and score. Append the sort fields for diagnostics.
     write!(f, "{} fields=[", self.base)?;
     for (index, value) in self.fields.iter().enumerate() {
       if index > 0 {

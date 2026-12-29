@@ -108,9 +108,8 @@ fn crash(writer: &CrashIndexWriter) -> Result<()> {
 fn test_crash_while_indexing() -> Result<()> {
   let mut random = random();
   let mut field_to_type = HashMap::new();
-  // This test relies on being able to open a reader before any commit
-  // happened, so we must create an initial commit just to allow that, but
-  // before any documents were added.
+  // Commit the empty index first so a reader can open it even if the writer crashes before
+  // committing any documents.
   let writer = init_index(&mut random, true, &mut field_to_type)?;
   let dir = writer.get_directory();
 
@@ -124,9 +123,7 @@ fn test_crash_while_indexing() -> Result<()> {
   assert!(reader.num_docs()? < 157);
   reader.close()?;
 
-  // Make a new dir, copying from the crashed dir, and
-  // open IW on it, to confirm IW "recovers" after a
-  // crash:
+  // Reopen a copy of the crashed directory with a new writer to check recovery.
   let dir2 = Arc::new(new_directory_from(&mut random, dir.as_ref())?);
   dir.close()?;
 
@@ -139,9 +136,8 @@ fn test_crash_while_indexing() -> Result<()> {
 fn test_writer_after_crash() -> Result<()> {
   let mut random = random();
   let mut field_to_type = HashMap::new();
-  // This test relies on being able to open a reader before any commit
-  // happened, so we must create an initial commit just to allow that, but
-  // before any documents were added.
+  // Commit the empty index first so a reader can open it even if the writer crashes before
+  // committing any documents.
   let mut writer = init_index(&mut random, true, &mut field_to_type)?;
   let dir = writer.get_directory();
 
@@ -157,9 +153,7 @@ fn test_writer_after_crash() -> Result<()> {
   assert!(reader.num_docs()? < 314);
   reader.close()?;
 
-  // Make a new dir, copying from the crashed dir, and
-  // open IW on it, to confirm IW "recovers" after a
-  // crash:
+  // Reopen a copy of the crashed directory with a new writer to check recovery.
   let dir2 = Arc::new(new_directory_from(&mut random, dir.as_ref())?);
   dir.close()?;
 
@@ -197,9 +191,7 @@ fn test_crash_after_reopen() -> Result<()> {
   assert!(reader.num_docs()? >= 157);
   reader.close()?;
 
-  // Make a new dir, copying from the crashed dir, and
-  // open IW on it, to confirm IW "recovers" after a
-  // crash:
+  // Reopen a copy of the crashed directory with a new writer to check recovery.
   let dir2 = Arc::new(new_directory_from(&mut random, dir.as_ref())?);
   dir.close()?;
 

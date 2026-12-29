@@ -42,18 +42,19 @@ impl Intervals {
   /// The default expansion limit for [`multiterm`](Self::multiterm).
   pub const DEFAULT_MAX_EXPANSIONS: usize = 128;
 
-  /// Returns an [`IntervalsSource`] exposing intervals for a term.
+  /// Returns an [`IntervalsSource`] for occurrences of `term` supplied as indexed bytes.
   pub fn term_bytes(term: BytesRef<Vec<u8>>) -> TermIntervalsSource {
     TermIntervalsSource::new(term)
   }
 
-  /// Returns an [`IntervalsSource`] exposing intervals for a term.
+  /// Returns an [`IntervalsSource`] for occurrences of the text term `term`.
   pub fn term<T: Into<String>>(term: T) -> TermIntervalsSource {
     Self::term_bytes(term.into().into())
   }
 
   /// Returns an [`IntervalsSource`] for a term, filtering each position by the
-  /// value of the term's payload.
+  /// value of the term's payload. The field must index positions and payloads.
+  /// The `filter` receives `None` at positions without a payload.
   pub fn term_with_payload<
     T: Into<String>,
     F: Fn(Option<&[u8]>) -> bool + Send + Sync + 'static,
@@ -65,7 +66,8 @@ impl Intervals {
   }
 
   /// Returns an [`IntervalsSource`] for a term, filtering each position by the
-  /// value of the term's payload.
+  /// value of the term's payload. The field must index positions and payloads.
+  /// The `filter` receives `None` at positions without a payload.
   pub fn term_bytes_with_payload<F: Fn(Option<&[u8]>) -> bool + Send + Sync + 'static>(
     term: BytesRef<Vec<u8>>,
     filter: F,
@@ -90,7 +92,8 @@ impl Intervals {
     BlockIntervalsSource::build(sources.into_iter().collect())
   }
 
-  /// Returns the disjunction of the given sub-sources.
+  /// Returns the disjunction of the given sub-sources. The input can be an
+  /// array, a vector, or any iterator over sources.
   ///
   /// The disjunction is automatically rewritten when wrapped by a source
   /// sensitive to internal gaps.
@@ -114,8 +117,8 @@ impl Intervals {
 
   /// Returns the disjunction of all terms beginning with `prefix`.
   ///
-  /// Expanding to more than [`Self::DEFAULT_MAX_EXPANSIONS`] terms produces
-  /// an `IllegalState` error.
+  /// [`IntervalsSource::intervals`] returns an `IllegalState` error if the
+  /// pattern expands to more than [`Self::DEFAULT_MAX_EXPANSIONS`] terms.
   pub fn prefix(prefix: &str) -> Result<MultiTermIntervalsSource> {
     Self::prefix_with_max_expansions(prefix, Self::DEFAULT_MAX_EXPANSIONS)
   }
@@ -125,8 +128,10 @@ impl Intervals {
   /// **Warning** Setting `max_expansions` above [`Self::DEFAULT_MAX_EXPANSIONS`]
   /// can be slow and memory-intensive.
   ///
-  /// `max_expansions` limits the number of terms to expand to. Exceeding it
-  /// produces an `IllegalState` error.
+  /// `max_expansions` limits the number of terms per segment. Exceeding
+  /// the query clause limit at construction returns an `IllegalArgument`
+  /// error. Exceeding the expansion limit when obtaining
+  /// [`intervals`](IntervalsSource::intervals) returns an `IllegalState` error.
   pub fn prefix_with_max_expansions(
     prefix: &str,
     max_expansions: usize,
@@ -139,8 +144,10 @@ impl Intervals {
   /// **Warning** Setting `max_expansions` above [`Self::DEFAULT_MAX_EXPANSIONS`]
   /// can be slow and memory-intensive.
   ///
-  /// `max_expansions` limits the number of terms to expand to. Exceeding it
-  /// produces an `IllegalState` error.
+  /// `max_expansions` limits the number of terms per segment. Exceeding
+  /// the query clause limit at construction returns an `IllegalArgument`
+  /// error. Exceeding the expansion limit when obtaining
+  /// [`intervals`](IntervalsSource::intervals) returns an `IllegalState` error.
   pub fn prefix_bytes(
     prefix: &BytesRef<Vec<u8>>,
     max_expansions: usize,
@@ -156,8 +163,8 @@ impl Intervals {
 
   /// Returns the disjunction of all terms matching the wildcard glob `pattern`.
   ///
-  /// Expanding to more than [`Self::DEFAULT_MAX_EXPANSIONS`] terms produces
-  /// an `IllegalState` error.
+  /// [`IntervalsSource::intervals`] returns an `IllegalState` error if the
+  /// pattern expands to more than [`Self::DEFAULT_MAX_EXPANSIONS`] terms.
   /// See [`WildcardQuery`](crate::core::search::wildcard_query::WildcardQuery) for the glob syntax.
   pub fn wildcard<T: Into<String>>(pattern: T) -> Result<MultiTermIntervalsSource> {
     Self::wildcard_with_max_expansions(pattern, Self::DEFAULT_MAX_EXPANSIONS)
@@ -168,8 +175,10 @@ impl Intervals {
   /// **Warning** Setting `max_expansions` above [`Self::DEFAULT_MAX_EXPANSIONS`]
   /// can be slow and memory-intensive.
   ///
-  /// `max_expansions` limits the number of terms to expand to. Exceeding it
-  /// produces an `IllegalState` error.
+  /// `max_expansions` limits the number of terms per segment. Exceeding
+  /// the query clause limit at construction returns an `IllegalArgument`
+  /// error. Exceeding the expansion limit when obtaining
+  /// [`intervals`](IntervalsSource::intervals) returns an `IllegalState` error.
   /// See [`WildcardQuery`](crate::core::search::wildcard_query::WildcardQuery) for the glob syntax.
   pub fn wildcard_with_max_expansions<T: Into<String>>(
     pattern: T,
@@ -189,8 +198,8 @@ impl Intervals {
 
   /// Returns the disjunction of all terms matching the regular expression `pattern`.
   ///
-  /// Expanding to more than [`Self::DEFAULT_MAX_EXPANSIONS`] terms produces
-  /// an `IllegalState` error.
+  /// [`IntervalsSource::intervals`] returns an `IllegalState` error if the
+  /// pattern expands to more than [`Self::DEFAULT_MAX_EXPANSIONS`] terms.
   /// See [`RegexpQuery`](crate::core::search::regexp_query::RegexpQuery) for the regular expression syntax.
   pub fn regexp(pattern: &str) -> Result<MultiTermIntervalsSource> {
     Self::regexp_with_max_expansions(pattern, Self::DEFAULT_MAX_EXPANSIONS)
@@ -201,8 +210,10 @@ impl Intervals {
   /// **Warning** Setting `max_expansions` above [`Self::DEFAULT_MAX_EXPANSIONS`]
   /// can be slow and memory-intensive.
   ///
-  /// `max_expansions` limits the number of terms to expand to. Exceeding it
-  /// produces an `IllegalState` error.
+  /// `max_expansions` limits the number of terms per segment. Exceeding
+  /// the query clause limit at construction returns an `IllegalArgument`
+  /// error. Exceeding the expansion limit when obtaining
+  /// [`intervals`](IntervalsSource::intervals) returns an `IllegalState` error.
   /// See [`RegexpQuery`](crate::core::search::regexp_query::RegexpQuery) for the regular expression syntax.
   pub fn regexp_with_max_expansions(
     pattern: &str,
@@ -221,8 +232,8 @@ impl Intervals {
   /// open. Set `include_lower` or `include_upper` to `true` to include the
   /// corresponding endpoint.
   ///
-  /// Expanding to more than [`Self::DEFAULT_MAX_EXPANSIONS`] terms produces
-  /// an `IllegalState` error.
+  /// [`IntervalsSource::intervals`] returns an `IllegalState` error if the
+  /// pattern expands to more than [`Self::DEFAULT_MAX_EXPANSIONS`] terms.
   pub fn range(
     lower: Option<&str>,
     upper: Option<&str>,
@@ -247,8 +258,10 @@ impl Intervals {
   /// **Warning** Setting `max_expansions` above [`Self::DEFAULT_MAX_EXPANSIONS`]
   /// can be slow and memory-intensive.
   ///
-  /// `max_expansions` limits the number of terms to expand to. Exceeding it
-  /// produces an `IllegalState` error.
+  /// `max_expansions` limits the number of terms per segment. Exceeding
+  /// the query clause limit at construction returns an `IllegalArgument`
+  /// error. Exceeding the expansion limit when obtaining
+  /// [`intervals`](IntervalsSource::intervals) returns an `IllegalState` error.
   pub fn range_with_max_expansions(
     lower: Option<&str>,
     upper: Option<&str>,
@@ -274,8 +287,10 @@ impl Intervals {
   /// **Warning** Setting `max_expansions` above [`Self::DEFAULT_MAX_EXPANSIONS`]
   /// can be slow and memory-intensive.
   ///
-  /// `max_expansions` limits the number of terms to expand to. Exceeding it
-  /// produces an `IllegalState` error.
+  /// `max_expansions` limits the number of terms per segment. Exceeding
+  /// the query clause limit at construction returns an `IllegalArgument`
+  /// error. Exceeding the expansion limit when obtaining
+  /// [`intervals`](IntervalsSource::intervals) returns an `IllegalState` error.
   pub fn range_bytes(
     lower: Option<&BytesRef<Vec<u8>>>,
     upper: Option<&BytesRef<Vec<u8>>>,
@@ -328,7 +343,9 @@ impl Intervals {
   /// inclusive. Use [`FuzzyQuery::DEFAULT_MAX_EDITS`] for the default.
   ///
   /// `prefix_length` is the length of the common, non-fuzzy prefix.
-  /// `max_expansions` limits the number of terms to match.
+  /// `max_expansions` limits the number of terms to match in each segment.
+  /// See [`Self::multiterm_with_max_expansions`] for the applicable limits.
+  ///
   /// **Warning** Setting `max_expansions` above [`Self::DEFAULT_MAX_EXPANSIONS`]
   /// can be slow and memory-intensive.
   ///
@@ -350,8 +367,8 @@ impl Intervals {
   /// The string `pattern` represents the automaton and is used mainly in
   /// error messages.
   ///
-  /// Expanding to more than [`Self::DEFAULT_MAX_EXPANSIONS`] terms produces
-  /// an `IllegalState` error.
+  /// [`IntervalsSource::intervals`] returns an `IllegalState` error if the
+  /// pattern expands to more than [`Self::DEFAULT_MAX_EXPANSIONS`] terms.
   pub fn multiterm<T: Into<String>>(
     ca: CompiledAutomaton,
     pattern: T,
@@ -366,8 +383,10 @@ impl Intervals {
   /// **Warning** Setting `max_expansions` above [`Self::DEFAULT_MAX_EXPANSIONS`]
   /// can be slow and memory-intensive.
   ///
-  /// `max_expansions` limits the number of terms to expand to. Exceeding it
-  /// produces an `IllegalState` error.
+  /// `max_expansions` limits the number of terms per segment. Exceeding
+  /// the query clause limit at construction returns an `IllegalArgument`
+  /// error. Exceeding the expansion limit when obtaining
+  /// [`intervals`](IntervalsSource::intervals) returns an `IllegalState` error.
   pub fn multiterm_with_max_expansions<T: Into<String>>(
     ca: CompiledAutomaton,
     max_expansions: usize,
@@ -376,12 +395,14 @@ impl Intervals {
     MultiTermIntervalsSource::new(ca, max_expansions, pattern)
   }
 
-  /// Filters `source` by interval width, keeping intervals no wider than `width`.
+  /// Filters `source`, keeping intervals whose inclusive span from start to end
+  /// is at most `width` positions.
   pub fn maxwidth<S: Into<IntervalsSourceEnum>>(width: i32, source: S) -> MaxWidth {
     FilteredIntervalsSource::max_width(source.into(), width)
   }
 
-  /// Filters `source` by its gaps, keeping intervals with at most `gaps` gaps.
+  /// Keeps intervals from `source` with at most `gaps` positions between
+  /// their immediate sub-intervals. See [`IntervalIterator::gaps`].
   pub fn maxgaps<S: IntervalsSource>(gaps: i32, source: S) -> Result<IntervalsSourceEnum> {
     FilteredIntervalsSource::max_gaps(source, gaps)
   }
@@ -424,8 +445,8 @@ impl Intervals {
 
   /// Creates an unordered [`IntervalsSource`]. When several eligible intervals
   /// end at the same position, only the narrowest one is returned. For example,
-  /// searching for `unordered(term("apple"), term("banana"))` in the field
-  /// `"apple wolf apple orange banana"` returns only `"apple orange banana"`.
+  /// searching for `Intervals::unordered([Intervals::term("apple"), Intervals::term("banana")])`
+  /// in `"apple wolf apple orange banana"` returns only `"apple orange banana"`.
   ///
   /// All the sub-sources in `sources` must appear. They may overlap.
   pub fn unordered<S: Eq + Into<IntervalsSourceEnum>, I: IntoIterator<Item = S>>(
@@ -475,8 +496,9 @@ impl Intervals {
     OverlappingIntervalsSource::new(source.into(), reference.into())
   }
 
-  /// Returns intervals from `minuend` that do not occur within `positions`
-  /// positions of any interval from `subtrahend`.
+  /// Excludes intervals from `minuend` within the specified distance of
+  /// `subtrahend`. Extending each `subtrahend` interval by `positions` on both
+  /// sides defines the range that a retained interval must avoid.
   pub fn not_within<S: Into<IntervalsSourceEnum>, R: Into<IntervalsSourceEnum>>(
     minuend: S,
     positions: i32,
@@ -488,8 +510,9 @@ impl Intervals {
     )
   }
 
-  /// Returns intervals from `source` that occur within `positions` positions
-  /// of an interval from `reference`.
+  /// Keeps intervals from `source` within the specified distance of `reference`.
+  /// Each must fit inside a reference interval extended by at most `positions`
+  /// on each side.
   pub fn within<S: Into<IntervalsSourceEnum>, R: Into<IntervalsSourceEnum>>(
     source: S,
     positions: i32,
@@ -592,7 +615,7 @@ impl Intervals {
 
   /// Returns a source that produces no intervals.
   ///
-  /// The string representation of the source includes `reason`.
+  /// The source includes `reason` in its `to_string()` output.
   pub fn no_intervals<T: Into<String>>(reason: T) -> NoMatchIntervalsSource {
     NoMatchIntervalsSource::new(reason)
   }
@@ -601,9 +624,10 @@ impl Intervals {
   /// the [`Analyzer`] `analyzer` when analyzing `text` as the contents of `field`.
   ///
   /// `max_gaps` limits the number of gaps between the sub-intervals produced
-  /// from tokens. Set `ordered` to `true` to enforce token order.
+  /// from tokens. Use `-1` for unlimited gaps. Set `ordered` to `true` to enforce
+  /// token order or `false` to allow any order.
   ///
-  /// Returns an [`IntervalsSource`] even when the analysis produces no tokens.
+  /// Returns an empty [`IntervalsSource`] if the analysis produces no tokens.
   /// Propagates I/O errors.
   pub fn analyzed_text(
     text: &str,
@@ -623,12 +647,14 @@ impl Intervals {
 
   /// Returns intervals for the tokens in `stream`. This is the low-level
   /// counterpart of [`analyzed_text`](Self::analyzed_text). The [`TokenStream`]
-  /// may be fully or partially consumed when this method returns.
+  /// may be fully or partially consumed when this method returns. The caller
+  /// retains responsibility for closing the stream.
   ///
   /// `max_gaps` limits the number of gaps between the sub-intervals produced
-  /// from tokens. Set `ordered` to `true` to enforce token order.
+  /// from tokens. Use `-1` for unlimited gaps. Set `ordered` to `true` to enforce
+  /// token order or `false` to allow any order.
   ///
-  /// Returns an [`IntervalsSource`] even when the analysis produces no tokens.
+  /// Returns an empty [`IntervalsSource`] if the analysis produces no tokens.
   /// Propagates I/O errors.
   pub fn analyzed_token_stream<S: TokenStream<Attrs = Attributes>>(
     stream: &mut S,

@@ -512,6 +512,10 @@ where
       assert!(term.is_valid()?);
       self.state = AssertingTermsEnumState::Positioned;
     } else {
+      // Exhaustion leaves the iterator unpositioned. Another next call requires repositioning
+      // first.
+      // TODO: Track exhaustion separately so another call to next can be distinguished from the
+      // first call on a new iterator.
       self.state = AssertingTermsEnumState::Unpositioned;
     }
     Ok(result.map(BytesRefValue::into_value))
@@ -743,7 +747,9 @@ where
       "docs(...) called on unpositioned TermsEnum"
     );
 
+    // Pass the underlying iterator back to the codec for possible reuse.
     let (actual_reuse, reuse_thread) = if let Some(mut reuse) = reuse {
+      // Reset the assertion state before handing off the previous iterator.
       reuse.reset();
       let AssertingPostingsEnum {
         in_,
@@ -1093,6 +1099,7 @@ where
   fn new(impacts: IE) -> Self {
     let doc_id = impacts.doc_id();
     Self {
+      // Apply the usual postings checks to the impacts iterator too.
       asserting_postings: AssertingPostingsEnum::new(impacts),
       last_shallow_target: -1,
       valid_for: Some(Arc::new(AtomicI32::new(doc_id.max(-1)))),
@@ -2908,6 +2915,7 @@ where
 
     assert_eq!(packed_value.len(), self.num_data_dims * self.bytes_per_dim);
     if let Some(last_doc_value) = self.last_doc_value.as_ref() {
+      // Check point order, breaking ties by nondecreasing document ID.
       let comparison = last_doc_value.borrow().as_slice().cmp(packed_value);
       if comparison.is_lt() {
         // ok
@@ -3072,6 +3080,7 @@ where
 {
   type CacheHelper = LR::CacheHelper;
 
+  // Forward the cache helper unchanged. Wrapping the reader should only add validation.
   fn get_core_cache_helper(&self) -> Result<Option<Self::CacheHelper>> {
     self.in_.get_core_cache_helper()
   }

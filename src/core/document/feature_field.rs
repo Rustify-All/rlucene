@@ -340,7 +340,7 @@ impl FeatureField {
       // to compute the maximum score, so we need to be consistent.
       return f32::MAX;
     }
-    let tf = freq as i32; // lossless
+    let tf = freq as i32; // Encoded feature frequencies are integral and fit in i32.
     let feature_bits = (tf as u32) << 15;
     f32::from_bits(feature_bits)
   }

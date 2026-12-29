@@ -191,15 +191,15 @@ impl GroupVIntUtil {
     }
 
     let flag = DataInput::read_byte(data_input)? as usize;
-    pos += 1; // exclude the flag bytes, the position has updated via read_byte().
+    pos += 1; // Exclude the flag already consumed by read_byte().
     let pos_start = pos;
 
     let n1_minus1 = flag >> 6;
     let n2_minus1 = (flag >> 4) & 0x03;
     let n3_minus1 = (flag >> 2) & 0x03;
     let n4_minus1 = flag & 0x03;
-    // This code path has fewer conditionals and tends to be significantly
-    // faster in benchmarks
+    // With a full group available, read four bytes at each position and mask to the encoded width.
+    // This avoids branching on each length and keeps the widened values unsigned.
 
     dst[offset] = (IntReader::read(data_input, pos)? as u64 & Self::LONG_MASKS[n1_minus1]) as i64;
     pos += 1 + n1_minus1;
@@ -250,15 +250,15 @@ impl GroupVIntUtil {
     }
 
     let flag = DataInput::read_byte(data_input)? as usize;
-    pos += 1; // exclude the flag bytes, the position has updated via read_byte().
+    pos += 1; // Exclude the flag already consumed by read_byte().
     let pos_start = pos;
 
     let n1_minus1 = flag >> 6;
     let n2_minus1 = (flag >> 4) & 0x03;
     let n3_minus1 = (flag >> 2) & 0x03;
     let n4_minus1 = flag & 0x03;
-    // This code path has fewer conditionals and tends to be significantly
-    // faster in benchmarks
+    // With a full group available, read four bytes at each position and mask to the encoded width
+    // instead of branching on each length.
 
     dst[offset] = IntReader::read(data_input, pos)? & Self::INT_MASKS[n1_minus1];
     pos += 1 + n1_minus1;

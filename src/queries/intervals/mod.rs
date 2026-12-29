@@ -20,8 +20,9 @@
 //!
 //! An [`IntervalsSource`] describes proximity relationships between terms and
 //! intervals. Use the factory methods on [`Intervals`] to build sources.
-//! A source creates one iterator per leaf and an independent matches iterator
-//! for a requested document, including offsets and sub-matches.
+//! Use [`IntervalsSource::intervals`] to iterate over minimal intervals in a
+//! leaf, or [`IntervalsSource::matches`] to inspect one document's matches,
+//! including offsets and sub-matches when available.
 //!
 //! ## Basic intervals
 //!
@@ -38,7 +39,8 @@
 //! ## Filters
 //!
 //! - [`Intervals::maxwidth`] excludes intervals wider than a given limit.
-//! - [`Intervals::maxgaps`] limits the gaps between constituent sub-intervals.
+//! - [`Intervals::maxgaps`] excludes intervals with more than the permitted
+//!   number of gaps between their immediate sub-intervals.
 //! - [`Intervals::contained_by`] keeps intervals contained by another interval.
 //! - [`Intervals::not_contained_by`] excludes intervals contained by another interval.
 //! - [`Intervals::containing`] keeps intervals that contain another interval.
@@ -56,8 +58,8 @@
 //!
 //! # Interval queries in query parsers
 //!
-//! Lucene's `StandardQueryParser` in the `queryparser` module supports interval
-//! function expressions.
+//! A parser for interval function expressions can use [`Intervals`] to build
+//! a source for each expression and pass it to [`IntervalQuery::new`].
 
 use crate::core::analysis::analyzer::Analyzer;
 use crate::core::analysis::caching_token_filter::CachingTokenFilter;

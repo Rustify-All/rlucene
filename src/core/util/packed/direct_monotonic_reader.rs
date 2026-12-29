@@ -98,6 +98,7 @@ where
     let upper_bound = lower_bound
       .wrapping_add(1i64.wrapping_shl(bits_per_value as u32))
       .wrapping_sub(1);
+    // A full-width residual or a wrapped upper bound leaves no useful bound for pruning.
     if bits_per_value == 64 || upper_bound < lower_bound {
       Ok([i64::MIN, i64::MAX])
     } else {
@@ -105,6 +106,12 @@ where
     }
   }
 
+  /// Searches `from_index..to_index` for `key`. Returns a matching index,
+  /// or `-1 - insertion_point` if the key is absent. The insertion point
+  /// is the first index with a larger value, or `to_index` at the end.
+  ///
+  /// A negative start or reversed range returns an invalid-argument error.
+  /// Packed blocks backed by a merge reader do not support this operation.
   pub fn binary_search(&self, from_index: i64, to_index: i64, key: i64) -> Result<i64> {
     if from_index < 0 || from_index > to_index {
       return Err(LuceneError::illegal_argument(format!(
@@ -169,7 +176,7 @@ where
       if bpv == 0 {
         readers.push(DirectPackedEnum::Zeroes(Zeroes));
       } else if merging
-                && i < meta.num_blocks - 1// we only know the number of values for the last block
+                && i < meta.num_blocks - 1// Only the final block may be short.
                 && meta.block_shift >= DirectReader::MERGE_BUFFER_SHIFT as i32
       {
         readers.push(DirectReader::get_merge_instance_with_base_offset(
@@ -420,6 +427,8 @@ where
     bpvs.push(bpv);
     all_values_zero = all_values_zero && min == 0 && avg_int == 0 && bpv == 0;
   }
+  // One zero block with a shift of 63 represents the entire sequence without per-block
+  // metadata.
   if all_values_zero {
     Ok(Meta::single_zero_block())
   } else {

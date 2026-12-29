@@ -25,6 +25,14 @@ use crate::core::util::io_utils::IOUtils;
 use crate::core::util::packed::direct_monotonic_writer::DirectMonotonicWriter;
 use std::sync::Arc;
 
+/// Builds an index for a block-based codec. For each compressed stored
+/// fields block, two direct monotonic writers record its first document ID
+/// and its starting file pointer in parallel sequences.
+///
+/// A reader binary-searches the document ID sequence to locate the block,
+/// then uses the same index in the pointer sequence to seek to that block.
+///
+/// This is an internal API.
 pub struct FieldsIndexWriter<D>
 where
   D: Directory,

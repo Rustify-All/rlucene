@@ -68,6 +68,7 @@ use std::hash::Hash;
 pub struct SortField {
   field: Option<String>,
   pub(crate) type_: SortFieldType,
+  // Custom sorts obtain their comparator from this source.
   pub(crate) comparator_source: Option<FieldComparatorSourceEnum>,
   /// defaults to natural order
   pub(crate) reverse: bool,
@@ -637,6 +638,7 @@ impl Hash for SortField {
     self.missing_value.hash(state);
   }
 }
+/// Provides serialization and deserialization for field sorts.
 pub struct Provider;
 impl Provider {
   /// The name this Provider is registered under.
@@ -651,6 +653,7 @@ impl SortFieldProvider for Provider {
     let field_type = SortFieldType::read_type(data_input)?;
     let reverse = data_input.read_int()? == 1;
     let mut sort_field = SortField::with_reverse(Some(field_name), field_type, reverse)?;
+    // A presence flag precedes the type-specific missing value.
     if data_input.read_int()? == 1 {
       match sort_field.type_ {
         SortFieldType::String => {

@@ -162,6 +162,8 @@ fn test_duel() -> Result<()> {
       let mut doc = Document::new();
       let term = all_terms[random.random_range(0..all_terms.len())].clone();
       doc.add(StringField::from_bytes_ref(field, term.clone(), Store::No)?);
+      // Index a sorted-set doc values skip index too, so the same inputs exercise doc values
+      // rewriting.
       doc.add(SortedSetDocValuesField::indexed_field(field, term));
       writer.add_document(&mut random, doc)?;
     }
@@ -273,12 +275,12 @@ fn test_returns_null_score_supplier() -> Result<()> {
         let rewritten_query1 = searcher.rewrite(query1)?;
         let weight1 = searcher.create_weight(rewritten_query1, ScoreMode::Complete, 1.0)?;
         let scorer_supplier1 = weight1.scorer_supplier(ctx, &searcher)?;
-        // As query1 doesn't match any documents, its scorerSupplier must be null.
+        // With no matching terms, query1 has no scorer supplier.
         assert!(scorer_supplier1.is_none());
         let rewritten_bool_query = searcher.rewrite(bool_query)?;
         let weight = searcher.create_weight(rewritten_bool_query, ScoreMode::Complete, 1.0)?;
         let scorer_supplier = weight.scorer_supplier(ctx, &searcher)?;
-        // The scorerSupplier of a bool query where query1 is mandatory must be null.
+        // Requiring query1 also rules out a supplier for the Boolean query.
         assert!(scorer_supplier.is_none());
       }
 
@@ -303,12 +305,12 @@ fn test_returns_null_score_supplier() -> Result<()> {
         let rewritten_query1 = searcher.rewrite(query1)?;
         let weight1 = searcher.create_weight(rewritten_query1, ScoreMode::Complete, 1.0)?;
         let scorer_supplier1 = weight1.scorer_supplier(ctx, &searcher)?;
-        // As query1 matches some documents, its scorerSupplier must not be null.
+        // A matching query1 must have a scorer supplier.
         assert!(scorer_supplier1.is_some());
         let rewritten_bool_query = searcher.rewrite(bool_query)?;
         let weight = searcher.create_weight(rewritten_bool_query, ScoreMode::Complete, 1.0)?;
         let scorer_supplier = weight.scorer_supplier(ctx, &searcher)?;
-        // The scorerSupplier of a bool query where query1 is mandatory must not be null.
+        // The Boolean query requiring query1 must also have a supplier.
         assert!(scorer_supplier.is_some());
       }
       Ok(())
@@ -322,10 +324,13 @@ fn test_returns_null_score_supplier() -> Result<()> {
 }
 
 #[test]
+/// A set containing `a` and `c` has a gap at `b`. The doc values skipper
+/// must not assume that every term between the minimum and maximum matches.
 fn test_skipper_optimization_gap_assumption() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let writer = RandomIndexWriter::new(&mut random, dir)?;
+  // Fill whole skip blocks with "b", strictly between the two terms we will request.
   for _ in 0..10_000 {
     let mut doc = Document::new();
     let term = new_bytes_ref_from_string(&mut random, "b")?;
@@ -334,6 +339,7 @@ fn test_skipper_optimization_gap_assumption() -> Result<()> {
     writer.add_document(&mut random, doc)?;
   }
 
+  // Add one document for each endpoint, "a" and "c".
   let mut doc = Document::new();
   let term = new_bytes_ref_from_string(&mut random, "a")?;
   doc.add(SortedSetDocValuesField::new("field", term.clone()));
@@ -351,6 +357,8 @@ fn test_skipper_optimization_gap_assumption() -> Result<()> {
   let searcher = new_searcher(&mut random, reader)?;
   writer.close(&mut random)?;
 
+  // A skip index can rule out blocks outside [a, c]. Being inside the interval does not prove
+  // membership in {a, c}, so the b-only blocks must contribute no hits.
   let query_terms = vec![
     new_bytes_ref_from_string(&mut random, "a")?,
     new_bytes_ref_from_string(&mut random, "c")?,
@@ -440,6 +448,7 @@ fn test_hash_code_and_equals() -> Result<()> {
     CoreHelper::calculate_hash(&tq2)
   );
 
+  // Keep the term fixed and vary only the field. It must participate in hashing.
   tq1 = TermInSetQuery::new(
     "thing",
     vec![new_bytes_ref_from_string(&mut random, "apple")?],
@@ -458,6 +467,8 @@ fn test_hash_code_and_equals() -> Result<()> {
 #[test]
 fn test_simple_equals() -> Result<()> {
   let mut random = random();
+  // The two queries share one term and differ in another. The differing strings collide under the
+  // polynomial hash with multiplier 31, so equality must distinguish the terms themselves.
   let left = TermInSetQuery::new(
     "id",
     vec![
@@ -509,6 +520,7 @@ fn test_dedup() -> Result<()> {
 #[test]
 fn test_order_does_not_matter() -> Result<()> {
   let mut random = random();
+  // Reversing the supplied term order must not affect equality.
   let query1 = TermInSetQuery::new(
     "foo",
     vec![
@@ -544,6 +556,8 @@ fn test_ram_bytes_used() -> Result<()> {
   let one_term_query =
     TermInSetQuery::new("f", vec![new_bytes_ref_from_string(&mut random, "term")?])?;
 
+  // The full retained-size check should allow five percent error once recursive measurement is
+  // available.
   assert!(ram_bytes_used > 0);
   // TODO: Restore the recursive retained-size comparison after a Rust RamUsageTester equivalent
   // is available. The retained-heap invariants that Rust can currently express are checked above
@@ -1162,6 +1176,7 @@ fn test_is_considered_costly_by_query_cache() -> Result<()> {
   assert!(!policy.should_cache(&query)?);
   policy.on_use(&query);
   policy.on_use(&query);
+  // Two uses should make this query eligible for caching.
   assert!(policy.should_cache(&query)?);
   Ok(())
 }
@@ -1247,9 +1262,11 @@ fn test_visitor() -> Result<()> {
     }
   }
 
+  // A singleton reports its term directly to the visitor.
   let singleton = TermInSetQuery::new("field", vec![BytesRef::from_string("term1")])?;
   singleton.visit(&mut SingletonVisitor)?;
 
+  // Multiple terms are exposed through a compiled automaton.
   let terms: Vec<_> = (0..100)
     .map(|i| BytesRef::from(format!("term{i}")))
     .collect();

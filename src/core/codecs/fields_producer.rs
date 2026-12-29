@@ -21,15 +21,19 @@ use crate::core::index::terms::TermsEnum2;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
+/// Provides terms and their postings, including document IDs, frequencies,
+/// positions, offsets and payloads where indexed.
+///
+/// This API is experimental.
 pub trait FieldsProducer: Fields + CloseableRef {
   /// Checks consistency of this reader.
   ///
   /// Note that this may be costly in terms of I/O, e.g. may involve computing
   /// a checksum value against large data files.
   fn check_integrity(&self) -> Result<()>;
-  /// Returns an instance optimized for merging. This instance may only be
-  /// cloned # Note
-  /// Returning None means returning itself.
+  /// Returns a reader optimized for merges. Consume it only on the thread
+  /// that requested it. The default returns `None`, so the caller continues
+  /// using this producer.
   fn get_merge_instance(&self) -> Result<Option<Self>>
   where
     Self: Sized,

@@ -61,6 +61,7 @@ impl<R: Read + Seek> DataInput for InputStreamDataInput<R> {
         .is
         .read(&mut self.scratch[offset..offset + remaining])?;
       if cnt == 0 {
+        // EOF can arrive after a prefix of the requested bytes has been read.
         return Err(LuceneError::eof(""));
       }
       remaining -= cnt;
@@ -73,6 +74,7 @@ impl<R: Read + Seek> DataInput for InputStreamDataInput<R> {
     while len > 0 {
       let cnt = self.is.read(&mut b[offset..offset + len])?;
       if cnt == 0 {
+        // The destination may already contain a prefix from earlier reads.
         return Err(LuceneError::eof(""));
       }
       len -= cnt;

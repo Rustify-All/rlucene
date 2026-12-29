@@ -27,6 +27,11 @@ pub(crate) const LEVEL_THRESHOLD: usize = 8;
 pub(crate) const HISTOGRAM_SIZE: usize = 257;
 /// Buckets below this size will be sorted with the fallback sorter.
 pub(crate) const LENGTH_THRESHOLD: usize = 100;
+/// Sorts variable-length keys by their most significant byte first. Small
+/// buckets and deep recursion use the delegate's comparison sort. The default
+/// radix reordering is unstable. Scratch space includes a histogram of
+/// 257 `usize` counters for each active recursion level and one set of end
+/// offsets.
 pub struct MSBRadixSorter<T> {
   /// One histogram per recursion level.
   histograms: [Vec<usize>; LEVEL_THRESHOLD],
@@ -39,7 +44,7 @@ pub struct MSBRadixSorter<T> {
   delegate: T,
 }
 impl<T> MSBRadixSorter<T> {
-  /// Creates a new instance.
+  /// Creates a most-significant-byte radix sorter.
   ///
   /// # Parameters
   /// - `max_length`: The maximum length of keys. Pass `i32::MAX` if unknown.
@@ -100,6 +105,8 @@ where
     i: usize,
   ) -> Result<usize> {
     if i < to {
+      // The prefix vanished at i. The preceding i - from keys all share the first bucket
+      // seen.
       debug_assert!(common_prefix_length == 0);
       self.build_histogram(
         (self.common_prefix[..24.min(self.max_length)][0] + 1).try_convert()?,
@@ -154,6 +161,8 @@ where
         if b != self.common_prefix[j] {
           common_prefix_length = j;
           if common_prefix_length == 0 {
+            // The first byte differs. Stop comparing prefixes and leave this key for the
+            // histogram pass.
             break 'outer;
           }
           break;
@@ -172,6 +181,8 @@ where
       i,
     )
   }
+  /// Counts the visited keys by bucket and returns the length of their common
+  /// prefix starting at byte `k`.
   pub fn compute_common_prefix_length_and_build_histogram(
     &mut self,
     from: usize,
@@ -188,6 +199,8 @@ where
       common_prefix_length,
     )
   }
+  /// Replaces bucket counts with start offsets and stores the corresponding
+  /// exclusive ends in `end_offsets`.
   fn sum_histogram(histogram: &mut [usize], end_offsets: &mut [usize]) {
     let mut accum = 0;
     for (hist, end_offset) in histogram.iter_mut().zip(end_offsets.iter_mut()) {
@@ -231,9 +244,8 @@ where
       self.compute_common_prefix_length_and_build_histogram(from, to, k, l)?;
 
     if common_prefix_length > 0 {
-      // if there are no more chars to compare or if all entries fell into
-      // the first bucket (which means strings are shorter
-      // than k) then we are done otherwise recurse
+      // Skip the common prefix. Stop at the length limit or when every key has already ended at
+      // byte position k (bucket zero).
       if k + common_prefix_length < self.max_length && self.histograms[l][0] < (to - from) {
         self.radix_sort(from, to, k + common_prefix_length, l)?;
       }
@@ -256,6 +268,7 @@ where
 
     // Recursively sort buckets if more levels are allowed
     if k + 1 < self.max_length {
+      // Skip bucket zero. All its keys end here and their earlier bytes already match.
       let mut prev = self.histograms[l][0];
       for i in 1..HISTOGRAM_SIZE {
         let h = self.histograms[l][i];
@@ -440,6 +453,8 @@ pub trait MSBRadixSorterBase: Sorter {
     Ok(())
   }
 
+  /// Returns the bucket for byte `k` of key `i`. Bucket zero marks the end
+  /// of a key and buckets 1 through 256 represent the byte values.
   #[inline(always)]
   fn get_bucket(&mut self, i: usize, k: usize) -> Result<usize> {
     Ok((self.byte_at(i, k)? + 1) as usize)

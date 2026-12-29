@@ -280,6 +280,8 @@ where
           if field_info.has_term_vectors() {
             tv_field_to_reader.insert(Arc::clone(&field_name), parallel_reader_index);
           }
+          // TODO: Consider using the first reader with postings if the first reader declaring
+          // this field has none.
           if field_info.get_index_options() != &IndexOptions::None {
             terms_field_to_reader.insert(Arc::clone(&field_name), *complete_reader_index);
           }
@@ -486,6 +488,8 @@ where
   TV: TermVectors,
 {
   fn prefetch(&mut self, doc_id: i32) -> Result<()> {
+    // Prefetch all contributing readers. This may fetch unused vectors when the caller only
+    // needs a single field.
     for term_vectors in self.reader_to_term_vectors.iter_mut().flatten() {
       term_vectors.prefetch(doc_id)?;
     }
@@ -567,10 +571,12 @@ where
   }
 
   fn max_doc(&self) -> Result<i32> {
+    // Read the cached count without an open check on this hot path.
     Ok(self.max_doc)
   }
 
   fn num_docs(&self) -> Result<i32> {
+    // Read the cached count without an open check on this hot path.
     Ok(self.num_docs)
   }
 
@@ -606,6 +612,7 @@ where
       };
       match result {
         Err(error) if error.is_io_error() => {
+          // Keep the first I/O failure while finishing cleanup.
           if first_error.is_none() {
             first_error = Some(error);
           }
@@ -837,6 +844,8 @@ where
     Ok(())
   }
 
+  /// Field numbers in the combined view can differ from those in individual
+  /// readers. Codec-specific field attributes may be unavailable.
   fn get_field_infos(&self) -> Result<Arc<FieldInfos>> {
     Ok(self.field_infos.clone())
   }

@@ -110,6 +110,7 @@ fn test_phrase_prefix() -> Result<()> {
 
   let mut terms_with_prefix: Vec<Term> = Vec::new();
 
+  // Enumerating this prefix yields piccadilly, pie and pizza.
   let prefix = "pi";
   let leaves = searcher.reader_context.leaves()?;
   let r = leaves[0].reader();
@@ -203,6 +204,7 @@ fn test_phrase_prefix() -> Result<()> {
   Ok(())
 }
 
+// Regression case for LUCENE-2580.
 #[test]
 fn test_tall() -> Result<()> {
   let mut random = random();
@@ -266,7 +268,7 @@ fn test_multi_sloppy_with_repeats() -> Result<()> {
 
   let mut qb = MultiPhraseQuery::builder();
   qb.set_slop(6)?;
-  // this will fail, when the scorer would propagate [a] rather than [a,b],
+  // Propagating only "a" would lose the alternative "b" needed to match "a b".
   qb.add_terms([Term::from_text("body", "a"), Term::from_text("body", "b")])?
     .add_terms([Term::from_text("body", "a")])?;
   assert_eq!(1, searcher.count(qb.build())?); // should match on "a b"
@@ -375,11 +377,12 @@ fn test_boolean_query_containing_single_term_prefix_query() -> Result<()> {
 
   // error will be returned here without fix
   let query = q.build();
+  // Searching this phrase used to fail when aligning the term positions.
   let hits = searcher.search(query.clone(), 1000)?.score_docs;
 
   assert_eq!(2, hits.len(), "Wrong number of hits");
 
-  // just make sure no exc:
+  // Check that the searcher can explain this query successfully.
   searcher.explain(query, 0)?;
 
   writer.close(&mut random)?;
@@ -453,7 +456,7 @@ fn test_no_docs() -> Result<()> {
 
   assert_eq!(0, searcher.count(q.clone())?, "Wrong number of hits");
 
-  // just make sure no exc:
+  // Check that the searcher can explain this query successfully.
   searcher.explain(q, 0)?;
 
   writer.close(&mut random)?;
@@ -539,6 +542,7 @@ where
   writer.add_document(random, doc)?;
   Ok(())
 }
+// Check how an empty phrase formats (LUCENE-2526).
 #[test]
 fn test_empty_to_string() -> Result<()> {
   let query1builder = MultiPhraseQuery::builder();
@@ -581,6 +585,8 @@ fn test_zero_pos_incr() -> Result<()> {
 
   let mut mpqb = MultiPhraseQuery::builder();
 
+  // Alternatives can report position zero more than once. Keep them together at the same position
+  // as "a" and check that this does not skew the scores.
   mpqb.add_terms_with_position(
     [Term::from_text("field", "b"), Term::from_text("field", "c")],
     0,
@@ -605,10 +611,10 @@ fn incr_0_doc_tokens() -> Result<Vec<Token>> {
     make_token("x", 1)?,
     make_token("a", 1)?,
     make_token("1", 0)?,
-    make_token("m", 1)?, // not existing, relying on slop=2
+    make_token("m", 1)?, // First extra position in the document, absent from the query.
     make_token("b", 1)?,
     make_token("1", 0)?,
-    make_token("n", 1)?, // not existing, relying on slop=2
+    make_token("n", 1)?, // The second extra position brings the required slop to two.
     make_token("c", 1)?,
     make_token("y", 1)?,
   ])
@@ -676,6 +682,7 @@ where
   T: Into<Query>,
 {
   let mut random = random();
+  // Exercise the query on a randomly selected directory implementation.
   let dir = new_directory_shared(&mut random)?;
   let config = new_index_writer_config(&mut random)?;
   let writer = RandomIndexWriter::with_config(&mut random, dir, config);
@@ -739,13 +746,15 @@ fn test_zero_pos_incr_sloppy_mpq_and() -> Result<()> {
 }
 
 #[test]
+/// Builds a multi-phrase query manually, combining required positions with
+/// alternative terms at the same position.
 fn test_zero_pos_incr_sloppy_mpq_and_or_match() -> Result<()> {
   let mut mpqb = MultiPhraseQuery::builder();
 
   for tap in incr_0_query_tokens_and_or_match()? {
     let terms = tap_terms(&tap);
     let pos = tap[0].get_position_increment()? - 1;
-    mpqb.add_terms_with_position(terms, pos)?; // AND logic in pos, OR across lines
+    mpqb.add_terms_with_position(terms, pos)?; // Require each group and accept any term within it.
   }
 
   do_test_zero_pos_incr_sloppy(mpqb.clone().build(), 0)?;
@@ -767,7 +776,7 @@ fn test_zero_pos_incr_sloppy_mpq_and_or_no_match() -> Result<()> {
   for tap in incr_0_query_tokens_and_or_no_match()? {
     let terms = tap_terms(&tap);
     let pos = tap[0].get_position_increment()? - 1;
-    mpqb.add_terms_with_position(terms, pos)?; // AND logic in pos, OR across lines
+    mpqb.add_terms_with_position(terms, pos)?; // Require each group and accept any term within it.
   }
 
   do_test_zero_pos_incr_sloppy(mpqb.clone().build(), 0)?;

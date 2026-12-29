@@ -28,10 +28,11 @@ use crate::queries::span::span_query::SpanQuerySpans;
 use crate::queries::span::spans::{NO_MORE_POSITIONS, Spans};
 use std::fmt::{Display, Formatter, Result as FormatResult};
 
-/// Forms spans from ordered, non-overlapping child spans within a maximum slop.
+/// Forms ordered matches for a `SpanNearQuery` from non-overlapping child
+/// spans within a maximum slop.
 ///
-/// Each match uses the minimum slop for its first child span. The slop is the
-/// distance between the non-overlapping children. Successive matches use
+/// Each match uses the minimum slop for its first child span. Slop is the
+/// sum of the distances between successive children. Successive matches use
 /// successive child spans.
 ///
 /// The resulting matches can overlap when slop is at least one. For example,
@@ -42,6 +43,9 @@ use std::fmt::{Display, Formatter, Result as FormatResult};
 /// t1 t2 .. t3
 ///       t1 .. t2 t3
 /// ```
+///
+/// This is an internal iterator for specialized use. Most callers should
+/// construct a `SpanNearQuery` and let its weight choose the iterator.
 pub(super) struct NearSpansOrdered<P: PostingsEnum> {
   base: ConjunctionSpans<P>,
   match_start: i32,
@@ -54,6 +58,7 @@ impl<P: PostingsEnum> NearSpansOrdered<P> {
   pub(super) fn new(allowed_slop: i32, sub_spans: Vec<SpanQuerySpans<P>>) -> Result<Self> {
     Ok(Self {
       base: ConjunctionSpans::new(sub_spans)?,
+      // Both positions start at -1, including when the document ID is -1.
       match_start: -1,
       match_end: -1,
       match_width: -1,
@@ -81,9 +86,9 @@ impl<P: PostingsEnum> NearSpansOrdered<P> {
     Ok(false)
   }
 
-  /// Order the child spans in the same document by advancing each span after
-  /// the first as little as necessary. Returns false if a child is exhausted
-  /// in the current document.
+  /// Orders the child spans in the current document by advancing each child
+  /// after the first as little as necessary. Returns `true` if they can be
+  /// ordered without overlap and `false` if any child runs out of positions.
   fn stretch_to_order(&mut self) -> Result<bool> {
     let (first, rest) = self.base.get_sub_spans().split_at_mut(1);
     let mut previous = &first[0].spans;

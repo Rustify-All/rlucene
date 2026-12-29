@@ -187,6 +187,8 @@ where
     .into_bytes()
     .try_into()
     .unwrap();
+    // Give each segment a random name, ID, document count and compound-file flag. Use the current
+    // versions and default codec, with empty diagnostics and attributes and no index sort.
     let si = SegmentInfo::new(
       dir.clone(),
       Some((*LATEST).clone()),

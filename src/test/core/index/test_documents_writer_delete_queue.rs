@@ -312,6 +312,7 @@ fn test_close() -> Result<()> {
       result.as_ref().map_err(LuceneError::kind),
       Err(LuceneErrorKind::AlreadyClosed(_))
     ));
+    // Freezing an already closed queue is harmless.
     let result = queue.maybe_freeze_global_buffer()?;
     assert!(result.is_none());
     assert!(!queue.is_open());

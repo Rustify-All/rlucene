@@ -22,6 +22,13 @@ use crate::core::store::directory::Directory;
 use crate::core::util::HasIdentity;
 use crate::core::util::error::lucene_error::Result;
 
+/// Experimental view of a single index commit for readers and deletion policies.
+///
+/// A commit completes when the writer finishes publishing a new `segments_N`
+/// file. Readers opened from the directory then see the committed changes.
+/// Each commit has its own segments file, with a larger generation `N` for
+/// each later commit in the same directory. Near-real-time readers opened
+/// from a writer can also see uncommitted changes.
 pub trait IndexCommit: PartialEq + Eq + PartialOrd + Ord + Display {
   /// Returns the segments file (`segments_N`) associated with this commit point.
   fn get_segments_file_name(&self) -> &str;

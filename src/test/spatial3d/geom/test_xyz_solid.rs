@@ -87,6 +87,7 @@ fn test_degenerate_relationships() -> Result<()> {
 
   // The degenerate point lies inside the sphere.
   solid = GeoAreaFactory::make_geo_area_xyz(Arc::clone(&SPHERE), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)?;
+  // Without any points on the surface the solid is disjoint from every shape.
   let shape = GeoStandardCircle::new(Arc::clone(&SPHERE), 0.0, 0.0, 0.1)?;
   assert_eq!(DISJOINT, solid.get_relationship(&shape)?);
   let shape = GeoWorld::new(Arc::clone(&SPHERE));
@@ -94,6 +95,7 @@ fn test_degenerate_relationships() -> Result<()> {
 
   // The degenerate point lies on the sphere.
   solid = GeoAreaFactory::make_geo_area_xyz(Arc::clone(&SPHERE), 1.0, 1.0, 0.0, 0.0, 0.0, 0.0)?;
+  // A shape touching this single point contains the solid.
   let shape = GeoStandardCircle::new(Arc::clone(&SPHERE), 0.0, 0.0, 0.1)?;
   assert_eq!(CONTAINS, solid.get_relationship(&shape)?);
   let shape = GeoWorld::new(Arc::clone(&SPHERE));
@@ -103,6 +105,7 @@ fn test_degenerate_relationships() -> Result<()> {
 
   // The line with fixed X and Y misses the sphere.
   solid = GeoAreaFactory::make_geo_area_xyz(Arc::clone(&SPHERE), 0.0, 0.0, 0.0, 0.0, -0.1, 0.1)?;
+  // Without any points on the surface the solid is disjoint from every shape.
   let shape = GeoStandardCircle::new(Arc::clone(&SPHERE), 0.0, 0.0, 0.1)?;
   assert_eq!(DISJOINT, solid.get_relationship(&shape)?);
   let shape = GeoWorld::new(Arc::clone(&SPHERE));
@@ -110,6 +113,7 @@ fn test_degenerate_relationships() -> Result<()> {
 
   // The line with fixed X and Y meets the sphere at one point.
   solid = GeoAreaFactory::make_geo_area_xyz(Arc::clone(&SPHERE), 0.0, 0.0, 0.0, 0.0, -0.1, 1.1)?;
+  // A shape touching this single point contains the solid.
   let shape = GeoStandardCircle::new(Arc::clone(&SPHERE), 0.0, 0.0, 0.1)?;
   assert_eq!(DISJOINT, solid.get_relationship(&shape)?);
   let shape = GeoWorld::new(Arc::clone(&SPHERE));
@@ -121,6 +125,7 @@ fn test_degenerate_relationships() -> Result<()> {
 
   // The line with fixed X and Y meets the sphere at two points.
   solid = GeoAreaFactory::make_geo_area_xyz(Arc::clone(&SPHERE), 0.0, 0.0, 0.0, 0.0, -1.1, 1.1)?;
+  // Covering both points gives containment. Covering only one gives overlap.
   let shape = GeoStandardCircle::new(Arc::clone(&SPHERE), 0.0, 0.0, 0.1)?;
   assert_eq!(DISJOINT, solid.get_relationship(&shape)?);
   let shape = GeoWorld::new(Arc::clone(&SPHERE));
@@ -132,6 +137,7 @@ fn test_degenerate_relationships() -> Result<()> {
 
   // The line with fixed X and Z misses the sphere.
   solid = GeoAreaFactory::make_geo_area_xyz(Arc::clone(&SPHERE), 0.0, 0.0, -0.1, 0.1, 0.0, 0.0)?;
+  // Without any points on the surface the solid is disjoint from every shape.
   let shape = GeoStandardCircle::new(Arc::clone(&SPHERE), 0.0, 0.0, 0.1)?;
   assert_eq!(DISJOINT, solid.get_relationship(&shape)?);
   let shape = GeoWorld::new(Arc::clone(&SPHERE));
@@ -139,6 +145,7 @@ fn test_degenerate_relationships() -> Result<()> {
 
   // The line with fixed X and Z meets the sphere at one point.
   solid = GeoAreaFactory::make_geo_area_xyz(Arc::clone(&SPHERE), 0.0, 0.0, -0.1, 1.1, 0.0, 0.0)?;
+  // A shape touching this single point contains the solid.
   let shape = GeoStandardCircle::new(Arc::clone(&SPHERE), 0.0, 0.0, 0.1)?;
   assert_eq!(DISJOINT, solid.get_relationship(&shape)?);
   let shape = GeoWorld::new(Arc::clone(&SPHERE));
@@ -150,6 +157,7 @@ fn test_degenerate_relationships() -> Result<()> {
 
   // The line with fixed X and Z meets the sphere at two points.
   solid = GeoAreaFactory::make_geo_area_xyz(Arc::clone(&SPHERE), 0.0, 0.0, -1.1, 1.1, 0.0, 0.0)?;
+  // Covering both points gives containment. Covering only one gives overlap.
   let shape = GeoStandardCircle::new(Arc::clone(&SPHERE), 0.0, 0.0, 0.1)?;
   assert_eq!(DISJOINT, solid.get_relationship(&shape)?);
   let shape = GeoWorld::new(Arc::clone(&SPHERE));
@@ -163,6 +171,7 @@ fn test_degenerate_relationships() -> Result<()> {
 
   // This bounded region at X = 0 lies inside the sphere.
   solid = GeoAreaFactory::make_geo_area_xyz(Arc::clone(&SPHERE), 0.0, 0.0, -0.1, 0.1, -0.1, 0.1)?;
+  // Without any points on the surface the solid is disjoint from every shape.
   let shape = GeoStandardCircle::new(Arc::clone(&SPHERE), 0.0, 0.0, 0.1)?;
   assert_eq!(DISJOINT, solid.get_relationship(&shape)?);
   let shape = GeoWorld::new(Arc::clone(&SPHERE));
@@ -170,6 +179,7 @@ fn test_degenerate_relationships() -> Result<()> {
 
   // The second bounded region at X = 0 also misses the sphere.
   solid = GeoAreaFactory::make_geo_area_xyz(Arc::clone(&SPHERE), 0.0, 0.0, -0.1, 0.1, 1.1, 1.2)?;
+  // Without any points on the surface the solid is disjoint from every shape.
   let shape = GeoStandardCircle::new(Arc::clone(&SPHERE), 0.0, 0.0, 0.1)?;
   assert_eq!(DISJOINT, solid.get_relationship(&shape)?);
   let shape = GeoWorld::new(Arc::clone(&SPHERE));
@@ -226,11 +236,14 @@ fn test_lucene_8457() -> Result<()> {
     0.0,
     3.5181789305199657E-12,
   )?;
+  // println!("shape = {shape}");
   let mut bounds = XYZBounds::new();
   shape.get_bounds(&mut bounds)?;
   let solid = XYZSolidFactory::make_xyz_solid_from_bounds(Arc::clone(&WGS84), &bounds)?;
+  // println!("solid = {solid}");
 
   let point = GeoPoint::new(&WGS84, 1.4812439919751819, -PI)?;
+  // println!("point = {point}");
   // A point within the shape must also lie inside its bounding solid.
   if shape.is_within_vector(&point)? {
     assert!(solid.is_within_vector(&point)?);

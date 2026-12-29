@@ -229,6 +229,7 @@ where
 
         let segment_suffix =
           get_full_segment_suffix(&write_state.segment_suffix, format_name, suffix);
+        // TODO: Pass only the field metadata used by this doc values format.
         let state = SegmentWriteState::copy_with_suffix(write_state, segment_suffix);
         let consumer = format.fields_consumer(&state, segment_info)?;
         self
@@ -537,6 +538,7 @@ where
         })?;
         let segment_suffix =
           get_full_segment_suffix(&read_state.segment_suffix, format_name, suffix);
+        // Open each distinct format and suffix only once.
         let slot = match formats.entry(segment_suffix) {
           Entry::Occupied(entry) => *entry.get(),
           Entry::Vacant(entry) => {

@@ -54,6 +54,8 @@ use std::sync::Arc;
 /// A rectangle bounded by an upper parallel and two meridians that meet at the south pole.
 /// The longitude span covers at least half the planet, within angular resolution.
 /// A point between the latitude limits need only lie on the accepted side of one meridian.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct GeoWideSouthRectangle {
   /// Planet on which the boundary planes and corner points are defined.

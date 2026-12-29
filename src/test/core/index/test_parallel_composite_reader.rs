@@ -365,7 +365,7 @@ fn test_close_inner_reader() -> Result<()> {
 #[test]
 fn test_incompatible_indexes1() -> Result<()> {
   let mut random = random();
-  // Two documents.
+  // The first index contains four documents across three segments.
   let dir1 = get_dir1(&mut random)?;
 
   // One document only.
@@ -501,7 +501,7 @@ fn test_ignore_stored_fields() -> Result<()> {
   assert!(pr.stored_fields()?.document(0)?.get_field("f2").is_none());
   assert!(pr.stored_fields()?.document(0)?.get_field("f3").is_none());
   assert!(pr.stored_fields()?.document(0)?.get_field("f4").is_none());
-  // Check that fields are there.
+  // Only the main reader supplies indexed terms, so expect terms for f3 and f4 alone.
   assert!(multi_terms::get_terms(&pr, "f1")?.is_none());
   assert!(multi_terms::get_terms(&pr, "f2")?.is_none());
   assert!(multi_terms::get_terms(&pr, "f3")?.is_some());
@@ -533,7 +533,7 @@ fn test_ignore_stored_fields() -> Result<()> {
   );
   assert!(pr.stored_fields()?.document(0)?.get_field("f3").is_none());
   assert!(pr.stored_fields()?.document(0)?.get_field("f4").is_none());
-  // Check that fields are there.
+  // Only the main reader supplies indexed terms, so expect terms for f3 and f4 alone.
   assert!(multi_terms::get_terms(&pr, "f1")?.is_none());
   assert!(multi_terms::get_terms(&pr, "f2")?.is_none());
   assert!(multi_terms::get_terms(&pr, "f3")?.is_some());
@@ -792,6 +792,7 @@ where
   clippy::type_complexity,
   reason = "Mirrors Java's concrete ParallelCompositeReader return type"
 )]
+// Read fields 1 and 2 from one index and fields 3 and 4 from the other in parallel.
 fn parallel<R>(
   random: &mut R,
   composite_composite: bool,

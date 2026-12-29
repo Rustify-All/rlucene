@@ -18,7 +18,10 @@ use crate::analysis::common::analysis_impl::core::whitespace_tokenizer::Whitespa
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents};
 use crate::core::analysis::util::char_tokenizer::{CharTokenizer, DEFAULT_MAX_WORD_LEN};
 use crate::core::util::error::lucene_error::Result;
-/// An Analyzer that uses [`WhitespaceTokenizer`]
+
+/// An [`Analyzer`] that uses [`WhitespaceTokenizer`].
+///
+/// Introduced in Lucene 3.1.
 pub struct WhitespaceAnalyzer {
   max_token_length: usize,
   stored_value: AnalyzerStoredValue,
@@ -30,13 +33,11 @@ impl Default for WhitespaceAnalyzer {
 }
 
 impl WhitespaceAnalyzer {
-  /// Creates a new WhitespaceAnalyzer with a maximum token length of 255 chars
+  /// Creates a [`WhitespaceAnalyzer`] with a maximum token length of 255 characters.
   pub fn new() -> Self {
     Self::with_max_token_length(DEFAULT_MAX_WORD_LEN)
   }
-  /// Creates a new WhitespaceAnalyzer with a custom maximum token length
-  /// # Parameters
-  /// - `max_token_length`: the maximum token length the analyzer will emit.
+  /// Creates a [`WhitespaceAnalyzer`] that emits tokens up to `max_token_length` characters long.
   pub fn with_max_token_length(max_token_length: usize) -> Self {
     Self {
       max_token_length,

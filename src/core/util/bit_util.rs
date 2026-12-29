@@ -14,7 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+/// Internal bit manipulation and encoding routines for primitive values.
 pub struct BitUtil {}
+// Adapted from org.apache.solr.util, revision 555343.
 impl BitUtil {
   pub const BYTE_BYTES: usize = size_of::<i8>();
   pub const SHORT_BYTES: usize = size_of::<i16>();
@@ -198,6 +200,7 @@ impl BitUtil {
     v |= v >> 32;
     v + 1
   }
+  // Masks used to spread the input bits into alternating positions.
   const MAGIC0: u64 = 0x5555_5555_5555_5555;
   const MAGIC1: u64 = 0x3333_3333_3333_3333;
   const MAGIC2: u64 = 0x0F0F_0F0F_0F0F_0F0F;
@@ -206,6 +209,7 @@ impl BitUtil {
   const MAGIC5: u64 = 0x0000_0000_FFFF_FFFF;
   const MAGIC6: u64 = 0xAAAA_AAAA_AAAA_AAAA;
 
+  // Interleave by splitting groups in half at each step, from 16 bits down to one.
   const SHIFT0: u32 = 1;
   const SHIFT1: u32 = 2;
   const SHIFT2: u32 = 4;

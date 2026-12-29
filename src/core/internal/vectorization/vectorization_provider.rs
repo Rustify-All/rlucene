@@ -21,11 +21,16 @@ use crate::core::internal::vectorization::vector_util_support::VectorUtilSupport
 use crate::core::store::IndexInput;
 use std::sync::LazyLock;
 
+/// Internal provider of vector operations, scorers and postings decoders.
+/// The default backend uses target features selected at compile time.
 pub trait VectorizationProvider {
   type VectorUtilSupport: VectorUtilSupport;
+  /// Returns the stateless backend for vector arithmetic.
   fn get_vector_util_support(&self) -> Self::VectorUtilSupport;
   type FlatVectorsScorer: FlatVectorsScorer;
+  /// Returns a flat vector scorer compatible with the Lucene 9.9 format.
   fn get_lucene99_flat_vectors_scorer(&self) -> Self::FlatVectorsScorer;
+  /// Creates a postings decoder that takes ownership of `input`.
   fn new_posting_decoding_util<I>(&self, input: I) -> PostingDecodingUtil<I>
   where
     I: IndexInput;

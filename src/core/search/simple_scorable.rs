@@ -17,9 +17,13 @@
 use crate::core::search::scorable::{FixedScore, Scorable};
 use crate::core::util::error::lucene_error::Result;
 
+/// Stores the current score and the minimum competitive score directly.
+/// [`Default`] initializes both to zero.
 #[derive(Default)]
 pub struct SimpleScorable {
+  /// Set this field to change the current score returned by `score`.
   pub(crate) score: f32,
+  /// The value last supplied to `set_min_competitive_score`.
   pub(crate) min_competitive_score: f32,
 }
 impl Scorable for SimpleScorable {

@@ -95,6 +95,7 @@ impl XYPolygon {
       }
     }
 
+    // Compute the bounds of the outer ring.
     let mut min_x = XYEncodingUtils::check_val(x[0])?;
     let mut max_x = x[0];
     let mut min_y = XYEncodingUtils::check_val(y[0])?;
@@ -110,6 +111,7 @@ impl XYPolygon {
       min_y = CoreHelper::min_f32(XYEncodingUtils::check_val(y[i])?, min_y);
       max_y = CoreHelper::max_f32(y[i], max_y);
 
+      // Accumulate signed area relative to the closing vertex to determine the winding order.
       winding_sum += ((x[j] - x[num_pts]) * (y[i] - y[num_pts])
         - (y[j] - y[num_pts]) * (x[i] - x[num_pts])) as f64;
 

@@ -124,6 +124,7 @@ fn test_basics() -> Result<()> {
   let (searcher, directory) = set_up()?;
   let reader = searcher.get_index_reader();
 
+  // Sanity-check the encoded norms. TODO: Generalize this check beyond the two test fields.
   let mut foo_norms = MultiDocValues::get_norm_values(reader, "foo")?.unwrap();
   let mut bar_norms = MultiDocValues::get_norm_values(reader, "bar")?.unwrap();
 

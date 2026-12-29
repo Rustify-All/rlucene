@@ -125,7 +125,8 @@ impl From<ByteVectorValue<'_>> for VectorValueEnum {
   }
 }
 
-/// This trait provides access to per-document byte vector values indexed as [`KnnByteVectorField`](crate::core::document::knn_byte_vector_field::KnnByteVectorField).
+/// Experimental access to per-document byte vectors indexed with
+/// [`KnnByteVectorField`](crate::core::document::knn_byte_vector_field::KnnByteVectorField).
 pub trait ByteVectorValues: KnnVectorValues {
   /// The concrete slice carrier for this provider. Borrowed heap values can return
   /// `&[u8]`; buffered values keep their guard or independent snapshot.
@@ -133,11 +134,9 @@ pub trait ByteVectorValues: KnnVectorValues {
   where
     Self: 'v;
 
-  /// Returns the vector value for an ordinal in `0..size()`.
-  /// Returns an out-of-bounds error for an invalid ordinal. The returned array may be shared across calls.
-  ///
-  /// # Returns
-  /// A byte slice view; vector encoding is already resolved by this interface.
+  /// Returns a byte slice view for an ordinal in `0..size()`.
+  /// Providers can reuse a buffer across calls. An invalid ordinal may cause
+  /// an error or a panic, as the in-memory implementation indexes directly.
   ///
   /// The returned view may hold the reader's buffer lock. Drop it before reading,
   /// copying or otherwise accessing the same instance again. Use independent
@@ -152,16 +151,16 @@ pub trait ByteVectorValues: KnnVectorValues {
   /// time, in order to avoid overwriting the underlying vector buffer returned by
   /// a single instance.
   ///
-  /// Returning `Some(...)` means that a new independent object was created.
-  ///
-  /// Returning `None` means that no new object was created, and callers should
-  /// continue using `self` directly. In this case the instance must support
-  /// simultaneous vector views without locking a shared reusable buffer.
+  /// `Ok(Some(copy))` supplies an independent reader. With `Ok(None)`, use
+  /// `self` directly. The provider must then support simultaneous views
+  /// without locking a shared reusable buffer.
   fn byte_copy(&self) -> Result<Option<Self::ByteVectorValues>> {
     Err(LuceneError::unsupported_operation(""))
   }
 
   type VectorScorer: VectorScorer;
+  /// Returns a scorer for the query vector, or `Ok(None)` if there is no
+  /// scorer. The default implementation returns an unsupported-operation error.
   fn scorer<TV>(&self, _query: TV) -> Result<Option<Self::VectorScorer>>
   where
     TV: Into<Vec<u8>>,
@@ -231,7 +230,9 @@ where
   }
 }
 
-/// Checks the Vector Encoding of a field
+/// Checks the field's byte vector encoding. Returns an `IllegalState`
+/// error if the field has vectors with a different encoding. A missing field
+/// or one without vectors passes this internal check.
 pub fn check_field<LR>(reader: &LR, field: &str) -> Result<()>
 where
   LR: LeafReader,
@@ -249,14 +250,8 @@ where
   }
   Ok(())
 }
-/// Creates a [`ByteVectorValues`] from a list of byte arrays.
-///
-/// # Arguments
-/// * `vectors` - the list of byte arrays
-/// * `dim` - the dimension of the vectors
-///
-/// # Returns
-/// a [`ByteVectorValues`] instance
+/// Creates empty in-memory storage for byte vectors of dimension `dim`.
+/// Populate it through [`ByteVectorValues::get_vectors_mut`].
 pub fn from_bytes(dim: usize) -> ByteVectorValuesImpl {
   ByteVectorValuesImpl::new(dim)
 }
@@ -278,6 +273,7 @@ impl TryClone for ByteVectorValuesImpl {
   }
 }
 impl ByteVectorValuesImpl {
+  /// Creates an empty collection for vectors of dimension `dim`.
   pub(crate) fn new(dim: usize) -> Self {
     Self {
       vectors: Vec::new(),

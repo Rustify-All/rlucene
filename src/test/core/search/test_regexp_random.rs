@@ -169,7 +169,7 @@ fn test_regexps() -> Result<()> {
 
     assert_pattern_hits(&mut random, &searcher, "N.*N", 10)?;
 
-    // combo of ? and * operators
+    // Combine single-character dots with arbitrary-length .* sequences.
     assert_pattern_hits(&mut random, &searcher, ".N.*", 100)?;
     assert_pattern_hits(&mut random, &searcher, "N..*", 100)?;
 

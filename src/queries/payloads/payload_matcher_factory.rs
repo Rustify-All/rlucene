@@ -25,18 +25,25 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
+/// Creates payload matchers for integer, floating-point, and string values.
+/// All three types support equality and inequality comparisons.
 #[allow(dead_code)] // for quick search
 struct PayloadMatcherFactory;
 
-/// Creates a matcher for the payload type and comparison operation.
-/// Equality uses a byte comparison for every payload type.
+/// Creates a matcher for `SpanPayloadCheckQuery`. The `payload_type` specifies
+/// how to decode each [`BytesRef`] as an integer, float, or string. The
+/// `operation` tests the payload against the reference for equality (`Eq`),
+/// less than (`Lt`), less than or equal (`Lte`), greater than (`Gt`), or
+/// greater than or equal (`Gte`).
 pub(super) fn create_matcher_for_op_and_type(
   payload_type: PayloadType,
   operation: MatchOperation,
 ) -> PayloadMatcherEnum {
+  // Equality compares bytes directly for every payload type, skipping decoding.
   if operation == MatchOperation::Eq {
     return PayloadMatcherEnum::Eq;
   }
+  // Inequality comparisons use the decoder for the requested payload type.
   match payload_type {
     PayloadType::Int => PayloadMatcherEnum::Int(operation),
     PayloadType::Float => PayloadMatcherEnum::Float(operation),
@@ -63,7 +70,7 @@ impl PayloadMatcher for PayloadMatcherEnum {
       Self::String(operation) => {
         let value = decode_string(payload)?;
         let threshold = decode_string(source)?;
-        // Java String.compareTo orders UTF-16 code units.
+        // Compare strings in UTF-16 code unit order.
         Ok(matches_ordering(
           operation,
           value.encode_utf16().cmp(threshold.encode_utf16()),
@@ -77,7 +84,7 @@ impl PayloadMatcher for PayloadMatcherEnum {
       Self::Float(operation) => {
         let value = decode_float(payload)?;
         let threshold = decode_float(source)?;
-        // The Java matchers use relational operators. NaN satisfies no inequality,
+        // NaN satisfies no inequality,
         // and positive and negative zero compare equal.
         Ok(
           value
@@ -128,7 +135,7 @@ fn decode_string<B: ByteSource>(value: &BytesRef<B>) -> Result<Cow<'_, str>> {
 fn decode_int<B: ByteSource>(value: &BytesRef<B>) -> Result<i32> {
   let bytes = value.bytes.as_slice();
   let offset = value.offset;
-  // Java's VarHandles read four bytes from the backing array at this offset,
+  // Read four bytes from the backing slice at this offset,
   // regardless of the BytesRef's logical length.
   let word = bytes
     .get(offset..)

@@ -47,10 +47,13 @@ use std::thread;
 #[allow(dead_code)] // for quick search
 pub struct TestBagOfPositions;
 
+// TODO: Share the common setup with the bag-of-postings test.
 #[test]
 fn test() -> Result<()> {
   let mut random = random();
   let mut postings_list: Vec<String> = Vec::new();
+  // Bound the term count because large nightly runs can generate hundreds of thousands of
+  // documents.
   let num_terms = at_least(&mut random, 100);
   let max_terms_per_doc = TestUtil::next_int(&mut random, 10, 20);
 
@@ -83,8 +86,8 @@ fn test() -> Result<()> {
   let options = random.random_range(0..3);
   if options == 0 {
     field_type.set_index_options(IndexOptions::DocsAndFreqs)?;
-    // we dont actually need positions, but enforce term vectors when we do this so we check
-    // SOMETHING
+    // Postings omit positions in this variant. Store term vectors so the test still checks that
+    // path.
     field_type.set_store_term_vectors(true)?;
   } else if options == 1 {
     field_type.set_index_options(IndexOptions::DocsAndFreqsAndPositionsAndOffsets)?;
@@ -174,6 +177,8 @@ fn test() -> Result<()> {
       None => break,
     };
     let value: i32 = term.utf8_to_string()?.parse()?;
+    // Index verification also checks the total frequency against the positions counted in the
+    // postings.
     assert_eq!(value as i64, terms_enum.total_term_freq()?);
   }
 

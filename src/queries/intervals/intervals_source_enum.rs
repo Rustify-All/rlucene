@@ -122,7 +122,7 @@ impl IntervalsSourceEnum {
   }
 }
 
-// Concrete factory results use the same Java toString as their enum variants.
+// Concrete factory results use the same display format as their enum variants.
 macro_rules! impl_source_fmt {
   ($($source:ty),+ $(,)?) => {
     $(

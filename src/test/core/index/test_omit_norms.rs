@@ -35,6 +35,7 @@ use std::sync::Arc;
 #[allow(dead_code)] // for quick search
 pub struct TestOmitNorms;
 
+// Reject a change in a field's norms setting between documents.
 #[test]
 fn test_mixed_merge_throws_error() -> Result<()> {
   let mut random = random();
@@ -47,12 +48,14 @@ fn test_mixed_merge_throws_error() -> Result<()> {
 
   let mut d = Document::new();
 
+  // Keep norms on the first field.
   let mut field_type1 = FieldType::from_ref(&*crate::core::document::text_field::TYPE_NOT_STORED)?;
   field_type1.set_omit_norms(false)?;
   field_type1.set_store_term_vectors(false)?;
   let f1 = Field::new("f1", "This field has norms", field_type1.clone());
   d.add(f1);
 
+  // Omit norms on the second field.
   let mut field_type2 = FieldType::from_ref(&*crate::core::document::text_field::TYPE_NOT_STORED)?;
   field_type2.set_omit_norms(true)?;
   field_type2.set_store_term_vectors(false)?;
@@ -67,6 +70,7 @@ fn test_mixed_merge_throws_error() -> Result<()> {
     writer.add_document(&mut d)?;
   }
 
+  // Reverse the norms settings for both fields in the next document.
   let mut d2 = Document::new();
   d2.add(Field::new(
     "f1",
@@ -97,6 +101,7 @@ fn test_mixed_merge_throws_error() -> Result<()> {
   let leaf = get_only_leaf_reader(&reader)?;
   let fi = leaf.get_field_infos()?;
 
+  // The rejected document must leave the original norms settings intact.
   assert!(
     !fi
       .field_info_by_name("f1")?
@@ -111,6 +116,7 @@ fn test_mixed_merge_throws_error() -> Result<()> {
 
   Ok(())
 }
+// Check that two fields with different norms settings retain them after merging.
 #[test]
 fn test_mixed_ram() -> Result<()> {
   let mut random = random();
@@ -123,6 +129,7 @@ fn test_mixed_ram() -> Result<()> {
 
   let mut d = Document::new();
 
+  // Index this field with norms.
   let f1 = Field::new(
     "f1",
     "This field has norms",
@@ -130,6 +137,7 @@ fn test_mixed_ram() -> Result<()> {
   );
   d.add(f1);
 
+  // Index the other field without norms.
   let mut custom_type = FieldType::from_ref(&*crate::core::document::text_field::TYPE_NOT_STORED)?;
   custom_type.set_omit_norms(true)?;
   let f2 = Field::new("f2", "This field has NO norms in all docs", custom_type);
@@ -143,7 +151,9 @@ fn test_mixed_ram() -> Result<()> {
     writer.add_document(&mut d)?;
   }
 
+  // Force all segments into one.
   writer.force_merge(1)?;
+  // Close and flush before inspecting the index.
   writer.close()?;
 
   let reader = directory_reader::open(ram.clone())?;
@@ -170,11 +180,13 @@ where
 {
   let files = dir.list_all()?;
   for file in files {
+    // TODO: Avoid depending on codec-specific norms file extensions.
     assert!(!file.ends_with(".nrm") && !file.ends_with(".len"));
   }
   Ok(())
 }
 
+// When every field omits norms, neither a .nrm nor a .len file should be written.
 #[test]
 fn test_no_nrm_file() -> Result<()> {
   let mut random = random();
@@ -202,7 +214,9 @@ fn test_no_nrm_file() -> Result<()> {
 
   assert_no_nrm(ram.clone())?;
 
+  // Force all segments into one.
   writer.force_merge(1)?;
+  // Close and flush before inspecting the index.
   writer.close()?;
 
   assert_no_nrm(ram.clone())?;

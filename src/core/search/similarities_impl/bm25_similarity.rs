@@ -53,8 +53,8 @@ impl BM25Similarity {
   ///   are discounted from the document's length.
   ///
   /// # Errors
-  /// Returns `Err(String)` if `k1` is infinite or negative,
-  /// or if `b` is not within the range `[0..1]`.
+  /// Returns an `IllegalArgument` error for non-finite or negative `k1`,
+  /// or for `b` outside `0.0..=1.0`, including NaN.
   pub fn with_k1_b_discount(k1: f32, b: f32, discount_overlaps: bool) -> Result<Self> {
     if !k1.is_finite() || k1 < 0.0 {
       return Err(LuceneError::illegal_argument(format!(
@@ -151,9 +151,11 @@ impl BM25Similarity {
 
     Explanation::match_(idf_sum as f32, "idf, sum of:", details)
   }
+  /// Returns the term frequency saturation parameter.
   pub fn gen_k1(&self) -> f32 {
     self.k1
   }
+  /// Returns the strength of document length normalization.
   pub fn get_b(&self) -> f32 {
     self.b
   }
@@ -214,6 +216,7 @@ impl Similarity for BM25Similarity {
   }
 }
 
+/// Caches the decoded field length for every possible norm byte.
 pub static LENGTH_TABLE: LazyLock<[f32; 256]> = LazyLock::new(|| {
   let mut table = [0.0; 256];
   for (i, out) in table.iter_mut().take(256).enumerate() {
@@ -344,6 +347,9 @@ impl SimScorer for BM25Scorer {
     {
       return scores[norm];
     }
+    // For a positive norm, rounding the reciprocal and product preserves their order as frequency
+    // or norm changes. Adding one and computing 1 - 1/x also preserve order. Distributing the
+    // weight over the subtraction saves a multiplication and keeps the calculation in f32.
     let norm_inverse = self.inverse[norm];
     self.weight - self.weight / (1.0 + freq * norm_inverse)
   }

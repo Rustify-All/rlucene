@@ -15,23 +15,8 @@
  * limitations under the License.
  */
 use crate::core::search::collector::Collector;
-
-/// A manager of collectors. This trait is useful to parallelize execution of search requests and
-/// has two main methods:
-///
-/// - [`new_collector`](CollectorManager::new_collector) which must return a **new** collector that will be used to collect a certain
-///   set of leaves.
-/// - [`reduce`](CollectorManager::reduce) which will be used to reduce the results of individual collections into a
-///   meaningful result. This method is only called **after all leaves have been fully collected**.
-///
-/// **Note:** Multiple [`LeafCollector`](crate::core::search::leaf_collector::LeafCollector)s may be requested for the same [`LeafReaderContext`](crate::core::index::leaf_reader_context::LeafReaderContext)
-/// via `Collector::get_leaf_collector(...)` across the different collectors returned by
-/// [`new_collector`](CollectorManager::new_collector). Any computation or logic that needs to happen **once per segment**
-/// requires specific handling in the collector manager implementation, because the collection of an
-/// entire segment may be split across threads.
-///
-/// See also `IndexSearcher::search_with_collector_manager`.
 use crate::core::util::error::lucene_error::Result;
+
 /// A manager of collectors. This trait supports parallel search execution and has
 /// two main methods:
 ///
@@ -51,6 +36,8 @@ use crate::core::util::error::lucene_error::Result;
 ///
 /// See also
 /// [`IndexSearcher::search_with_collector_manager`](crate::core::search::index_searcher::IndexSearcher::search_with_collector_manager).
+///
+/// This API is experimental.
 pub trait CollectorManager {
   /// The per-shard/per-task collector type to create.
   type C: Collector;

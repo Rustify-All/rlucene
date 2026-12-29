@@ -60,17 +60,20 @@ pub trait PointsWriter: Closeable {
     let mut max_point_count = 0;
     let mut point_values = Vec::new();
     for (i, points_reader_opt) in merge_state.points_readers.iter().enumerate() {
+      // A segment with no points has no points reader.
       let points_reader = match points_reader_opt.as_ref() {
         Some(v) => v,
         None => continue,
       };
 
+      // The field may exist only in other segments.
       let reader_field_info =
         match merge_state.field_infos[i].field_info_by_name(&field_info.name)? {
           Some(v) => v,
           None => continue,
         };
 
+      // A segment can contain this field without indexing it as points.
       if reader_field_info.get_point_dimension_count() == 0 {
         continue;
       }
@@ -401,11 +404,13 @@ where
   DM: DocMap,
 {
   fn visit(&mut self, _doc_id: i32) -> Result<()> {
+    // A full point visit must supply a packed value along with the document ID.
     Err(LuceneError::illegal_state(""))
   }
 
   fn visit_with_packed_value(&mut self, doc_id: i32, packed_value: &[u8]) -> Result<()> {
     let new_doc_id = self.doc_map.get(doc_id)?;
+    // A mapped ID of -1 marks a deleted document. Only forward surviving points.
     if new_doc_id != -1 {
       self
         .merged_visitor
@@ -415,6 +420,7 @@ where
   }
 
   fn compare(&self, _min_packed_value: &[u8], _max_packed_value: &[u8]) -> Result<Relation> {
+    // Force full visits so every surviving document supplies its packed value.
     Ok(CellCrossesQuery)
   }
 }

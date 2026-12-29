@@ -81,6 +81,7 @@ impl Reader for ReusableStringReader {
   }
 
   fn close(&mut self) -> Result<()> {
+    // Reads after close must see EOF without accessing the released string.
     self.pos = 0;
     self.s = None;
     Ok(())

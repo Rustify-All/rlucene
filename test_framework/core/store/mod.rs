@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Support for testing storage. `MockDirectoryWrapper` wraps a directory
+//! implementation to perform additional checks.
+
 pub mod base_chunked_directory_test_case;
 pub mod base_data_output_test_case;
 pub mod base_directory_test_case;

@@ -63,12 +63,12 @@ impl LongsRef {
     }
   }
 
-  /// This instance will directly reference the given `Vec<i64>` without
-  /// making a copy.
+  /// Creates a view over owned storage. Passing a `Vec<i64>` moves its buffer
+  /// without copying the elements.
   ///
   /// # Arguments
   ///
-  /// * `longs` - The vector to reference. May be empty.
+  /// * `longs` - The values to convert to a vector. May be empty.
   /// * `offset` - The offset where valid longs start.
   /// * `length` - The number of valid longs.
   pub fn from_slice<L>(longs: L, offset: usize, length: usize) -> Self
@@ -114,6 +114,8 @@ impl LongsRef {
     })
   }
 
+  /// Checks that `offset` and `length` identify a valid range in `longs`.
+  /// Returns `Ok(true)` on success or an error on inconsistent bounds.
   pub fn is_valid(longs: &[i64], offset: usize, length: usize) -> Result<bool> {
     if length > longs.len() {
       return Err(LuceneError::illegal_state(format!(
@@ -152,6 +154,8 @@ impl LongsRef {
 }
 
 impl Clone for LongsRef {
+  /// Clones the entire backing vector and preserves this view's offset and
+  /// length. The two vectors own independent buffers.
   fn clone(&self) -> Self {
     Self {
       longs: self.longs.clone(),
@@ -200,7 +204,7 @@ pub struct LongsRefComparator;
 impl Comparator<LongsRef> for LongsRefComparator {
   const TYPE: &'static str = "LongsRefComparator";
 
-  /// Compares two [`LongsRef`] instances.
+  /// Compares two [`LongsRef`] values.
   ///
   /// # Arguments
   ///

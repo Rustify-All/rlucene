@@ -207,6 +207,7 @@ fn test_basics() -> Result<()> {
 }
 
 #[derive(Clone)]
+/// Reference range used to validate queries on `DoubleRange` fields.
 pub(crate) struct DoubleTestRange {
   pub(crate) base: RangeBase,
   pub(crate) min: Vec<f64>,
@@ -287,6 +288,7 @@ impl Range for DoubleTestRange {
 
   fn is_within(&self, other: &Self) -> bool {
     for d in 0..self.min.len() {
+      // One dimension extending outside the other range rules out being within it.
       if !(self.min[d] >= other.min[d] && self.max[d] <= other.max[d]) {
         return false;
       }
@@ -296,6 +298,7 @@ impl Range for DoubleTestRange {
 
   fn contains(&self, other: &Self) -> bool {
     for d in 0..self.min.len() {
+      // Containment fails if either endpoint of the other range lies outside this dimension.
       if !(self.min[d] <= other.min[d] && self.max[d] >= other.max[d]) {
         return false;
       }

@@ -19,4 +19,6 @@ use crate::spatial3d::geom::geo_path::GeoPath;
 
 /// Paths that use the common internal distance and distance bounds checks
 /// in addition to measuring distances along the path.
+///
+/// This is an internal implementation detail of Geo3D.
 pub trait GeoBasePath: GeoBaseDistanceShape + GeoPath {}

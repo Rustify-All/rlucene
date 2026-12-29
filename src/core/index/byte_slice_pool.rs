@@ -123,17 +123,15 @@ impl ByteSlicePool {
     let offset = new_upto + pool.byte_offset;
     pool.byte_upto += new_size;
 
-    // Copy forward the past 3 bytes (which we are about to overwrite with
-    // the forwarding address). We actually copy 4 bytes at once
-    // since VarHandles make it cheap.
+    // Move the three bytes that the forwarding address will overwrite to the new slice.
+    // Read four bytes at once and mask out the old slice marker.
     let past3_bytes;
     {
       let slice = pool.get_buffer(slice_index);
       past3_bytes = (BitUtil::get_i32_le(slice, upto - 3)) & 0xFFFFFF;
     }
-    // Ensure we're not changing the content of `buffer` by setting 4 bytes
-    // instead of 3. This should never happen since the next
-    // `new_size` bytes must be equal to 0.
+    // The four-byte store also writes a zero just after the copied bytes.
+    // Check that the new slice already contains zero there.
     let buffer_upto = pool.buffer_upto()?;
     {
       let current_buffer = pool.get_buffer_mut(buffer_upto);

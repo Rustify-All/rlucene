@@ -62,6 +62,7 @@ pub(crate) struct TermVectorsConsumerPerField {
   do_vector_offsets: bool,
   do_vector_payloads: bool,
   term_byte_pool: BytesRefBlockPool,
+  // Set only if payloads are enabled and we have seen at least one for this field.
   has_payloads: bool,
   base: Option<Box<TermsHashPerField<TermVectorsPostingsArray>>>,
 }
@@ -159,6 +160,7 @@ impl TermVectorsConsumerPerField {
     for &term_id in &term_ids[..num_postings] {
       let term_id = term_id as usize;
       let freq = postings.term_data[term_id][0];
+      // Borrow the term bytes from the postings pool using the saved text offset.
       let position = self
         .term_byte_pool
         .fill_bytes_ref(postings.parent.starts[term_id][0], term_byte_pool);
@@ -220,6 +222,7 @@ impl TermVectorsConsumerPerField {
       .base
       .as_deref_mut()
       .ok_or_else(Self::missing_postings_state)?;
+    // Look up the term by the offset already assigned by the postings writer.
     let term_id = base
       .bytes_hash
       .add_by_pool_offset(text_start, term_byte_pool)?;
@@ -286,6 +289,8 @@ impl TermVectorsConsumerPerField {
           self.do_vector_payloads = options.payloads;
         } else {
           self.do_vector_payloads = false;
+          // TODO: Consider validating payload and position settings together when the field is
+          // configured.
           if options.payloads {
             return Err(LuceneError::illegal_argument(format!(
               "cannot index term vector payloads without term vector positions (field=\"{}\")",
@@ -381,6 +386,7 @@ impl TermVectorsConsumerPerField {
     if self.do_vector_positions {
       let pos = field_state.position - postings.term_data[term_id][2];
 
+      // A token may have no payload even when the field stores payloads.
       if self.do_vector_payloads
         && let Some(payload) = attribute_source.get_payload()?
       {
@@ -440,6 +446,8 @@ impl TermVectorsConsumerPerField {
 
     Ok(freq)
   }
+  /// Called once per field and document. If term vectors are enabled and
+  /// terms were buffered, schedule the field for flushing to the vector files.
   pub(crate) fn finish<D>(
     &self,
     term_vectors_consumer: &mut TermVectorsConsumer<D>,

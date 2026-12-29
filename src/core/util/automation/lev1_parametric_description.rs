@@ -81,23 +81,27 @@ impl ParametricDescriptionBase for Lev1ParametricDescription {
       if state < 2 {
         let loc = vector * 2 + state;
         offset += levenshtein_automata::unpack(&OFFSET_INCRS_0, loc, 1);
+        // Each destination occupies 2 bits.
         state = levenshtein_automata::unpack(&TO_STATES_0, loc, 2) - 1;
       }
     } else if position == base.w - 1 {
       if state < 3 {
         let loc = vector * 3 + state;
         offset += levenshtein_automata::unpack(&OFFSET_INCRS_1, loc, 1);
+        // Each destination occupies 2 bits.
         state = levenshtein_automata::unpack(&TO_STATES_1, loc, 2) - 1;
       }
     } else if position == base.w - 2 {
       if state < 5 {
         let loc = vector * 5 + state;
         offset += levenshtein_automata::unpack(&OFFSET_INCRS_2, loc, 2);
+        // Each destination occupies 3 bits.
         state = levenshtein_automata::unpack(&TO_STATES_2, loc, 3) - 1;
       }
     } else if state < 5 {
       let loc = vector * 5 + state;
       offset += levenshtein_automata::unpack(&OFFSET_INCRS_3, loc, 2);
+      // Each destination occupies 3 bits.
       state = levenshtein_automata::unpack(&TO_STATES_3, loc, 3) - 1;
     }
 

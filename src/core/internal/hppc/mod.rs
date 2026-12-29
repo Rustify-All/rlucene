@@ -14,4 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Internal port of a subset of the [HPPC library](https://github.com/carrotsearch/hppc/).
+
 pub mod bit_mixer;

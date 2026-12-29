@@ -30,6 +30,8 @@ struct TestUtil;
 
 #[test]
 fn test_binary_search() -> Result<()> {
+  // Spread eight arcs from A through z. Allow fixed-width array encoding and disable
+  // direct addressing to exercise binary search.
   let letters = ["A", "E", "J", "K", "L", "O", "T", "z"];
   let fst = build_fst(&letters, true, false)?;
   let mut arc = Arc::default();
@@ -41,6 +43,8 @@ fn test_binary_search() -> Result<()> {
     let found = Util::binary_search(&fst, &arc, label)?;
     assert_eq!(found, i as i32, "Failed to match '{}'", s);
   }
+  // Probe outside both ends. The encoded insertion points correspond to zero and the
+  // number of arcs.
   assert_eq!(Util::binary_search(&fst, &arc, ' ' as i32)?, -1);
   assert_eq!(
     Util::binary_search(&fst, &arc, '~' as i32)?,
@@ -117,10 +121,12 @@ fn verify_read_ceil_arc(
     assert_eq!(arc.label(), c);
   }
 
+  // A label below the first arc rounds up to that arc.
   let result = Util::read_ceil_arc(' ' as i32, &fst, &first, &mut arc, &mut reader)?;
   assert!(result.is_some());
   assert_eq!(arc.label(), 'A' as i32);
 
+  // A label beyond the last arc has no ceiling.
   let result = Util::read_ceil_arc('~' as i32, &fst, &first, &mut arc, &mut reader)?;
   assert!(result.is_none());
 

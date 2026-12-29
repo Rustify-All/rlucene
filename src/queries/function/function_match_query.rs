@@ -60,7 +60,7 @@ pub struct FunctionMatchQuery {
 }
 
 impl FunctionMatchQuery {
-  /// Creates a query with [`DEFAULT_MATCH_COST`] as its two-phase match cost.
+  /// Creates a query with [`DEFAULT_MATCH_COST`] (100.0) as its two-phase match cost.
   ///
   /// The predicate `filter` is applied to the values produced by `source`.
   pub fn new(source: DoubleValuesSourceEnum, filter: FunctionMatchPredicate) -> Self {

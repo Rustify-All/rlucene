@@ -49,6 +49,8 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 
 /// A polar cap extending north from one parallel through all longitudes.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct GeoNorthLatitudeZone {
   base: BasePlanetObject,
@@ -168,6 +170,7 @@ impl Membership for GeoNorthLatitudeZone {
 impl GeoSizeable for GeoNorthLatitudeZone {
   type Center = GeoPoint;
 
+  /// Estimates the angular radius of a circle enclosing the zone about its center.
   /// Uses the full angular bound if the cap extends south of the equator.
   fn get_radius(&self) -> f64 {
     if self.bottom_lat < 0.0 {

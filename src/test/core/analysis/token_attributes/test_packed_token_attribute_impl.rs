@@ -24,6 +24,7 @@ use crate::test::core::analysis::token_attributes::test_char_term_attribute_impl
 
 #[allow(dead_code)] // for quick search
 struct TestPackedTokenAttributeImpl;
+// TestCharTermAttributeImpl covers the character term behavior.
 #[test]
 fn test_clone() -> Result<()> {
   let mut t = PackedTokenAttributeImpl::new()?;

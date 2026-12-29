@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// The transition tables were generated with the MIT-licensed moman/finenight package. See
+// NOTICE.txt for attribution. Regenerate the tables rather than editing their entries by
+// hand.
 use crate::core::util::automation::levenshtein_automata;
 use crate::core::util::automation::levenshtein_automata::{
   ParametricDescription, ParametricDescriptionBase,
@@ -136,15 +139,18 @@ const fn long(value: u64) -> i64 {
   value as i64
 }
 
-// 1 vectors; 3 states per vector; array length = 3
+// 1 vector with 3 states each, for 3 packed entries.
+// Each destination uses 2 bits and each offset increment uses 1 bit.
 const TO_STATES_0: [i64; 1] = [long(0xe)];
 const OFFSET_INCRS_0: [i64; 1] = [long(0x0)];
 
-// 2 vectors; 5 states per vector; array length = 10
+// 2 vectors with 5 states each, for 10 packed entries.
+// Each destination uses 3 bits and each offset increment uses 1 bit.
 const TO_STATES_1: [i64; 1] = [long(0x1a688a2c)];
 const OFFSET_INCRS_1: [i64; 1] = [long(0x3e0)];
 
-// 4 vectors; 11 states per vector; array length = 44
+// 4 vectors with 11 states each, for 44 packed entries.
+// Each destination uses 4 bits and each offset increment uses 2 bits.
 const TO_STATES_2: [i64; 3] = [
   long(0x3a07603570707054),
   long(0x522323232103773a),
@@ -152,7 +158,8 @@ const TO_STATES_2: [i64; 3] = [
 ];
 const OFFSET_INCRS_2: [i64; 2] = [long(0x5555520880080000), long(0x555555)];
 
-// 8 vectors; 21 states per vector; array length = 168
+// 8 vectors with 21 states each, for 168 packed entries.
+// Each destination uses 5 bits and each offset increment uses 2 bits.
 const TO_STATES_3: [i64; 14] = [
   long(0x7000a560180380a4),
   long(0xc015a0180a0194a),
@@ -178,7 +185,8 @@ const OFFSET_INCRS_3: [i64; 6] = [
   long(0x5555),
 ];
 
-// 16 vectors; 30 states per vector; array length = 480
+// 16 vectors with 30 states each, for 480 packed entries.
+// Each destination uses 5 bits and each offset increment uses 3 bits.
 const TO_STATES_4: [i64; 38] = [
   long(0x7000a560180380a4),
   long(0xa000000280e0294a),
@@ -245,7 +253,8 @@ const OFFSET_INCRS_4: [i64; 23] = [
   long(0x24924924),
 ];
 
-// 32 vectors; 30 states per vector; array length = 960
+// 32 vectors with 30 states each, for 960 packed entries.
+// Each destination uses 5 bits and each offset increment uses 3 bits.
 const TO_STATES_5: [i64; 75] = [
   long(0x7000a560180380a4),
   long(0xa000000280e0294a),

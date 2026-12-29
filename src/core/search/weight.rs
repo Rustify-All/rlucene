@@ -47,10 +47,10 @@ use crate::test_framework::core::search::test_collector::TestLeafCollector;
 #[cfg(test)]
 use crate::test_framework::core::search::test_scorer::TestScorer;
 
-/// Expert: Calculate query weights and build query scorers.
+/// Calculates query weights and builds scorers.
 ///
-/// The purpose of [`Weight`] is to ensure searching does not modify a [`Query`](crate::core::search::query::Query)(crate::core::search::query::Query),
-/// so that a [`Query`](crate::core::search::query::Query)(crate::core::search::query::Query) instance can be reused.
+/// Keeping search state separate from the [`Query`](crate::core::search::query::Query)
+/// lets searches reuse the query without modifying it.
 ///
 /// - [`IndexSearcher`]-dependent state of the query should reside in the [`Weight`].
 /// - [`LeafReader`]-dependent state should reside in the [`Scorer`].
@@ -143,7 +143,7 @@ where
   ///
   /// # Returns
   ///
-  /// An optional [`Scorer`] which scores documents in/out-of-order.
+  /// An optional [`Scorer`] for this leaf.
   ///
   /// # Errors
   ///
@@ -210,6 +210,7 @@ where
     IndexSearcher<IRC, SIM>: Sync,
   {
     let mut scorer_supplier = match self.scorer_supplier(context, searcher)? {
+      // Without a scorer supplier this leaf has no matches.
       None => return Ok(None),
       Some(s) => s,
     };
@@ -382,6 +383,7 @@ pub struct DefaultBulkScorer<S> {
   pub(crate) scorer: S,
 }
 impl<S> DefaultBulkScorer<S> {
+  /// Creates a bulk scorer that wraps the supplied scorer.
   pub fn new(scorer: S) -> Self {
     Self { scorer }
   }
@@ -446,6 +448,7 @@ where
     Default
   }
 }
+/// Internal supplier that wraps a single scorer.
 pub struct DefaultScorerSupplier<S> {
   pub(crate) scorer: Option<S>,
 }
@@ -576,6 +579,7 @@ where
       collector.collect(doc, scorer)?;
     }
   } else {
+    // Advance the approximation first and verify each candidate before collecting it.
     loop {
       let doc = scorer.approx_next_doc()?;
       if doc == NO_MORE_DOCS {

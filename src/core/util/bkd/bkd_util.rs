@@ -17,6 +17,7 @@
 use crate::core::util::CoreHelper;
 use crate::core::util::bit_util::BitUtil;
 
+/// Utilities for building BKD trees.
 pub(crate) struct BKDUtil;
 
 impl BKDUtil {

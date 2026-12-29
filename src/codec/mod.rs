@@ -14,5 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Lucene codecs and postings formats.
+
 pub mod bitvectors;
 pub mod memory;

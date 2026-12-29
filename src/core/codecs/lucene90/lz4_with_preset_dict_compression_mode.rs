@@ -29,6 +29,8 @@ use crate::core::util::array_util::ArrayUtil;
 use crate::core::util::close::Closeable;
 use crate::core::util::compress::lz4::{FastCompressionHashTable, HashTableEnum, LZ4};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+/// An internal LZ4 mode with a preset dictionary. It favors fast compression
+/// and decompression at the cost of a lower compression ratio.
 #[derive(Debug)]
 pub struct LZ4WithPresetDictCompressionMode;
 impl LZ4WithPresetDictCompressionMode {
@@ -286,4 +288,5 @@ impl Compressor for LZ4WithPresetDictCompressor {
   }
 }
 
+// The compressor owns its working buffers and needs no explicit close step.
 impl Closeable for LZ4WithPresetDictCompressor {}

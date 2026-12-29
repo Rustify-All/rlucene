@@ -85,8 +85,8 @@ fn test_payload_filtered_interval() -> Result<()> {
   let reader = Arc::new(writer.get_reader(&mut rng)?);
   writer.close(&mut rng)?;
 
-  // SimplePayloadFilter stores a payload for each term at position n containing
-  // the bytes 'pos:n'.
+  // SimplePayloadFilter stores the UTF-8 bytes of "pos: n" at position n.
+  // Exclude "pos: 5" and keep the occurrences of "words" at 3, 6, and 9.
   let source = Intervals::term_with_payload("words", |b| {
     !String::from_utf8_lossy(b.expect("SimplePayloadFilter emits a payload for each term"))
       .ends_with('5')

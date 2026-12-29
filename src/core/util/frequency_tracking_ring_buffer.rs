@@ -90,6 +90,8 @@ impl Accountable for FrequencyTrackingRingBuffer {
   }
 }
 
+/// A multiset of integers. The ring buffer bounds the number of entries in
+/// advance, so the backing storage never needs to grow.
 pub struct IntBag {
   pub keys: Vec<i32>,
   pub freqs: Vec<i32>,
@@ -98,7 +100,9 @@ pub struct IntBag {
 
 impl IntBag {
   pub fn new(max_size: usize) -> Self {
+    // Target a load factor of two thirds.
     let mut capacity = cmp::max(2, max_size * 3 / 2);
+    // Round up to a power of two so the mask wraps probes around the table.
     capacity = capacity.next_power_of_two();
     debug_assert!(capacity > max_size);
 
@@ -185,6 +189,8 @@ impl IntBag {
     if chain_start <= chain_end {
       chain_start <= slot && slot <= chain_end
     } else {
+      // The chain wraps around the end of the table, so either segment can contain the
+      // slot.
       slot >= chain_start || slot <= chain_end
     }
   }

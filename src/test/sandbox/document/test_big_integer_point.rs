@@ -27,17 +27,18 @@ use num_bigint::BigInt;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+/// Basic tests for [`BigIntegerPoint`].
 #[allow(dead_code)] // for quick search
 struct TestBigIntegerPoint;
 
-/// Indexes one one-dimensional point and searches for it.
+/// Indexes a single one-dimensional point and searches for it.
 #[test]
 fn test_basics() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let writer = RandomIndexWriter::new(&mut random, dir.clone())?;
 
-  // add a doc with a large biginteger value
+  // Add a document with a large BigInt value.
   let mut document = Document::new();
   let large = BigInt::from(i64::MAX) * BigInt::from(64);
   document.add(BigIntegerPoint::new("field", std::slice::from_ref(&large))?);
@@ -93,7 +94,7 @@ fn test_negative() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let writer = RandomIndexWriter::new(&mut random, dir.clone())?;
 
-  // add a doc with a large biginteger value
+  // Add a document with a large BigInt value.
   let mut document = Document::new();
   let negative = -(BigInt::from(i64::MAX) * BigInt::from(64));
   document.add(BigIntegerPoint::new(

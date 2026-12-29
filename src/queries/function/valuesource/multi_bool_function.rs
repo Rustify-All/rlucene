@@ -32,7 +32,8 @@ use std::fmt::{self, Display};
 use std::hash::Hash;
 use std::marker::PhantomData;
 
-/// A boolean function of several value sources.
+/// Defines the Boolean operation that [`MultiBoolFunctionSource`] applies
+/// to the values of several wrapped sources.
 pub trait MultiBoolFunction: Eq + Hash + Clone {
   fn name() -> &'static str;
 

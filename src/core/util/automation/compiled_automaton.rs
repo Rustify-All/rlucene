@@ -91,6 +91,7 @@ impl CompiledAutomaton {
     Self::with_binary(automaton, false, true, false)
   }
 
+  /// Reports to the query visitor how this automaton matches terms in `field`.
   pub fn visit<QV>(&self, visitor: &mut QV, parent: QueryRef<'_>, field: &str) -> Result<()>
   where
     QV: QueryVisitor,
@@ -129,7 +130,7 @@ impl CompiledAutomaton {
   pub fn new(automaton: Automaton, finite: bool, simplify: bool) -> Result<Self> {
     Self::with_binary(automaton, finite, simplify, false)
   }
-  /// Creates a new instance.  
+  /// Compiles an automaton over Unicode code points or binary input.
   ///
   /// If `simplify` is true, possibly expensive operations will be performed
   /// to determine if the automaton is one of the cases in
@@ -151,6 +152,7 @@ impl CompiledAutomaton {
       // if so, don't create a run automaton. Note that on a
       // large automaton these tests could be costly:
       if Operations::is_empty(&automaton)? {
+        // An empty language cannot match a term, even the empty one.
         return Ok(Self {
           type_: AutomatonType::None,
           term: None,
@@ -185,6 +187,7 @@ impl CompiledAutomaton {
         });
       }
 
+      // A singleton language can be matched by seeking directly to one term.
       if let Some(singleton) = Operations::get_singleton(&automaton)? {
         let term = if is_binary {
           Some(StringHelper::ints_ref_to_bytes_ref(&singleton)?)
@@ -230,9 +233,8 @@ impl CompiledAutomaton {
         Cow::Owned(o) => o,
       }
     };
-    // compute a common suffix for infinite DFAs, this is an optimization for
-    // "leading wildcard" so don't burn cycles on it if the DFA is finite,
-    // or largeish
+    // A common suffix speeds up leading wildcard queries. Skip this work for finite automata and
+    // those with more than 1,000 states and transitions combined.
     let common_suffix_ref =
       if finite || binary.get_num_states() + binary.get_num_transitions() > 1000 {
         None
@@ -258,13 +260,15 @@ impl CompiledAutomaton {
         transition: Transition::default(),
       })
     } else {
-      // We already had a DFA (or threw error), according to mike UTF32toUTF8
-      // won't "blow up"
+      // The input was deterministic. Converting code points to UTF-8 byte
+      // sequences should not cause exponential growth during determinization.
       let dfa = match Operations::determinize(&binary, i32::MAX as usize)? {
         Cow::Borrowed(_) => binary,
         Cow::Owned(o) => o,
       };
       let run_automaton = ByteRunAutomaton::with_bool(dfa, true)?;
+      // An unminimized DFA may have several sink states. Optimizations checking this
+      // single state will miss the other sinks.
       let sink_state = run_automaton.base.tables.sink_state;
 
       Ok(Self {
@@ -293,6 +297,7 @@ impl CompiledAutomaton {
       .ok_or_else(|| LuceneError::illegal_state("normal compiled automaton is missing its DFA"))?;
     let automaton = &run_automaton.base.tables.automaton;
     let num_transitions = automaton.init_transition(state, &mut self.transition);
+    // Find the last transition that admits a label strictly below lead_label.
     for i in 0..num_transitions {
       automaton.get_next_transition(&mut self.transition)?;
       if self.transition.min < lead_label {
@@ -319,6 +324,8 @@ impl CompiledAutomaton {
     state = self.transition.dest;
     idx += 1;
 
+    // Complete the largest accepted suffix by choosing the maximum label
+    // of the last transition at each remaining state.
     loop {
       let num_transitions = automaton.get_num_transitions_with_state(state);
 
@@ -335,10 +342,14 @@ impl CompiledAutomaton {
       idx += 1;
     }
   }
+  /// Returns an iterator over the intersection of `terms` and the language
+  /// accepted by this automaton.
   pub fn get_terms_enum<T>(&self, terms: T) -> Result<CompiledAutomatonTE<T>>
   where
     T: Terms,
   {
+    // TODO: Consider accepting a start term so intersection can delegate here for the
+    // specialized automaton types as well.
     let v = match self.type_ {
       AutomatonType::None => CompiledAutomatonTE::Empty(EmptyTermsEnumTermsWrapper::new(terms)),
       AutomatonType::All => CompiledAutomatonTE::TE(terms.iterator()?),
@@ -358,10 +369,8 @@ impl CompiledAutomaton {
   /// Finds the largest term accepted by this [`Automaton`] that is `<=` the
   /// provided input term.
   ///
-  /// The result is placed in `output`; it is fine for `output` and `input` to
-  /// point to the same bytes. The returned result is either the provided
-  /// `output`, or `None` if there is no floor term (i.e., the input term
-  /// is before the first term accepted by this automaton).
+  /// Builds the term in `output` and returns the owned bytes, or `None` when
+  /// `input` precedes the first accepted term. Requires a compiled DFA.
   pub fn floor(
     &mut self,
     input: &BytesRef<Vec<u8>>,
@@ -392,6 +401,7 @@ impl CompiledAutomaton {
 
       if idx == input.length - 1 {
         if next_state != -1 && run_automaton.is_accept(next_state)? {
+          // The complete input is accepted, so it is its own floor.
           output.grow(idx + 1)?;
           output.set_byte_at(idx, label as u8);
           output.set_length(input.length);
@@ -402,7 +412,8 @@ impl CompiledAutomaton {
       }
 
       if next_state == -1 {
-        // Pop back to a state that has a transition <= our label:
+        // Backtrack until the prefix itself is accepted or a smaller label can start the remaining
+        // suffix.
         loop {
           let num_transitions = run_automaton
             .base
@@ -448,21 +459,19 @@ impl CompiledAutomaton {
       }
     }
   }
-  /// Returns a [`ByteRunnable`] instance, which differs depending on whether
-  /// an NFA or DFA is passed in. This method does not guarantee returning
-  /// a present object.
+  /// This method does nothing. Use [`Self::get_automaton`] to run the DFA or NFA on bytes.
   #[allow(dead_code)]
   pub fn get_byte_runnable(&self) {
     // use get_automaton instead of this
   }
-  /// Returns a [`TransitionAccessor`] instance, which varies depending on
-  /// whether an NFA or DFA is passed in. This method does not guarantee
-  /// returning a present object.
+  /// This method does nothing. Use [`Self::get_automaton`] to access DFA or NFA transitions.
   #[allow(dead_code)]
   pub fn get_transition_accessor(&self) {
     // use get_automaton instead of this
   }
   pub fn get_automaton(&self) -> Result<AutomatonEnum> {
+    // Simplified languages can have neither runner, but a DFA and an NFA runner are
+    // mutually exclusive.
     match (self.run_automaton.as_ref(), self.nfa_run_automaton.as_ref()) {
       (Some(_), Some(_)) => Err(LuceneError::illegal_state(
         "Both run_automaton and nfa_run_automaton are non-null",

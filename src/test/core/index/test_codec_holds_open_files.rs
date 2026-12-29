@@ -39,6 +39,7 @@ fn test() -> Result<()> {
 
   let d = new_directory(&mut random)?;
   d.set_check_index_on_close(false);
+  // Remove the files while the reader is open and check that it remains usable.
   let d = Arc::new(d);
 
   let w = RandomIndexWriter::new(&mut random, d.clone())?;

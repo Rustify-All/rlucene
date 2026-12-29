@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Lucene 9.9 file format.
+
 pub mod lucene99_flat_vectors_format;
 pub mod lucene99_flat_vectors_reader;
 pub mod lucene99_flat_vectors_writer;

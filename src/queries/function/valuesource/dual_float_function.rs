@@ -27,10 +27,12 @@ use crate::queries::function::value_source::ValueSource;
 use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use std::marker::PhantomData;
 
-/// Wraps two value sources and applies a float function to their values.
+/// Wraps two value sources and applies an implementation-defined float
+/// function to their values.
 pub trait DualFloatFunction: ValueSource {
   fn name() -> &'static str;
 
+  /// Applies the function to the two inputs for `doc`.
   fn func<A: FunctionValues, B: FunctionValues>(
     doc: i32,
     a_vals: &mut A,
@@ -47,6 +49,8 @@ pub struct DualFloatValues<F, V> {
 }
 
 impl<F, V> DualFloatValues<F, V> {
+  /// Stores the two operands in order. For exponentiation, `a_vals` supplies
+  /// the base and `b_vals` supplies the exponent.
   pub(super) fn new(a_vals: V, b_vals: V) -> Self {
     Self {
       a_vals,

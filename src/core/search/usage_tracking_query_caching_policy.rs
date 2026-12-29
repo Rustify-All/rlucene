@@ -23,18 +23,26 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// the hash code that we use as a sentinel in the ring buffer.
 const SENTINEL: i32 = i32::MAX;
+/// Tracks recent filter usage to decide which results are worth caching.
+///
+/// This API is experimental.
 pub struct UsageTrackingQueryCachingPolicy {
   recently_used_filters: Mutex<FrequencyTrackingRingBuffer>,
 }
 impl UsageTrackingQueryCachingPolicy {
+  /// Creates a policy that tracks the last 256 uses.
   pub fn new() -> Result<Self> {
     Self::with_history_size(256)
   }
+  /// Creates a policy with space for `history_size` recent uses.
   pub fn with_history_size(history_size: usize) -> Result<Self> {
     Ok(Self {
       recently_used_filters: Mutex::new(FrequencyTrackingRingBuffer::new(history_size, SENTINEL)?),
     })
   }
+  /// Returns the minimum usage count for caching. Costly multi-term and
+  /// point range queries require two uses, Boolean and disjunction-max
+  /// queries four, and other eligible filters five.
   pub(crate) fn min_frequency_to_cache(&self, query: &Query) -> i32 {
     if is_costly(query) {
       2
@@ -80,6 +88,7 @@ impl UsageTrackingQueryCachingPolicy {
     debug_assert!(!matches!(query, Query::Boost(_)));
     debug_assert!(!matches!(query, Query::ConstantScore(_)));
 
+    // Keep potentially expensive query hashing outside the history lock.
     let mut hasher = DefaultHasher::new();
     query.hash(&mut hasher);
     let hash_code = hasher.finish();
@@ -102,6 +111,7 @@ impl QueryCachingPolicy for UsageTrackingQueryCachingPolicy {
       return;
     }
 
+    // Hash before locking so an expensive query cannot block other frequency updates.
     let mut hasher = DefaultHasher::new();
     query.hash(&mut hasher);
     let hash_code = hasher.finish();
@@ -124,6 +134,7 @@ impl QueryCachingPolicy for UsageTrackingQueryCachingPolicy {
   }
 }
 pub(crate) fn is_costly(query: &Query) -> bool {
+  // Estimate the cost of building the cached set. The iterator's cost measures traversal.
   matches!(
     query,
     Query::MultiTermQuery(_)

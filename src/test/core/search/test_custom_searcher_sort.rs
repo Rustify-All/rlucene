@@ -52,6 +52,7 @@ static LIGHT_CONTEXT: LazyLock<TestContext> = LazyLock::new(|| {
   build_context(&mut random).expect("failed to initialize TestCustomSearcherSort")
 });
 
+/// Builds the index and query used in the field sort tests.
 fn set_up<R: Rng + ?Sized>(random: &mut R) -> Result<TestContext> {
   if is_light_mode() {
     let context = &*LIGHT_CONTEXT;
@@ -62,6 +63,8 @@ fn set_up<R: Rng + ?Sized>(random: &mut R) -> Result<TestContext> {
 }
 
 fn build_context<R: Rng + ?Sized>(random: &mut R) -> Result<TestContext> {
+  // Use at least 2,000 documents to reproduce the sort problem without the original
+  // 20,000-document setup.
   let index_size = at_least_usize(random, 2000);
   let index = new_directory_shared(random)?;
 
@@ -71,6 +74,7 @@ fn build_context<R: Rng + ?Sized>(random: &mut R) -> Result<TestContext> {
   for i in 0..index_size {
     let mut doc = Document::new();
 
+    // Leave every fifth document without a primary sort value.
     if i % 5 != 0 {
       doc.add(SortedDocValuesField::new(
         "publicationDate_",
@@ -78,10 +82,12 @@ fn build_context<R: Rng + ?Sized>(random: &mut R) -> Result<TestContext> {
       ));
     }
 
+    // Give every seventh document a term matching the query.
     if i % 7 == 0 {
       doc.add(TextField::from_string("content", "test", Store::Yes)?);
     }
 
+    // All documents have a mandant value.
     doc.add(StringField::from_string(
       "mandant",
       (i % 3).to_string(),
@@ -97,9 +103,11 @@ fn build_context<R: Rng + ?Sized>(random: &mut R) -> Result<TestContext> {
 }
 
 #[test]
+/// Checks field sorting with the custom searcher hook.
 fn test_field_sort_custom_searcher() -> Result<()> {
   let mut random = random();
   let (reader, query, _) = set_up(&mut random)?;
+  // Compare a field-sorted search against the custom searcher's ordinary results.
   let cust_sort = Sort::with_fields(vec![
     SortField::new(Some("publicationDate_"), SortFieldType::String)?,
     SortField::get_field_score()?,
@@ -110,9 +118,11 @@ fn test_field_sort_custom_searcher() -> Result<()> {
 }
 
 #[test]
+/// Checks field sorting with one custom searcher over the entire reader.
 fn test_field_sort_single_searcher() -> Result<()> {
   let mut random = random();
   let (reader, query, _) = set_up(&mut random)?;
+  // Repeat with the same sort on a regular searcher.
   let cust_sort = Sort::with_fields(vec![
     SortField::new(Some("publicationDate_"), SortFieldType::String)?,
     SortField::get_field_score()?,
@@ -129,18 +139,22 @@ fn match_hits<SIM>(
 where
   SIM: crate::core::search::similarities_impl::similarities::Similarity,
 {
+  // Establish the expected hits in relevance order first.
   let hits_by_rank = searcher.search(query.clone(), usize::MAX)?.score_docs;
   check_hits(hits_by_rank.as_slice(), "Sort by rank: ");
 
   let mut result_map = BTreeMap::new();
+  // Map document IDs to rank positions. A repeated ID would overwrite its earlier entry.
   for (hit_id, hit) in hits_by_rank.iter().enumerate() {
     result_map.insert(hit.doc, hit_id);
   }
 
+  // Repeat the query with the requested field sort.
   let result_sort = searcher.search_with_sort(query, usize::MAX, sort)?;
   let v = result_sort.base.score_docs();
   check_hits(v, "Sort by custom criteria: ");
 
+  // The order can change, but every sorted hit must remove exactly one ID from the reference set.
   for hit in result_sort.score_docs() {
     assert!(
       result_map.remove(&hit.doc()).is_some(),
@@ -153,6 +167,7 @@ where
   Ok(())
 }
 
+/// Checks the collected hits for duplicate document IDs.
 fn check_hits<T>(hits: &[T], prefix: &str)
 where
   T: ScoreDocLike,
@@ -169,7 +184,7 @@ where
 
 struct RandomGen<'a, R: ?Sized> {
   random: &'a mut R,
-  // we use the default Locale/TZ since LuceneTestCase randomizes it
+  // Build the base date in the local time zone before varying its timestamp.
   base: DateTime<Local>,
 }
 

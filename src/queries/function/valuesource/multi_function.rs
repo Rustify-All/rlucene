@@ -14,7 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Helpers for functions that combine several value sources.
+//! Shared behavior for value sources that wrap several other sources
+//! and apply their own logic to the resulting function values.
 
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
@@ -27,7 +28,8 @@ use crate::queries::function::value_source::{ValueSource, ValueSourceEnum};
 #[allow(dead_code)] // for quick search
 struct MultiFunction;
 
-/// Returns true if all values exist for the given document.
+/// Returns `true` if [`FunctionValues::exists`] holds for every input
+/// for `doc`, otherwise `false`.
 pub fn all_exists<V: FunctionValues>(doc: i32, values: &mut [V]) -> Result<bool> {
   for v in values {
     if !v.exists(doc)? {
@@ -37,7 +39,8 @@ pub fn all_exists<V: FunctionValues>(doc: i32, values: &mut [V]) -> Result<bool>
   Ok(true)
 }
 
-/// Returns true if any value exists for the given document.
+/// Returns `true` if [`FunctionValues::exists`] holds for at least one
+/// input for `doc`, otherwise `false`.
 pub fn any_exists<V: FunctionValues>(doc: i32, values: &mut [V]) -> Result<bool> {
   for v in values {
     if v.exists(doc)? {
@@ -47,7 +50,8 @@ pub fn any_exists<V: FunctionValues>(doc: i32, values: &mut [V]) -> Result<bool>
   Ok(false)
 }
 
-/// Returns whether both values are present for the document.
+/// Specialization of [`all_exists`] for exactly two arguments. Returns
+/// `true` only when both values are present for `doc`. See also [`any_exists`].
 pub fn all_exists_two<A: FunctionValues, B: FunctionValues>(
   doc: i32,
   first: &mut A,
@@ -56,7 +60,8 @@ pub fn all_exists_two<A: FunctionValues, B: FunctionValues>(
   Ok(first.exists(doc)? && second.exists(doc)?)
 }
 
-/// Returns whether at least one of the two values is present for the document.
+/// Specialization of [`any_exists`] for exactly two arguments. Returns
+/// `true` when either value is present for `doc`.
 pub fn any_exists_two<A: FunctionValues, B: FunctionValues>(
   doc: i32,
   first: &mut A,
@@ -76,6 +81,9 @@ pub fn description(name: &str, sources: &[ValueSourceEnum]) -> String {
   )
 }
 
+/// Collects the per-leaf values that a multi-source function wraps.
+// TODO: Choosing a specialized filler for generic values requires the
+// value source's type.
 pub fn vals_arr<IRC: IndexReaderContext + 'static, SIM: Similarity>(
   sources: &[ValueSourceEnum],
   searcher: &IndexSearcher<IRC, SIM>,

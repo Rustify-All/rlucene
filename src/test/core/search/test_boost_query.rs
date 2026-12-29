@@ -117,14 +117,17 @@ fn test_to_string() -> Result<()> {
 fn test_rewrite() -> Result<()> {
   let searcher = new_searcher_with_reader(MultiReader::empty()?)?;
 
+  // Rewrite the inner query even when it is boosted.
   let q = BoostQuery::new(PhraseQuery::from_terms_no_slop("foo", ["bar"])?, 2.0)?;
   let v: Query = BoostQuery::new(TermQuery::new(Term::from_text("foo", "bar")), 2.0)?.into();
   assert_eq!(v, searcher.rewrite(q)?);
 
+  // Nested boosts combine into one factor.
   let q = BoostQuery::new(BoostQuery::new(MatchAllDocsQuery::new(), 3.0)?, 2.0)?;
   let v: Query = BoostQuery::new(MatchAllDocsQuery::new(), 6.0)?.into();
   assert_eq!(v, searcher.rewrite(q)?);
 
+  // A zero boost avoids computing the inner score.
   let q = BoostQuery::new(MatchAllDocsQuery::new(), 0.0)?;
   let v: Query = BoostQuery::new(ConstantScoreQuery::new(MatchAllDocsQuery::new()), 0.0)?.into();
   assert_eq!(v, searcher.rewrite(q)?);

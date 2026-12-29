@@ -71,6 +71,8 @@ impl BaseBitSetTestCase for TestSparseFixedBitSet {
     T: BitSet,
   {
     BaseBitSetTestCaseSupperImpl::assert_equals(self, set1, set2, max_doc, sfbs);
+    // Check the sparse representation too. Count the indexed nonzero words and verify that
+    // unused word slots are zero.
     let mut non_zero_long_count = 0;
     let sparse_fixed_bit_set = set2.as_sparse_fixed_bit_set().unwrap();
     let length = sparse_fixed_bit_set.get_indices().len();
@@ -239,6 +241,7 @@ fn test_approximate_cardinality_on_dense_set() -> Result<()> {
   let mut random = random();
   let num_docs = random.random_range(1..=10000);
   let mut set = SparseFixedBitSet::new(num_docs)?;
+  // Fill every block to exercise the cardinality estimate when no empty positions remain.
   for i in 0..set.length() {
     set.set(i)?;
   }

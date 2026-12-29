@@ -74,6 +74,7 @@ pub trait SearchEquivalenceTestBase {
   where
     R: Rng + ?Sized,
   {
+    // Start with the unfiltered queries.
     self.assert_subset_of_with_filter(q1, q2, None)?;
 
     let num_filters = if is_night_mode() {
@@ -81,6 +82,8 @@ pub trait SearchEquivalenceTestBase {
     } else {
       at_least(random, 3)
     };
+    // Filters force more advances. Try each filter both as an argument and as part of the
+    // queries.
     for _ in 0..num_filters {
       let filter = random_filter(random)?;
       self.assert_subset_of_with_filter(q1, q2, Some(filter.clone()))?;
@@ -128,6 +131,7 @@ pub trait SearchEquivalenceTestBase {
     let max_doc = meta.s1.get_index_reader().max_doc()?;
     assert_eq!(max_doc, meta.s2.get_index_reader().max_doc()?);
     let max_doc = max_doc as usize;
+    // Index order and relevance exercise collection without and with scores.
     for sort in [Sort::get_index_order()?, Sort::get_relevance()?] {
       let td1 = meta
         .s1
@@ -143,11 +147,13 @@ pub trait SearchEquivalenceTestBase {
         td2.total_hits().value()
       );
 
+      // Materialize all hits from the proposed superset for a simple membership check.
       let mut bitset = FixedBitSet::new(max_doc);
       for score_doc in td2.score_docs() {
         bitset.set(score_doc.doc() as usize)?;
       }
 
+      // Every hit from the proposed subset must be present.
       for score_doc in td1.score_docs() {
         assert!(bitset.get(score_doc.doc() as usize)?);
       }
@@ -169,6 +175,7 @@ pub trait SearchEquivalenceTestBase {
       at_least(random, 3)
     };
     for _ in 0..num_filters {
+      // Exercise advances with the filter supplied separately and embedded in each query.
       let filter = random_filter(random)?;
       self.assert_same_scores_with_filter(q1, q2, Some(filter.clone()))?;
       self.assert_same_scores_with_filter(
@@ -207,6 +214,7 @@ pub trait SearchEquivalenceTestBase {
 
     let meta = self.get_meta();
     let max_doc = meta.s1.get_index_reader().max_doc()? as usize;
+    // Collect all hits for a straightforward comparison of IDs and scores.
     let td1 = meta.s1.search(q1, max_doc)?;
     let td2 = meta.s2.search(q2, max_doc)?;
 
@@ -228,6 +236,7 @@ impl SearchEquivalenceTestBaseMeta {
     R: Rng + ?Sized,
   {
     let directory = new_directory_shared(random)?;
+    // Always remove one character as a stopword.
     let stopword = random_char(random).to_string();
     let stopset = CharacterRunAutomaton::new(Automata::make_string(&stopword)?)?;
     let analyzer = MockAnalyzer::with_filter(random, WHITESPACE.clone(), false, stopset);
@@ -243,6 +252,7 @@ impl SearchEquivalenceTestBaseMeta {
       at_least(random, 100)
     };
 
+    // Index random text with a stable ID for later deletions.
     for i in 0..num_docs {
       let Some(Fields::String(id)) = doc.get_field_mut("id") else {
         unreachable!("id field must exist")
@@ -256,6 +266,7 @@ impl SearchEquivalenceTestBaseMeta {
       iw.add_document(random, &mut doc)?;
     }
 
+    // Exercise equivalence in the presence of deletions.
     let num_deletes = num_docs / 20;
     for _ in 0..num_deletes {
       let to_delete = Term::new("id", random.random_range(0..num_docs).to_string());
@@ -267,6 +278,7 @@ impl SearchEquivalenceTestBaseMeta {
     }
 
     let reader = Arc::new(iw.get_reader(random)?);
+    // Disable caching on both searchers so cached doc sets cannot hide two-phase iteration.
     let mut s1 = new_searcher_with_reader(reader.clone())?;
     s1.set_query_cache(None);
     let mut s2 = new_searcher_with_reader(reader)?;
@@ -299,6 +311,8 @@ where
   R: Rng + ?Sized,
 {
   let mut c = char::from_u32(TestUtil::next_int(random, 'a' as i32, 'z' as i32) as u32).unwrap();
+  // Drawing again from a shorter prefix favors earlier letters, approximating a Zipf
+  // distribution.
   if random.random_bool(0.5) {
     c = char::from_u32(TestUtil::next_int(random, 'a' as i32, c as i32) as u32).unwrap();
   }
@@ -320,6 +334,7 @@ where
     )?
     .into_query()
   } else {
+    // A phrase filter exercises a two-phase approximation.
     PhraseQuery::from_bytes(
       100,
       "field",

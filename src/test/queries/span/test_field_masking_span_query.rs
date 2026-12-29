@@ -197,8 +197,8 @@ fn test_rewrite0() -> Result<()> {
 #[test]
 fn test_rewrite1() -> Result<()> {
   let test = TestFieldMaskingSpanQuery::before_class(new_searcher_with_reader)?;
-  // The Java test overrides rewrite on an anonymous SpanTermQuery. Use a real
-  // span multi-term rewrite to the same two first-field terms in the Rust enum.
+  // Mask a query that rewrites to the two terms in the first field.
+  // A multi-term span clause exercises that rewrite through the query enum.
   let rewriting_query =
     SpanMultiTermQueryWrapper::new(RegexpQuery::new(Term::from_text("first", "sally|james"))?);
   let q: Query = FieldMaskingSpanQuery::new(rewriting_query.into(), "first").into();
@@ -271,6 +271,7 @@ fn test_noop0() -> Result<()> {
   let test = TestFieldMaskingSpanQuery::before_class(new_searcher_with_reader)?;
   let q1 = SpanTermQuery::new(Term::from_text("last", "sally"));
   let q = FieldMaskingSpanQuery::new(q1.into(), "first");
+  // Expect no hits. Masking the field leaves the lookup for "sally" in "last".
   test.check(q.into(), &[])?;
   test.after_class()
 }
@@ -348,7 +349,7 @@ fn test_simple1() -> Result<()> {
 #[test]
 #[ignore = "LUCENE-3723: the Java test requires TFIDF similarity"]
 fn test_simple2() -> Result<()> {
-  // With --ignored, explicitly satisfy Java's TFIDF similarity assumption.
+  // When running with --ignored, supply the TF-IDF similarity this test assumes.
   let test = TestFieldMaskingSpanQuery::before_class(|reader| {
     new_searcher_with_reader_and_similarity(reader, search_similarity(classic_similarity::new()))
   })?;
@@ -454,7 +455,7 @@ fn test_spans1() -> Result<()> {
 #[test]
 #[ignore = "LUCENE-3723: the Java test requires TFIDF similarity"]
 fn test_spans2() -> Result<()> {
-  // With --ignored, explicitly satisfy Java's TFIDF similarity assumption.
+  // When running with --ignored, supply the TF-IDF similarity this test assumes.
   let test = TestFieldMaskingSpanQuery::before_class(|reader| {
     new_searcher_with_reader_and_similarity(reader, search_similarity(classic_similarity::new()))
   })?;

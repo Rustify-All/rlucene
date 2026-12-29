@@ -105,7 +105,7 @@ fn test_delete_left_over_files() -> Result<()> {
   writer.close()?;
   drop(writer);
 
-  // Delete one doc so we get a .del file:
+  // Delete one document to create a .liv file.
   let mock = MockAnalyzer::new(&mut random);
   let mut config = new_index_writer_config_with_analyzer(&mut random, mock)?;
   config
@@ -127,6 +127,8 @@ fn test_delete_left_over_files() -> Result<()> {
   // .s0 file:
   let mut files = dir.list_all()?;
 
+  // This fixture assumes the codec uses the .liv extension.
+  // TODO: Obtain the live-docs extension from the format instead of assuming a file name.
   let ext = ".liv";
 
   // Create a bogus separate del file for a
@@ -167,6 +169,7 @@ fn test_delete_left_over_files() -> Result<()> {
 
   // Create a bogus cfs file shadowing a non-cfs segment:
 
+  // TODO: Remove the dependency on codec-specific file names from this assertion.
   assert!(slow_file_exists(dir.as_ref(), "_3.fdt")? || slow_file_exists(dir.as_ref(), "_3.fld")?);
 
   // TODO: SimpleTextCodec is not implemented.
@@ -319,6 +322,7 @@ fn test_no_segments_dot_gen_inflation() -> Result<()> {
 fn test_segments_inflation() -> Result<()> {
   let mut random = random();
   let dir = new_mock_directory_shared(&mut random)?;
+  // TODO: Exercise falling back by more than one commit.
   dir.set_check_index_on_close(false);
 
   // empty commit
@@ -440,6 +444,7 @@ fn test_generation_inflation() -> Result<()> {
 fn test_trashy_file() -> Result<()> {
   let mut random = random();
   let dir = new_mock_directory_shared(&mut random)?;
+  // TODO: Handle unrelated files without disabling the close-time check.
   dir.set_check_index_on_close(false);
 
   // empty commit
@@ -499,6 +504,7 @@ fn inflate_gens_test<D>(
 where
   D: Directory,
 {
+  // Filter the directory listing first. The generation calculation expects only codec files.
   let mut filtered = Vec::with_capacity(files.len());
   for file in files {
     if CODEC_FILE_PATTERN.is_match(&file)
@@ -540,9 +546,8 @@ fn test_exc_in_dec_ref() -> Result<()> {
 
   let w = RandomIndexWriter::with_config(&mut random, dir.clone(), config);
 
-  // Since we hit exc during merging, a partial
-  // forceMerge can easily return when there are still
-  // too many segments in the index:
+  // A failed force_merge can leave more segments than requested. Disable the random writer's
+  // segment-count assertion.
   w.set_do_random_force_merge_assert(false);
 
   do_fail_exc.store(true, Ordering::SeqCst);
@@ -575,6 +580,7 @@ fn test_exc_in_dec_ref() -> Result<()> {
             .get_tragic_exception()
             .get()
             .is_some_and(|cause| cause.to_string().contains("fake fail"));
+      // Suppress only the injected failure.
       if !is_fake_fail {
         return Err(error);
       }
@@ -620,6 +626,7 @@ fn test_exc_in_delete_file() -> Result<()> {
     if cfg!(feature = "test_log_verbose") {
       println!("TEST: now close");
     }
+    // Close may succeed or report the injected I/O error.
     if let Err(error) = w.close(&mut random) {
       assert!(
         error.to_string().contains("a fake I/O error"),

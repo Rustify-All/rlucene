@@ -17,6 +17,7 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicI64;
 
+/// An experimental internal counter for tracking changes to an integer value.
 pub trait Counter {
   /// Adds the given delta to the counter's current value.
   ///

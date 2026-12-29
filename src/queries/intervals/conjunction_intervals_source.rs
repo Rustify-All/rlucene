@@ -61,8 +61,9 @@ impl ConjunctionIntervalsSource {
     combine(sub_intervals).map(Some)
   }
 
-  /// Create matches from an advanced and validated interval iterator.
-  /// The wrapped iterators own the matches of the sub-sources.
+  /// Creates a matches iterator from an interval iterator already advanced
+  /// to the document and its first valid interval. The wrapped iterators
+  /// own the matches iterators for all sub-sources.
   pub(super) fn create_matches_iterator<P>(
     it: IntervalIteratorEnum<P>,
   ) -> Result<ConjunctionMatchesIterator<P>> {

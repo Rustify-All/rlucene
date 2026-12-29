@@ -50,6 +50,7 @@ impl<I: IndexInput> OfflineInput<I> for ChecksumInput {
   }
 }
 
+/// Reads fixed-width point records written to disk by `OfflinePointWriter`.
 pub enum OfflinePointReader<I: IndexInput> {
   Plain(OfflinePointReaderImpl<I, PlainInput>),
   Checksum(OfflinePointReaderImpl<I, ChecksumInput>),
@@ -88,6 +89,7 @@ impl<I: IndexInput> OfflinePointReader<I> {
     let max_point_on_heap = reusable_buffer_len / config.bytes_per_doc();
     let seek_fp = start * bytes_per_doc;
 
+    // Check the footer when partitioning or otherwise reading all point records.
     if start == 0 && length * bytes_per_doc == file_length - footer_length {
       let mut input = temp_dir.open_checksum_input(temp_file_name)?;
       IndexInput::seek(&mut input, seek_fp)?;
@@ -99,6 +101,8 @@ impl<I: IndexInput> OfflinePointReader<I> {
         max_point_on_heap,
       )))
     } else {
+      // Seeking into a large file and reading only a slice cannot verify its checksum. A
+      // later level of the BKD recursion typically reads the entire file.
       let mut input = temp_dir.open_input(temp_file_name, &IOContext::read_once_io_context()?)?;
       input.seek(seek_fp)?;
       Ok(Self::Plain(OfflinePointReaderImpl::new(
@@ -257,6 +261,7 @@ impl OfflinePointValue {
       packed_value_doc_id_length: config.bytes_per_doc(),
     }
   }
+  /// Selects a new point by changing the offset into the read buffer.
   pub fn set_offset(&mut self, offset: usize) {
     self.offset = offset;
   }

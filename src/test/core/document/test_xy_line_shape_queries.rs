@@ -53,8 +53,8 @@ impl BaseXYShapeTestCaseHook for TestXYLineShapeQueries {
     shapes: &[Option<Self::Shape>],
   ) -> Result<XYLine> {
     if random.random_range(0..100) == 42 {
-      // We want to ensure some cross, so randomly generate lines that share vertices
-      // with the indexed point set.
+      // Mix vertices sampled from indexed lines with random vertices to make intersections more
+      // likely.
       let mut max_bound = (shapes.len() as f64 * 0.1).floor() as usize;
       if max_bound < 2 {
         max_bound = shapes.len();

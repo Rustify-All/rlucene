@@ -385,8 +385,7 @@ impl TestStressNRT {
     let ndocs = at_least(&mut rand, 50);
     let n_write_threads = TestUtil::next_int(&mut rand, 1, if is_night_mode() { 10 } else { 5 });
     let max_concurrent_commits =
-      TestUtil::next_int(&mut rand, 1, if is_night_mode() { 10 } else { 5 }); // number of committers at a time... needed if we want to avoid commit errors
-    // due to exceeding the max
+      TestUtil::next_int(&mut rand, 1, if is_night_mode() { 10 } else { 5 }); // Bound concurrency.
     let use_soft_deletes = rand.random_range(0..10) < 3;
 
     let tombstones = rand.random_bool(0.5);
@@ -520,6 +519,7 @@ impl TestStressNRT {
                         )? {
                           Some(new_r) => Arc::new(new_r),
                           None => {
+                            // Hold a reference while reopening outside the lock.
                             old_reader.inc_ref()?;
                             old_reader.clone()
                           },
@@ -543,6 +543,8 @@ impl TestStressNRT {
                       match directory_reader::open_if_changed(&old_reader)? {
                         Some(new_r) => Arc::new(new_r),
                         None => {
+                          // Give the unchanged reader the same extra reference as a newly opened
+                          // one.
                           old_reader.inc_ref()?;
                           old_reader.clone()
                         },
@@ -554,6 +556,8 @@ impl TestStressNRT {
                   {
                     let mut synced = slf.synced.lock();
                     assert!(new_reader.get_ref_count() > 0);
+                    // Another thread may have installed a reader while we were reopening. Compare
+                    // with the current version under the lock before replacing it.
                     let current_reader_version = synced
                       .reader
                       .as_ref()
@@ -580,11 +584,13 @@ impl TestStressNRT {
                       if let Some(ref old_r) = synced.reader {
                         old_r.dec_ref()?;
                       }
-                      // Silly: forces fieldInfos to be loaded so we don't hit IOE on later reader.toString
+                      // Format the new reader while we still hold the lock, before other threads
+                      // can use it for diagnostics.
                       let _ = format!("{}", new_reader);
                       synced.reader = Some(new_reader);
 
-                      // install this snapshot only if it's newer than the current one
+                      // Install this snapshot only if it is at least as recent as the current
+                      // model.
                       if version >= synced.committed_model_clock {
                         if cfg!(feature = "test_log_verbose") {
                           println!(
@@ -601,7 +607,8 @@ impl TestStressNRT {
                         );
                       }
                     } else {
-                      // if the same reader, don't decRef.
+                      // Keep the installed reader and release the extra reference from this reopen
+                      // attempt.
                       if cfg!(feature = "test_log_verbose") {
                         let new_reader_id = format!("{}", new_reader);
                         println!(
@@ -790,7 +797,8 @@ impl TestStressNRT {
                     );
                   }
 
-                  // Just re-use lastSearcher, else newSearcher may create too many thread pools (ExecutorService):
+                  // Reuse the previous searcher while the reader is unchanged. Build a new one only
+                  // when the reader changes.
                   let same_reader = last_reader
                     .as_ref()
                     .is_some_and(|lr| Arc::ptr_eq(lr, &reader));

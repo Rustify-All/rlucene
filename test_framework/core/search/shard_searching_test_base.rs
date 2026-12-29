@@ -58,6 +58,7 @@ use std::time::{Duration, Instant};
 
 type ManagedSearcher = IndexSearcher<IndexReaderContextType<Arc<DefaultCRReader>>>;
 
+// TODO: Exercise document blocks for joins and grouping, and control when nodes see updates.
 /// Base test struct for simulating distributed search across multiple shards.
 #[allow(dead_code)] // for quick search
 struct ShardSearchingTestBase;
@@ -258,6 +259,7 @@ pub struct NodeState {
   pub my_node_id: usize,
   pub current_node_versions: RwLock<Vec<i64>>,
 
+  // TODO: Evict statistics for expired searchers from both versioned caches.
   collection_stats_cache: Mutex<HashMap<FieldAndShardVersion, Arc<CollectionStatistics>>>,
   term_stats_cache: Mutex<HashMap<TermAndShardVersion, Arc<TermStatistics>>>,
   current_shard_searcher: RwLock<Option<Arc<ShardIndexSearcher>>>,
@@ -268,6 +270,7 @@ pub struct NodeState {
 /// scoring") from all nodes.
 pub struct ShardIndexSearcher {
   searcher: IndexSearcher<IndexReaderContextType<Arc<DefaultCRReader>>>,
+  // Searcher version to use for each node in this distributed search.
   pub node_versions: Vec<i64>,
   pub my_node_id: usize,
   state: Weak<ShardSearchingState>,
@@ -328,6 +331,7 @@ where
       .ok_or_else(|| LuceneError::illegal_state("shard searching state was dropped"))?;
     let nodes = state.nodes();
     let local_node = &nodes[self.my_node_id];
+    // Batch all missing term statistics into one request per remote node.
     for node_id in 0..self.node_versions.len() {
       if node_id == self.my_node_id {
         continue;
@@ -426,6 +430,7 @@ where
       .upgrade()
       .ok_or_else(|| LuceneError::illegal_state("shard searching state was dropped"))?;
     let nodes = state.nodes();
+    // TODO: Cache the combined field statistics when a versioned searcher is initialized.
     let mut doc_count = 0;
     let mut sum_total_term_freq = 0;
     let mut sum_doc_freq = 0;
@@ -446,6 +451,7 @@ where
           .cloned()
       };
       let Some(node_stats) = node_stats else {
+        // This shard has no statistics for the field.
         continue;
       };
       doc_count += node_stats.get_doc_count();
@@ -456,6 +462,7 @@ where
     }
 
     if max_doc == 0 {
+      // No node provided statistics for the field.
       Ok(None)
     } else {
       CollectionStatistics::new(field, max_doc, doc_count, sum_total_term_freq, sum_doc_freq)
@@ -494,6 +501,7 @@ impl ShardIndexSearcher {
       }
       shard_hits.push(hits);
     }
+    // Merge the shard-local hits into a single ranking by score.
     merge_top_docs(num_hits, shard_hits)
   }
 
@@ -565,6 +573,7 @@ impl ShardIndexSearcher {
       }
       shard_hits.push(hits);
     }
+    // Merge the shard pages in the same order used to interpret the cursor.
     merge_top_docs(num_hits, shard_hits)
   }
 
@@ -611,6 +620,7 @@ impl ShardIndexSearcher {
       }
       shard_hits.push(hits.base);
     }
+    // Merge the shard hits using the requested field sort.
     merge_top_field_docs(sort.as_ref(), num_hits, shard_hits)
   }
 
@@ -638,6 +648,7 @@ impl NodeState {
       random,
       create_temp_dir_with_prefix("ShardSearchingTestBase")?,
     )?;
+    // TODO: Install a merged-segment warmer.
     let mut analyzer = MockAnalyzer::new(random);
     analyzer.set_max_token_length(TestUtil::next_int(
       random,
@@ -722,6 +733,7 @@ impl NodeState {
     let source = self
       .searchers
       .acquire(node_versions[self.my_node_id])?
+      // TODO: Consider reporting expiry directly from the searcher lifetime manager.
       .ok_or_else(|| {
         SearcherExpiredException::new(format!(
           "nodeID={} version={}",
@@ -747,6 +759,7 @@ impl NodeState {
       if !Arc::ptr_eq(&after, &before) {
         // New searcher was opened
         let version = self.searchers.record(&after)?;
+        // TODO: Broadcast expired versions so other nodes can purge stale cache entries.
         self.searchers.prune(&PruneByAge::new(
           *self
             .state
@@ -778,6 +791,7 @@ impl NodeState {
   }
 }
 
+// TODO: Run updates on a separate thread per node to exercise concurrent changes across shards.
 struct ChangeIndices {
   state: Arc<ShardSearchingState>,
   end_time: Instant,
@@ -810,6 +824,7 @@ impl ChangeIndices {
           )])?;
         }
 
+        // TODO: Exercise atomic updates to document blocks as well.
         if random.random_range(0..17) == 12 {
           node.writer.commit()?;
         }

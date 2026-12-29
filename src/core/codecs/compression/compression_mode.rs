@@ -118,6 +118,8 @@ impl Clone for DeflateCompressionMode {
 
 impl CompressionModeBase for DeflateCompressionMode {
   fn new_compressor(&self) -> CompressorEnum {
+    // Use the default DEFLATE level. Higher levels spend more CPU on match selection for little
+    // additional compression.
     CompressorEnum::Deflate(DeflateCompressor::new(6))
   }
 
@@ -386,6 +388,7 @@ impl Compressor for LZ4FastCompressor {
   }
 }
 
+// Closing the fast compressor needs no work. Its scratch storage is released on drop.
 impl Closeable for LZ4FastCompressor {}
 
 pub struct LZ4HighCompressor {
@@ -432,6 +435,7 @@ impl Compressor for LZ4HighCompressor {
   }
 }
 
+// The high-compression variant also has no resources to close explicitly.
 impl Closeable for LZ4HighCompressor {}
 
 pub struct DeflateDecompressor {
@@ -474,6 +478,7 @@ impl Decompressor for DeflateDecompressor {
 
     let compressed_length = input.read_vint()?;
     let compressed_length = compressed_length as usize;
+    // Reserve the extra zero byte for the raw DEFLATE padding used by the fallback path.
     let padded_length = compressed_length + 1;
     ArrayUtil::grow_no_copy(&mut self.compressed, padded_length, || 0)?;
     // Keep the original failure path for a wrapped negative length.
@@ -556,6 +561,7 @@ impl Compressor for DeflateCompressor {
     let result = buffers_input.with_reusable_scratch(&mut self.bytes, |input| {
       let bytes = input.get_bytes(len)?;
       if len == 0 {
+        // Empty input has no compressed bytes. Write only the zero length.
         out.write_vint(0)?;
         return Ok(());
       }

@@ -32,7 +32,9 @@ struct TestPostingsUtil;
 #[test]
 fn test_integer_overflow() -> Result<()> {
   let mut random = random();
+  // With fewer than four entries the first delta uses an ordinary VInt.
   let random_size1: usize = random.random_range(1..3);
+  // At least four entries put the first delta in a group VInt.
   let random_size2: usize = random.random_range(4..=ForUtil::BLOCK_SIZE);
   do_test_integer_overflow(&mut random, random_size1)?;
   do_test_integer_overflow(&mut random, random_size2)?;
@@ -45,6 +47,8 @@ where
   let mut doc_delta_buffer = vec![0i32; size];
   let freq_buffer = vec![0i32; size];
 
+  // Shifting this delta left to make room for the frequency flag sets the sign bit. The
+  // old encoding path overflowed here.
   let delta = 1 << 30;
   doc_delta_buffer[0] = delta;
 

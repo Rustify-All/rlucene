@@ -72,6 +72,7 @@ where
     SIM: crate::core::search::similarities_impl::similarities::Similarity,
     crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
   {
+    // TODO: Occasionally run the more thorough searcher-based QueryUtils checks.
     QueryUtils::check_from_query(&original);
     let rewritten = IndexSearcherDefaults::rewrite(searcher, original)?;
     QueryUtils::check_from_query(&rewritten);

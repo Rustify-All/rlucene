@@ -33,6 +33,7 @@ impl Default for SerialMergeScheduler {
 }
 
 impl SerialMergeScheduler {
+  /// Creates a scheduler that runs one merge at a time.
   pub fn new() -> Self {
     Self {
       merge_lock: ReentrantMutex::new(()),
@@ -41,10 +42,9 @@ impl SerialMergeScheduler {
 }
 
 impl CloseableRef for SerialMergeScheduler {}
-/// Just do the merges in sequence.
-/// A lock ensures that even if the application uses multiple threads,
-/// only one merge may run at a time.
 impl MergeScheduler for SerialMergeScheduler {
+  /// Runs pending merges in sequence. The scheduler lock ensures that
+  /// only one thread performs merges at a time.
   fn merge<MS, D>(&self, merge_source: MS, _trigger: MergeTrigger) -> Result<()>
   where
     MS: MergeSource<D> + Clone + 'static,

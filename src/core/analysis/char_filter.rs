@@ -16,19 +16,27 @@
  */
 use crate::core::analysis::reader::{Reader, ReaderEnum};
 use crate::core::util::error::lucene_error::Result;
-/// [`CharFilter`] can be chained to filter a
-/// [`Reader`]. They can be used as a
-/// [`Reader`] with additional offset correction.
-/// [`Tokenizer`](crate::core::analysis::tokenizer::Tokenizer)s automatically use [`correct_offset`](Self::correct_offset) when a [`CharFilter`] implementation is used.
+/// A chainable [`Reader`] that filters characters and corrects offsets.
+/// [Tokenizers](super::tokenizer::Tokenizer) automatically use
+/// [`Self::correct_offset`] when the input is a character filter.
+///
+/// Wrap a reader, which may itself be a character filter. Implement
+/// [`Reader::read_range`] to transform the input and [`Self::correct`] to
+/// map offsets back to it. Implementations can also specialize convenience
+/// methods such as [`Reader::read`] and [`Reader::read_buf`] for efficiency.
+/// See the [analysis module](crate::core::analysis) for examples of how to
+/// integrate character filters with analyzers.
 pub trait CharFilter: Reader {
   /// The underlying character-input stream.
   fn get_reader(&self) -> &ReaderEnum;
   fn get_reader_mut(&mut self) -> &mut ReaderEnum;
   /// Closes the underlying input stream.
+  /// Custom close implementations must also close the wrapped reader.
   fn close(&mut self) -> Result<()> {
     self.get_reader_mut().close()
   }
   /// Implement this method to correct the current offset.
+  /// Returns the corresponding offset in this filter's input.
   fn correct(&self, current_off: i32) -> i32;
   /// Passes the corrected offset through any upstream character filters.
   fn correct_offset(&self, current_off: i32) -> i32 {

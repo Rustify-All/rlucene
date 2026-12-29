@@ -79,6 +79,8 @@ fn test_indexing() -> Result<()> {
                 writer.add_document(doc)?;
                 add_count += 1;
               } else if type_ == 1 {
+                // A delete may match nothing. The stress comes from rapidly opening and closing
+                // readers.
                 let reader = directory_reader::open_from_writer(writer)?;
                 let id = r.random_range(0..seq.load(Ordering::SeqCst));
                 let term = Term::from_text("id", id.to_string());

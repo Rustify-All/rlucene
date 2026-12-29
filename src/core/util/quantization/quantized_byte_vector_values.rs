@@ -38,14 +38,10 @@ pub trait QuantizedByteVectorValues: ByteVectorValues + HasIndexSlice {
 
   fn get_score_correction_constant(&self, ord: usize) -> Result<f32>;
 
-  /// Return a `VectorScorer` for the given query vector.
-  ///
-  /// # Arguments
-  /// * `query` - the query vector
-  ///
-  /// # Returns
-  /// a `VectorScorer` instance or None
+  /// Scorer for query vectors evaluated against quantized values.
   type QuantizedVectorScorer: VectorScorer;
+  /// Returns a scorer for the given query vector or `None` if no scorer is available.
+  /// The default implementation reports an unsupported operation.
   fn scorer(&self, _query: &[f32]) -> Result<Option<Self::QuantizedVectorScorer>> {
     Err(LuceneError::unsupported_operation(""))
   }

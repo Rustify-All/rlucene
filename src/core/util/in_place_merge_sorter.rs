@@ -17,11 +17,15 @@
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::{BINARY_SORT_THRESHOLD, Sorter, check_range};
 
+/// A stable merge sorter that merges in place without an auxiliary buffer.
+/// It uses binary insertion sort on short ranges. This makes it useful for
+/// small lists where allocation matters, and it performs well on sorted input.
 pub struct InPlaceMergeSorter<S> {
   sub: S,
   pivot_index: usize,
 }
 impl<S> InPlaceMergeSorter<S> {
+  /// Creates an in-place merge sorter using `sub` to compare and swap elements.
   pub fn new(sub: S) -> Self {
     InPlaceMergeSorter {
       sub,

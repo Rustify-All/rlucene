@@ -31,8 +31,11 @@ use crate::queries::span::span_query::SpanQuerySpans;
 use crate::queries::span::spans::{NO_MORE_POSITIONS, Spans};
 use std::fmt::{Display, Formatter, Result as FormatResult};
 
-/// Forms unordered near spans. Unlike ordered near spans, the child spans may
-/// overlap or appear in any order.
+/// The unordered counterpart of `NearSpansOrdered`. Child spans may overlap
+/// or appear in any order.
+///
+/// This is an internal iterator for specialized use. Most callers should
+/// construct an unordered `SpanNearQuery`.
 pub(super) struct NearSpansUnordered<P: PostingsEnum> {
   base: ConjunctionSpans<P>,
   allowed_slop: i32,
@@ -161,7 +164,8 @@ impl Compare<WindowSpan> for WindowSpanComparator {
 }
 
 /// Checks whether two spans in the same document are ordered with possible
-/// overlap. The earlier start position wins, or the earlier end breaks a tie.
+/// overlap. Returns `true` if `first` starts earlier than `second`, or if
+/// both start together and `first` ends earlier.
 fn positions_ordered(first: &WindowSpan, second: &WindowSpan) -> bool {
   #[cfg(debug_assertions)]
   debug_assert_eq!(

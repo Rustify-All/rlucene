@@ -45,6 +45,7 @@ pub(crate) struct NumericDocValuesFieldUpdates {
 impl NumericDocValuesFieldUpdates {
   pub(crate) fn new() -> Result<NumericDocValuesFieldUpdates> {
     let sub_reader = AbstractPagedMutableBaseEnum::GrowableWriter(
+      // Updates arrive without a known value range, so grow the bit width as needed.
       PagedGrowableWriter::with_fill_page(1, PackedInts::DEFAULT),
     );
     let values = AbstractPagedMutable::new(1, PAGE_SIZE, sub_reader)?;

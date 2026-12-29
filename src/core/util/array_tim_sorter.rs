@@ -18,7 +18,7 @@
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::{Comparator, Sorter, TimSorter, TimSorterBase};
 
-/// A [`TimSorter`] for object arrays.
+/// A [`TimSorter`] for mutable slices.
 ///
 /// # Note
 /// This is an internal API.
@@ -33,6 +33,7 @@ impl<'a, T, C: Comparator<T>> ArrayTimSorter<'a, T, C>
 where
   T: Copy,
 {
+  /// Creates a TimSort adapter for the given slice and comparator.
   pub fn new(
     arr: &'a mut [T],
     comparator: C,

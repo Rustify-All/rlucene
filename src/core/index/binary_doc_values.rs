@@ -19,6 +19,7 @@ use crate::core::index::{BytesRefValue, BytesRefValueEnum2};
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
+/// Provides a binary value for each document that has one.
 pub trait BinaryDocValues: DocValuesIterator {
   type Value<'a>: BytesRefValue<'a>
   where

@@ -392,6 +392,8 @@ type TermDisjunction<TE> = MatchesIteratorEnum2<
   TermMatchesIterator<<TE as TermsEnum>::PostingsEnum>,
   DisjunctionMatchesIterator<Box<TermMatchesIterator<<TE as TermsEnum>::PostingsEnum>>>,
 >;
+/// Combines sub-iterators into one ordered stream of matches. Returns `None`
+/// for an empty input and reuses a single sub-iterator directly.
 pub fn from_sub_iterators<'a, LR: LeafReader, SIM>(
   mut mis: Vec<QueryWeightMatchesIterator<'a, LR, SIM>>,
 ) -> Result<Option<QueryWeightMatchesIterator<'a, LR, SIM>>>

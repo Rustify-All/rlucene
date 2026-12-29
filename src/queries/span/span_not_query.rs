@@ -58,13 +58,14 @@ pub struct SpanNotQuery {
 }
 
 impl SpanNotQuery {
-  /// Matches included spans that do not overlap any excluded span.
+  /// Keeps spans from `include` that do not overlap any span from `exclude`.
   pub fn new(include: SpanQueryEnum, exclude: SpanQueryEnum) -> Result<Self> {
     Self::with_pre_post(include, exclude, 0, 0)
   }
 
-  /// Uses the same exclusion distance before and after each included span.
-  /// A negative distance permits that many positions of overlap.
+  /// Rejects a span from `include` if a span from `exclude` overlaps it
+  /// or falls within `distance` tokens before or after it. A negative
+  /// distance permits that many positions of overlap.
   pub fn with_distance(
     include: SpanQueryEnum,
     exclude: SpanQueryEnum,
@@ -73,8 +74,10 @@ impl SpanNotQuery {
     Self::with_pre_post(include, exclude, distance, distance)
   }
 
-  /// Uses separate exclusion distances before and after each included span.
-  /// Negative distances permit some overlap.
+  /// Rejects a span from `include` when a span from `exclude` overlaps its
+  /// exclusion window. The window extends `pre` tokens before the included
+  /// span and `post` tokens after it. A negative value for either distance
+  /// permits overlap at that end.
   pub fn with_pre_post(
     include: SpanQueryEnum,
     exclude: SpanQueryEnum,
@@ -196,6 +199,7 @@ impl QueryBase for SpanNotQuery {
 }
 
 impl PartialEq for SpanNotQuery {
+  /// Queries are equal if both clauses and both exclusion distances are equal.
   fn eq(&self, other: &Self) -> bool {
     self.include == other.include
       && self.exclude == other.exclude
@@ -293,7 +297,10 @@ impl<SIM: Similarity> SpanWeightBase for SpanNotWeight<SIM> {
 pub(super) struct SpanNotAcceptor<P: PostingsEnum> {
   exclude_spans: SpanQuerySpans<P>,
   exclude_has_two_phase: bool,
-  // Keep the last approval or rejection so matches() is only called once per document.
+  // Cache the last document checked by the exclusion's two-phase matches()
+  // and its result. After a failed check, pass through all inclusions for
+  // that document without checking the approximation again.
+  // TODO: Simplify the coordination of the exclusion cursor and this cache.
   last_approx_doc: i32,
   last_approx_result: bool,
   pre: i32,
@@ -328,12 +335,14 @@ impl<P: PostingsEnum> SpanAcceptor<SpanQuerySpans<P>> for SpanNotAcceptor<P> {
       return Ok(AcceptStatus::Yes);
     }
 
+    // Initialize the first exclusion position if needed.
     if self.exclude_spans.start_position() == -1 {
       self.exclude_spans.next_start_position()?;
     }
 
     while self.exclude_spans.end_position() <= candidate.start_position().wrapping_sub(self.pre) {
       // Skip exclusions that end before a possible overlap.
+      // Once the exclusion is exhausted, keep the remaining inclusions.
       if self.exclude_spans.next_start_position()? == NO_MORE_POSITIONS {
         return Ok(AcceptStatus::Yes);
       }

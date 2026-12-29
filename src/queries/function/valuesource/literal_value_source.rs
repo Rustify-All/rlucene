@@ -31,7 +31,8 @@ use std::fmt::{self, Display, Formatter};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Passes the literal value through as a string.
+/// Passes the literal through as a string regardless of its original type.
+/// The Rust source accepts the literal in string form.
 #[derive(Clone, Debug, Eq)]
 pub struct LiteralValueSource {
   string: Arc<str>,

@@ -300,6 +300,8 @@ pub(crate) fn point_in_triangle(
   c_x: f64,
   c_y: f64,
 ) -> bool {
+  // Check the bounds first. For a degenerate triangle, even a point beyond the ends of a
+  // collinear edge can pass the orientation tests.
   if x >= min_x && x <= max_x && y >= min_y && y <= max_y {
     let a = GeoUtils::orient(x, y, a_x, a_y, b_x, b_y);
     let b = GeoUtils::orient(x, y, b_x, b_y, c_x, c_y);

@@ -38,20 +38,29 @@ use std::fmt;
 
 /// An indexed `half-float` field for fast range filters.
 ///
+/// To store the value, add a separate
+/// [`StoredField`](crate::core::document::stored_field::StoredField). For doc values, use a
+/// [`NumericDocValuesField`](crate::core::document::numeric_doc_values_field::NumericDocValuesField)
+/// with [`Self::half_float_to_sortable_short`] to encode and
+/// [`Self::sortable_short_to_half_float`] to decode the value.
+///
 /// The API takes `f32` values, but they will be encoded to half-floats before being indexed. In
 /// case the provided floats cannot be represented accurately as a half float, they will be rounded
 /// to the closest value that can be represented as a half float. In case of tie, values will be
 /// rounded to the value that has a zero as its least significant bit.
 ///
-/// Finding all documents within an N-dimensional point at search time is efficient. Multiple values
-/// for the same field in one document is allowed.
+/// Finding all documents within an N-dimensional range at search time is efficient.
+/// A document can have multiple values for the same field.
 ///
 /// Associated functions construct the following queries:
 ///
 /// - [`new_exact_query`](Self::new_exact_query) for matching an exact 1D point.
+/// - [`new_set_query`](Self::new_set_query) for matching a set of 1D values.
 /// - [`new_range_query`](Self::new_range_query) for matching a 1D range.
 /// - [`new_range_query_n`](Self::new_range_query_n) for matching points/ranges in
 ///   n-dimensional space.
+///
+/// See also [`PointValues`](crate::core::index::point_values::PointValues).
 pub struct HalfFloatPoint {
   parent_field: Field,
 }
@@ -68,6 +77,7 @@ impl HalfFloatPoint {
       return v;
     }
     let s = Self::half_float_to_sortable_short(v);
+    // If v is inexact as a half-float, rounding may already have moved it up.
     let mut r = Self::sortable_short_to_half_float(s);
     if r <= v {
       r = Self::sortable_short_to_half_float(s.wrapping_add(1));
@@ -83,6 +93,7 @@ impl HalfFloatPoint {
       return v;
     }
     let s = Self::half_float_to_sortable_short(v);
+    // If v is inexact as a half-float, rounding may already have moved it down.
     let mut r = Self::sortable_short_to_half_float(s);
     if r >= v {
       r = Self::sortable_short_to_half_float(s.wrapping_sub(1));
@@ -111,21 +122,27 @@ impl HalfFloatPoint {
     let mut mantissa = (float_bits & 0x7fffff) as i32;
 
     if exp == 0xff {
+      // Preserve NaN and infinities.
       exp = 0x1f;
       mantissa >>= 23 - 10;
     } else if exp == 0x00 {
+      // Even the largest subnormal f32 rounds to zero in half precision.
       mantissa = 0;
     } else {
       exp = exp - 127 + 15;
       if exp >= 0x1f {
+        // The value is too large. Round to infinity.
         exp = 0x1f;
         mantissa = 0;
       } else if exp <= 0 {
+        // Convert to the subnormal representation.
         let shift = 23 - 10 - exp + 1;
         if shift >= 32 {
+          // Handle this separately. A shift modulo 32 would leave unwanted bits.
           exp = 0;
           mantissa = 0;
         } else {
+          // Restore the implicit leading bit.
           mantissa |= 0x800000;
           mantissa = Self::round_shift(mantissa, shift);
           exp = mantissa >> 10;
@@ -144,8 +161,8 @@ impl HalfFloatPoint {
   // round to even in case of tie
   pub(crate) fn round_shift(mut i: i32, shift: i32) -> i32 {
     debug_assert!(shift > 0);
-    i += 1 << (shift - 1);
-    i -= (i >> shift) & 1;
+    i += 1 << (shift - 1); // Add 2^(shift-1) to round instead of truncating.
+    i -= (i >> shift) & 1; // Subtract bit number 'shift' to round ties to even.
     ((i as u32) >> shift) as i32
   }
 
@@ -155,13 +172,16 @@ impl HalfFloatPoint {
     let mut exp = ((s >> 10) & 0x1f) as i32;
     let mut mantissa = (s & 0x3ff) as i32;
     if exp == 0x1f {
+      // NaN or infinity.
       exp = 0xff;
       mantissa <<= 23 - 10;
     } else if mantissa == 0 && exp == 0 {
+      // Zero.
     } else {
       if exp == 0 {
+        // A subnormal half-float becomes a normal f32.
         let shift = mantissa.leading_zeros() as i32 - (32 - 11);
-        mantissa = (mantissa << shift) & 0x3ff;
+        mantissa = (mantissa << shift) & 0x3ff; // Clear the implicit bit.
         exp = exp - shift + 1;
       }
       exp = exp + 127 - 15;
@@ -172,6 +192,7 @@ impl HalfFloatPoint {
   }
 
   pub(crate) fn short_to_sortable_bytes(value: i16, result: &mut [u8], offset: usize) {
+    // Flip the sign bit so negative i16 values sort before positive ones.
     let value = (value as u16) ^ 0x8000;
     result[offset] = (value >> 8) as u8;
     result[offset + 1] = value as u8;
@@ -179,6 +200,7 @@ impl HalfFloatPoint {
 
   pub(crate) fn sortable_bytes_to_short(encoded: &[u8], offset: usize) -> i16 {
     let x = u16::from_be_bytes([encoded[offset], encoded[offset + 1]]);
+    // Flip the sign bit back to restore the original value.
     (x ^ 0x8000) as i16
   }
 
@@ -229,7 +251,11 @@ impl HalfFloatPoint {
   /// # Arguments
   ///
   /// * `name` - Field name.
-  /// * `point` - Float point value.
+  /// * `point` - One `f32` coordinate per dimension.
+  ///
+  /// # Errors
+  ///
+  /// Returns an error if the point is empty or has too many dimensions.
   pub fn new<T, P>(name: T, point: P) -> Result<Self>
   where
     T: Into<Cow<'static, str>>,
@@ -241,20 +267,24 @@ impl HalfFloatPoint {
     Ok(Self { parent_field })
   }
 
-  /// Encode single float dimension.
+  // Public helpers for queries and other users of packed points.
+
+  /// Encodes one floating-point dimension.
   pub fn encode_dimension(value: f32, dest: &mut [u8], offset: usize) {
     Self::short_to_sortable_bytes(Self::half_float_to_sortable_short(value), dest, offset);
   }
 
-  /// Decode single float dimension.
+  /// Decodes one floating-point dimension.
   pub fn decode_dimension(value: &[u8], offset: usize) -> f32 {
     Self::sortable_short_to_half_float(Self::sortable_bytes_to_short(value, offset))
   }
 
-  /// Create a query for matching an exact half-float value. It will be rounded to the closest
-  /// half-float if `value` cannot be represented accurately as a half-float.
+  // Associated functions for creating queries.
+
+  /// Returns a query matching documents with the exact half-float value. If `value` cannot
+  /// be represented exactly, the query matches the nearest half-float.
   ///
-  /// This is for simple one-dimension points. For multidimensional points, use
+  /// This is for one-dimensional points. For multidimensional points, use
   /// [`new_range_query_n`](Self::new_range_query_n) instead.
   ///
   /// # Arguments
@@ -268,19 +298,20 @@ impl HalfFloatPoint {
     Self::new_range_query(field, value, value)
   }
 
-  /// Create a range query for half-float values. Bounds will be rounded to the closest half-float
-  /// if they cannot be represented accurately as a half-float.
+  /// Returns a query matching documents with a half-float value in the specified range.
+  /// Bounds that cannot be represented exactly round to the nearest half-float.
   ///
-  /// This is for simple one-dimension ranges. For multidimensional ranges, use
+  /// This is for one-dimensional ranges. For multidimensional ranges, use
   /// [`new_range_query_n`](Self::new_range_query_n) instead.
   ///
-  /// You can have half-open ranges (which are in fact `</<=` or `>/>=` queries) by setting
+  /// You can express one-sided ranges (`<`/`<=` or `>`/`>=` queries) by setting
   /// `lower_value = f32::NEG_INFINITY` or `upper_value = f32::INFINITY`.
   ///
   /// Ranges are inclusive. For exclusive ranges, pass [`Self::next_up`] with the lower value or
   /// [`Self::next_down`] with the upper value.
   ///
-  /// Range comparisons are consistent with `f32` comparison.
+  /// Range comparisons follow the total order used by Lucene. Negative zero sorts before
+  /// positive zero, and all NaNs compare equal and sort after positive infinity.
   ///
   /// # Arguments
   ///
@@ -294,22 +325,28 @@ impl HalfFloatPoint {
     Self::new_range_query_n(field, [lower_value], [upper_value])
   }
 
-  /// Create a range query for n-dimensional half-float values. Bounds will be rounded to the
-  /// closest half-float if they cannot be represented accurately as a half-float.
+  /// Returns a query matching documents with an N-dimensional half-float point in the
+  /// specified range. Bounds that cannot be represented exactly round to the nearest
+  /// half-float.
   ///
-  /// You can have half-open ranges (which are in fact `</<=` or `>/>=` queries) by setting
+  /// You can express one-sided ranges (`<`/`<=` or `>`/`>=` queries) by setting
   /// `lower_value[i] = f32::NEG_INFINITY` or `upper_value[i] = f32::INFINITY`.
   ///
   /// Ranges are inclusive. For exclusive ranges, pass [`Self::next_up`] with `lower_value[i]` or
   /// [`Self::next_down`] with `upper_value[i]`.
   ///
-  /// Range comparisons are consistent with `f32` comparison.
+  /// Range comparisons follow the total order used by Lucene. Negative zero sorts before
+  /// positive zero, and all NaNs compare equal and sort after positive infinity.
   ///
   /// # Arguments
   ///
   /// * `field` - Field name.
-  /// * `lower_value` - Lower portion of the range (inclusive).
-  /// * `upper_value` - Upper portion of the range (inclusive).
+  /// * `lower_value` - Inclusive lower bound for each dimension.
+  /// * `upper_value` - Inclusive upper bound for each dimension.
+  ///
+  /// # Errors
+  ///
+  /// Returns an error if the bounds are empty or have different lengths.
   pub fn new_range_query_n<T, LV, UV>(
     field: T,
     lower_value: LV,
@@ -350,12 +387,13 @@ impl HalfFloatPoint {
   /// # Arguments
   ///
   /// * `field` - Field name.
-  /// * `values` - All values to match.
+  /// * `values` - All values to match, supplied as a collection convertible to `Vec<f32>`.
   pub fn new_set_query<T, V>(field: T, values: V) -> Result<PointInSetQuery>
   where
     T: Into<String>,
     V: Into<Vec<f32>>,
   {
+    // Sort an owned vector so any borrowed input keeps its original order.
     let mut sorted_values = values.into();
     sorted_values.sort_by(|a, b| CoreHelper::compare_f32(*a, *b));
 

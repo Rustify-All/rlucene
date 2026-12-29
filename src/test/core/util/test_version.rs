@@ -156,6 +156,7 @@ fn test_parse() -> Result<()> {
   assert_eq!(Version::parse("10.0.0")?, *LUCENE_10_0_0);
   assert_eq!(Version::parse("9.0.0")?, *LUCENE_9_0_0);
 
+  // Parsing a version number does not imply that its major release is supported.
   assert_eq!(Version::parse("1.0")?.major, 1);
   assert_eq!(Version::parse("7.0.0")?.major, 7);
   Ok(())
@@ -245,7 +246,8 @@ fn test_non_floating_point_compliant_version_numbers() -> Result<()> {
 }
 #[test]
 fn test_latest_version_common_build() -> Result<()> {
-  // common-build.xml sets 'tests.LUCENE_VERSION', if not, we skip this test!
+  // Compare against the supplied build version only when the tests.LUCENE_VERSION environment
+  // variable is set.
   let Ok(common_build_version) = std::env::var("tests.LUCENE_VERSION") else {
     return Ok(());
   };

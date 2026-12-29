@@ -101,6 +101,7 @@ fn test_elements() -> Result<()> {
   Ok(())
 }
 #[test]
+/// Checks that `T:files T:deleting C:production C:optimize` finds a hit.
 fn test_flat() -> Result<()> {
   let mut random = random();
   let case = set_up(&mut random)?;
@@ -116,6 +117,7 @@ fn test_flat() -> Result<()> {
 }
 
 #[test]
+/// Checks `(T:files T:deleting) (+C:production +C:optimize)`.
 fn test_parenthesis_must() -> Result<()> {
   let mut random = random();
   let case = set_up(&mut random)?;
@@ -137,6 +139,7 @@ fn test_parenthesis_must() -> Result<()> {
 }
 
 #[test]
+/// Regression for a missing hit with `(T:files T:deleting) +(C:production C:optimize)`.
 fn test_parenthesis_must2() -> Result<()> {
   let mut random = random();
   let case = set_up(&mut random)?;
@@ -157,6 +160,7 @@ fn test_parenthesis_must2() -> Result<()> {
   Ok(())
 }
 #[test]
+/// Regression for a missing hit with `(T:files T:deleting) (C:production C:optimize)`.
 fn test_parenthesis_should() -> Result<()> {
   let mut random = random();
   let case = set_up(&mut random)?;
@@ -353,6 +357,8 @@ impl SimpleCollector for SimpleCollectorImpl<'_> {}
 fn test_sub_scorer_next_is_not_match() -> Result<()> {
   let mut random = random();
   let _searcher = set_up(&mut random)?;
+  // A child may return a lower bound before its actual next match. The Boolean scorer still needs
+  // to find that match.
   let mut optional_scorers = vec![
     scorer(vec![100000, 1000001, 9_999_999])?,
     scorer(vec![4000, 1000051])?,

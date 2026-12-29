@@ -42,6 +42,9 @@ use std::fmt::Write as _;
 #[allow(dead_code)] // for quick search
 pub struct TestSearch;
 
+/// Compares several searches on compound and multi-file segments.
+/// TODO: Check the expected hits independently. Identical output alone
+/// cannot detect a mistake shared by both formats.
 #[test]
 fn test_search() -> Result<()> {
   let multi_file_output = do_test_search(false)?;

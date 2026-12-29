@@ -36,6 +36,7 @@ pub struct MultiLeafFieldComparator<LR>
 where
   LR: LeafReader,
 {
+  // Keep the first comparator separately to avoid indexing the array in the comparison loop.
   first_comparator: LeafFieldComparatorEnum<LR>,
   first_reverse_mul: i32,
   comparators: Vec<(LeafFieldComparatorEnum<LR>, i32)>,
@@ -289,6 +290,7 @@ where
     comparators: &mut [FieldComparatorEnum],
   ) -> Result<Option<LeafFieldComparatorDocIdSetIteratorRef<'_, LR>>> {
     debug_assert!(!comparators.is_empty());
+    // Only the primary sort key can skip noncompetitive documents.
     self
       .first_comparator
       .competitive_iterator(&mut comparators[0])

@@ -99,10 +99,9 @@ use crate::test::queries::function::test_value_sources::ScoreValues;
 
 /// Represents field values as different types. Normally created by a
 /// [`ValueSource`](super::value_source::ValueSource) for a particular field and reader.
-// FunctionValues is separate from ValueSource so that query evaluation can
-// create an object without the query itself retaining a reference to it.
+// Keep evaluation state in FunctionValues, separate from the query's ValueSource.
 // - Queries must be thread-safe.
-// - Queries often serve as cache keys and should not retain large objects.
+// - Queries often serve as cache keys and should not retain large allocations.
 pub trait FunctionValues {
   /// Native representation returned by [`Self::object_val`].
   type Object;
@@ -182,6 +181,9 @@ pub trait FunctionValues {
   }
 
   /// Returns the native representation of this document's value.
+  ///
+  /// Each implementation specifies its own [`Self::Object`] type, often
+  /// `f32` for a function that computes a numeric score.
   fn object_val(&mut self, doc: i32) -> Result<Option<Self::Object>>;
 
   /// Returns true if there is a value for this document.
@@ -228,7 +230,8 @@ pub trait FunctionValues {
     }
   }
 
-  // These methods fill a caller-provided slice with multiple values from one document.
+  // Only functions that support multiple values from one document can fill
+  // the caller-provided slices below.
   fn byte_val_into(&mut self, _doc: i32, _vals: &mut [i8]) -> Result<()> {
     Err(LuceneError::unsupported_operation("byteVal"))
   }
@@ -282,7 +285,7 @@ pub trait FunctionValues {
   // A RangeValueSource cannot easily wrap another ValueSource because range
   // matching depends on the field type. Setup also involves parsing and
   // normalizing parameters and, for a StringIndex, performing a binary search.
-  // Lucene TODO: Change "reader" to LeafReaderContext.
+  // The leaf reader context identifies the segment used for this setup.
   fn get_range_scorer<LR: LeafReader>(
     self,
     reader_context: &LeafReaderContext<LR>,
@@ -882,6 +885,7 @@ impl FloatRange {
     include_lower: bool,
     include_upper: bool,
   ) -> Result<ValueSourceScorer<V, FloatRange>> {
+    // Parse the endpoints once when constructing the scorer for this leaf.
     let (lower, upper) = float_range_bounds(lower_val, upper_val)?;
     ValueSourceScorer::new(
       reader_context,

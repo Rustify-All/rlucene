@@ -782,9 +782,12 @@ fn test_paged_growable_writer() -> Result<()> {
   let sub_reader =
     PagedGrowableWriter::with_fill_page(initial_bit_width, acceptable_overhead_ratio);
 
+  // Start with no values to check the empty paged representation.
   let mut writer = AbstractPagedMutable::new(0, page_size, sub_reader)?;
   assert_eq!(writer.size(), 0);
 
+  // Keep a delta-packed reference sequence to check values across page and bit-width
+  // changes.
   let mut buf = PackedLongValues::delta_packed_long_values_builder_default(random.random::<f32>())?;
   let size = if is_night_mode() {
     random.random_range(0..1_000_000)
@@ -829,6 +832,7 @@ fn test_paged_growable_writer() -> Result<()> {
   assert_eq!(writer.ram_bytes_used()?, expected_bytes as i64);
 
   let new_size = TestUtil::next_usize(&mut random, writer.size() / 2, writer.size() * 3 / 2);
+  // A resized copy preserves the common prefix and zero-fills newly allocated positions.
   let copy = writer.resize(new_size)?;
   for i in 0..copy.size() {
     if i < writer.size() {
@@ -838,6 +842,7 @@ fn test_paged_growable_writer() -> Result<()> {
     }
   }
 
+  // Request sizes on both sides of the current length to test growth and the no-op case.
   let grow_size = TestUtil::next_usize(&mut random, writer.size() / 2, writer.size() * 3 / 2);
   let grow = writer.grow_with_size(grow_size)?;
   let grow_len;
@@ -864,9 +869,11 @@ fn test_paged_mutable() -> Result<()> {
 
   let mut sub_mutable =
     PagedMutable::with_overhead_ratio(page_size, bits_per_value, acceptable_overhead_ratio);
+  // A fixed bit width must also support an empty sequence.
   let mut writer = AbstractPagedMutable::new(0, page_size, sub_mutable)?;
   assert_eq!(writer.size(), 0);
 
+  // Compare the paged representation with an independently delta-packed sequence.
   let mut buf = PackedLongValues::delta_packed_long_values_builder_default(random.random::<f32>())?;
   let size = if is_night_mode() {
     random.random_range(0..1_000_000)
@@ -908,6 +915,7 @@ fn test_paged_mutable() -> Result<()> {
   assert_eq!(writer.ram_bytes_used()?, expected_bytes as i64);
 
   let new_size = TestUtil::next_usize(&mut random, writer.size() / 2, writer.size() * 3 / 2);
+  // Check copied values and the zero-filled tail after resizing.
   let copy = writer.resize(new_size)?;
   for i in 0..copy.size() {
     if i < writer.size() {
@@ -917,6 +925,7 @@ fn test_paged_mutable() -> Result<()> {
     }
   }
 
+  // Check whether growth is necessary and verify the contents of any new pages.
   let grow_size = TestUtil::next_usize(&mut random, writer.size() / 2, writer.size() * 3 / 2);
   let grow_wrapper = writer.grow_with_size(grow_size)?;
   let grow_len;
@@ -1007,6 +1016,8 @@ fn test_encode_decode() -> Result<()> {
         *block = random.random::<u64>();
 
         if matches!(format, PackedSingleBlock(_)) && 64 % bpv != 0 {
+          // Clear the unused high bits of each single-block input so re-encoding can
+          // reproduce it exactly.
           let to_clear = 64 % bpv;
           *block = (*block << to_clear) >> to_clear;
         }
@@ -1029,6 +1040,7 @@ fn test_encode_decode() -> Result<()> {
           bpv
         );
       }
+      // When values fit, compare decoding into i32 with the i64 results.
       let mut int_values = vec![0i32; values.len()];
       if bpv <= 32 {
         decoder.decode_u64_to_i32(
@@ -1058,6 +1070,7 @@ fn test_encode_decode() -> Result<()> {
       );
       if bpv <= 32 {
         let mut blocks3 = vec![0u64; blocks2.len()];
+        // Encoding the narrower values must reproduce the same packed words.
         encoder.encode_i32_to_u64(
           &int_values,
           values_offset,
@@ -1095,6 +1108,7 @@ fn test_encode_decode() -> Result<()> {
       }
       assert_eq!(values, values2, "{}", msg);
       if bpv <= 32 {
+        // Check the i32 decoding path for byte input as well.
         let mut int_values2 = vec![0i32; values2.len()];
         decoder.decode_u8_to_i32(
           &byte_blocks,
@@ -1129,6 +1143,7 @@ fn test_encode_decode() -> Result<()> {
       );
       if bpv <= 32 {
         let mut blocks4 = vec![0u8; blocks3.len()];
+        // Repeat the byte encoding check with i32 input.
         encoder.encode_i32_to_u8(
           &int_values,
           values_offset,
@@ -1156,7 +1171,8 @@ fn equals(ints: &[i32], longs: &[i64]) -> bool {
 }
 #[test]
 fn test_packed_long_values_on_zeros() -> Result<()> {
-  // Make sure that when all values are the same, they use 0 bits per value.
+  // Check that zero residuals require no bits per value. Compare storage as we append zeros,
+  // repeat a constant with delta packing, or extend a linear sequence with monotonic packing.
   let mut random = random();
   let page_size = 1 << TestUtil::next_int(&mut random, 6, 20);
   let acceptable_overhead_ratio = random.random::<f32>();
@@ -1262,6 +1278,8 @@ fn test_packed_long_values() -> Result<()> {
           i64::MIN,
           i64::MAX - PackedInts::max_value(*bpv),
         );
+        // Draw full-width random values directly and mask the sum to the selected bit width
+        // instead of sampling each value in a bounded range.
         arr.iter_mut().enumerate().for_each(|(i, item)| {
           *item = min_value
             .wrapping_add(inc.wrapping_mul(i as i64))

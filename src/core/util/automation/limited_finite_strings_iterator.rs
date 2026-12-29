@@ -41,6 +41,8 @@ pub struct LimitedFiniteStringsIterator<'a> {
   base: FiniteStringsIterator<'a>,
 }
 impl<'a> LimitedFiniteStringsIterator<'a> {
+  /// Enumerates at most `limit` strings accepted by `automaton`. Use `-1` for
+  /// unlimited enumeration. Other nonpositive limits return an error.
   pub fn new(automaton: &'a Automaton, limit: i32) -> Result<Self> {
     if limit != -1 && limit <= 0 {
       return Err(LuceneError::illegal_argument(format!(
@@ -64,6 +66,7 @@ impl<'a> LimitedFiniteStringsIterator<'a> {
   #[allow(clippy::should_implement_trait)]
   // std::Iterator cannot return the reused buffer borrowed from self.
   pub fn next(&mut self) -> Result<Option<Cow<'_, IntsRef<Vec<i32>>>>> {
+    // Stop before advancing the underlying iterator once the limit is reached.
     if self.count >= self.limit {
       return Ok(None);
     }

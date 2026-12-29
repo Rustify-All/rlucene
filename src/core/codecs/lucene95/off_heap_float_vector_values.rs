@@ -52,7 +52,8 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::sync::Arc;
 
-/// Read the vector values froGm the index input. This supports both iterated and random access.
+/// Reads floating-point vectors from the index input for both sequential
+/// iteration and random access by ordinal.
 struct OffHeapFloatVectorValues<I, F> {
   pub(crate) dimension: usize,
   pub(crate) size: usize,
@@ -218,6 +219,8 @@ where
   type VectorScorer = DummyVectorScorer;
 }
 
+/// Dense floating-point vectors read directly from the index input. Every
+/// document has a vector, so vector ordinals coincide with document IDs.
 pub struct DenseOffHeapVectorValues<I, F> {
   base: OffHeapFloatVectorValues<I, F>,
 }
@@ -460,6 +463,7 @@ where
 {
   base: OffHeapFloatVectorValues<I::IndexInput, F>,
   ord_to_doc: Box<DirectMonotonicReader<I::RandomAccessSlice>>,
+  // Keep the input so a copy can construct its own sparse document iterator.
   data_in: I,
   configuration: Arc<OrdToDocDISIReaderConfiguration>,
   disi: Cell<Option<DocIndexIteratorImpl<I>>>,

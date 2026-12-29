@@ -29,7 +29,7 @@ impl<P: PostingsEnum> FilteringIntervalIterator<P> {
     })
   }
 
-  // Borrow Java's a and b from the same cursors used for document intersection.
+  // Borrow both inputs from the same cursors used for document intersection.
   pub(super) fn inputs_mut(
     &mut self,
   ) -> (&mut IntervalIteratorEnum<P>, &mut IntervalIteratorEnum<P>) {
@@ -61,7 +61,7 @@ impl<P: PostingsEnum> FilteringIntervalIterator<P> {
   }
 }
 
-// The anonymous subclasses in combine() only override nextInterval.
+// Each concrete iterator supplies its own next_interval().
 macro_rules! filtering_interval_methods {
   () => {
     fn start(&self) -> Result<i32> {

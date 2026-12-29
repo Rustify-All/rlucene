@@ -29,8 +29,11 @@ use crate::core::util::number::format_java_float;
 /// The x and y coordinates and the radius use `f32` precision.
 #[derive(Clone, Copy, Debug)]
 pub struct XYCircle {
+  /// Center x coordinate.
   pub x: f32,
+  /// Center y coordinate.
   pub y: f32,
+  /// Circle radius.
   pub radius: f32,
 }
 

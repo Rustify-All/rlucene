@@ -29,11 +29,13 @@ use crate::core::store::index_input::IndexInput;
 use crate::core::store::random_access_input::RandomAccessInput;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// An [`IndexInput`] implementing [`RandomAccessInput`]
-/// and backed by a [`ByteBuffersDataInput`].
+/// A buffer-backed input borrowing its byte slices.
 pub type ByteBuffersIndexInputRef<'a> = ByteBuffersIndexInput<&'a [u8]>;
+/// A buffer-backed input sharing ownership of its byte storage.
 pub type ByteBuffersIndexInputOwned = ByteBuffersIndexInput<Arc<Vec<u8>>>;
 
+/// An [`IndexInput`] backed by [`ByteBuffersDataInput`] that also implements
+/// [`RandomAccessInput`].
 pub struct ByteBuffersIndexInput<B> {
   in_: ByteBuffersDataInput<B>,
   resource_description: String,

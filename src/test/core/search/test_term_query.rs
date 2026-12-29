@@ -183,6 +183,7 @@ fn test_create_weight_does_not_seek_if_scores_are_not_needed() -> Result<()> {
   let close_result = IOUtils::use_or_suppress_result(reader.close(), writer.close(&mut random));
   IOUtils::use_or_suppress_result(close_result, dir.close())
 }
+// LUCENE-9620. Check the per-leaf count for a term query.
 #[test]
 fn test_query_matches_count() -> Result<()> {
   let mut random = random();
@@ -221,6 +222,7 @@ fn test_query_matches_count() -> Result<()> {
 }
 #[test]
 fn test_get_term_states() -> Result<()> {
+  // A query created from a term alone has no precomputed reader state.
   assert!(
     TermQuery::new(Term::from_text("foo", "bar"))
       .get_term_states()
@@ -235,16 +237,19 @@ fn test_get_term_states() -> Result<()> {
 
   let writer = RandomIndexWriter::with_config(&mut random, dir.clone(), iwc);
 
+  // The first segment contains the target term foo:bar.
   let mut doc = Document::new();
   doc.add(StringField::from_string("foo", "bar", Store::No)?);
   writer.add_document(&mut random, doc)?;
   writer.get_reader(&mut random)?.close()?;
 
+  // The second segment has the field but only the term foo:baz.
   let mut doc = Document::new();
   doc.add(StringField::from_string("foo", "baz", Store::No)?);
   writer.add_document(&mut random, doc)?;
   writer.get_reader(&mut random)?.close()?;
 
+  // The final segment has no foo field.
   writer.add_document(&mut random, Document::new())?;
 
   let reader = writer.get_reader(&mut random)?;
@@ -276,6 +281,7 @@ fn test_with_with_different_score_modes() -> Result<()> {
   iwc.set_merge_policy(NoMergePolicy::default());
   let writer = RandomIndexWriter::with_config(&mut random, dir.clone(), iwc);
 
+  // Index the queried term so each score mode sees a matching segment.
   let mut doc = Document::new();
   doc.add(StringField::from_string("foo", "bar", Store::No)?);
   writer.add_document(&mut random, doc)?;
@@ -973,6 +979,7 @@ where
   }
 }
 
+// Wrap the configured similarity so the test can observe scoring while retaining its norms.
 impl<S> Similarity for SimilarityImpl<S>
 where
   S: Similarity,

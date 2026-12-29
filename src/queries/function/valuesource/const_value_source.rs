@@ -149,7 +149,7 @@ impl Hash for ConstValueSource {
 
 impl PartialEq for ConstValueSource {
   fn eq(&self, other: &Self) -> bool {
-    // Keep Eq reflexive for NaN and use Java's primitive == for distinct sources.
+    // Keep Eq reflexive for NaN and use floating-point equality for distinct sources.
     std::ptr::eq(self, other) || self.constant == other.constant
   }
 }

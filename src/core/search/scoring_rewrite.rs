@@ -184,6 +184,7 @@ impl RewriteMethod for ConstantScoreBooleanRewrite {
     IndexSearcher<IRC, SIM>: Sync,
   {
     let bq = ScoringBooleanRewrite.rewrite(index_searcher, query)?;
+    // Keep the Boolean query's matches but discard its term scores.
     Ok(ConstantScoreQuery::new(bq).into())
   }
 }
@@ -227,6 +228,7 @@ where
     let state = terms_enum.current_term_state()?;
 
     if e < 0 {
+      // A term seen on another leaf already has a slot. Add this leaf's state and statistics.
       let pos = (-e - 1) as usize;
 
       let array = &mut self.terms.bytes_start_array;
@@ -258,6 +260,7 @@ where
         Err(e) => return Err(e),
       };
       debug_assert_eq!(pos, array.boost.len());
+      // Record the initial boost for the new term.
       array.boost.push(boost);
       array
         .term_state

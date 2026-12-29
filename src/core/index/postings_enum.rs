@@ -69,11 +69,17 @@ pub trait PostingsEnumVisitor {
   fn visit<P: PostingsEnum>(self, postings: &mut P) -> Self::Output;
 }
 
+/// Requests only document IDs from the postings iterator.
 pub const NONE: i16 = 0;
+/// Requests per-document term frequencies.
 pub const FREQS: i16 = 1 << 3;
+/// Requests term positions and frequencies.
 pub const POSITIONS: i16 = FREQS | 1 << 4;
+/// Requests start and end offsets in addition to positions and frequencies.
 pub const OFFSETS: i16 = POSITIONS | 1 << 5;
+/// Requests payloads in addition to positions and frequencies.
 pub const PAYLOADS: i16 = POSITIONS | 1 << 6;
+/// Requests positions, offsets and payloads as well as frequencies.
 pub const ALL: i16 = OFFSETS | PAYLOADS;
 
 /// Returns true if the given feature is requested in the flags.

@@ -570,7 +570,7 @@ fn test_npe_span_query() -> Result<()> {
   assert_eq!(1, hit_count(&searcher, "dogs")?);
   assert_eq!(0, hit_count(&searcher, "rabbit")?);
 
-  // Regression test for a Java Lucene exception when nesting these span queries.
+  // Regression check. Nesting these span queries must succeed without errors.
   let inner = create_span_near_from_terms(4, false, "chased", "cat")?;
   let query = create_span_near(0, true, [inner, create_span("ate")])?;
   assert_eq!(1, searcher.search(query, 10)?.total_hits.value());

@@ -25,7 +25,7 @@ use crate::core::util::error::lucene_error::Result;
 /// first pass searches the entire index and collects the top few hundred
 /// hits. A more costly second pass then re-scores those hits.
 ///
-/// See Java Lucene's `QueryRescorer.rescore` for a second pass using a query.
+/// The second pass can use a different query to refine relevance.
 pub trait Rescorer {
   type TopDocs: TopDocsLike;
 

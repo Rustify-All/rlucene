@@ -107,6 +107,7 @@ impl ClassicQueryParser for QPTestParser {
   }
 }
 
+/// Tests the classic query parser.
 pub(in crate::test::queryparser) struct TestQueryParser {
   split_on_whitespace: bool,
 }
@@ -170,7 +171,9 @@ fn test_default_operator() -> Result<()> {
   Ok(())
 }
 
-// LUCENE-2002 checks JavaCC constructor visibility through Java reflection.
+// LUCENE-2002 guards against exposing parser initialization from a character
+// stream or token manager. This placeholder has no runtime check because
+// QueryParser exposes neither initialization path.
 #[test]
 fn test_protected_ctors() {}
 
@@ -204,6 +207,8 @@ fn test_fuzzy_slope_extendability() -> Result<()> {
       term_image: &str,
     ) -> Result<Option<Query>> {
       if let Some(fuzzy_slop) = fuzzy_slop.strip_suffix('€') {
+        // Treat the number before the euro sign as the width of a range centered on the term
+        // value. Fall back to the configured minimum similarity if the width cannot be parsed.
         let fms = fuzzy_slop[1..]
           .parse::<f32>()
           .unwrap_or(self.base().get_fuzzy_min_sim());
@@ -267,6 +272,7 @@ fn test_fuzzy_distance_extendability() -> Result<()> {
       "a",
       MockAnalyzer::with_automaton(&mut random(), WHITESPACE.clone(), false),
     ),
+    // Use an alternative default minimum similarity.
     distance: |fuzzy_slop, _term| fuzzy_slop[1..].parse::<f32>().unwrap_or(1.0),
   };
   assert_eq!(qp.parse("term~")?, qp.parse("term~1")?);
@@ -277,6 +283,7 @@ fn test_fuzzy_distance_extendability() -> Result<()> {
       "a",
       MockAnalyzer::with_automaton(&mut random(), WHITESPACE.clone(), false),
     ),
+    // Use the term length in UTF-16 code units as the default edit distance.
     distance: |_fuzzy_slop, term| term.encode_utf16().count() as f32,
   };
   assert_eq!(qp2.parse("a~")?, qp2.parse("a~1")?);
@@ -363,6 +370,7 @@ fn test_star_parsing() -> Result<()> {
     panic!("expected a TermQuery");
   };
   assert_eq!("*", tq.get_term().text()?);
+  // A future parser might also accept this as a prefix query.
   assert_eq!(1, qp.query_type.get());
 
   let Query::Boost(bq) = qp.parse("foo:*^2")? else {
@@ -387,6 +395,7 @@ fn test_star_parsing() -> Result<()> {
   };
   assert_eq!("*", tq.get_term().field());
   assert_eq!("*", tq.get_term().text()?);
+  // This could also be handled as a prefix query in the future.
   assert_eq!(1, qp.query_type.get());
 
   let Query::Term(tq) = qp.parse("(*:*)")? else {
@@ -428,9 +437,11 @@ struct SmartQueryParser {
 
 impl SmartQueryParser {
   fn new() -> Self {
+    // The unquoted analyzer splits on whitespace, lowercases and expands synonyms.
     let analyzer = AnalyzerEnum::Custom(Box::new(MockSynonymAnalyzer::new(&mut random())));
     Self {
       parser: QueryParser::new(FIELD, analyzer),
+      // The quoted analyzer splits on whitespace and lowercases without synonyms.
       more_precise: MockAnalyzer::with_automaton(&mut random(), WHITESPACE.clone(), true),
     }
   }
@@ -472,7 +483,8 @@ impl ClassicQueryParser for SmartQueryParser {
 
 #[test]
 fn test_new_field_query() -> Result<()> {
-  // The standard parser expands synonyms with and without quotes.
+  // The ordinary parser combines synonyms as alternatives without a
+  // coordination factor. Here the alternatives form a SynonymQuery.
   let analyzer = AnalyzerEnum::Custom(Box::new(MockSynonymAnalyzer::new(&mut random())));
   let dumb = QueryParser::new(FIELD, analyzer);
   let mut expanded = SynonymQueryBuilder::new(FIELD);
@@ -480,6 +492,7 @@ fn test_new_field_query() -> Result<()> {
   expanded.add_term(Term::from_text(FIELD, "dog"))?;
   let expanded = Query::from(expanded.build());
   assert_eq!(expanded, dumb.parse("\"dogs\"")?);
+  // The phrase operator makes no difference to the expansion.
   assert_eq!(expanded, dumb.parse("dogs")?);
 
   // The custom parser suppresses synonym expansion for double-quoted text.
@@ -547,8 +560,6 @@ fn test_synonyms_phrase() -> Result<()> {
   Ok(())
 }
 
-/// Simple CJK synonym test.
-/// Simple CJK synonym test.
 /// Adds the synonym `國` for `国`.
 struct MockCjkSynonymFilter<T> {
   base: TokenFilterBase<T>,
@@ -645,6 +656,7 @@ impl Analyzer for MockCjkSynonymAnalyzer {
 
 crate::impl_analyzer_close!(MockCjkSynonymAnalyzer);
 
+/// Simple CJK synonym test.
 #[test]
 fn test_cjk_synonym() -> Result<()> {
   let mut expected = SynonymQueryBuilder::new(FIELD);
@@ -791,6 +803,8 @@ fn test_wildcard_determinize_work_limit() {
   ));
 }
 
+// TODO: Remove this specialization once the flexible standard parser
+// supports multi-word synonyms.
 #[test]
 fn test_qpa() -> Result<()> {
   let test = TestQueryParser {
@@ -822,8 +836,7 @@ fn test_multi_word_synonyms() -> Result<()> {
   let pig = TermQuery::new(Term::from_text(FIELD, "pig"));
   let cavy = TermQuery::new(Term::from_text(FIELD, "cavy"));
 
-  // A multi-word synonym source will form a graph query for synonyms that formed the graph token
-  // stream.
+  // The synonym graph has two paths. One requires both guinea and pig, and the other matches cavy.
   let mut synonym = BooleanQueryBuilder::new();
   synonym.add(guinea, Occur::Must)?;
   synonym.add(pig, Occur::Must)?;
@@ -1091,14 +1104,15 @@ fn test_default_split_on_whitespace() -> Result<()> {
   let analyzer = AnalyzerEnum::Custom(Box::new(MockSynonymAnalyzer::new(&mut random())));
   let parser = QueryParser::new(FIELD, analyzer);
 
+  // Splitting on whitespace is disabled by default.
   assert!(!parser.get_split_on_whitespace());
 
+  // The multi-word synonym creates alternatives starting at the same position.
   let guinea = TermQuery::new(Term::from_text(FIELD, "guinea"));
   let pig = TermQuery::new(Term::from_text(FIELD, "pig"));
   let cavy = TermQuery::new(Term::from_text(FIELD, "cavy"));
 
-  // A multi-word synonym source will form a graph query for synonyms that formed the graph token
-  // stream.
+  // The synonym graph has two paths. One requires both guinea and pig, and the other matches cavy.
   let mut synonym = BooleanQueryBuilder::new();
   synonym.add(guinea, Occur::Must)?;
   synonym.add(pig, Occur::Must)?;
@@ -1150,7 +1164,8 @@ fn test_wild_card_escapes() -> Result<()> {
   let analyzer: Arc<dyn Analyzer> = Arc::new(AsciiAnalyzer::default());
   let parser = QueryParser::new(FIELD, AnalyzerEnum::Custom(Box::new(Arc::clone(&analyzer))));
   assert!(is_a_hit(parser.parse("mö*tley")?, "moatley", &analyzer)?);
-  // The unescaped star before the y triggers wildcard analysis.
+  // Wildcard analysis requires at least one genuine wildcard, hence the
+  // unescaped star before the y.
   assert!(is_a_hit(parser.parse("mö\\*tl*y")?, "mo*tley", &analyzer)?);
   // Escaped backslash followed by an unescaped wildcard.
   assert!(is_a_hit(
@@ -1161,7 +1176,7 @@ fn test_wild_card_escapes() -> Result<()> {
   // Escaped wildcard followed by an unescaped wildcard.
   assert!(is_a_hit(parser.parse("mö\\??ley")?, "mo?tley", &analyzer)?);
 
-  // The escaped star requires a literal star in the indexed term.
+  // The first star is escaped. An indexed term without a literal star must miss.
   assert!(!is_a_hit(parser.parse("mö\\*tl*y")?, "moatley", &analyzer)?);
   Ok(())
 }

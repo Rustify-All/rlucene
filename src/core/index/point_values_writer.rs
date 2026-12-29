@@ -69,6 +69,7 @@ impl PointValuesWriter {
       packed_bytes_length,
     })
   }
+  // TODO: Consider deduplicating identical packed values within a document.
   pub(crate) fn add_packed_value(
     &mut self,
     doc_id: i32,

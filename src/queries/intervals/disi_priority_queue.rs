@@ -37,8 +37,8 @@ impl DisiWrapper {
     iterator: &IntervalIteratorEnum<P>,
   ) -> Result<Self> {
     let cost = iterator.cost()?;
-    // Lucene reads the two-phase match cost (zero otherwise) at construction.
-    // The interval queues do not use the stored value.
+    // Read the two-phase match cost (zero otherwise) during construction.
+    // The interval queues have no further use for this value.
     let _ = iterator.match_cost();
     Ok(Self {
       ord,
@@ -49,10 +49,11 @@ impl DisiWrapper {
   }
 }
 
-/// A priority queue of interval iterators ordered by the current document ID.
+/// An internal priority queue that orders [`DocIdSetIterator`] entries
+/// by their current document ID.
 ///
-/// Lucene specializes this queue to avoid the overhead of a pluggable
-/// comparison function when rebalancing the heap.
+/// A pluggable comparison function in a general-purpose priority queue
+/// makes heap rebalancing expensive. This queue compares document IDs directly.
 pub(super) struct DisiPriorityQueue {
   heap: Vec<DisiWrapper>,
 }
@@ -84,7 +85,8 @@ impl DisiPriorityQueue {
     self.heap.first().copied()
   }
 
-  /// Gets the indices of iterators on the current document in Lucene's `topList` order.
+  /// Returns the indices of iterators on the current document in the order
+  /// obtained by prepending matching descendants to the root entry.
   pub(super) fn top_list(&mut self) -> impl Iterator<Item = usize> + '_ {
     let size = self.size();
     let doc = self.heap[0].doc;

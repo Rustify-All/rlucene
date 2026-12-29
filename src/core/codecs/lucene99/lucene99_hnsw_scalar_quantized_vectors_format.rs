@@ -41,7 +41,11 @@ use std::sync::{Arc, OnceLock};
 /// files, and uses [`Lucene99ScalarQuantizedVectorsFormat`] to store the actual vectors: For
 /// details on graph storage and file extensions, see [`Lucene99HnswVectorsFormat`](crate::core::codecs::lucene99::lucene99_hnsw_vectors_format::Lucene99HnswVectorsFormat).
 pub struct Lucene99HnswScalarQuantizedVectorsFormat {
+  /// Controls how many nearest-neighbor candidates connect to a newly inserted
+  /// node. Defaults to [`DEFAULT_MAX_CONN`]. See [`HnswGraph`](crate::core::util::hnsw::hnsw_graph::HnswGraph).
   max_conn: usize,
+  /// Number of candidates tracked during the graph search for each new node.
+  /// Defaults to [`DEFAULT_BEAM_WIDTH`]. See [`HnswGraph`](crate::core::util::hnsw::hnsw_graph::HnswGraph).
   beam_width: usize,
   /// The format for storing, reading, merging vectors on disk
   flat_vectors_format: Lucene99ScalarQuantizedVectorsFormat,

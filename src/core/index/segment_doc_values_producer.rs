@@ -46,6 +46,10 @@ impl<I> SegmentDocValuesProducer<I>
 where
   I: IndexInput,
 {
+  /// Opens a producer for the segment commit `si`, including updated fields.
+  /// Use `core_infos` for the original fields and `all_infos` for the latest
+  /// generations. Resolve the producers through `seg_doc_values` using `dir`
+  /// when supplied.
   pub(crate) fn new<D, D1>(
     si: &SegmentCommitInfo<D>,
     dir: Option<&D1>,
@@ -191,6 +195,7 @@ where
   I: IndexInput,
 {
   fn close(&self) -> Result<()> {
+    // The lifetime of each producer is tracked separately by DocValues generation.
     Err(LuceneError::unsupported_operation(""))
   }
 }

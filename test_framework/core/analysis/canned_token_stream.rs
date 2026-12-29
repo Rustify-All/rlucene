@@ -20,6 +20,7 @@ use crate::core::util::attribute_source::{AttributeSource, Attributes};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::test_framework::core::analysis::token::Token;
 
+/// A [`TokenStream`] backed by a fixed list of [`Token`] values.
 pub struct CannedTokenStream {
   attr: Attributes,
   tokens: Vec<Token>,
@@ -31,6 +32,7 @@ impl CannedTokenStream {
   pub fn new(tokens: Vec<Token>) -> CannedTokenStream {
     Self::with_offset_pos_inc(0, 0, tokens)
   }
+  /// Pass a nonzero `final_pos_inc` to represent trailing holes.
   pub fn with_offset_pos_inc(
     final_offset: i32,
     final_pos_inc: i32,
@@ -55,6 +57,9 @@ impl TokenStream for CannedTokenStream {
     if self.upto < self.tokens.len() {
       self.clear_attributes()?;
 
+      // The test token supplies all the basic attributes, including offsets,
+      // through one packed implementation. Copy the current token directly
+      // into that implementation.
       let token_attr = self
         .attr
         .packed_token_mut()

@@ -94,6 +94,9 @@ where
   }
 }
 
+/// Shared tests focused on the points format. They aim to catch format
+/// defects in isolation. If a format passes here but fails elsewhere because of
+/// its points implementation, extend this suite to cover that case.
 pub trait BasePointsFormatTestCase:
   BaseIndexFileFormatTestCase<Defaults = BasePointsFormatTestCaseDefaults>
 {
@@ -122,6 +125,7 @@ pub trait BasePointsFormatTestCase:
       .get_point_values("dim")?
       .expect("point values should exist");
 
+    // Check that an intersection can visit every document.
     let mut seen = FixedBitSet::new(20);
     values.intersect(&mut BasicIntersectVisitor { seen: &mut seen })?;
     assert_eq!(20, seen.cardinality());
@@ -156,6 +160,7 @@ pub trait BasePointsFormatTestCase:
       .get_point_values("dim")?
       .expect("point values should exist");
 
+    // Check that an intersection can visit every document.
     let mut seen = FixedBitSet::new(20);
     values.intersect(&mut BasicIntersectVisitor { seen: &mut seen })?;
     assert_eq!(20, seen.cardinality());
@@ -201,10 +206,9 @@ pub trait BasePointsFormatTestCase:
       let values = ctx.reader().get_point_values("dim")?;
       let mut id_values = ctx.reader().get_numeric_doc_values("id")?;
       if id_values.is_none() {
-        // this is (surprisingly) OK, because if the random IWC flushes all 10 docs before the 11th
-        // doc is added, and force merge runs, it
-        // will drop the 100% deleted segments, and the "id" field never exists in the final single
-        // doc segment
+        // If the first ten documents flush before the empty one, a forced merge can
+        // drop every segment containing the ID field. The surviving document then
+        // has no ID values to check.
         continue;
       }
 
@@ -232,6 +236,7 @@ pub trait BasePointsFormatTestCase:
     Ok(())
   }
 
+  /// Checks that errors close open files and remove temporary files.
   fn test_with_exceptions<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -253,7 +258,7 @@ pub trait BasePointsFormatTestCase:
       doc_values.push(values);
     }
 
-    // Keep retrying until we 1) we allow a big enough heap, and 2) we hit a random IOExc from MDW:
+    // Retry until the point sort has enough memory and the mock directory injects an I/O failure.
     let mut done = false;
     while !done {
       let dir = new_mock_fs_directory(random, create_temp_dir()?)?;
@@ -278,11 +283,11 @@ pub trait BasePointsFormatTestCase:
       match IOUtils::use_or_suppress_caught_result(result, close_result) {
         Ok(()) => {},
         Err(e) if e.is_illegal_state_error() => {
+          // A simulated I/O failure may surface while the writer checks that commit files exist.
           done = self.handle_possibly_fake_exception(e)?;
         },
         Err(error) if matches!(error.kind(), LuceneErrorKind::IllegalArgument(_)) => {
-          // This just means we got a too-small maxMB for the maxPointsInLeafNode; just retry w/
-          // more heap
+          // The sort budget is too small for this leaf capacity. Retry with new settings.
           assert!(
             error
               .to_string()
@@ -301,6 +306,7 @@ pub trait BasePointsFormatTestCase:
     Ok(())
   }
 
+  // TODO: Share fake I/O error handling with the base index file format tests.
   fn handle_possibly_fake_exception(&self, e: LuceneError) -> Result<bool> {
     let mut current: Option<&(dyn std::error::Error + 'static)> = Some(&e);
     while let Some(err) = current {
@@ -413,6 +419,7 @@ pub trait BasePointsFormatTestCase:
     self.verify_no_index_dims(random, &doc_values, None, num_dims, num_bytes_per_dim)
   }
 
+  // Exercise run-length compression with runs longer than 255.
   fn test_one_dim_two_values<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -450,6 +457,7 @@ pub trait BasePointsFormatTestCase:
 
     self.verify_no_index_dims(random, &doc_values, None, num_dims, num_bytes_per_dim)
   }
+  // Treat each dimension of a point as a big integer.
   fn test_big_int_n_dims<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -461,6 +469,7 @@ pub trait BasePointsFormatTestCase:
 
     let analyzer = MockAnalyzer::new(random);
     let mut iwc = new_index_writer_config_with_analyzer(random, analyzer)?;
+    // Keep document IDs stable so the original input can serve as the reference.
     iwc.set_merge_policy(new_log_merge_policy(random)?);
     let w = RandomIndexWriter::with_config(random, dir.clone(), iwc);
 
@@ -497,6 +506,7 @@ pub trait BasePointsFormatTestCase:
         println!("\nTEST: iter={iter}");
       }
 
+      // Choose a random axis-aligned box in all dimensions.
       let mut query_min = Vec::with_capacity(num_dims);
       let mut query_max = Vec::with_capacity(num_dims);
       for dim in 0..num_dims {
@@ -585,6 +595,7 @@ pub trait BasePointsFormatTestCase:
       let mut values = Vec::with_capacity(num_data_dims);
       for _dim in 0..num_data_dims {
         let mut value = vec![0u8; num_bytes_per_dim];
+        // TODO: Also sample a smaller volume to exercise dense points and more boundary matches.
         random.fill_bytes(&mut value);
         values.push(value);
       }
@@ -651,6 +662,7 @@ pub trait BasePointsFormatTestCase:
         Err(LuceneErrorKind::IllegalArgument(msg)) => {
           let msg = msg.to_string();
           eprintln!("{msg}");
+          // Retry only when the sort budget is too small for the selected leaf capacity.
           assert!(msg.contains("either increase maxMBSortInHeap or decrease maxPointsInLeafNode"));
         },
         Err(err) => return Err(err.into()),
@@ -694,6 +706,7 @@ pub trait BasePointsFormatTestCase:
       );
     }
 
+    // For large inputs, bypass the randomized writer's per-document overhead.
     let use_real_writer = num_values > 10000;
     let iwc = if use_real_writer {
       let a = MockAnalyzer::new(random);
@@ -707,6 +720,7 @@ pub trait BasePointsFormatTestCase:
     let w = RandomIndexWriter::with_config(random, dir.clone(), iwc);
     let mut field_types = HashMap::new();
 
+    // Compute the reference bounds directly from the input points.
     let mut expected_min_values = vec![vec![0u8; num_bytes_per_dim]; num_dims];
     let mut expected_max_values = vec![vec![0u8; num_bytes_per_dim]; num_dims];
     #[allow(clippy::needless_range_loop)]
@@ -717,6 +731,7 @@ pub trait BasePointsFormatTestCase:
           expected_min_values[dim].copy_from_slice(value);
           expected_max_values[dim].copy_from_slice(value);
         } else {
+          // Compare byte slices directly to keep the reference independent of tree traversal.
           if value < expected_min_values[dim].as_slice() {
             expected_min_values[dim].copy_from_slice(value);
           }
@@ -726,8 +741,8 @@ pub trait BasePointsFormatTestCase:
         }
       }
     }
-    // 20% of the time we add into a separate directory, then at some point use
-    // addIndexes to bring the indexed point values to the main directory:
+    // In one run out of five, index points in a separate directory first and
+    // import them into the main index partway through the test.
     let mut source_dir = None;
     let mut source_w = None;
     let mut add_indexes_at = 0;
@@ -782,6 +797,7 @@ pub trait BasePointsFormatTestCase:
         new_doc.add(NumericDocValuesField::new("id", id as i64));
         doc = Some(new_doc);
       }
+      // Pack the dimensions into one binary point.
       let mut val = self.flatten_binary_point(&doc_values[ord], num_dims, num_bytes_per_dim);
       if let Some(current_doc) = doc.as_mut() {
         current_doc.add(BinaryPoint::with_type(
@@ -795,6 +811,7 @@ pub trait BasePointsFormatTestCase:
 
       last_id = id;
 
+      // Mix in documents without the point field.
       if random.random_range(0..30) == 17 {
         if let Some(source_w) = &source_w {
           if use_real_writer {
@@ -812,6 +829,7 @@ pub trait BasePointsFormatTestCase:
         }
       }
 
+      // Add some extra points marked for deletion.
       if random.random_range(0..30) == 17 {
         let mut xdoc = Document::new();
         val = self.flatten_binary_point(&doc_values[ord], num_dims, num_bytes_per_dim);
@@ -905,6 +923,7 @@ pub trait BasePointsFormatTestCase:
       doc_id_to_id[doc_id as usize] = id_values.long_value()? as usize;
     }
     let live_docs = get_live_docs(&r)?;
+    // Combine leaf bounds and compare them with the reference bounds for each indexed dimension.
     let mut min_values = vec![0xff; num_index_dims * num_bytes_per_dim];
     let mut max_values = vec![0u8; num_index_dims * num_bytes_per_dim];
 
@@ -953,6 +972,7 @@ pub trait BasePointsFormatTestCase:
         println!("\nTEST: iter={}", iter);
       }
 
+      // Pick a random box over the indexed dimensions.
       let mut query_min = vec![vec![0u8; num_bytes_per_dim]; num_index_dims];
       let mut query_max = vec![vec![0u8; num_bytes_per_dim]; num_index_dims];
       for dim in 0..num_index_dims {
@@ -1050,6 +1070,7 @@ pub trait BasePointsFormatTestCase:
     let mut clone = tree.try_clone()?;
     assert_eq!(clone.size()?, tree.size()?);
 
+    // Occasionally continue the traversal on the cloned tree.
     let tree: &mut T = if rarely(random) { &mut clone } else { tree };
 
     let mut visitor = AssertSizeIntersectVisitor::default();
@@ -1096,6 +1117,7 @@ pub trait BasePointsFormatTestCase:
       tree.move_to_parent()?;
     }
 
+    // Traversal must return to its starting node.
     assert_eq!(
       min_packed_value.as_slice(),
       tree.get_min_packed_value()?.as_ref()
@@ -1122,7 +1144,7 @@ pub trait BasePointsFormatTestCase:
     w.add_document(random, doc)?;
     w.close(random)?;
 
-    // Different field number assigments:
+    // Reverse the field order so the two indexes assign different field numbers.
     let dir2 = new_directory_shared(random)?;
     let w = RandomIndexWriter::new(random, dir2.clone())?;
     let mut doc = Document::new();
@@ -1194,6 +1216,7 @@ pub trait BasePointsFormatTestCase:
     IOUtils::use_or_suppress_result(close_result, dir.close())
   }
 
+  // Exercise merges where some segments lack the point field (LUCENE-7491).
   fn test_merge_missing<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1208,12 +1231,12 @@ pub trait BasePointsFormatTestCase:
       doc.add(IntPoint::new("int", vec![i])?);
       w.add_document(random, doc)?;
     }
-    // index has 1 segment now (with 2 docs) and that segment does have points
+    // The first two documents fill a segment with points for int but none for id.
 
     let mut doc = Document::new();
     doc.add(IntPoint::new("id", vec![0])?);
     w.add_document(random, doc)?;
-    // now we write another segment where the id field does have points:
+    // Merge with a second segment that introduces points for id.
     w.force_merge(random, 1)?;
     w.close(random)?;
     Ok(())

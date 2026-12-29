@@ -693,7 +693,7 @@ fn test_null_collectors() -> Result<()> {
 
 #[test]
 fn test_single_collector() -> Result<()> {
-  // Tests that if a single Collector is input, it is returned (and not MultiCollector).
+  // A single collector is returned in the One variant without a multi-collector wrapper.
   let dc = DummyCollector::new();
   assert!(matches!(wrap(vec![Some(dc)])?, OneOrMultiCollector::One(_)));
   let dc = DummyCollector::new();
@@ -934,6 +934,7 @@ fn test_disables_set_min_score() -> Result<()> {
     multi_collector.get_leaf_collector(&leaves[0], Some(&dummy_weight), &searcher)?;
   let mut scorer = PanicOnMinCompetitiveScoreScorable;
   leaf_collector.set_scorer(&mut scorer)?;
+  // Collection must succeed without sending a minimum score to this scorer.
   leaf_collector.collect(0, &mut scorer)?;
   reader.close()?;
   Ok(())
@@ -967,6 +968,7 @@ fn test_disables_set_min_score_with_early_termination() -> Result<()> {
       multi_collector.get_leaf_collector(&leaves[0], Some(&dummy_weight), &searcher)?;
     let mut scorer = PanicOnMinCompetitiveScoreScorable;
     leaf_collector.set_scorer(&mut scorer)?;
+    // Early termination must not expose the scorer to minimum score updates.
     leaf_collector.collect(0, &mut scorer)?;
   }
   reader.close()?;
@@ -1080,6 +1082,8 @@ fn test_collection_termination() -> Result<()> {
   let mut lc = mc.get_leaf_collector(&leaves[0], Some(&dummy_weight), &searcher)?;
   let mut scorer = Score::new(0.0);
   lc.set_scorer(&mut scorer)?;
+  // Both collectors see the first document. Once the first terminates, the second should continue
+  // alone.
   lc.collect(0, &mut scorer)?;
   assert!(c1_collect_called.get(), "c1's collect should be called");
   assert!(c2_collect_called.get(), "c2's collect should be called");
@@ -1144,6 +1148,7 @@ fn do_test_set_scorer_on_collection_termination(allow_skip_non_competitive: bool
   assert!(c2_set_scorer_called.get());
   c1_set_scorer_called.set(false);
   c2_set_scorer_called.set(false);
+  // After the first collector terminates, scorer changes should reach only the second.
   lc.collect(0, &mut scorer)?;
 
   lc.set_scorer(&mut scorer)?;

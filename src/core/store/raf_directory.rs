@@ -15,4 +15,7 @@
  * limitations under the License.
  */
 
+/// Placeholder for a directory based on a file with a shared seek position.
+/// Such a design serializes concurrent reads on the same file. This marker
+/// does not implement directory operations.
 pub struct RAFDirectory;

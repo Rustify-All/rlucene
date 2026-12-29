@@ -31,6 +31,9 @@ use crate::core::util::packed::packed_writer::PackedWriter;
 use crate::core::util::packed::packed64::Packed64;
 use crate::core::util::packed::packed64_single_block::create;
 
+/// Internal fixed-width compression for arrays of unsigned integer values.
+/// Each entry uses the same number of bits, enough to represent values
+/// between zero and the specified maximum, inclusive.
 pub struct PackedInts;
 impl PackedInts {
   /// At most 700% memory overhead, always select a direct implementation.
@@ -488,9 +491,12 @@ pub fn fastest_format_and_bits(
 ) -> FormatAndBits {
   acceptable_overhead_ratio = CoreHelper::max_f32(PackedInts::COMPACT, acceptable_overhead_ratio);
   acceptable_overhead_ratio = CoreHelper::min_f32(PackedInts::FASTEST, acceptable_overhead_ratio);
+  // Convert the permitted overhead ratio into extra bits per value.
   let acceptable_overhead_per_value = acceptable_overhead_ratio * bits_per_value as f32;
   let max_bits_per_value = bits_per_value + acceptable_overhead_per_value as i32;
 
+  // Byte, half-word and full-word widths are usually faster. Round up only within the
+  // allowed per-value overhead.
   let actual_bits_per_value = if bits_per_value <= 8 && max_bits_per_value >= 8 {
     8
   } else if bits_per_value <= 16 && max_bits_per_value >= 16 {
@@ -824,6 +830,7 @@ where
   }
 }
 
+/// Internal trait for modifying a packed integer array.
 pub trait Mutable: Reader + Display {
   /// Returns the number of bits used to store any given value.
   ///
@@ -908,6 +915,7 @@ pub trait Mutable: Reader + Display {
 #[allow(dead_code)]
 pub struct MutableImpl;
 
+/// A [`Reader`] that returns zero for every entry and stores no bits per value.
 pub struct NullReader {
   value_count: usize,
 }
@@ -952,6 +960,7 @@ impl Reader for NullReader {
     self.value_count
   }
 }
+/// Internal write-once stream of packed integers.
 pub trait Writer {
   /// The format used to serialize values.
   fn get_format(&self) -> &Format;

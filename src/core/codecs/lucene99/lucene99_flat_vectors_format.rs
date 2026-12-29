@@ -75,6 +75,7 @@ pub struct Lucene99FlatVectorsFormat<F> {
   identity: Identity,
 }
 impl<F> Lucene99FlatVectorsFormat<F> {
+  /// Creates the flat vectors format with the supplied vector scorer.
   pub fn new(vectors_scorer: F) -> Self {
     Self {
       vectors_scorer,

@@ -48,12 +48,15 @@ pub struct HnswGraphBuilder<
   const DEFAULT_SEARCHER: bool = true,
   Hook = HnswGraphBuilderDefaults,
 > {
+  // Upper levels allow at most m neighbors per node. Level zero allows twice as many.
   m: usize,
   ml: f64,
   random: SplittableRandom,
   scorer_supplier: S,
   graph_searcher: HnswGraphSearcher<BS, DEFAULT_SEARCHER>,
+  // Keep one entry candidate on levels above the new node.
   entry_candidates: GraphBuilderKnnCollector,
+  // Keep a beam of candidates at levels where the node will acquire neighbors.
   beam_candidates: GraphBuilderKnnCollector,
   beam_entry_points: Vec<usize>,
   level_candidates: smallvec::SmallVec<NeighborArray<false>, 1>,
@@ -66,7 +69,7 @@ pub struct HnswGraphBuilder<
   _bits: PhantomData<B>,
 }
 
-/// Default node insertion, corresponding to Java's base HnswGraphBuilder.
+/// Default node insertion for the HNSW graph builder.
 pub struct HnswGraphBuilderDefaults;
 
 impl<B, S, Hook> HnswGraphBuilder<B, S, FixedBitSet, true, Hook>
@@ -176,6 +179,8 @@ where
       return Err(LuceneError::illegal_argument("beamWidth must be positive"));
     }
 
+    // The scale of the level distribution is fixed by m. When m is one, avoid dividing by
+    // ln(1).
     let ml = if m == 1 { 1.0 } else { 1.0 / (m as f64).ln() };
 
     let random = SplittableRandom::new(seed);
@@ -296,6 +301,7 @@ where
     let mut result = true;
 
     if components.len() > 1 {
+      // Connect the smaller components to the largest component on this level.
       let mut c0_index = 0;
       for index in 1..components.len() {
         if components[index].size > components[c0_index].size {
@@ -305,10 +311,11 @@ where
       let c0 = &components[c0_index];
 
       if c0.start == NO_MORE_DOCS as usize {
-        // the component is already fully connected - no room for new connections
+        // No node in the largest component has room for another link.
         return Ok(false);
       }
-      // try for more connections? We only do one since otherwise they may become full
+      // Keep up to two candidates. Recheck capacity while linking because an earlier link can fill
+      // a neighbor.
       // while linking
       let mut beam = GraphBuilderKnnCollector::new(2)?;
       let mut eps = [c0.start];
@@ -329,7 +336,8 @@ where
         beam.clear();
         eps[0] = c0.start;
         let scorer = self.scorer_supplier.scorer(c.start)?;
-        // find the closest node in the largest component to the lowest-numbered node in
+        // Search from the largest component's entry point for neighbors close to this component's
+        // start node. Only candidates with spare capacity may receive a link.
         // this component that has room to make a connection
         self.graph_searcher.search_level_with_collector(
           &mut beam,
@@ -513,12 +521,9 @@ impl HnswGraphBuilderDefaults {
       selected_candidates,
     )?;
 
-    // Link the selected nodes to the new node, and the new node to the selected
-    // nodes (again applying diversity heuristic)
-    // NOTE: here we're using candidates and mask but not the neighbour array
-    // because once we have added incoming link there will be possibilities
-    // of this node being discovered and neighbour array being modified. So
-    // using local candidates and mask is a safer option.
+    // Add links back to the new node, applying the diversity test at each neighbor. Use the local
+    // candidates and selection mask because the first incoming link makes the new node
+    // discoverable and its neighbor list can then change.
     #[allow(clippy::needless_range_loop)]
     for i in 0..candidates.size() {
       if !selected_candidates[i] {
@@ -571,9 +576,8 @@ impl HnswGraphBuilderDefaults {
         let mut v = scorer_supplier.scorer(c_node)?;
         if Self::diversity_check(c_score, &mut v, &neighbors.nodes()[..neighbors.size()])? {
           mask[i] = true;
-          // here we don't need to lock, because there's no incoming link so no others is
-          // able to discover this node such that no others will modify
-          // this neighbor array as well
+          // The new node has no incoming links yet. The write guard held by with_neighbors_mut
+          // suffices here without the additional per-neighbor lock used for reverse links.
           neighbors.add_in_order(c_node, c_score)?;
         }
       }
@@ -587,6 +591,8 @@ impl HnswGraphBuilderDefaults {
     let candidate_count = candidates.size();
     scratch.clear_with_capacity(candidate_count);
 
+    // Popping the minimum first orders the scratch array from worst to best. Neighbor
+    // selection traverses it in reverse.
     for _ in 0..candidate_count {
       let max_similarity = candidates.minimum_score();
       let node = candidates.pop_node()?;
@@ -621,6 +627,7 @@ impl HnswGraphBuilderDefaults {
   pub(crate) fn get_random_graph_level(ml: f64, random: &mut SplittableRandom) -> usize {
     loop {
       let rand_double = random.next_double();
+      // Draw again on zero because the logarithm requires a positive input.
       if rand_double > 0.0 {
         return (-rand_double.ln() * ml) as usize;
       }
@@ -705,6 +712,8 @@ impl HnswGraphBuilderDefaults {
           .resize_with(level_count, NeighborArray::default);
       }
       let scratch_per_level = &mut builder.level_candidates[..level_count];
+      // Descend the upper levels with k = 1 to find an entry point for the first level to
+      // be linked.
       let candidates = &mut builder.entry_candidates;
       for level in (node_level + 1..=cur_max_level).rev() {
         candidates.clear();
@@ -811,7 +820,6 @@ impl HnswGraphBuilderDefaults {
 }
 
 /// Node insertion behavior supplied by the builder type.
-/// Each implementation corresponds to a Java builder class.
 pub trait HnswGraphBuilderBase<B, S, BS, const DEFAULT_SEARCHER: bool>: Sized
 where
   B: Bits,
@@ -994,8 +1002,6 @@ where
 }
 
 /// Creates the default graph builder with a known graph size.
-///
-/// Corresponds to the Java `HnswGraphBuilder.create` overload that takes `graphSize`.
 pub fn create_with_graph_size<S>(
   scorer_supplier: S,
   m: usize,

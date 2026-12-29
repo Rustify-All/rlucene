@@ -56,6 +56,13 @@ use std::sync::Arc;
 
 /// A generalized version of [`PhraseQuery`](crate::core::search::phrase_query::PhraseQuery), with the possibility of adding
 /// more than one term at the same position that are treated as a disjunction (OR).
+///
+/// For example, to search for `"Microsoft app*"` after lowercase analysis,
+/// use [`MultiPhraseQuery::builder`] and add `microsoft` with [`Builder::add_term`].
+/// Get the field's terms with `LeafReader::terms`, seek to `app` with `seek_ceil`,
+/// and collect terms until the prefix changes or the iterator ends. Add these
+/// alternatives together with [`Builder::add_terms`], then call [`Builder::build`]
+/// to produce the immutable query.
 #[derive(Clone)]
 pub struct MultiPhraseQuery {
   id: Identity,
@@ -82,7 +89,9 @@ impl std::fmt::Debug for MultiPhraseQuery {
 }
 
 impl PartialEq for MultiPhraseQuery {
+  /// Compares slop, the groups of alternatives, and their positions.
   fn eq(&self, other: &Self) -> bool {
+    // Equal term arrays already imply equal fields.
     self.slop == other.slop
       && term_arrays_equals(&self.data.term_arrays, &other.data.term_arrays)
       && self.data.positions == other.data.positions
@@ -92,6 +101,7 @@ impl PartialEq for MultiPhraseQuery {
 impl Eq for MultiPhraseQuery {}
 
 impl Hash for MultiPhraseQuery {
+  /// Hashes the same phrase properties used for equality.
   fn hash<H: Hasher>(&self, state: &mut H) {
     self.slop.hash(state);
     for term_array in self.data.term_arrays.iter() {
@@ -114,18 +124,22 @@ fn term_arrays_equals(a: &[Vec<Term>], b: &[Vec<Term>]) -> bool {
 }
 
 impl MultiPhraseQuery {
+  /// Returns the allowed slop, with the same meaning as `PhraseQuery::get_slop`.
   pub fn get_slop(&self) -> i32 {
     self.slop
   }
 
+  /// Borrows the alternative terms at each position of the phrase.
   pub fn get_term_arrays(&self) -> &Vec<Vec<Term>> {
     &self.data.term_arrays
   }
 
+  /// Borrows the relative positions of the groups of terms.
   pub fn get_positions(&self) -> &Vec<i32> {
     &self.data.positions
   }
 
+  /// Creates a builder for a new phrase.
   pub fn builder() -> Builder {
     Builder::new()
   }
@@ -153,6 +167,7 @@ impl Default for Builder {
 }
 
 impl Builder {
+  /// Starts an empty phrase with zero slop.
   pub fn new() -> Self {
     Builder {
       field: None,
@@ -162,6 +177,7 @@ impl Builder {
     }
   }
 
+  /// Copies the field, term groups, positions, and slop from an existing query.
   pub fn from_query(query: &MultiPhraseQuery) -> Self {
     Builder {
       field: query.data.field.clone(),
@@ -171,6 +187,8 @@ impl Builder {
     }
   }
 
+  /// Sets the phrase slop. Returns an error for negative values.
+  /// See `PhraseQuery::get_slop` for the meaning of slop.
   pub fn set_slop(&mut self, s: i32) -> Result<&mut Self> {
     if s < 0 {
       return Err(LuceneError::illegal_argument(
@@ -181,6 +199,7 @@ impl Builder {
     Ok(self)
   }
 
+  /// Adds one term at the next position in the phrase.
   pub fn add_term<TermInput>(&mut self, term: TermInput) -> Result<&mut Self>
   where
     TermInput: Into<Term>,
@@ -218,6 +237,7 @@ impl Builder {
       let first_term = terms
         .first()
         .ok_or_else(|| LuceneError::array_index_out_of_bounds("Term array must not be empty"))?;
+      // The first term fixes the field for all subsequent alternatives.
       self.field = Some(Arc::from(first_term.field()));
     }
     let field = self
@@ -237,6 +257,7 @@ impl Builder {
     Ok(self)
   }
 
+  /// Builds the configured [`MultiPhraseQuery`].
   pub fn build(self) -> MultiPhraseQuery {
     MultiPhraseQuery {
       id: Identity::new(),
@@ -257,6 +278,7 @@ impl QueryBase for MultiPhraseQuery {
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
+  /// Returns a human-readable representation relative to field `f`.
   fn to_string(&self, f: &str) -> Result<String> {
     let mut buffer = String::new();
     match self.data.field.as_deref() {
@@ -337,6 +359,7 @@ impl QueryBase for MultiPhraseQuery {
         MatchNoDocsQuery::with_reason("empty MultiPhraseQuery").into(),
       ))
     } else if self.data.term_arrays.len() == 1 {
+      // With one position, a disjunction of its alternatives suffices.
       let mut builder = BooleanQueryBuilder::new();
       if self.data.term_arrays[0].len() <= get_max_clause_count() {
         builder
@@ -438,12 +461,14 @@ where
               // Match Vec's doubling when alternatives exceed the position count.
               all_term_stats.reserve_exact(all_term_stats.len());
             }
+            // Gather statistics for each available alternative to compute the phrase's IDF.
             all_term_stats.push(stats);
           }
         }
       }
     }
 
+    // If no terms exist, the similarity scorer will never be needed.
     if all_term_stats.is_empty() {
       Ok(Arc::new(SimScorerType::<SIM>::B(SimScorerImpl)))
     } else {
@@ -476,6 +501,8 @@ where
       None => return Ok(None),
     };
 
+    // TODO: Check for position data earlier when building the weight so failure is reported
+    // sooner.
     if !field_terms.has_positions() {
       return Err(LuceneError::illegal_state(format!(
         "field \"{}\" was indexed without position data; cannot run MultiPhraseQuery (phrase={})",
@@ -484,6 +511,7 @@ where
       )));
     }
 
+    // Seek the same dictionary cursor to every alternative on this leaf.
     let mut te = field_terms.iterator()?;
     let mut total_match_cost: f32 = 0.0;
 
@@ -544,6 +572,8 @@ where
     }
 
     let v = if self.query.slop == 0 {
+      // Order by phrase position, with term count and terms breaking ties. The conjunction
+      // chooses its lead by iterator cost.
       postings_freqs.sort();
       PhraseMatcherEnum::Exact(ExactPhraseMatcher::new(
         postings_freqs,
@@ -572,13 +602,17 @@ where
   }
 }
 
-/// Takes the logical union of multiple PostingsEnum iterators.
+/// Takes the logical union of multiple `PostingsEnum` iterators.
 ///
-/// Note: positions are merged during freq()
+/// Calling `freq` merges the positions for the current document.
 pub struct UnionPostingsEnum<P> {
+  /// Indices of the sub-iterators, ordered by document ID.
   docs_queue: PriorityQueue<usize, DocsQueueCmp<P>>,
+  /// Sum of the costs of all sub-iterators.
   cost: i64,
+  /// Positions in increasing order for the current document.
   pos_queue: PositionsQueue,
+  /// Document whose positions are in `pos_queue`.
   pos_queue_doc: i32,
   #[cfg(debug_assertions)]
   initial_docs_queue_size: usize,
@@ -734,6 +768,7 @@ where
     Ok(self.pos_queue.next())
   }
 
+  // This union exposes positions only. Both offsets are unavailable and there is no payload.
   fn start_offset(&self) -> Result<i32> {
     Ok(-1)
   }
@@ -747,7 +782,9 @@ where
   }
 }
 
+/// Orders a disjunction of postings by document ID.
 struct DocsQueueCmp<P> {
+  /// Unordered postings referenced by the indices in the queue.
   subs: Box<[P]>,
 }
 impl<P> DocsQueueCmp<P> {
@@ -831,7 +868,8 @@ impl Compare<PostingsAndPosition> for PosQueueCmp {
   }
 }
 
-/// Slower version of UnionPostingsEnum that delegates offsets and positions.
+/// Slower version of [`UnionPostingsEnum`] for use with `MatchesIterator`.
+/// It delegates position, offset, and payload access to the matching postings.
 pub struct UnionFullPostingsEnum<P> {
   base: UnionPostingsEnum<P>,
   freq: i32,

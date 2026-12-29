@@ -44,6 +44,7 @@ pub static FIELD_1_TEXT: &str = "field one text";
 pub static TEXT_FIELD_1_KEY: &str = "textField1";
 
 pub static FIELD_2_TEXT: &str = "field field field two text";
+// The frequencies follow lexicographic term order, field, text, then two.
 pub static FIELD_2_FREQS: [i32; 3] = [3, 1, 1];
 pub static TEXT_FIELD_2_KEY: &str = "textField2";
 
@@ -149,6 +150,7 @@ pub static LAZY_FIELD_TEXT: &str = "These are some field bytes";
 
 pub static LARGE_LAZY_FIELD_KEY: &str = "largeLazyField";
 
+// Build the large field value only when it is first needed.
 pub static LARGE_LAZY_FIELD_TEXT: LazyLock<String> = LazyLock::new(|| {
   let mut s = String::with_capacity(10000 * 55);
   for _ in 0..10000 {
@@ -157,10 +159,12 @@ pub static LARGE_LAZY_FIELD_TEXT: LazyLock<String> = LazyLock::new(|| {
   s
 });
 
+// Unicode field fixtures for issue 509.
 pub static FIELD_UTF1_TEXT: &str = "field one 一text";
 pub static TEXT_FIELD_UTF1_KEY: &str = "textField1Utf8";
 
 pub static FIELD_UTF2_TEXT: &str = "field field field 一two text";
+// The sorted terms here are field, text, then 一two.
 #[allow(dead_code)]
 pub static FIELD_UTF2_FREQS: [i32; 3] = [3, 1, 1];
 pub static TEXT_FIELD_UTF2_KEY: &str = "textField2Utf8";
@@ -213,6 +217,7 @@ pub static NAME_VALUES: LazyLock<HashMap<String, NameValue>> = LazyLock::new(|| 
 
   m
 });
+// Keep field constructors in fixture order.
 pub static FIELDS: LazyLock<Vec<fn() -> Fields>> = LazyLock::new(|| {
   vec![
     || Field::new(TEXT_FIELD_1_KEY, FIELD_1_TEXT, CUSTOM_TYPE.clone()).into(),
@@ -263,11 +268,13 @@ pub static FIELDS: LazyLock<Vec<fn() -> Fields>> = LazyLock::new(|| {
       .into()
     },
     || Field::new(LAZY_FIELD_KEY, LAZY_FIELD_TEXT, CUSTOM_TYPE.clone()).into(),
+    // The lazily constructed binary field occupies the penultimate slot.
     || {
       StoredField::from_binary(LAZY_FIELD_BINARY_KEY, LAZY_FIELD_BINARY_BYTES.clone())
         .expect("should not fail")
         .into()
     },
+    // Keep the large lazy field last.
     || {
       Field::new(
         LARGE_LAZY_FIELD_KEY,

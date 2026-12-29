@@ -52,10 +52,8 @@ impl TopScoreDocCollectorManager {
   /// - A value of `i32::MAX` will make the hit count accurate, but will also likely make query
   ///   processing slower.
   ///
-  ///
-  /// **NOTE:**
-  /// The instances returned by this method pre-allocate a full array of length `num_hits`,
-  /// and fill the array with sentinel objects.
+  /// Each collector preallocates a queue of `num_hits` entries and fills
+  /// it with sentinel hits.
   ///
   /// # Parameters
   /// - `num_hits`: the number of results to collect.
@@ -111,10 +109,8 @@ impl TopScoreDocCollectorManager {
   /// - A value of `i32::MAX` will make the hit count accurate,
   ///   but will also likely make query processing slower.
   ///
-  ///
-  /// **NOTE:**
-  /// The instances returned by this method pre-allocate a full array of length `num_hits`
-  /// and fill the array with sentinel objects.
+  /// Each collector preallocates a queue of `num_hits` entries and fills
+  /// it with sentinel hits.
   ///
   /// # Parameters
   /// - `num_hits`: the number of results to collect.

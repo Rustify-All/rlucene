@@ -38,7 +38,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 /// Handles reading a block KD-tree in byte-slice space previously written with
-/// `BKDWriter`
+/// `BKDWriter`.
 pub struct BKDReader<I>
 where
   I: IndexInput,
@@ -56,8 +56,9 @@ where
   pub(crate) min_leaf_block_fp: i64,
   pub(crate) index_start_pointer: usize,
   num_index_bytes: usize,
+  // Legacy indexes may use a balanced tree that distributes points across all leaves.
   pub(crate) is_tree_balanced: bool,
-  /// index_in,data_in are the same instance
+  /// Whether the index and data share the same input.
   #[cfg(test)]
   pub same_in: bool,
 }
@@ -65,10 +66,12 @@ impl<I: IndexInput> BKDReader<I>
 where
   I: IndexInput,
 {
-  /// Caller must pre-seek the provided [`IndexInput`] to the index location
-  /// that `BKDWriter::finish()` returned. BKD tree is always stored off-heap.
+  /// Reads the metadata for a tree previously written by `BKDWriter`. Position
+  /// `meta_in` at the tree header. For older formats without a separate
+  /// metadata file, also position `index_in` at the packed index.
   ///
-  /// Retains a cloned index view so the returned reader can create point trees.
+  /// The packed tree stays in the input and is read as needed. The reader
+  /// retains a cloned index view so it can create independent point trees.
   pub fn new<I1>(meta_in: &mut I1, index_in: &mut I, data_in: Arc<Mutex<I>>) -> Result<Self>
   where
     I1: IndexInput,
@@ -177,6 +180,7 @@ where
   }
   pub(crate) fn init_index_in(&mut self, index_in: Arc<I>) -> Result<()> {
     self.index_in = Some(index_in);
+    // A single leaf has the same size in either layout. Treat it as unbalanced.
     self.is_tree_balanced = self.num_leaves != 1 && self.is_tree_balanced()?;
     Ok(())
   }
@@ -196,7 +200,7 @@ where
       return Ok(false);
     }
     if self.config.num_dims > 1 {
-      // High dimensional tree in pre-8.6 indices are balanced.
+      // Multidimensional trees written before Lucene 8.6 are balanced.
       debug_assert!((1 << MathUtil::log(self.num_leaves as i64, 2)?) == self.num_leaves);
       return Ok(true);
     }
@@ -206,10 +210,11 @@ where
       return Ok(false);
     }
 
-    // Count of the last node for unbalanced trees.
+    // For the unbalanced layout this remainder counts points in a partial last leaf. A full leaf
+    // gives zero.
     let last_leaf_node_point_count = self.point_count % self.config.max_points_in_leaf_node;
 
-    // Navigate to last node.
+    // For a full last level the layout test depends on the last leaf count.
     let mut point_tree = self.get_point_tree()?;
     while point_tree.move_to_sibling()? {}
     while point_tree.move_to_child()? {}
@@ -300,12 +305,17 @@ where
 
 #[derive(Clone, Default)]
 struct BKDLevelState {
+  // File pointer to the leftmost leaf block below this node.
   leaf_block_fp: usize,
+  // Index position immediately after the node data, where the left child starts.
   read_node_data: usize,
+  // Index position of the right child.
   right_node: usize,
+  // Byte offset of the split dimension in a packed index value.
   dimension: usize,
-  // Keep bounds for narrow dimensions in the level itself.
+  // Packed split values at this level. Keep narrow values inline.
   split_values: smallvec::SmallVec<u8, 16>,
+  // Previous bound of the split dimension, restored on ascent.
   saved_bound: smallvec::SmallVec<u8, 16>,
 }
 
@@ -317,7 +327,7 @@ pub struct BKDPointTree<I: IndexInput> {
   /// Level is 1-based so that we can do `level - 1` without checking each
   /// time.
   level: usize,
-  /// Used to read the packed tree off-heap.
+  /// Reads the packed tree directly from the index input.
   inner_nodes: I::IndexInput,
   /// Independent leaf cursor for this tree. Temporary Arc clones let traversal
   /// borrow the cursor while updating the rest of the tree.
@@ -325,7 +335,8 @@ pub struct BKDPointTree<I: IndexInput> {
   /// Node positions and bounds at each level, including the leaf sentinel level.
   levels: Box<[BKDLevelState]>,
   // Each level uses one bit per indexed dimension (at most eight).
-  // The bit is set when that dimension last split toward the left child.
+  // A set bit means the last split on that dimension took the left branch,
+  // so the next delta is negative relative to that split value.
   // floor(log2(num_leaves)) + 2 fits in i32::BITS for a positive i32 leaf count.
   negative_deltas: [u8; i32::BITS as usize],
   /// Minimum then maximum value of the current node, each packed_index_bytes_length bytes.
@@ -346,7 +357,7 @@ pub struct BKDPointTree<I: IndexInput> {
   scratch_packed_values: Box<[u8]>,
   common_prefix_lengths: Box<[usize]>,
   scratch_iterator: BKDReaderDocIDSetIterator,
-  /// If true, the tree is balanced; otherwise, it is unbalanced.
+  /// True for the legacy balanced layout.
   is_tree_balanced: bool,
 }
 
@@ -389,6 +400,7 @@ where
     )?;
     tree.levels[0].split_values =
       smallvec::SmallVec::from_iter(std::iter::repeat_n(0, packed_index_bytes_len));
+    // Decode the root relative to the zeroed split values at level zero.
     tree.read_node_data(false)?;
     Ok(tree)
   }
@@ -409,8 +421,10 @@ where
     common_prefix_lengths: Vec<usize>,
     is_tree_balanced: bool,
   ) -> Result<Self> {
-    // stack arrays that keep information at different levels
+    // Allocate traversal state for each level of the tree.
     let tree_depth = Self::get_tree_depth(num_leaves)? as usize;
+    // In an unbalanced tree only the last leaf may be short. Its ID and point
+    // count let us compute exact subtree sizes without reading the leaves.
     let right_most_leaf_node = (1 << (tree_depth - 1)) - 1;
     let last_leaf_node_point_count = point_count % config.max_points_in_leaf_node;
     let last_leaf_node_point_count = if last_leaf_node_point_count == 0 {
@@ -437,8 +451,8 @@ where
       point_count,
       right_most_leaf_node,
       last_leaf_node_point_count,
-      // scratch objects, reused between clones so NN search are not
-      // creating those objects in every clone.
+      // Accept scratch state from the caller so nearest-neighbor searches can
+      // clone it along with the point tree.
       scratch_iterator,
       common_prefix_lengths: common_prefix_lengths.into_boxed_slice(),
       scratch_packed_values: scratch_packed_values.into_boxed_slice(),
@@ -549,6 +563,7 @@ where
     self.level -= 1;
   }
 
+  // Restore the upper bound after the left child or the lower bound after the right.
   fn pop_bounds(&mut self, is_left: bool) {
     let level = self.level;
     let split_dim_pos = self.levels[level].dimension;
@@ -595,7 +610,8 @@ where
     left_most_leaf_node: i32,
     right_most_leaf_node: i32,
   ) -> Result<usize> {
-    // number of points that need to be distributed between leaves, one per
+    // The gap between full capacity and the actual point count equals the number of leaves that
+    // are short by one point.
     // leaf
     let extra_points: i32 = (self.config.max_points_in_leaf_node * self.leaf_node_offset as usize
       - self.point_count)
@@ -606,12 +622,12 @@ where
       "point excess should be lower than leafNodeOffset"
     );
 
-    // offset where we stop adding one point to the leaves
+    // Positions below this cutoff get a full leaf. Each remaining position gets one fewer point.
     let node_offset = self.leaf_node_offset - extra_points;
     let mut count = 0;
 
     for node in left_most_leaf_node..=right_most_leaf_node {
-      // The node's balanced position determines whether it gets an extra point.
+      // Evaluate the cutoff in balanced-tree order, not in physical leaf order.
       if Self::balance_tree_node_position(
         0,
         self.leaf_node_offset,
@@ -657,7 +673,7 @@ where
     }
 
     if self.is_leaf_node() {
-      // Leaf node
+      // At a fully matched leaf we only need the document IDs.
       let leaf_fp = self.get_leaf_block_fp()?;
       leaf_nodes.seek(leaf_fp)?;
       // How many points are stored in this leaf cell:
@@ -684,6 +700,7 @@ where
   {
     if self.is_leaf_node() {
       let leaf_fp = self.get_leaf_block_fp()?;
+      // Scan and filter all points in this leaf block.
       self.visit_doc_values(visitor, leaf_fp, leaf_node)?;
     } else {
       self.push_left()?;
@@ -714,6 +731,7 @@ where
 
   fn read_doc_ids(&mut self, block_fp: usize, index_input: &mut I) -> Result<usize> {
     index_input.seek(block_fp)?;
+    // The block starts with the point count followed by that many document IDs.
     let count = index_input.read_vint()?.try_convert()?;
     self.scratch_iterator.doc_ids_writer.read_ints(
       index_input,
@@ -723,6 +741,7 @@ where
     Ok(count)
   }
 
+  // Count leaves recursively to check the arithmetic used by `size` in debug builds.
   fn get_num_leaves_slow(&self, node: i32) -> i32 {
     if node >= 2 * self.leaf_node_offset {
       0
@@ -785,6 +804,8 @@ where
       let prefix = code % (1 + bytes_per_dim);
       let suffix = bytes_per_dim - prefix;
 
+      // With many duplicate points a split can repeat the previous value in
+      // this dimension. A full prefix leaves no suffix to decode in that case.
       if suffix > 0 {
         let mut first_diff_byte_delta = (code / (1 + bytes_per_dim)) as i32;
         if signs & (1u8 << split_dim) != 0 {
@@ -820,6 +841,8 @@ where
   ///   `log2(num_leaves)` computes the floor of the logarithm. For example,
   ///   with 5 leaves, you need a tree of depth 4.
   fn get_tree_depth(num_leaves: i32) -> Result<i32> {
+    // This is an upper bound. Counting the root and allowing for rounding leaves one spare
+    // level when the leaf count is an exact power of two.
     Ok(MathUtil::log(num_leaves as i64, 2)? + 2)
   }
   fn visit_doc_values_no_cardinality<V>(
@@ -836,6 +859,8 @@ where
 
     self.read_common_prefixes(leaf_node)?;
 
+    // The adjusted box stores only suffixes. Both bounds need the common
+    // prefixes before `read_min_max` can complete the values.
     if self.config.num_index_dims > 1 && self.version >= VERSION_LEAF_STORES_BOUNDS {
       self.scratch_packed_values.copy_within(
         ..packed_index_bytes_length,
@@ -904,6 +929,7 @@ where
       visitor.grow(count)?;
       self.visit_unique_raw_doc_values(count, visitor)?;
     } else {
+      // Copy the common prefixes into both bounds before reading the leaf box.
       if self.config.num_index_dims != 1 {
         self
           .scratch_packed_values
@@ -979,7 +1005,7 @@ where
     Ok(())
   }
 
-  // read cardinality and point
+  // Read each distinct point once along with the number of documents that share it.
   fn visit_sparse_raw_doc_values<V>(
     &mut self,
     count: usize,
@@ -1152,6 +1178,8 @@ where
 
     let level = self.level;
 
+    // The current node becomes the root of the clone. Copy its position and
+    // split information so the clone can descend without revisiting ancestors.
     index.levels[level].leaf_block_fp = self.levels[level].leaf_block_fp;
 
     if !self.is_leaf_node() {

@@ -163,7 +163,7 @@ impl<AV> Clone for IntsRef<AV>
 where
   AV: Clone,
 {
-  /// Clones this instance and its backing container.
+  /// Clones the view and its backing container.
   ///
   /// Whether the underlying ints are copied or shared is determined by
   /// `AV::clone` (for example, `Vec` copies while `Arc` shares).

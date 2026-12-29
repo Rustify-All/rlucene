@@ -26,6 +26,7 @@ use crate::core::util::{
   NaturalOrder, Sorter, ToInt,
 };
 
+/// Internal utilities for resizing, copying, comparing and sorting arrays.
 pub struct ArrayUtil;
 impl ArrayUtil {
   /// Maximum number of elements supported by Lucene's array-oriented APIs.
@@ -33,6 +34,8 @@ impl ArrayUtil {
   /// The element-count limit is `i32::MAX`; [`oversize`](Self::oversize) separately
   /// enforces Rust's allocation-size limit.
   pub const MAX_ARRAY_LENGTH: usize = i32::MAX as usize;
+  // The integer parsing routines below are adapted from Apache Harmony’s Integer
+  // implementation (classlib, modules/luni).
   const MIN_RADIX: i32 = 2;
   const MAX_RADIX: i32 = 36;
   /// Parses part of a character slice into an `i32` using decimal digits.
@@ -144,6 +147,8 @@ impl ArrayUtil {
       return Ok(0);
     }
 
+    // Limit the element count before growth so that the allocation in bytes also fits in
+    // isize.
     let max_array_length = (isize::MAX as usize)
       .checked_div(bytes_per_element)
       .map(|v| Self::MAX_ARRAY_LENGTH.min(v))
@@ -166,6 +171,7 @@ impl ArrayUtil {
       extra = 3;
     }
 
+    // Clamp at the allocation limit if the growth step overflows or overshoots it.
     Ok(
       min_target_size
         .checked_add(extra)
@@ -240,8 +246,7 @@ impl ArrayUtil {
     }
     Ok(())
   }
-  /// Returns the hash of chars in the range from `start` (inclusive) to `end`
-  /// (inclusive).
+  /// Hashes the characters in `array[start..end]` in reverse order.
   pub fn hash_code(array: &[char], start: usize, end: usize) -> i32 {
     let mut code: i32 = 0;
     for i in (start..end).rev() {
@@ -365,6 +370,7 @@ impl ArrayUtil {
   {
     Self::copy_of_sub_array(array, 0, array.len())
   }
+  /// Clones the elements in the half-open range `from..to` into a new vector.
   pub fn copy_of_sub_array<T>(array: &[T], from: usize, to: usize) -> Vec<T>
   where
     T: Clone,

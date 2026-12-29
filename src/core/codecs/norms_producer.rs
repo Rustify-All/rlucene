@@ -45,9 +45,8 @@ pub trait NormsProducer: CloseableRef {
   ///
   /// This instance may only be used from the thread that acquires it.
   ///
-  /// By default, this method returns `None`, which indicates that no new
-  /// `NormsProducerEnum` is required for merging, and the current instance
-  /// should be used directly during merge operations.
+  /// The default, `Ok(None)`, tells the caller to use the current producer
+  /// directly for the merge.
   fn get_merge_instance(&self) -> Result<Option<Self::MergeInstance>>
   where
     Self: Sized,

@@ -77,6 +77,8 @@ use std::sync::Arc;
 pub(crate) const BOOLEAN_REWRITE_TERM_COUNT_THRESHOLD: usize = 16;
 
 /// Shared state and operations of the standard and blended constant-score rewrites.
+///
+/// This internal implementation is not an extension point for custom queries.
 #[derive(Clone)]
 pub struct AbstractMultiTermQueryConstantScoreWrapper {
   pub(super) query: MultiTermQuerySet,
@@ -101,6 +103,7 @@ impl Accountable for AbstractMultiTermQueryConstantScoreWrapper {
 
 impl AbstractMultiTermQueryConstantScoreWrapper {
   pub(super) fn to_string(&self, field: &str) -> Result<String> {
+    // Display the wrapped multi-term query without introducing a separate filter boost.
     self.query.to_string(field)
   }
 }
@@ -120,10 +123,12 @@ impl Hash for AbstractMultiTermQueryConstantScoreWrapper {
 }
 
 impl AbstractMultiTermQueryConstantScoreWrapper {
+  /// Borrows the wrapped multi-term query.
   pub(super) fn get_query(&self) -> &MultiTermQuerySet {
     &self.query
   }
 
+  /// Returns the field searched by the wrapped query.
   pub(super) fn get_field(&self) -> &str {
     self.query.get_field()
   }
@@ -411,7 +416,7 @@ macro_rules! impl_rewriting_weight {
           Self::collect_terms(field_doc_count, &mut terms_enum, &mut collected_terms)?;
 
         let cost = if collect_result {
-          // Return a null supplier if no query terms were in the segment.
+          // Return None if no query terms were present in the segment.
           if collected_terms.is_empty() {
             return Ok(None);
           }
@@ -591,7 +596,7 @@ impl<T, TE, Q, R> ScorerSupplierImpl<T, TE, Q, R> {
     }
   }
 
-  // The Java supplier delays both rewrite paths until get() or bulkScorer().
+  // Defer both rewrite paths until get() or bulk_scorer() requests a scorer.
   fn weight_or_iterator<IRC, SIM>(
     &mut self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
@@ -670,7 +675,7 @@ where
         RewritingWeight::<Q, R>::scorer_for_iterator(iter, self.score_mode, self.score),
       )),
     };
-    // A non-null supplier must return a scorer even if the rewrite finds no hits.
+    // A supplier must return a scorer even if the rewrite finds no hits.
     Ok(scorer.unwrap_or_else(|| ScorerEnum3::A(empty_scorer(self.score_mode, self.score))))
   }
 

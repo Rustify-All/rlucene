@@ -30,9 +30,14 @@ impl BaseSimilarityTestCase for TestBM25Similarity {
   where
     R: Rng + ?Sized,
   {
+    // Exercise term-frequency saturation at the minimum, the smallest
+    // positive f32, the test maximum, and a random value below that maximum.
     let k1: f32 = match random.random_range(0..4) {
       0 => 0.0,
       1 => BitUtil::F32_MIN_VALUE,
+      // The conservative bound for a single term's score is
+      // 43.262806 * (k1 + 1) * boost. Limit the test range to keep this
+      // manageable. BM25 itself does not impose this upper limit on k1.
       2 => i32::MAX as f32,
       _ => {
         let r: f32 = random.random();
@@ -40,6 +45,8 @@ impl BaseSimilarityTestCase for TestBM25Similarity {
       },
     };
 
+    // Length normalization ranges from 0 to 1 inclusive. Exercise both
+    // endpoints, the smallest positive f32, and a random value in [0, 1).
     let b: f32 = match random.random_range(0..4) {
       0 => 0.0,
       1 => BitUtil::F32_MIN_VALUE,

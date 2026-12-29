@@ -283,7 +283,7 @@ fn test_nested_near_query() -> Result<()> {
 
 #[test]
 fn test_span_containing_query() -> Result<()> {
-  // twenty WITHIN ((one OR hundred) NEAR two)~2
+  // Match the ordered near span (one OR hundred) ... two with slop 2 when it contains "twenty".
   let either = SpanOrQuery::new([
     SpanTermQuery::new(Term::from_text("field", "one")).into(),
     SpanTermQuery::new(Term::from_text("field", "hundred")).into(),
@@ -479,6 +479,7 @@ impl TestPayloadScoreQuery {
     let mut config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
     config.set_merge_policy(NoMergePolicy::default());
     let writer = RandomIndexWriter::with_config(&mut random, directory, config);
+    // Leave writer diagnostics disabled.
 
     let mut field_to_type = HashMap::new();
     for i in 0..300 {

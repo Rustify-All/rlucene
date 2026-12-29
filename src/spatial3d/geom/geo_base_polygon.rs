@@ -18,4 +18,6 @@ use crate::spatial3d::geom::geo_base_area_shape::GeoBaseAreaShape;
 use crate::spatial3d::geom::geo_polygon::GeoPolygon;
 
 /// Polygons that share the area relationship and outside distance calculations.
+///
+/// This is an internal implementation detail of Geo3D.
 pub trait GeoBasePolygon: GeoBaseAreaShape + GeoPolygon {}

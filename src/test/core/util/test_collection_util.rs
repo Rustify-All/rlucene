@@ -47,6 +47,7 @@ fn test_intro_sort() -> Result<()> {
     CollectionUtil::intro_sort_with_comparator(&mut list1, ReverseOrder::new())?;
     list2.sort_by(|a, b| b.cmp(a));
     assert_eq!(list1, list2);
+    // Feed the descending result back to introsort to exercise fully reversed input.
     CollectionUtil::intro_sort(&mut list1)?;
     list2.sort();
     assert_eq!(list1, list2);
@@ -71,6 +72,7 @@ fn test_tim_sort() -> Result<()> {
     list2.sort_by(|a, b| b.cmp(a));
     assert_eq!(list1, list2);
 
+    // Run TimSort in natural order on the reverse-sorted sequence.
     CollectionUtil::tim_sort(&mut list1)?;
     list2.sort();
     assert_eq!(list1, list2);
@@ -80,6 +82,7 @@ fn test_tim_sort() -> Result<()> {
 }
 #[test]
 fn test_empty_list_sort() -> Result<()> {
+  // LUCENE-2989. Every sorting entry point should accept an empty input.
   let mut vec: Vec<i32> = Vec::new();
   CollectionUtil::intro_sort(&mut vec)?;
   CollectionUtil::tim_sort(&mut vec)?;
@@ -88,6 +91,7 @@ fn test_empty_list_sort() -> Result<()> {
 
   use std::collections::VecDeque;
 
+  // Repeat the empty case with input collected from a deque.
   let list: VecDeque<i32> = VecDeque::new();
   let mut vec2: Vec<i32> = list.into_iter().collect();
   CollectionUtil::intro_sort(&mut vec2)?;
@@ -100,6 +104,7 @@ fn test_empty_list_sort() -> Result<()> {
 
 #[test]
 fn test_one_element_list_sort() -> Result<()> {
+  // A single element should also need no comparisons or swaps.
   let mut list = Vec::new();
   list.push(1);
   CollectionUtil::intro_sort(&mut list)?;

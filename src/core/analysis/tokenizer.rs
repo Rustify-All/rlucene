@@ -20,6 +20,9 @@ use crate::core::util::attribute_source::Attributes;
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 /// A [`Tokenizer`] is a [`TokenStream`] whose input is a [`ReaderEnum`].
+///
+/// Implement [`TokenStream::increment_token`] and clear the attributes before
+/// setting the values for each token.
 pub trait Tokenizer: TokenStream {
   fn get_tokenizer_base_mut(&mut self) -> &mut TokenizerBase<Self::Attrs>;
   fn get_tokenizer_base(&self) -> &TokenizerBase<Self::Attrs>;
@@ -27,6 +30,7 @@ pub trait Tokenizer: TokenStream {
   ///
   /// Delegates to [`ReaderEnum::correct_offset`], which returns `current_off`
   /// unchanged for an unfiltered reader.
+  /// Maps an offset seen in the output back to the original input.
   fn correct_offset(&self, current_off: i32) -> i32 {
     let base = self.get_tokenizer_base();
     base.input.correct_offset(current_off)
@@ -41,6 +45,8 @@ pub struct TokenizerBase<A: TokenStreamAttributes = Attributes> {
   pub(crate) token_stream_base: TokenStreamBase<A>,
 }
 impl<A: TokenStreamAttributes> TokenizerBase<A> {
+  /// Constructs a tokenizer base with the supplied attributes and no input.
+  /// Supply a reader through [`TokenStream::set_reader`] before resetting it.
   pub fn new(att: A) -> Self {
     Self {
       input_pending: ReaderEnum::IllegalState(IllegalStateReader),
@@ -58,8 +64,10 @@ impl<A: TokenStreamAttributes> Drop for TokenizerBase<A> {
 
 impl<A: TokenStreamAttributes> Closeable for TokenizerBase<A> {
   /// Releases resources associated with this stream.
+  /// Tokenizer implementations must also call this method to close the input reader.
   fn close(&mut self) -> Result<()> {
     self.input.close()?;
+    // LUCENE-2387. Release both readers after close so their storage can be reclaimed.
     self.input = ReaderEnum::IllegalState(IllegalStateReader);
     self.input_pending = ReaderEnum::IllegalState(IllegalStateReader);
     Ok(())
@@ -88,6 +96,8 @@ impl<A: TokenStreamAttributes> TokenStream for TokenizerBase<A> {
     &mut self.token_stream_base.att
   }
 
+  /// Stages a new reader for the next reset. An analyzer typically uses this
+  /// to reuse a tokenizer after its previous input has been closed.
   fn set_reader(&mut self, input: ReaderEnum) -> Result<()> {
     if !matches!(self.input, ReaderEnum::IllegalState(_)) {
       return Err(LuceneError::illegal_state(

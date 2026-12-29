@@ -20,10 +20,11 @@ use crate::core::util::error::lucene_error::{LuceneErrorKind, Result};
 use crate::test_framework::f64_equals;
 use std::fmt::Write as _;
 
+/// Simple WKT parsing tests.
 #[allow(dead_code)] // for quick search
 struct TestSimpleWKTShapeParsing;
 
-// Test simple Point.
+/// Test simple Point.
 #[test]
 fn test_point() -> Result<()> {
   let mut b = String::new();
@@ -38,7 +39,7 @@ fn test_point() -> Result<()> {
   Ok(())
 }
 
-// Test POINT EMPTY returns null.
+/// Test POINT EMPTY returns `None`.
 #[test]
 fn test_empty_point() -> Result<()> {
   let mut b = String::new();
@@ -54,7 +55,7 @@ fn test_empty_point() -> Result<()> {
   Ok(())
 }
 
-// Test simple MULTIPOINT.
+/// Test simple MULTIPOINT.
 #[test]
 fn test_multi_point() -> Result<()> {
   let mut b = String::new();
@@ -78,7 +79,7 @@ fn test_multi_point() -> Result<()> {
   Ok(())
 }
 
-// Test MULTIPOINT EMPTY returns null.
+/// Test MULTIPOINT EMPTY returns `None`.
 #[test]
 fn test_empty_multi_point() -> Result<()> {
   let mut b = String::new();
@@ -94,7 +95,7 @@ fn test_empty_multi_point() -> Result<()> {
   Ok(())
 }
 
-// Test simple LINESTRING.
+/// Test simple LINESTRING.
 #[test]
 fn test_line() -> Result<()> {
   let mut b = String::new();
@@ -118,7 +119,7 @@ fn test_line() -> Result<()> {
   Ok(())
 }
 
-// Test empty LINESTRING.
+/// Test empty LINESTRING.
 #[test]
 fn test_empty_line() -> Result<()> {
   let mut b = String::new();
@@ -134,7 +135,7 @@ fn test_empty_line() -> Result<()> {
   Ok(())
 }
 
-// Test simple MULTILINESTRING.
+/// Test simple MULTILINESTRING.
 #[test]
 fn test_multi_line() -> Result<()> {
   let mut b = String::new();
@@ -153,7 +154,7 @@ fn test_multi_line() -> Result<()> {
   Ok(())
 }
 
-// Test empty MULTILINESTRING.
+/// Test empty MULTILINESTRING.
 #[test]
 fn test_empty_multi_line() -> Result<()> {
   let mut b = String::new();
@@ -169,7 +170,7 @@ fn test_empty_multi_line() -> Result<()> {
   Ok(())
 }
 
-// Test simple polygon POLYGON((100.0 0.0, 101.0 0.0, 101.0 1.0, 100.0 1.0, 100.0 0.0)).
+/// Test simple polygon POLYGON((100.0 0.0, 101.0 0.0, 101.0 1.0, 100.0 1.0, 100.0 0.0)).
 #[test]
 fn test_polygon() -> Result<()> {
   let mut b = String::new();
@@ -194,7 +195,7 @@ fn test_polygon() -> Result<()> {
   Ok(())
 }
 
-// Test polygon with hole.
+/// Test polygon with hole.
 #[test]
 fn test_polygon_with_hole() -> Result<()> {
   let mut b = String::new();
@@ -224,7 +225,7 @@ fn test_polygon_with_hole() -> Result<()> {
   Ok(())
 }
 
-// Test MultiPolygon returns a Polygon array.
+/// Test MultiPolygon returns a vector of polygons.
 #[test]
 fn test_multi_polygon() -> Result<()> {
   let mut b = String::new();
@@ -259,7 +260,7 @@ fn test_multi_polygon() -> Result<()> {
   Ok(())
 }
 
-// Polygon must be closed.
+/// Polygon must be closed.
 #[test]
 fn test_polygon_not_closed() {
   let mut b = String::new();
@@ -283,7 +284,7 @@ fn test_polygon_not_closed() {
   );
 }
 
-// Test simple ENVELOPE (minLon, maxLon, maxLat, minLat).
+/// Test simple `ENVELOPE(min_lon, max_lon, max_lat, min_lat)`.
 #[test]
 fn test_envelope() -> Result<()> {
   let mut b = String::new();
@@ -300,7 +301,7 @@ fn test_envelope() -> Result<()> {
   Ok(())
 }
 
-// Test simple geometry collection.
+/// Test simple geometry collection.
 #[test]
 fn test_geometry_collection() -> Result<()> {
   let mut b = String::new();

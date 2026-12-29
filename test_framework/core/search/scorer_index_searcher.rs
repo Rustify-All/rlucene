@@ -87,9 +87,8 @@ where
       ));
     }
     let ctx = &searcher.get_leaf_contexts()?[ctx_ord];
-    // we force the use of Scorer (not BulkScorer) to make sure
-    // that the scorer passed to `LeafCollector::set_scorer` supports
-    // `Scorer::get_children`.
+    // Iterate the scorer directly so LeafCollector::set_scorer receives the
+    // scorer whose children can be inspected through Scorable::get_children.
     let Some(mut scorer) = weight.scorer(ctx, searcher)? else {
       return Ok(());
     };

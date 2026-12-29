@@ -79,7 +79,7 @@ where
     src: &FieldInfos,
     filtered_names: &Arc<HashSet<String>>,
   ) -> Result<Arc<FieldInfos>> {
-    // Copy all the input FieldInfo objects since the field numbering must be kept consistent
+    // Copy all input field metadata to keep the field numbering consistent
     let mut field_infos = FieldInfos::new(src.iter().cloned().collect())?;
 
     let mut has_vectors = false;

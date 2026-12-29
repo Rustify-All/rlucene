@@ -14,4 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+/// Placeholder for Lucene's experimental simplified ranking API.
+///
+/// This unit struct has no scoring behavior. Implement
+/// [`Similarity`](super::similarities::Similarity) and its associated
+/// [`SimScorer`](super::similarities::SimScorer) to define a ranking model.
 pub struct SimilarityBase;

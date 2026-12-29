@@ -35,6 +35,7 @@ use crate::test_framework::core::util::test_util::TestUtil;
 #[allow(dead_code)] // for quick search
 pub struct TestDirectPacked;
 
+/// Checks a basic round trip through the direct packed writer and reader.
 #[test]
 fn test_simple() -> Result<()> {
   let mut random = random();

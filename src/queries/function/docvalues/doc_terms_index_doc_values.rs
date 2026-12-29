@@ -153,6 +153,7 @@ impl<S: ValueSource, D: SortedDocValues> FunctionValues for DocTermsIndexDocValu
     self.exists(doc)
   }
 
+  // Both field sources using these doc values return the string itself.
   fn object_val(&mut self, doc: i32) -> Result<Option<String>> {
     self.str_val(doc)
   }
@@ -217,6 +218,7 @@ fn open<LR: LeafReader>(context: &LeafReaderContext<LR>, field: &str) -> Result<
     if cause.is_io_error() {
       cause
     } else {
+      // Include the field name when reporting a failure to build its term index.
       LuceneError::doc_terms_index(field, cause)
     }
   })

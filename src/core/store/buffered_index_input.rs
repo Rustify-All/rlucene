@@ -30,7 +30,7 @@ use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::group_vint_util::{GroupVIntUtil, IntReader};
 use crate::core::util::{ReadableCursorExt, TryIntoInt};
-/// Base implementation struct for buffered [`IndexInput`].  */
+/// An [`IndexInput`] that buffers reads from a [`BufferedIndexInputBase`].
 pub struct BufferedIndexInput<T> {
   buffer_size: usize,
   resource_desc: Arc<str>,
@@ -41,10 +41,11 @@ pub struct BufferedIndexInput<T> {
 // These fields describe one cache snapshot and must change together.
 struct BufferedIndexInputState {
   buffer: Cursor<Vec<u8>>,
+  /// Absolute file position of the first buffered byte.
   buffer_start: usize,
   /// File pointer for sequential reads; random cache repositioning also updates it.
   pos: usize,
-  /// valid data length in the buffer
+  /// Number of valid bytes in the buffer.
   length: usize,
   bulk_scratch: Vec<u8>,
 }
@@ -77,6 +78,8 @@ impl<T> Display for BufferedIndexInputAccess<'_, T> {
 }
 
 impl<T> BufferedIndexInput<T> {
+  /// Wraps `sub_index_input` with a buffer of `buffer_size` bytes and uses
+  /// `resource_desc` to identify the input in diagnostics.
   pub fn with_buffer_size(
     sub_index_input: T,
     resource_desc: &str,
@@ -104,6 +107,7 @@ impl<T> BufferedIndexInput<T> {
       }),
     })
   }
+  /// Wraps an input using the default [`BUFFER_SIZE`].
   pub fn with_resource_desc(
     sub_index_input: T,
     resource_desc: &str,
@@ -111,6 +115,7 @@ impl<T> BufferedIndexInput<T> {
     Self::with_buffer_size(sub_index_input, resource_desc, BUFFER_SIZE)
   }
 
+  /// Chooses a buffer size for the supplied I/O context.
   pub fn with_io_context(
     sub_index_input: T,
     resource_desc: &str,
@@ -162,44 +167,17 @@ impl<T> BufferedIndexInputAccess<'_, T>
 where
   T: BufferedIndexInputBase<Slice = BufferedIndexInput<T>>,
 {
-  /// Refills the buffer with data from the underlying input, preserving
-  /// unaligned bytes.
+  /// Refills the cache with bytes starting at `start`, up to the end of the
+  /// input. The caller has already moved `remain_unaligned_bytes` from the
+  /// previous read to the beginning of the buffer. Fill only the space after
+  /// that prefix so a partially buffered element can be decoded in one piece.
   ///
-  /// This method handles cases where a previous read left some unaligned
-  /// bytes in the buffer. It copies these unaligned bytes to the start of
-  /// the buffer and refills the remaining space with new data from the
-  /// underlying input.
-  ///
-  /// # Arguments
-  /// * `remain_unaligned_bytes` - The number of unaligned bytes remaining in
-  ///   the buffer from the previous read.
-  /// * `start` - The starting position in the underlying input to begin
-  ///   reading data.
-  ///
-  /// # Returns
-  /// * `Ok(())` - If the buffer is successfully refilled.
-  /// * `Err(LuceneError)` - If an error occurs during the refill operation,
-  ///   such as reaching EOF.
-  ///
-  /// # Behavior
-  /// 1. Calculate the range `[start, end)` for data to be read from the
-  ///    underlying input.
-  /// 2. Ensures that the read operation does not exceed the end of the file
-  ///    (EOF).
-  /// 3. Copies the unaligned bytes to the start of the buffer.
-  /// 4. Reads new data into the remaining space in the buffer.
-  /// 5. Updates the buffer's position and the valid data length
-  ///    (`self.length`).
-  ///
-  /// # Note
-  /// - The `buffer_start` is adjusted to include the unaligned bytes.
-  /// - The new valid data length is the sum of the unaligned bytes and the
-  ///   newly read bytes.
-  ///
-  /// # Errors
-  /// * Returns [`LuceneError::eof`](crate::core::util::error::lucene_error::LuceneError::eof) if no new data can be read from the
-  ///   underlying input.
+  /// The resulting range begins at `start - remain_unaligned_bytes` and
+  /// includes the prefix and all newly read bytes. Returns an EOF error if
+  /// no new bytes are available and propagates underlying read failures.
   fn refill(&mut self, remain_unaligned_bytes: usize, start: usize) -> Result<()> {
+    // Cap the refill at EOF and leave room for any partial element retained from the previous
+    // buffer.
     let new_length = self
       .sub_index_input
       .length()
@@ -209,14 +187,13 @@ where
       return Err(LuceneError::eof(format!("read past EOF: {self}")));
     }
 
+    // Allocate the read buffer only on the first refill.
     if self.buffer.get_ref().is_empty() {
       *self.buffer.get_mut() = vec![0; self.buffer_size];
     }
-    // valid data length in buffer
+    // Count both the retained prefix and the new bytes as valid.
     self.length = new_length + remain_unaligned_bytes;
-    // Set the buffer position to the remaining unaligned bytes
-    // so that the next write within `read_internal` starts from remaining
-    // unaligned bytes
+    // The backend must write exactly new_length bytes after the retained prefix.
     self
       .buffer
       .set_position(remain_unaligned_bytes.try_convert()?);
@@ -303,61 +280,20 @@ where
       use_buffer,
     )
   }
-  /// Reads and converts a specified number of elements starting at a given
-  /// position into a target buffer.
+  /// Reads `len` elements starting at file position `pos` into `target`.
+  /// Each element occupies `type_size` bytes. `converter` decodes multi-byte
+  /// values from their raw bytes.
   ///
-  /// This method reads a specified number of bytes, starting at the position
-  /// (`pos`), and converts them into elements of type `D` using the
-  /// provided `converter` function. The converted elements are written
-  /// into the `target` buffer.
+  /// Always consume the available cached prefix first. If it ends partway
+  /// through an element, preserve the partial bytes at the start of the buffer.
+  /// This moves at most `type_size - 1` bytes, or seven bytes for `i64`.
   ///
-  /// The method prioritizes reading from the internal buffer if the data is
-  /// available. If the data is not in the buffer, it will either refill
-  /// the buffer or read directly from the underlying input depending on the
-  /// `use_buffer` flag.
+  /// When `use_buffer` is true and the remainder is smaller than the buffer,
+  /// refill the cache. Otherwise read the remainder directly into temporary
+  /// storage, avoiding an extra copy through the cache.
   ///
-  /// # Arguments
-  /// * `pos` - The starting position in the file or stream to read from.
-  /// * `target` - The target buffer where the converted data will be written.
-  /// * `len` - The number of elements to read and convert.
-  /// * `type_size` - The size in bytes of each element to be read.
-  /// * `use_buffer` - Whether to use the internal buffer for reading. If
-  ///   `false`, data will be read directly.
-  /// * `converter` - A closure that processes a chunk of raw bytes into the
-  ///   target buffer format.
-  ///
-  /// # Returns
-  /// * `Ok(())` - If the requested data is successfully read and converted.
-  /// * `Err(LuceneError)` - If an error occurs during reading, such as
-  ///   reaching EOF.
-  ///
-  /// # Behavior
-  /// - If `use_buffer` is `true` and the requested data fits in the buffer,
-  ///   it will be read directly from the buffer.
-  /// - If `use_buffer` is `true` but the requested data exceeds the buffer,
-  ///   the method will refill the buffer and continue reading.
-  /// - If `use_buffer` is `false`, data will be read directly from the
-  ///   underlying input, bypassing the buffer.
-  /// - The provided `converter` processes chunks of raw bytes to populate the
-  ///   target buffer.
-  ///
-  /// # Errors
-  /// This method may return the following errors:
-  /// * [`LuceneError::eof`](crate::core::util::error::lucene_error::LuceneError::eof) - If attempting to read beyond the end of the file
-  ///   or stream.
-  ///
-  /// # Note
-  /// - The method assumes that the buffer's `refill` method ensures enough
-  ///   data is available for reading, eliminating the need for additional
-  ///   checks.
-  /// - When unaligned data remains in the buffer (e.g., when the available
-  ///   bytes are not a multiple of `type_size`), the method copies the
-  ///   remaining bytes to the start of the buffer for further processing.
-  ///   This ensures that subsequent reads start with aligned data. The
-  ///   maximum amount of data copied is `type_size - 1` bytes, which is
-  ///   minimal. For example, if the largest type being read is `i64` (8
-  ///   bytes), at most 7 bytes are copied. Such small amounts of data copying
-  ///   have negligible performance impact.
+  /// Returns an EOF error if the input cannot supply every requested element.
+  /// Propagates other errors from the underlying input.
   fn read_buffer<D, F>(
     &mut self,
     pos: usize,
@@ -519,7 +455,7 @@ where
       self.bulk_scratch = temp_buffer.into_inner();
     }
     self.buffer_start = after;
-    // we use temp_buffer to read underling data, so self.buffer is empty
+    // Direct reads bypassed the cache. Force a refill on the next buffered read.
     self.length = 0;
     Ok(())
   }
@@ -559,48 +495,13 @@ where
       }
     }
   }
-  /// Resolves the position within the buffer, optimizing for backward random
-  /// reads.
+  /// Makes room in the cache for a read of `width` bytes at absolute position
+  /// `pos`. If the requested bytes are already present, leave the cache alone.
   ///
-  /// When performing random reads at position `pos`, this function checks if
-  /// the requested position can be directly resolved within the current
-  /// buffer. If not, it adjusts the buffer range dynamically to optimize
-  /// subsequent backward reads:
-  ///
-  /// - For backward random reads, instead of always starting the buffer from
-  ///   `pos`, the buffer is adjusted to include the range `[pos + width -
-  ///   buffer_size, pos + width]`, if possible. This approach minimizes
-  ///   redundant loading of the same data when successive backward reads
-  ///   occur.
-  ///
-  /// - For forward random reads, the buffer starts directly at `pos` to
-  ///   ensure data availability.
-  ///
-  /// # Arguments
-  /// * `pos` - The target position to resolve.
-  /// * `width` - The number of bytes needed for the read operation.
-  ///
-  /// # Returns
-  /// * `Ok(pos)` - If the position is resolved successfully.
-  /// * `Err(LuceneError)` - If an error occurs while seeking or refilling the
-  ///   buffer.
-  ///
-  /// # Behavior
-  /// - If the position `pos` is within the current buffer and there is enough
-  ///   data for `width` bytes, the function returns `pos` directly.
-  /// - If the position is outside the current buffer, it dynamically adjusts
-  ///   `buffer_start`:
-  ///   - For backward reads, it calculates a new `buffer_start` such that the
-  ///     buffer includes the desired position and minimizes redundant
-  ///     reloading of the same data.
-  ///   - For forward reads, it directly sets `buffer_start` to `pos`.
-  /// - The buffer is refilled as needed to ensure the requested data is
-  ///   available.
-  ///
-  /// # Efficiency
-  /// This method is particularly efficient for scenarios involving frequent
-  /// backward random reads, as it reduces redundant I/O operations by
-  /// aligning the buffer with anticipated access patterns.
+  /// Forward misses start a new buffer at `pos`. For backward misses, include
+  /// as much of the previous page as possible while leaving room for the
+  /// requested range. This avoids repeatedly loading the same bytes during
+  /// successive backward reads. Propagates seek and refill errors.
   fn resolve_position_in_buffer(&mut self, pos: usize, width: usize) -> Result<()> {
     let index_opt = pos.checked_sub(self.buffer_start);
     if let Some(index) = index_opt
@@ -610,20 +511,18 @@ where
     }
 
     if index_opt.is_none() {
-      // If we're moving backwards, then try and fill up the previous page
-      // rather than starting again at the current pos, to
-      // avoid successive backwards reads reloading
-      // the same data over and over again.  We also check that we can
-      // read `width` bytes without going over the end of the
-      // buffer
+      // End the preceding page at the later of the old start and pos + width.
+      // If the request exceeds the buffer size, start exactly at pos.
       let v = self.buffer_start.max(pos.saturating_add(width));
       self.buffer_start = v.saturating_sub(self.buffer_size);
       self.buffer_start = self.buffer_start.min(pos);
       self.pos = self.buffer_start;
     } else {
+      // The request moves forward. Start the new buffer at pos.
       self.buffer_start = pos;
       self.pos = pos;
     }
+    // Invalidate the old range before seeking and refilling.
     self.length = 0;
     self.sub_index_input.seek_internal(self.buffer_start)?;
     self.refill(0, self.buffer_start)?;
@@ -670,6 +569,7 @@ where
         &state.buffer.get_ref()[offset..offset + len],
       ));
     }
+    // A short request starting at the end of the cache can borrow from a single refill.
     let refill = {
       let state = self.state.get_mut();
       len > 0 && len < self.buffer_size && state.pos == state.buffer_start + state.length
@@ -679,6 +579,7 @@ where
       debug_assert!(access.buffer.position() <= u32::MAX as u64);
       let start = access.buffer_start + access.length;
       access.refill(0, start)?;
+      // The last refill may be shorter than requested if the file ends inside this range.
       if len > access.length {
         return Err(LuceneError::eof(format!(
           "read past EOF: expected {len}, got {}",
@@ -724,6 +625,7 @@ where
         let offset = state.pos - state.buffer_start;
         bytes[..available].copy_from_slice(&state.buffer.get_ref()[offset..offset + available]);
       }
+      // The direct read bypassed the cache. Start the next refill just past the returned bytes.
       state.buffer_start = after;
       state.length = 0;
       state.pos += len;
@@ -862,8 +764,10 @@ where
   fn seek(&mut self, pos: usize) -> Result<()> {
     let state = self.state.get_mut();
     if pos >= state.buffer_start && pos < (state.buffer_start + state.length) {
+      // Seeking within the buffer needs no I/O.
       state.pos = pos;
     } else {
+      // Invalidate the cache so the next read refills it at the new position.
       state.pos = pos;
       state.buffer_start = pos;
       state.length = 0;
@@ -911,6 +815,7 @@ where
     if len == 0 {
       return Ok(std::borrow::Cow::Borrowed(&[]));
     }
+    // Serve the entire range from the current buffer when it fits.
     if let Some(offset) = pos.checked_sub(guard.buffer_start)
       && guard
         .length
@@ -1013,18 +918,14 @@ where
   }
 }
 
-/// Default buffer size set to [`BUFFER_SIZE`].
+/// Default read buffer size, in bytes.
 pub const BUFFER_SIZE: usize = 1024;
-/// Minimum buffer size allowed
+/// Minimum allowed read buffer size, in bytes.
 pub const MIN_BUFFER_SIZE: usize = 8;
 
-/// A buffer size for merges set to [`MERGE_BUFFER_SIZE`].  */
-/// The normal read buffer size defaults to 1024, but
-/// increasing this during merging seems to yield
-/// performance gains.  However, we don't want to increase
-/// it too much because there are quite a few
-/// BufferedIndexInputs created during merging.  See
-/// LUCENE-888 for details.
+/// Read buffer size for merges. Increasing the regular 1,024-byte buffer
+/// improves merge throughput, but each merge can open many buffered inputs,
+/// so keep the increase modest (LUCENE-888).
 pub const MERGE_BUFFER_SIZE: usize = 4096;
 
 #[cfg(test)]

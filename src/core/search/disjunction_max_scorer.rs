@@ -29,6 +29,7 @@ use crate::core::util::math_util::MathUtil;
 /// the sum of the scores for the other subqueries that generate the document.
 pub struct DisjunctionMaxScorer {
   disjunction_block_propagator: Option<DisjunctionScoreBlockBoundaryPropagator>,
+  // Weight applied to the sum of all scores other than the maximum.
   tie_breaker_multiplier: f32,
 }
 impl DisjunctionMaxScorer {
@@ -154,6 +155,7 @@ impl DisjunctionScorerBase for DisjunctionMaxScorer {
       propagator.set_min_competitive_score(min_score);
     }
     if self.tie_breaker_multiplier == 0.0 {
+      // TODO: Can the queue drop scorers whose upper bounds fall below the threshold?
       for scorer in disi_wrapper.iter_mut() {
         scorer.scorer.set_min_competitive_score(min_score)?;
       }

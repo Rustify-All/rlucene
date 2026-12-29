@@ -32,6 +32,7 @@ where
   let mut v: BytesRef<Vec<u8>> = TestUtil::random_binary_term_with_len(random, dim);
   for i in v.offset..(v.offset + v.length) {
     if v.bytes[i] == i8::MIN as u8 {
+      // Clip -128 to -127 so the signed byte can be negated without overflow.
       v.bytes[i] = (-127i8) as u8;
     }
   }

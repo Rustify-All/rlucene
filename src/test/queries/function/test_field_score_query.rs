@@ -68,6 +68,7 @@ fn test_rank_int_multi_valued() -> Result<()> {
 /// Tests the order of documents scored using `FloatFieldSource`.
 #[test]
 fn test_rank_float() -> Result<()> {
+  // Use the same values as the integer test, stored as floats.
   let dir = TestFieldScoreQuery::before_class()?;
   do_test_rank(&dir, TestFieldScoreQuery::float_value_source().into())?;
   dir.close()
@@ -75,6 +76,7 @@ fn test_rank_float() -> Result<()> {
 
 #[test]
 fn test_rank_float_multi_valued() -> Result<()> {
+  // Both selectors should reproduce the integer ranks using float values.
   let dir = TestFieldScoreQuery::before_class()?;
   do_test_rank(
     &dir,
@@ -135,6 +137,7 @@ fn test_exact_score_int_multi_valued() -> Result<()> {
 /// Tests the scores of documents scored using `FloatFieldSource`.
 #[test]
 fn test_exact_score_float() -> Result<()> {
+  // Use the same values as the integer test, stored as floats.
   let dir = TestFieldScoreQuery::before_class()?;
   do_test_exact_score(&dir, TestFieldScoreQuery::float_value_source().into())?;
   dir.close()
@@ -142,6 +145,7 @@ fn test_exact_score_float() -> Result<()> {
 
 #[test]
 fn test_exact_score_float_multi_valued() -> Result<()> {
+  // Both selectors should reproduce the integer scores using float values.
   let dir = TestFieldScoreQuery::before_class()?;
   do_test_exact_score(
     &dir,
@@ -166,6 +170,7 @@ fn do_test_exact_score(dir: &Arc<DirEnum>, value_source: ValueSourceEnum) -> Res
     log(s.explain(function_query.clone(), hit.doc)?);
     let doc = s.stored_fields()?.document(hit.doc)?;
     let id = doc.get(TestFieldScoreQuery::ID_FIELD)?.unwrap();
+    // For example, ID7 corresponds to a score of 7.0.
     let expected_score = TestFieldScoreQuery::expected_field_score(&id)?;
     assert!(
       (score - expected_score).abs() <= TestFieldScoreQuery::TEST_SCORE_TOLERANCE_DELTA,

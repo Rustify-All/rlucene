@@ -291,6 +291,8 @@ impl<A: Analyzer> QueryBuilder<A> {
         // Single term.
         self.analyze_term(field, &mut stream)?
       } else if is_graph {
+        // A token graph can encode multiple paths. Preserve them when building either a phrase
+        // or a boolean query.
         if quoted {
           self.analyze_graph_phrase(&mut stream, field, phrase_slop)?
         } else {

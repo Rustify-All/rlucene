@@ -70,6 +70,7 @@ impl<const N: usize> HeapPointWriter<N> {
     let data_dims_and_doc_length = config.bytes_per_doc() - config.packed_index_bytes_length();
     let bytes_per_doc = config.bytes_per_doc();
     let block = vec![0u8; bytes_per_doc * size];
+    // A zero-capacity writer has no point to expose.
     let point_value = if size > 0 {
       Some(HeapPointValue::new(&config, vec![]))
     } else {
@@ -88,6 +89,7 @@ impl<const N: usize> HeapPointWriter<N> {
       point_value,
     }
   }
+  /// Borrows a view of the packed value at `index` in the writer's buffer.
   pub fn get_packed_value_slice(&mut self, index: usize) -> Result<&HeapPointValue> {
     debug_assert!(self.closed);
     debug_assert!(
@@ -141,6 +143,8 @@ impl<const N: usize> HeapPointWriter<N> {
       16 => swap_records!(16),
       _ => {},
     }
+    // For other record widths, save point i in scratch before copying j into i and
+    // restoring the saved record at j.
     let copy_source = &heap_value.value[index_i..index_i + bytes_per_doc];
     self.scratch[..copy_source.len()].copy_from_slice(copy_source);
     // Keep the existing scratch update when swapping a point with itself.
@@ -513,6 +517,7 @@ impl HeapPointValue {
       packed_value_doc_id_length: config.bytes_per_doc(),
     }
   }
+  /// Selects a new point by changing the offset into the backing buffer.
   pub fn set_offset(&mut self, offset: usize) {
     self.offset = offset;
   }

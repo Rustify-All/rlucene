@@ -90,7 +90,7 @@ impl IntervalsSource for MultiTermIntervalsSource {
     let mut sub_matches = Vec::new();
     let mut te = self.automaton.get_terms_enum(terms)?;
     while let Some(term) = te.next()? {
-      // Java compares the count before incrementing it in this method.
+      // Compare the current count before adding a possible match.
       let overflow_term = if sub_matches.len() > self.max_expansions {
         Some(term.into_owned())
       } else {
@@ -100,7 +100,7 @@ impl IntervalsSource for MultiTermIntervalsSource {
       if let Some(mi) = TermIntervalsSource::matches_from_terms_enum(&mut te, doc, field)? {
         sub_matches.push(mi);
         if let Some(term) = overflow_term {
-          // Java's BytesRef uses unpadded hexadecimal bytes in this error.
+          // Preserve the unpadded hexadecimal representation of BytesRef in this error.
           let term = term
             .as_byte_slice()
             .iter()
@@ -114,7 +114,7 @@ impl IntervalsSource for MultiTermIntervalsSource {
         }
       }
     }
-    // MatchesUtils.disjunction keeps one matching term directly.
+    // A single matching term needs no disjunction.
     let matches = match sub_matches.len() {
       0 => return Ok(None),
       1 => MultiTermMatchesIterator::Single(sub_matches.remove(0)),

@@ -22,5 +22,6 @@ use std::hash::Hash;
 /// Base trait for latitude/longitude and XY geometries.
 pub trait Geometry: Display + Hash + PartialEq + Eq {
   type Component2D: Component2D;
+  /// Builds the two-dimensional component representing this geometry.
   fn to_component2d(&self) -> Result<Self::Component2D>;
 }

@@ -77,6 +77,7 @@ where
     })
   }
 
+  /// Copies the vector fields one at a time to the supplied term vectors writer.
   fn write_term_vectors<TVW, F>(
     writer: &mut TVW,
     vectors: Option<&F>,
@@ -97,6 +98,9 @@ where
 
     let mut num_fields = vectors.size()?;
     if num_fields == -1 {
+      // The field count is unknown. This loop increments the initial value of -1 for each field
+      // returned by the iterator.
+      // TODO: Could we require an accurate field count up front and avoid this extra pass?
       let mut iter = vectors.iterator()?;
       while iter.has_next()? {
         match iter.next()? {
@@ -134,6 +138,7 @@ where
 
           let terms = match vectors.terms(field_name)? {
             Some(t) => t,
+            // Skip a field listed by the iterator if the reader supplies no terms for it.
             None => continue,
           };
 

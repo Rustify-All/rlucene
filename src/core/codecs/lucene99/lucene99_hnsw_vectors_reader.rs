@@ -344,6 +344,8 @@ where
         search(&scorer, &mut collector, &mut graph, accepted_ords.as_ref())?;
       }
     } else {
+      // When k covers every vector, score all accepted ordinals directly without traversing the
+      // graph.
       for i in 0..scorer.max_ord() {
         let accept = match accepted_ords {
           Some(ref bits) => bits.get(i)?,
@@ -696,6 +698,7 @@ impl FieldEntry {
     let m = input.read_vint()?.try_convert()?;
     let num_levels = input.read_vint()?.try_convert()?;
 
+    // Read the node ordinals for each graph level.
     let mut nodes_by_level = Vec::with_capacity(num_levels);
 
     let mut number_of_offsets: i64 = 0;
@@ -716,6 +719,7 @@ impl FieldEntry {
         }
         nodes_by_level.push(level_nodes);
       } else {
+        // Level zero contains every ordinal in order, so only its size is needed.
         number_of_offsets += size as i64;
         nodes_by_level.push(Vec::new());
       }
@@ -820,6 +824,7 @@ impl Borrow<Vec<usize>> for HnswLevelNodes {
   }
 }
 
+/// Reads the HNSW nearest-neighbor graph directly from the index input.
 pub struct OffHeapHnswGraph<I>
 where
   I: IndexInput,
@@ -880,6 +885,7 @@ where
       arc: 0,
       graph_level_node_offsets,
       graph_level_node_index_offsets: Arc::clone(&entry.graph_level_node_index_offsets),
+      // Level zero can have twice as many neighbors as the upper levels.
       neighbor_capacity: entry.m * 2,
       current_neighbors_buffer: Box::default(),
     })

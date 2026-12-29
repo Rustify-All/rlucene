@@ -27,6 +27,7 @@ use crate::core::util::{AtomicCounter, ByteBlockPool};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
+/// Counts callbacks separately for new terms and further occurrences of existing terms.
 pub(crate) struct TermsHashPerFieldMock {
   pub(crate) field_state: FieldInvertState,
   pub(crate) new_called: AtomicI64,

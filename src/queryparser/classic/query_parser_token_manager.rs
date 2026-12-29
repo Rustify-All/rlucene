@@ -93,10 +93,10 @@ enum LexicalState {
   Default = DEFAULT,
 }
 
-/// Token manager for Lucene's classic QueryParser.jj.
+/// Token manager for Lucene's classic `QueryParser.jj`.
 ///
-/// The DFA and NFA methods follow the JavaCC-generated QueryParserTokenManager
-/// and advance one Unicode scalar at a time.
+/// The DFA and NFA follow the JavaCC grammar and advance one Unicode
+/// scalar at a time. The lexer produces no debug output.
 pub struct QueryParserTokenManager<'a> {
   input_stream: FastCharStream<'a>,
   cur_lex_state: LexicalState,
@@ -110,8 +110,7 @@ pub struct QueryParserTokenManager<'a> {
 }
 
 impl<'a> QueryParserTokenManager<'a> {
-  // For this grammar the DEFAULT DFA enters jjMoveNfa_2 directly. JavaCC's
-  // jjStopStringLiteralDfa_2 and jjStartNfa_2 helpers are dormant.
+  // The DEFAULT DFA enters the NFA directly without a separate start state.
 
   fn jj_stop_at_pos(&mut self, pos: usize, kind: i32) -> usize {
     self.jjmatched_kind = kind;
@@ -1090,8 +1089,8 @@ impl<'a> QueryParserTokenManager<'a> {
       let mut error_line = self.input_stream.get_end_line();
       let mut error_column = self.input_stream.get_end_column();
 
-      // Boost rejects the first UTF-16 unit of a supplementary scalar in Java.
-      // Its second unit keeps the diagnostic from reporting EOF.
+      // Report a boost error at the first UTF-16 unit of a supplementary
+      // scalar. Its second unit keeps the diagnostic from reporting EOF.
       let boost_supplementary = self.cur_lex_state == LexicalState::Boost && self.cur_char > 0xffff;
       let eof_seen = if boost_supplementary {
         error_column -= 1;
@@ -1166,7 +1165,7 @@ impl<'a> QueryParserTokenManager<'a> {
     }
   }
 
-  /// Appends a state as in JavaCC's jjstateSet[jjnewStateCnt++].
+  /// Appends a state to the active set and increments its count.
   fn jj_add_state(&mut self, state: i32) {
     self.jjstate_set[self.jjnew_state_cnt] = state;
     self.jjnew_state_cnt += 1;

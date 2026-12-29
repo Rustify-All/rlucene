@@ -79,7 +79,7 @@ use crate::core::util::info_stream::InfoStreamMT;
 /// [`DeleteSlice`]
 /// [`DocumentsWriterPerThread`](crate::core::index::documents_writer_per_thread::DocumentsWriterPerThread)
 pub struct DocumentsWriterDeleteQueue {
-  // Serializes queue operations that share this monitor.
+  // Serializes operations on the shared queue state.
   queue_lock: Mutex<QueueState>,
   // The current end (latest delete operation) in the delete queue.
   tail: Mutex<Arc<Node>>,
@@ -144,6 +144,8 @@ impl GlobalBufferState {
 }
 impl DocumentsWriterDeleteQueue {
   pub(crate) fn new(info_stream: InfoStreamMT) -> Self {
+    // Start at one. Negating a sequence number also signals whether the operation triggered a
+    // flush, which would be ambiguous for zero.
     Self::with_params(info_stream, 0, 1, 0)
   }
   pub(crate) fn with_params(
@@ -166,6 +168,8 @@ impl DocumentsWriterDeleteQueue {
     start_seq_no: i64,
     previous_max_seq_id: PreviousMaxSeqId,
   ) -> Self {
+    // The first tail is a sentinel. A slice always skips its head, so it never applies this
+    // node.
     let tail = Arc::new(Node::new(NodeEnum::EmptyNode(EmptyNode::new())));
     let value = previous_max_seq_id.get();
     debug_assert!(
@@ -226,20 +230,16 @@ impl DocumentsWriterDeleteQueue {
     slice: &mut DeleteSlice,
   ) -> Result<i64> {
     let seq_no = self.add(delete_node.clone())?;
-    // This is an update request where the term is the updated documents
-    // delTerm. In that case we need to guarantee that this insert is atomic
-    // with regards to the given delete slice. This means if two threads try
-    // to update the same document with in turn the same delTerm one
-    // of them must win. By taking the node we have created for our
-    // del term as the new tail it is guaranteed that if another
-    // thread adds the same right after us we will apply this delete
-    // next time we update our slice and one of the two
-    // competing updates wins!
+    // Use this update's own node as the slice tail. A concurrent replacement of
+    // the same term may already have appended another node. Leaving that later
+    // delete for the next slice update ensures only one replacement survives.
     slice.slice_tail = delete_node;
     debug_assert!(
       !Arc::ptr_eq(&slice.slice_head, &slice.slice_tail),
       "slice head and tail must differ after add"
     );
+    // TODO: Consider applying the global slice less often to amortize this work across several
+    // additions.
     self.try_apply_global_slice()?;
     Ok(seq_no)
   }
@@ -278,12 +278,8 @@ impl DocumentsWriterDeleteQueue {
     match self.global_buffer_lock.try_lock() {
       Some(mut global_state) => {
         self.ensure_open()?;
-        // The global buffer must be locked, but we don't need to update
-        // them if there is an update going on right
-        // now. It is sufficient to apply the
-        // deletes that have been added after the current in-flight
-        // global slices tail the next time we can get
-        // the lock!
+        // Only the global buffer lock holder may apply the slice. If another update
+        // holds the lock, the next successful attempt picks up deletes beyond its tail.
         let updated = {
           let current_tail = self.tail.lock();
           Self::update_slice_no_seq_no(&mut global_state, &current_tail)
@@ -446,6 +442,7 @@ impl DocumentsWriterDeleteQueue {
     );
     Ok(())
   }
+  /// Reports the number of pending global term deletions for tests.
   #[cfg(test)]
   pub(crate) fn num_global_term_deletes(&self) -> i32 {
     let global_state = self.global_buffer_lock.lock();
@@ -523,11 +520,8 @@ impl DocumentsWriterDeleteQueue {
 
     self.max_seq_no.store(seq_no, Ordering::SeqCst);
 
-    // Use an associated function to obtain this closure because we previously
-    // introduced a memory leak since it would
-    // implicitly reference this.next_seq_no which holds on to this del queue.
-    // see LUCENE-9478 for reference
-    // Create a new queue with updated parameters
+    // LUCENE-9478. Share only the sequence counter with the new queue.
+    // Retaining the previous queue would keep its chain of delete operations alive.
     Ok(DocumentsWriterDeleteQueue::with_previous_max_seq_id(
       self.info_stream.clone(),
       self.generation + 1,
@@ -562,6 +556,7 @@ impl Accountable for DocumentsWriterDeleteQueue {
 
 /// A delete slice for buffered updates.
 pub(crate) struct DeleteSlice {
+  // Each slice is updated through exclusive access, even though the nodes are shared.
   slice_head: Arc<Node>, // Head of the slice
   slice_tail: Arc<Node>, // Tail of the slice
 }

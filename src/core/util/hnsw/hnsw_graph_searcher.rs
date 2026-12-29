@@ -346,6 +346,8 @@ where
     let borrow_neighbors = T::HAS_BORROWED_NEIGHBORS
       && (DEFAULT_HOOK || matches!(self.hook, HnswGraphSearcherHook::Default));
     while self.candidates.size() > 0 && !results.early_terminated() {
+      // Visit the highest-scoring candidate first. If it misses the threshold, the rest of
+      // the queue cannot improve the result.
       let top_candidate_similarity = self.candidates.top_score();
       if top_candidate_similarity < min_accepted_similarity {
         break;
@@ -532,14 +534,11 @@ impl HnswGraphSearcherBase for HnswGraphSearcherHook {
   }
 }
 
-/// This struct allows [`OnHeapHnswGraph`] to be searched in a thread-safe
-/// manner by avoiding the unsafe methods (`seek` and `next_neighbor`, which
-/// maintain state in the graph object), and instead maintaining the state in
-/// the searcher instance.
+/// Allows concurrent searches of an [`OnHeapHnswGraph`]. Each searcher
+/// tracks its own level, node and neighbor position. This avoids modifying
+/// the graph's cursor through `seek` and `next_neighbor`.
 ///
-/// **Note**: The struct itself is **NOT** thread-safe, but since each search
-/// creates a new `Searcher`, the search methods using this struct are
-/// thread-safe.
+/// Use a separate searcher for each concurrent search.
 pub(crate) struct OnHeapHnswGraphSearcher {
   cur_level: usize,
   cur_node: usize,
@@ -591,7 +590,7 @@ use crate::core::util::sparse_fixed_bit_set::SparseFixedBitSet;
 /// * `knn_collector` - a collector of top knn results to be returned
 /// * `graph` - the graph values. May represent the entire graph, or a level
 ///   in a hierarchical graph
-/// * `accept_ords` - a [`Bits`] instance that represents the allowed
+/// * `accept_ords` - a [`Bits`] mask representing the allowed
 ///   document ordinals to match, or `None` if all are allowed to match
 pub fn search<S, V, T, T2>(
   scorer: &S,
@@ -625,7 +624,7 @@ where
 /// * `top_k` - the number of nodes to be returned
 /// * `graph` - the graph values. May represent the entire graph, or a level
 ///   in a hierarchical graph
-/// * `accept_ords` - a [`Bits`] instance that represents the allowed
+/// * `accept_ords` - a [`Bits`] mask representing the allowed
 ///   document ordinals to match, or `None` if all are allowed to match
 /// * `visited_limit` - the maximum number of nodes that the search is
 ///   allowed to visit

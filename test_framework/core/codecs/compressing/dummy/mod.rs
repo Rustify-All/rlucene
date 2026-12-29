@@ -14,4 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! A dummy `CompressingCodec` implementation for tests.
+
 pub mod dummy_compressing_codec;

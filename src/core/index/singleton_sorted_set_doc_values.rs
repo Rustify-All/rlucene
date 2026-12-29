@@ -158,6 +158,8 @@ where
   }
 
   fn lookup_ord(&mut self, ord: i64) -> Result<Self::OrdValue<'_>> {
+    // A single-valued field cannot have more distinct values than documents, so its ordinals
+    // fit in i32.
     self.inner_mut()?.lookup_ord(ord as i32)
   }
 

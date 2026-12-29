@@ -21,6 +21,8 @@ pub use crate::spatial3d::geom::standard_objects::GeoBBoxEnum;
 
 /// A latitude and longitude bounding box with an enclosing circle and
 /// support for angular expansion.
+///
+/// This API is experimental.
 pub trait GeoBBox: GeoAreaShape + GeoSizeable {
   /// The box produced by expansion. A degenerate box, for example, can
   /// acquire both width and height.

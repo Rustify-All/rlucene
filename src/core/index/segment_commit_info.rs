@@ -26,59 +26,60 @@ use std::fmt::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-/// Embeds a [read-only] [SegmentInfo] and adds per-commit fields.
+/// Shares a read-only [`SegmentInfo`] and adds fields specific to each commit.
 ///
 /// This API is experimental.
 pub struct SegmentCommitInfo<D> {
-  /// The SegmentInfo that we wrap.
+  /// The segment metadata shared across commits.
   pub info: Arc<SegmentInfo<D>>,
-  /// Id that uniquely identifies this segment commit.
+  /// ID that uniquely identifies this segment commit.
   id: Option<[u8; StringHelper::ID_LENGTH]>,
-  /// How many deleted docs in the segment.
+  /// Number of hard-deleted documents in this segment.
   del_count: i32,
-  /// How many soft-deleted docs in the segment that are not also
-  /// hard-deleted.
+  /// Number of soft-deleted documents, excluding those also hard-deleted.
   soft_del_count: i32,
   /// Generation number of the live docs file (-1 if there are no deletes
   /// yet).
   del_gen: i64,
-  /// Normally 1 + del_gen, unless an error was hit on the last attempt
-  /// to write.
+  /// Starts at 1 and normally follows `del_gen` by one. A failed write
+  /// advances this number so that the next attempt uses a fresh file name.
   next_write_del_gen: i64,
   /// Generation number of the FieldInfos (-1 if there are no updates).
   field_infos_gen: i64,
-  /// Normally 1 + field_infos_gen, unless an error was hit on the last
-  /// attempt to write.
+  /// Starts at 1 and normally follows `field_infos_gen` by one. Failed
+  /// writes can leave gaps between generations.
   next_write_field_infos_gen: i64,
   /// Generation number of the DocValues (-1 if there are no updates).
   doc_values_gen: i64,
-  /// Normally 1 + doc_values_gen, unless an error was hit on the last
-  /// attempt to write.
+  /// Starts at 1 and normally follows `doc_values_gen` by one. Failed
+  /// writes can leave gaps between generations.
   next_write_doc_values_gen: i64,
-  /// Track the per-field DocValues update files.
+  /// DocValues update files grouped by field number.
   dv_updates_files: Option<Arc<HashMap<i32, HashSet<String>>>>,
-  /// Track the FieldInfos update files.
+  // TODO: Could FieldInfosFormat list its files as LiveDocsFormat::files does?
+  /// FieldInfos update files for this commit.
   field_infos_files: Option<Arc<HashSet<String>>>,
-  /// Size of the segment in bytes (-1 of unknown).
+  /// Cached segment size in bytes, or `-1` if unknown.
   size_in_bytes: AtomicI64,
-  /// Used in memory by IndexWriter to track buffered deletes. Not persisted
-  /// to disk.
+  /// Used only in memory by `IndexWriter` to track buffered deletes.
+  /// This generation is never read from or written to the directory.
   buffered_deletes_gen: i64,
 }
 impl<D> SegmentCommitInfo<D> {
-  /// Creates a new instance.
+  /// Records a segment's deletion counts and file generations for one commit.
   ///
   /// # Arguments
   /// - `info`: The [`SegmentInfo`] that this wraps.
   /// - `del_count`: Number of deleted documents in this segment.
-  /// - `Soft_del_count`: Number of soft-deleted documents not also
+  /// - `soft_del_count`: Number of soft-deleted documents not also
   ///   hard-deleted.
   /// - `del_gen`: Deletion generation number (used to name deletion files).
   /// - `field_infos_gen`: FieldInfos generation number (used to name
   ///   field-infos files).
-  /// - `Doc_values_gen`: DocValues generation number (used to name doc-values
+  /// - `doc_values_gen`: DocValues generation number (used to name doc-values
   ///   updates files).
-  /// - `ID`: ID that uniquely identifies this segment commit.
+  /// - `id`: Optional 16-byte ID uniquely identifying this segment commit.
+  ///   See [`StringHelper::random_id`].
   pub fn new<T>(
     info: T,
     del_count: i32,
@@ -136,8 +137,8 @@ impl<D> SegmentCommitInfo<D> {
       .unwrap_or_default()
   }
 
-  /// Sets the DocValues updates file names, per field number. Borrowed maps
-  /// are copied into renamed sets; owned maps are renamed in place.
+  /// Sets the DocValues update file names by field number. Borrowed maps
+  /// are copied into renamed sets. Owned maps are renamed in place.
   pub fn set_doc_values_updates_files<'a>(
     &mut self,
     dv_updates_files: Cow<'a, HashMap<i32, HashSet<String>>>,
@@ -154,6 +155,7 @@ impl<D> SegmentCommitInfo<D> {
         let renamed = self.dv_updates_files.insert(Arc::new(renamed));
         let renamed = Arc::make_mut(renamed);
         for (key, file_set) in files {
+          // Rewrite each field's file names to use this segment's name.
           let mut renamed_set = HashSet::with_capacity(file_set.len());
           for file in file_set {
             renamed_set.insert(renamed_segment_file(&self.info.name, file));
@@ -163,6 +165,7 @@ impl<D> SegmentCommitInfo<D> {
       },
       Cow::Owned(mut files) => {
         for file_set in files.values_mut() {
+          // Reuse the set when all its files already belong to this segment.
           if file_set.iter().all(|file| {
             let suffix = crate::core::index::IndexFileNames::strip_segment_name(file);
             file.len() == self.info.name.len() + suffix.len()
@@ -203,14 +206,12 @@ impl<D> SegmentCommitInfo<D> {
     }
   }
 
-  /// Returns a reference to the FieldInfos file names.
-  /// Returns the [`FieldInfos`](crate::core::index::field_infos::FieldInfos) file names.
+  /// Borrows the [`FieldInfos`](crate::core::index::field_infos::FieldInfos) file names.
   pub fn get_field_infos_files(&self) -> &HashSet<String> {
     static EMPTY: std::sync::LazyLock<HashSet<String>> = std::sync::LazyLock::new(HashSet::new);
     self.field_infos_files.as_deref().unwrap_or(&EMPTY)
   }
 
-  /// Sets the FieldInfos file names.
   /// Sets the [`FieldInfos`](crate::core::index::field_infos::FieldInfos) file names.
   pub fn set_field_infos_files<I, S>(&mut self, field_infos_files: I)
   where
@@ -338,9 +339,14 @@ impl<D> SegmentCommitInfo<D> {
   }
 
   pub(crate) fn append_files_to(&self, files: &mut HashSet<String>) -> Result<()> {
+    // Start with the base files recorded in SegmentInfo.
     let info_files = self.info.files()?;
     files.reserve(info_files.len() + self.update_file_count() + usize::from(self.has_deletions()));
     files.extend(info_files.iter().cloned());
+    // The codec lists live docs files separately for this deletion generation.
+    // TODO: Tracking the files created for live docs, as we do for updates
+    // with TrackingDirectoryWrapper::take_created_files, might let us remove
+    // LiveDocsFormat::files.
     if self.has_deletions() {
       self
         .info
@@ -362,9 +368,11 @@ impl<D> SegmentCommitInfo<D> {
   }
 
   fn append_update_files(&self, files: &mut HashSet<String>) {
+    // Add each field's DocValues updates separately from the base files.
     for update_files in self.get_doc_values_updates_files().values() {
       files.extend(update_files.iter().cloned());
     }
+    // FieldInfos updates have their own file set.
     files.extend(self.get_field_infos_files().iter().cloned());
   }
 
@@ -441,7 +449,7 @@ impl<D> SegmentCommitInfo<D> {
     self.del_count
   }
 
-  /// Returns the number of only soft-deleted docs.
+  /// Returns the number of soft-deleted documents that have no hard deletion.
   pub fn get_soft_del_count(&self) -> i32 {
     self.soft_del_count
   }
@@ -522,15 +530,15 @@ impl<D> SegmentCommitInfo<D> {
     }
   }
 
-  /// Advances the generation, resetting `size_in_bytes` and generating a new
-  /// `id`.
+  /// Invalidates the cached size and assigns a new ID after a generation advances.
   pub fn generation_advanced(&mut self) {
     self.size_in_bytes.store(-1, Ordering::SeqCst);
     self.id = Option::from(StringHelper::random_id());
   }
 
   /// Returns an ID that uniquely identifies this segment commit.
-  /// If no ID is assigned, returns `None`.
+  /// The ID changes when deletions, DocValues updates or FieldInfos updates
+  /// change the segment. Returns `None` if no ID has been assigned.
   pub fn get_id(&self) -> Option<&[u8; StringHelper::ID_LENGTH]> {
     if self.id.is_none() {
       None
@@ -573,10 +581,14 @@ impl<D> Clone for SegmentCommitInfo<D> {
       self.get_id().copied(),
     );
 
+    // A clone made between a failed write and the next successful one
+    // must skip the same file names as the original.
     other.next_write_del_gen = self.next_write_del_gen;
     other.next_write_field_infos_gen = self.next_write_field_infos_gen;
     other.next_write_doc_values_gen = self.next_write_doc_values_gen;
 
+    // Share both file collections until a change requires an independent
+    // copy. Replacing or renaming files in one commit leaves the other intact.
     other.dv_updates_files = self.dv_updates_files.clone();
 
     other.field_infos_files = self.field_infos_files.clone();

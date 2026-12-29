@@ -312,7 +312,7 @@ where
   D: Borrow<NumericDVs<T>>,
 {
   fn advance_exact(&mut self, target: i32) -> Result<bool> {
-    // needed in IndexSorter#{Long|Int|Double|Float}Sorter
+    // Numeric index sorters need the iterator positioned on the target even if it has no value.
     self.doc_id = target;
     Ok(self.dvs.borrow().advance_exact(target))
   }

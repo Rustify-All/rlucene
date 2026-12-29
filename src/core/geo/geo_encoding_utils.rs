@@ -58,6 +58,7 @@ pub fn encode_longitude(longitude: f64) -> Result<i32> {
   }
   Ok((longitude / GeoEncodingUtils::LON_DECODE).floor() as i32)
 }
+/// Experimental utilities for encoding geographic points.
 pub struct GeoEncodingUtils;
 impl GeoEncodingUtils {
   /// number of bits used for quantizing latitude and longitude values
@@ -332,6 +333,7 @@ impl Grid {
     })
   }
 }
+/// Tests whether an encoded point is within a distance of a reference point.
 pub struct DistancePredicate {
   base: Grid,
   lat: f64,
@@ -378,6 +380,7 @@ impl DistancePredicate {
     }
 
     let mut lon2 = ((lon.wrapping_sub(i32::MIN)) as u32 >> self.base.lon_shift) as i32;
+    // Wrap a longitude below the base into the next turn of the shifted grid.
     if lon2 < self.base.lon_base {
       lon2 = lon2.wrapping_add(1i32.wrapping_shl(32 - self.base.lon_shift));
     }
@@ -422,6 +425,7 @@ where
   let min_lon = GeoEncodingUtils::encode_longitude_ceil(shape_min_lon)?;
   let max_lon = GeoEncodingUtils::encode_longitude(shape_max_lon)?;
 
+  // Rounding the lower bounds up and the upper bounds down can leave no representable point.
   if max_lat < min_lat || (shape_max_lon >= shape_min_lon && max_lon < min_lon) {
     return Grid::new(1, 1, 0, 0, 0, 0, vec![]);
   }
@@ -435,6 +439,8 @@ where
 
   let min_lon2 = min_lon as i64 - i32::MIN as i64;
   let mut max_lon2 = max_lon as i64 - i32::MIN as i64;
+  // Unroll a dateline crossing into a single interval by adding one full 32-bit longitude
+  // range.
   if shape_max_lon < shape_min_lon {
     max_lon2 += 1i64 << 32;
   }
@@ -479,8 +485,12 @@ where
   )
 }
 
+/// Finds the smallest positive logical right shift that puts the difference
+/// between the two shifted coordinates in `0..Grid::ARITY`.
 fn compute_shift(a: i64, b: i64) -> u32 {
   debug_assert!(a <= b);
+  // Shift by at least one bit. The unsigned coordinate then fits in a nonnegative i32, so
+  // signed and unsigned comparisons agree.
   let mut shift = 1;
   loop {
     let delta = (b as u64 >> shift) as i64 - (a as u64 >> shift) as i64;
@@ -539,6 +549,7 @@ where
     }
 
     let mut lon2 = ((lon.wrapping_sub(i32::MIN) as u32) >> base.lon_shift) as i32;
+    // Use the same unwrapped column numbering as the grid built across the dateline.
     if lon2 < base.lon_base {
       lon2 = lon2.wrapping_add(1i32.wrapping_shl(32 - base.lon_shift));
     }

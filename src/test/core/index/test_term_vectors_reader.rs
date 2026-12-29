@@ -86,13 +86,16 @@ impl TestTermVectorsReader {
     let mut positions = vec![Vec::new(); test_terms.len()];
     let mut tokens = Vec::with_capacity(test_terms.len() * TERM_FREQ);
 
+    // Sort during setup so the fixture need not be maintained in lexicographic order.
     test_fields.sort_unstable();
     test_terms.sort_unstable();
 
     let mut random = random();
     for (i, term) in test_terms.iter().enumerate() {
       for j in 0..TERM_FREQ {
+        // The first position falls in the first ten-position window.
         let position = (j as i32 * 10) + (random.random::<f64>() * 10.0) as i32;
+        // Disjoint windows keep each term's positions in increasing order.
         positions[i].push(position);
         tokens.push(TestToken {
           text: term,
@@ -129,6 +132,7 @@ impl TestTermVectorsReader {
       doc.add(Field::new(test_fields[i], "", custom_type));
     }
 
+    // Reuse the same terms in all five documents.
     for _ in 0..5 {
       writer.add_document(&mut doc)?;
     }
@@ -165,6 +169,7 @@ static LIGHT_SETUP: std::sync::LazyLock<Arc<TestTermVectorsReaderSetup>> =
 #[test]
 fn test() -> Result<()> {
   let setup = TestTermVectorsReader::setup()?;
+  // Check the term-vector files produced during setup.
   let reader = directory_reader::open(setup.dir.clone())?;
   let reader = reader.get_context()?;
   let leaves = reader.leaves()?;
@@ -279,6 +284,7 @@ fn test_position_reader() -> Result<()> {
     assert_eq!(NO_MORE_DOCS, dp_enum.next_doc()?);
   }
 
+  // Check a vector storing neither positions nor offsets.
   let freq_vector = fields
     .terms(setup.test_fields[1])?
     .expect("freq term vector field must exist");

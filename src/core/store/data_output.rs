@@ -21,12 +21,10 @@ use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::group_vint_util::GroupVIntUtil;
 
-/// Abstract base trait for performing write operations on Lucene's low-level
-/// data types.
+/// Writes Lucene's low-level data types.
 ///
-/// # Note
-/// [`DataOutput`] is not thread-safe as it maintains internal state (e.g., file
-/// position), and therefore should only be used from a single thread.
+/// Writes update state such as the current file position. Give one writer
+/// exclusive access at a time.
 pub trait DataOutput {
   /// Writes a single byte.
   ///
@@ -35,14 +33,14 @@ pub trait DataOutput {
   /// bytes, making file formats byte-order independent.
   ///
   /// # See Also
-  /// [`IndexInput::read_byte`](DataInput::read_byte)
+  /// [`DataInput::read_byte`]
   fn write_byte(&mut self, b: u8) -> Result<()>;
 
   /// Writes an array of bytes.
   ///
   /// # Arguments
   /// * `b` - The bytes to write.
-  /// * `length` - The number of bytes to write.
+  /// * `len` - The number of bytes to write.
   ///
   /// # See Also
   /// [`DataInput::read_bytes`]
@@ -64,7 +62,7 @@ pub trait DataOutput {
   ///
   /// # See Also
   /// [`DataInput::read_int`]
-  /// [`BitUtil::set_i16_le`](BitUtil::set_i16_le)
+  /// [`BitUtil::set_i32_le`]
   fn write_int(&mut self, i: i32) -> Result<()> {
     self.write_byte(i as u8)?;
     self.write_byte((i >> 8) as u8)?;
@@ -113,10 +111,17 @@ pub trait DataOutput {
   /// |-----------|-------------|-------------|-------------|
   /// | 0         | `00000000`  |             |             |
   /// | 1         | `00000001`  |             |             |
+  /// | 2         | `00000010`  |             |             |
+  /// | …         |             |             |             |
   /// | 127       | `01111111`  |             |             |
   /// | 128       | `10000000`  | `00000001`  |             |
+  /// | 129       | `10000001`  | `00000001`  |             |
+  /// | 130       | `10000010`  | `00000001`  |             |
+  /// | …         |             |             |             |
   /// | 16,383    | `11111111`  | `01111111`  |             |
   /// | 16,384    | `10000000`  | `10000000`  | `00000001`  |
+  /// | 16,385    | `10000001`  | `10000000`  | `00000001`  |
+  /// | …         |             |             |             |
   ///
   /// This format provides compression while remaining efficient to decode.
   ///
@@ -143,7 +148,7 @@ pub trait DataOutput {
   /// Writes a [`zig-zag`](BitUtil::zig_zag_encode_i32)-encoded
   /// [`write_vint`](Self::write_vint) variable-length integer.
   /// This is typically useful for writing small signed integers and is
-  /// equivalent to calling `write_vint(BitUtil::zig_zag_encode(i))`.
+  /// equivalent to calling `self.write_vint(BitUtil::zig_zag_encode_i32(i))`.
   ///
   /// # See Also
   /// [`DataInput::read_zint`]
@@ -167,7 +172,7 @@ pub trait DataOutput {
   /// not supported.
   ///
   /// # Format
-  /// The format is described further in [`DataOutput::write_vint`]).
+  /// The format is described further in [`DataOutput::write_vint`].
   ///
   /// # See Also
   /// [`DataInput::read_vlong`]
@@ -181,6 +186,8 @@ pub trait DataOutput {
     Ok(())
   }
 
+  /// Writes the bits of a potentially negative `i64` as a variable-length
+  /// integer. Negative values use ten bytes.
   fn write_signed_vlong(&mut self, i: i64) -> Result<()> {
     let mut i = i as u64;
     while (i & !0x7F) != 0 {
@@ -191,7 +198,7 @@ pub trait DataOutput {
     Ok(())
   }
   /// Writes a [`zig-zag`](BitUtil::zig_zag_encode_i64)-encoded
-  /// [`write_vlong`](Self::write_vlong) variable-length integer.
+  /// variable-length integer using [`Self::write_signed_vlong`].
   /// Writes between one and ten bytes. This is typically useful for writing
   /// small signed integers.
   ///
@@ -201,13 +208,10 @@ pub trait DataOutput {
     self.write_signed_vlong(BitUtil::zig_zag_encode_i64(i))
   }
 
-  /// Writes a [`zig-zag`](BitUtil::zig_zag_encode_i64)-encoded
-  /// [`write_vlong`](Self::write_vlong) variable-length integer.
-  /// Writes between one and ten bytes. This is typically useful for writing
-  /// small signed integers.
+  /// Writes `s` as UTF-8. The byte length is written with [`Self::write_vint`],
+  /// followed by the encoded bytes.
   ///
-  /// # See Also
-  /// [`DataInput::read_zlong`]
+  /// See [`DataInput::read_string`].
   fn write_string(&mut self, s: &str) -> Result<()> {
     let bytes = s.as_bytes();
     self.write_vint(bytes.len() as i32)?;

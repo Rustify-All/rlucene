@@ -83,7 +83,8 @@ use std::sync::Arc;
 /// and [SpanMultiTermQueryWrapper](crate::queries::span::span_multi_term_query_wrapper::SpanMultiTermQueryWrapper)
 /// clauses. It resolves single terms first, then expands the multi-terms in
 /// phrase order. A term with no match stops the query immediately. Segments
-/// where a term is absent can be skipped when expanding later terms.
+/// where a term is absent can be skipped when expanding later terms. This can
+/// eliminate later expansions on some or even all segments.
 ///
 /// This API is experimental.
 #[derive(Clone)]
@@ -165,9 +166,11 @@ impl QueryBase for PhraseWildcardQuery {
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    // Smaller segments generally contain the newest documents and are more likely
-    // to leave unused expansion credits for subsequent multi-terms. Collection
-    // can remove a segment from this list when a phrase term does not match it.
+    // Visit segments in ascending order of term count. Smaller segments generally
+    // contain the newest documents. If a phrase term has no match in a segment,
+    // collection can remove that segment and avoid expanding later terms there.
+    // The expansion limit covers all multi-terms and segments. Starting with the
+    // smallest segments makes it more likely that later terms can use spare capacity.
     let mut segments = SegmentTermsSizeComparator { field: &self.field }
       .create_terms_size_sorted_copy_of(searcher.get_top_reader_context().leaves()?)?;
 
@@ -208,7 +211,8 @@ impl QueryBase for PhraseWildcardQuery {
           remaining_expansions >= 0 && remaining_expansions <= self.max_multi_term_expansions
         );
         debug_assert!(remaining_multi_terms > 0);
-        // Divide the remaining expansion budget evenly across the remaining multi-terms.
+        // Divide the remaining expansion budget evenly among the unprocessed multi-terms,
+        // including this one. A custom expansion strategy could use this count directly.
         let max_expansions_for_term = remaining_expansions / remaining_multi_terms;
         let num_expansions = self.collect_multi_term_data(
           query,
@@ -220,6 +224,7 @@ impl QueryBase for PhraseWildcardQuery {
         )?;
         debug_assert!(num_expansions >= 0 && num_expansions <= max_expansions_for_term);
         if num_expansions == 0 {
+          // This multi-term matched no segment, so the entire phrase fails.
           return Ok(self.early_stop_weight().into());
         }
         // Unused expansions remain available to subsequent multi-terms.
@@ -229,6 +234,8 @@ impl QueryBase for PhraseWildcardQuery {
     }
     debug_assert_eq!(remaining_multi_terms, 0);
     debug_assert!(remaining_expansions >= 0);
+
+    // TestCounters::get().print_test_counters(&terms_data);
 
     if terms_data.are_all_terms_matching() {
       self
@@ -496,7 +503,9 @@ impl Accountable for PhraseWildcardQuery {
 
 impl PhraseWildcardQuery {
   /// Collects term states and statistics for a single term without expansion.
-  /// Records them in `terms_data` and returns the number of matching segments.
+  /// Only [`PhraseTerm::Single`] can use this simpler path, which needs no expansion limits.
+  /// Records the data in `terms_data` and returns the number of matching segments.
+  /// Zero lets the caller stop processing the phrase immediately.
   fn collect_single_term_data<IRC, SIM>(
     &self,
     term: &Term,
@@ -563,7 +572,9 @@ impl PhraseWildcardQuery {
   }
 
   /// Collects term states and statistics for a multi-term with expansion.
-  /// Records them in `terms_data` and returns the number of expansions used.
+  /// Records them in `terms_data` at `position` and returns the number of expansions
+  /// used across all segments, up to `max_expansions_for_term`. Zero means no segment
+  /// matched and the caller can stop processing the phrase immediately.
   fn collect_multi_term_data<IRC, SIM>(
     &self,
     query: &MultiTermQuerySet,
@@ -620,13 +631,15 @@ impl PhraseWildcardQuery {
   }
 
   /// Creates the term statistics map for one multi-term, keyed by expansion bytes.
+  /// A specialized map could depend on the multi-term being expanded.
   fn create_term_stats_map(&self) -> BTreeMap<BytesRef<Vec<u8>>, TermStats> {
     BTreeMap::new()
   }
 
-  /// Collects the expansions and their term states for one segment. The budget
-  /// starts at `remaining_expansions` and stops the segment loop when exhausted.
-  /// The `term_stats_map` accumulates each expansion's stats across segments.
+  /// Collects the expansions, term states and statistics for one segment.
+  /// `remaining_expansions` limits the expansions allowed in this segment. When the
+  /// budget runs out, sets `should_stop_segment_iteration` to tell the caller to stop
+  /// visiting segments. `term_stats_map` accumulates each expansion's stats across segments.
   /// If the field is absent, this segment consumes no expansions.
   fn collect_multi_term_data_for_segment<LR: LeafReader>(
     &self,
@@ -637,6 +650,7 @@ impl PhraseWildcardQuery {
     term_stats_map: &mut BTreeMap<BytesRef<Vec<u8>>, TermStats>,
   ) -> Result<Vec<TermBytesTermState>> {
     let Some(terms) = segment.reader().terms(&self.field)? else {
+      // With no terms for this field, there is no enumerator to create.
       return Ok(Vec::new());
     };
     // Keep the field's terms alive while the concrete query enumerates them.
@@ -651,8 +665,10 @@ impl PhraseWildcardQuery {
           break;
         }
         let term_bytes = term_bytes.into_owned();
+        // Collect this segment's statistics for the expansion.
         let term_stats = term_stats_map.entry(term_bytes.clone()).or_default();
-        // Sum the expansion's statistics across segments as TermStates does.
+        // Sum frequencies per term across segments, as TermStates does when it
+        // builds term states and accumulates statistics.
         term_stats.add_stats(terms_enum.doc_freq()?, terms_enum.total_term_freq()?);
         // Retain this segment's state so the matcher can seek to the term.
         term_states.push(TermBytesTermState {
@@ -679,8 +695,8 @@ impl PhraseWildcardQuery {
     query.get_terms_enum(terms)
   }
 
-  /// Converts collected expansion stats into the query's term statistics, and
-  /// records each expansion in the data for its phrase position.
+  /// Converts `term_stats_map`, accumulated across segments, into term statistics
+  /// in `terms_data`. Records each expanded term in the [`TermData`] for `position`.
   fn collect_multi_term_stats<IRC, SIM>(
     &self,
     searcher: &IndexSearcher<IRC, SIM>,
@@ -697,7 +713,8 @@ impl PhraseWildcardQuery {
       &mut terms_data.term_data_per_position,
     );
     let term_data = term_data_per_position[position].get_or_insert_with(TermData::default);
-    // Collect one set of statistics per expansion, as MultiPhraseQuery does.
+    // Collect statistics for all terms and segments as MultiPhraseQuery does
+    // when constructing its weight.
     for (term_bytes, stats) in term_stats_map {
       let term = Term::new(self.field.as_ref(), term_bytes);
       term_data.terms.push(term.clone());
@@ -735,7 +752,9 @@ pub struct Builder {
 impl Builder {
   /// Creates a builder for `field` with segment optimization enabled.
   ///
-  /// See [Self::with_segment_optimization] for how the expansion budget is shared.
+  /// `max_multi_term_expansions` applies to all multi-terms and segments together.
+  /// Each segment's expansions count separately, and unused capacity carries over.
+  /// See [Self::with_segment_optimization] for how this differs from per-term limits.
   pub fn new(field: &str, max_multi_term_expansions: i32) -> Self {
     Self::with_segment_optimization(field, max_multi_term_expansions, true)
   }
@@ -750,6 +769,7 @@ impl Builder {
   ///
   /// `segment_optimization_enabled` skips further analysis of a segment as
   /// soon as a phrase term is absent. This reduces work and can change scores.
+  /// The result ranking usually stays the same.
   pub fn with_segment_optimization(
     field: &str,
     max_multi_term_expansions: i32,
@@ -784,7 +804,7 @@ impl Builder {
   }
 
   /// Adds a multi-term query at the next position in the phrase. Any term
-  /// returned by its enumeration can match at that position.
+  /// returned by its enumeration can match at that position (a disjunction).
   pub fn add_multi_term<T: Into<MultiTermQuerySet>>(&mut self, query: T) -> Result<&mut Self> {
     let query = query.into();
     if query.get_field() != self.field.as_ref() {
@@ -823,9 +843,9 @@ impl Builder {
   }
 }
 
-/// The immutable alternatives for a phrase position. Its index in the query
-/// provides the position, and [TermsData] keeps expansion state in the weight
-/// so the query remains suitable as a cache key.
+/// Lightweight, immutable alternatives for a phrase position. The index in the query
+/// provides the position. [TermsData] keeps expansion state in the weight, leaving the
+/// query itself small, immutable and safe to use as a cache key.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum PhraseTerm {
   /// A term that requires no expansion.
@@ -992,7 +1012,8 @@ impl SegmentTermsSizeComparator<'_> {
 }
 
 #[cfg(test)]
-/// Counters for tests that inspect the term expansion and segment traversal.
+/// Test-only counters for assertions about term expansion and segment traversal.
+/// Both the counters and their increments are compiled only under `cfg(test)`.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TestCounters {
   pub(crate) single_term_analysis_count: i64,
@@ -1048,4 +1069,15 @@ impl TestCounters {
     update(&mut counters);
     COUNTERS.set(counters);
   }
+
+  // fn print_test_counters(&self, terms_data: &TermsData) {
+  //   println!("single_term_analysis_count={}", self.single_term_analysis_count);
+  //   println!("multi_term_analysis_count={}", self.multi_term_analysis_count);
+  //   println!("expansion_count={}", self.expansion_count);
+  //   println!("segment_use_count={}", self.segment_use_count);
+  //   println!("segment_skip_count={}", self.segment_skip_count);
+  //   println!("query_early_stop_count={}", self.query_early_stop_count);
+  //   println!("matching positions={}", terms_data.num_terms_matching);
+  //   println!("segments={}", terms_data.num_segments);
+  // }
 }

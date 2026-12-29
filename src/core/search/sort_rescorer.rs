@@ -180,8 +180,8 @@ impl Rescorer for SortRescorer {
       ));
     }
 
-    // TODO: If we could ask the Sort to explain itself then
-    // we wouldn't need the separate ExpressionRescorer.
+    // TODO: Let the sort explain its own values so expression-based sorting
+    // would not need a separate rescorer.
     Ok(Explanation::match_(
       0.0f32,
       format!("sort field values for sort={}", self.sort),

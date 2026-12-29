@@ -56,6 +56,8 @@ use std::sync::Arc;
 /// A circular area cut from the planet by a plane. The cutoff angle sets the
 /// latitude offsets from the center used to construct the plane. The boundary
 /// is a circle on a sphere and generally an ellipse on an ellipsoid.
+///
+/// This API is experimental.
 #[derive(Clone, Debug)]
 pub struct GeoStandardCircle {
   base: BasePlanetObject,
@@ -70,7 +72,10 @@ pub struct GeoStandardCircle {
 /// The cutting plane and a sample of its intersection with the planet.
 #[derive(Clone, Debug)]
 struct CircleBoundary {
+  /// Plane whose intersection with the planet is a circle on a sphere and
+  /// generally an ellipse on a nonspherical planet.
   circle_plane: SidedPlane,
+  /// A point on both the planet's surface and the cutting plane.
   edge_point: GeoPoint,
 }
 
@@ -292,6 +297,7 @@ impl GeoBaseDistanceShape for GeoStandardCircle {
   }
 
   /// Uses the whole circle as a conservative bound for any distance limit.
+  /// A tighter bound would depend on the distance style and the requested limit.
   fn distance_bounds<B: Bounds, D: DistanceStyle>(
     &self,
     bounds: &mut B,

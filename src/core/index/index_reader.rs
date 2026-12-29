@@ -73,10 +73,9 @@ use std::sync::{Arc, Weak};
 /// deleted from an index. Clients should not rely on a document having the same
 /// number between sessions.
 ///
-/// NOTE: [`IndexReader`] instances are completely thread safe, meaning multiple
-/// threads can call any of their methods concurrently. If your application
-/// requires external synchronization, do not synchronize on the reader instance;
-/// use your own non-Lucene objects instead.
+/// Multiple threads can call shared methods concurrently when the concrete
+/// reader is `Sync`. If operations need additional coordination, use a
+/// separate application lock and keep it independent of reader internals.
 pub trait IndexReader: Display {
   type TermVectors: TermVectors;
 
@@ -243,6 +242,7 @@ pub trait IndexReader: Display {
     Ok(())
   }
 
+  /// Internal hook for the test framework to notify listeners when the reader closes.
   fn notify_reader_closed_listeners(&self) -> Result<()> {
     Ok(())
   }
@@ -330,6 +330,7 @@ pub trait IndexReader: Display {
 
   /// Expert: returns the current ref count for this reader.
   fn get_ref_count(&self) -> i32 {
+    // Skip the open check so callers can observe the count reaching zero.
     let base = self.index_base();
     base.state.ref_count.load(Ordering::SeqCst)
   }
@@ -345,7 +346,7 @@ pub(super) struct IndexReaderState {
   pub(super) closed_by_child: AtomicBool,
   pub(super) ref_count: AtomicI32,
   parent_readers: Mutex<Vec<Weak<IndexReaderState>>>,
-  // Match Java's close monitor, including same-thread close-listener reentry.
+  // Allow a close listener on this thread to reenter the close path.
   pub(super) close_lock: ReentrantMutex<()>,
 }
 
@@ -383,6 +384,7 @@ impl IndexReaderBase {
       // Cross the memory barrier with a fake write, matching
       // A zero delta performs an atomic read without changing the count.
       parent.ref_count.fetch_add(0, Ordering::SeqCst);
+      // Propagate closure through the parent chain.
       Self { state: parent }.report_close_to_parent_readers();
     }
   }
@@ -744,7 +746,7 @@ where
 /// A stable instance identity.
 ///
 /// Cloning this token preserves identity. Independently constructed tokens
-/// are distinct even when a token outlives its originating object.
+/// are distinct even when a token outlives the value it identifies.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Identity(u64);
 

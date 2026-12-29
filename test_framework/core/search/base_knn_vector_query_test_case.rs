@@ -87,6 +87,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// Shared tests for nearest-neighbor vector queries.
 pub trait BaseKnnVectorQueryTestCase {
   type KnnVectorQuery: AbstractKnnVectorQuery + Clone + PartialEq + Eq + Debug + Into<Query>;
 
@@ -129,6 +130,8 @@ pub trait BaseKnnVectorQueryTestCase {
   fn get_knn_vector_field(&self, name: &str, vector: Vec<f32>) -> Result<Fields>;
 
   type Directory: Directory + Clone + Into<Arc<DirEnum>>;
+  /// Creates the directory used by the tests. Each implementation may
+  /// select a different directory type.
   fn new_directory_for_test<R>(&self, random: &mut R) -> Result<Self::Directory>
   where
     R: Rng + ?Sized;
@@ -219,6 +222,7 @@ pub trait BaseKnnVectorQueryTestCase {
     Ok(())
   }
 
+  /// A search of an empty index should rewrite to a query matching no documents.
   fn test_empty_index(&self) -> Result<()> {
     let searcher = new_searcher_with_reader(MultiReader::empty()?)?;
     let kvq = self.get_knn_vector_query_no_filter("field", vec![1.0, 2.0], 10)?;
@@ -234,6 +238,7 @@ pub trait BaseKnnVectorQueryTestCase {
     Ok(())
   }
 
+  /// With `k` at least the document count, return every document in score order.
   fn test_find_all<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -304,6 +309,7 @@ pub trait BaseKnnVectorQueryTestCase {
     Ok(())
   }
 
+  /// Checks that the vector search applies its filter query.
   fn test_simple_filter<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -345,6 +351,7 @@ pub trait BaseKnnVectorQueryTestCase {
     Ok(())
   }
 
+  /// Checks that the query vector must have the field's dimension.
   fn test_dimension_mismatch<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -370,6 +377,7 @@ pub trait BaseKnnVectorQueryTestCase {
     Ok(())
   }
 
+  /// Exercises a search against a field without vectors.
   fn test_non_vector_field<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -395,6 +403,7 @@ pub trait BaseKnnVectorQueryTestCase {
     Ok(())
   }
 
+  /// Checks invalid query arguments.
   fn test_illegal_arguments(&self) -> Result<()> {
     let err = self
       .get_knn_vector_query_no_filter("xx", vec![1.0], 0)
@@ -455,12 +464,14 @@ pub trait BaseKnnVectorQueryTestCase {
     let leaf = &searcher.get_leaf_contexts()?[0];
     let mut scorer = weight.scorer(leaf, &searcher)?.unwrap();
 
+    // Before the first advance there is no current document to score.
     assert_eq!(-1, (scorer).scoring_doc_id()?);
     assert!(matches!(
       (scorer.score()).as_ref().map_err(LuceneError::kind),
       Err(LuceneErrorKind::ArrayIndexOutOfBounds(_))
     ));
 
+    // The nearest vector (2, 2) has squared distance 1 from (2, 3), giving 1 / (1 + 1).
     assert_eq!(1.0 / 2.0, scorer.get_max_score(2)?);
     assert_eq!(1.0 / 2.0, scorer.get_max_score(i32::MAX)?);
 
@@ -515,15 +526,19 @@ pub trait BaseKnnVectorQueryTestCase {
     let leaf = &searcher.get_leaf_contexts()?[0];
     let mut scorer = weight.scorer(leaf, &searcher)?.unwrap();
 
+    // A cosine score is undefined until the scorer reaches a document.
     assert_eq!(-1, (scorer).scoring_doc_id()?);
     assert!(matches!(
       (scorer.score()).as_ref().map_err(LuceneError::kind),
       Err(LuceneErrorKind::ArrayIndexOutOfBounds(_))
     ));
 
+    // Map cosine to (1 + cosine) / 2. The query (2, 3) has dot products 5 and 16 with documents 0
+    // and 1, whose vectors are (1, 1) and (2, 4).
     let score0 = (1.0 + (2.0 * 1.0 + 3.0 * 1.0) / ((13.0_f32 * 2.0_f32).sqrt())) / 2.0;
     let score1 = (1.0 + (2.0 * 2.0 + 3.0 * 4.0) / ((13.0_f32 * 20.0_f32).sqrt())) / 2.0;
 
+    // Document 1 gives the maximum score for both bounds.
     assert!((score1 - scorer.get_max_score(2)?).abs() <= 0.0001);
     assert!((score1 - scorer.get_max_score(i32::MAX)?).abs() <= 0.0001);
 
@@ -535,6 +550,7 @@ pub trait BaseKnnVectorQueryTestCase {
     assert!((score0 - scorer.score()?).abs() <= 0.0001);
     assert_eq!(1, scorer.advance(1)?);
     assert!((score1 - scorer.score()?).abs() <= 0.0001);
+    // Only the top three hits are available to the scorer.
     assert_eq!(NO_MORE_DOCS, scorer.advance(4)?);
     assert!(matches!(
       (scorer.score()).as_ref().map_err(LuceneError::kind),
@@ -632,12 +648,16 @@ pub trait BaseKnnVectorQueryTestCase {
     Ok(())
   }
 
+  /// A skewed distribution of vectors across segments must still yield the
+  /// global top `k` results.
   fn test_skewed_index<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
   {
     let directory = self.new_directory_for_test(random)?;
     let writer = IndexWriter::new(directory.clone().into(), IndexWriterConfig::new()?)?;
+    // Flush five documents at a time. A single segment can contribute more than its proportional
+    // share of the top eight while still fitting all its documents into that limit.
     let mut r = 0;
     for _ in 0..5 {
       for _ in 0..5 {
@@ -666,6 +686,7 @@ pub trait BaseKnnVectorQueryTestCase {
     self.assert_id_matches(searcher.get_index_reader(), "id0", &results.score_docs[0])?;
     self.assert_id_matches(searcher.get_index_reader(), "id7", &results.score_docs[7])?;
 
+    // A target in the middle produces equal distances on both sides, testing doc ID tie-breaking.
     results = searcher.search(
       self.get_knn_vector_query_no_filter("field", vec![10.0, 10.0], 8)?,
       10,
@@ -676,6 +697,7 @@ pub trait BaseKnnVectorQueryTestCase {
     Ok(())
   }
 
+  /// Uses a random index writer to test random vectors and document counts.
   fn test_random<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -706,11 +728,14 @@ pub trait BaseKnnVectorQueryTestCase {
         self.get_knn_vector_query_no_filter("field", self.random_vector(random, dimension), k)?;
       let n = random.random_range(1..=100);
       let results = searcher.search(query, n)?;
+      // Deletions could reduce the number of hits. Without them only n, k and the vector count
+      // limit the result size.
       let expected = n.min(k).min(num_docs_with_vectors);
       assert!(!searcher.get_index_reader().has_deletions()?);
       assert_eq!(expected, results.score_docs.len());
       assert!(results.total_hits.value() >= results.score_docs.len());
 
+      // Check for non-increasing scores so that ties are allowed.
       let mut last = f32::MAX;
       for score_doc in results.score_docs {
         assert!(score_doc.score <= last);
@@ -721,6 +746,7 @@ pub trait BaseKnnVectorQueryTestCase {
     Ok(())
   }
 
+  /// Uses a random index writer to test random vectors and a random filter.
   fn test_random_with_filter<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -733,6 +759,7 @@ pub trait BaseKnnVectorQueryTestCase {
     // Always use the default kNN format to have predictable behavior around when it hits
     // the visit limit. This test checks how the vector query responds to reaching that limit.
     let mut iwc = IndexWriterConfig::new()?;
+    // Use the default vector format so the query hits the visited limit predictably.
     iwc.set_codec(TestUtil::get_default_codec());
     let writer = RandomIndexWriter::with_config(random, directory.clone().into(), iwc);
     for i in 0..num_docs {
@@ -855,6 +882,7 @@ pub trait BaseKnnVectorQueryTestCase {
     Ok(())
   }
 
+  /// Checks filtering when every vector has the same score.
   fn test_filter_with_same_score<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -864,6 +892,8 @@ pub trait BaseKnnVectorQueryTestCase {
     let size = 5usize;
     let directory = self.new_directory_for_test(random)?;
     let mut iwc = IndexWriterConfig::new()?;
+    // Keep visited-limit behavior predictable while testing the query's choice of search
+    // strategy.
     iwc.set_codec(TestUtil::get_default_codec());
     let writer = IndexWriter::new(directory.clone().into(), iwc)?;
     let vector = self.random_vector(random, dimension);
@@ -881,6 +911,7 @@ pub trait BaseKnnVectorQueryTestCase {
     let searcher = new_searcher_with_reader(reader)?;
     let lower = random.random_range(0..50);
 
+    // A restrictive filter usually makes exact search cheaper.
     let filter1: Query = IntPoint::new_range_query("tag", lower, lower + 6)?.into();
     let results = searcher.search(
       self.get_knn_vector_query(
@@ -893,6 +924,7 @@ pub trait BaseKnnVectorQueryTestCase {
     )?;
     assert_eq!(size, results.score_docs.len());
 
+    // A broad filter usually leaves enough candidates for approximate search.
     let filter2: Query = IntPoint::new_range_query("tag", lower, num_docs as i32)?.into();
     let results = searcher.search(
       self.get_knn_vector_query(
@@ -929,6 +961,7 @@ pub trait BaseKnnVectorQueryTestCase {
     }
     writer.commit()?;
 
+    // Random deletions can remove documents both with and without vectors.
     let mut to_delete = HashSet::new();
     for _ in 0..25 {
       let index = random.random_range(0..num_docs);
@@ -1010,6 +1043,7 @@ pub trait BaseKnnVectorQueryTestCase {
     doc.add(self.get_knn_vector_field("field", self.random_vector(random, dim))?);
     writer.add_document(doc)?;
     writer.commit()?;
+    // Merge away the only vector to leave a field with metadata but no live values.
     writer.delete_documents_with_terms(vec![Term::from_text("id", "1")])?;
     writer.force_merge(1)?;
     writer.close()?;
@@ -1083,6 +1117,8 @@ pub trait BaseKnnVectorQueryTestCase {
     IOUtils::use_or_suppress_caught_result(directory_result, close_result)
   }
 
+  // Intended coverage for this placeholder is the optimized path for
+  // filters backed by a bit set iterator.
   fn test_bit_set_query<R>(&self, _random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1091,6 +1127,7 @@ pub trait BaseKnnVectorQueryTestCase {
     Ok(())
   }
 
+  /// Checks that the time-limiting kNN collector manager enforces the timeout.
   fn test_time_limiting_knn_collector_manager<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1105,6 +1142,7 @@ pub trait BaseKnnVectorQueryTestCase {
     let leaf = &searcher.get_leaf_contexts()?[0];
 
     let delegate = TopKnnCollectorManager::new(3, &searcher)?;
+    // Without a timeout the ordinary collector should report a complete hit count.
     let no_timeout_manager =
       TimeLimitingKnnCollectorManager::new(delegate, None::<QueryTimeoutEnum>);
     let mut no_timeout_collector = no_timeout_manager.new_collector(usize::MAX, leaf)?;
@@ -1115,6 +1153,7 @@ pub trait BaseKnnVectorQueryTestCase {
     assert_eq!(1, no_timeout_top_docs.score_docs.len());
 
     let delegate = TopKnnCollectorManager::new(3, &searcher)?;
+    // An immediate timeout marks the result partial, even if a hit was already collected.
     let timeout_manager =
       TimeLimitingKnnCollectorManager::new(delegate, Some(QueryTimeoutEnum::custom(AlwaysTimeout)));
     let mut timeout_collector = timeout_manager.new_collector(usize::MAX, leaf)?;
@@ -1126,6 +1165,7 @@ pub trait BaseKnnVectorQueryTestCase {
     Ok(())
   }
 
+  /// Checks that vector search responds to a timeout.
   fn test_timeout<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1146,16 +1186,21 @@ pub trait BaseKnnVectorQueryTestCase {
       Some(MatchAllDocsQuery::new().into()),
     )?;
 
+    // Establish the hit counts for the unfiltered and exact searches without a timeout.
     assert_eq!(2, searcher.count(query.clone())?);
     assert_eq!(3, searcher.count(exact_query.clone())?);
 
+    // An immediate timeout should stop both searches before either returns a hit.
     searcher.set_timeout(QueryTimeoutEnum::custom(AlwaysTimeout));
     assert_eq!(0, searcher.count(query.clone())?);
     assert_eq!(0, searcher.count(exact_query.clone())?);
 
+    // Allow one visit. A single-layer graph may yield a hit, but a multi-layer graph can exhaust
+    // the budget finding the entry point for the last layer.
     searcher.set_timeout(QueryTimeoutEnum::custom(CountingQueryTimeout::new(1)));
     assert!(searcher.count(query)? <= 1);
 
+    // Exact search spends the same budget directly on scoring one document.
     searcher.set_timeout(QueryTimeoutEnum::custom(CountingQueryTimeout::new(1)));
     assert_eq!(1, searcher.count(exact_query)?);
     Ok(())
@@ -1251,6 +1296,7 @@ pub trait BaseKnnVectorQueryTestCase {
         Store::Yes,
       )?);
       writer.add_document(random, doc)?;
+      // Mix in documents that pass the ID filter but have no vector to score.
       if random.random_bool(0.5) {
         for j in 0..TestUtil::next_usize(random, 1, 5) {
           let mut doc = Document::new();
@@ -1265,6 +1311,7 @@ pub trait BaseKnnVectorQueryTestCase {
       }
     }
 
+    // Ensure some documents lack vectors even if the random branch never ran.
     for _ in 0..5 {
       let mut doc = Document::new();
       doc.add(StringField::from_string("other", "value", Store::No)?);
@@ -1275,6 +1322,7 @@ pub trait BaseKnnVectorQueryTestCase {
     Ok(index_store)
   }
 
+  /// Creates a directory and indexes the supplied kNN vectors in input order.
   fn get_stable_index_store<R>(
     &self,
     random: &mut R,
@@ -1298,6 +1346,7 @@ pub trait BaseKnnVectorQueryTestCase {
       writer.add_document(doc)?;
     }
 
+    // Include documents without vectors in this index too.
     for _ in 0..5 {
       let mut doc = Document::new();
       doc.add(StringField::from_string("other", "value", Store::No)?);
@@ -1342,6 +1391,8 @@ pub trait BaseKnnVectorQueryTestCase {
 
   fn assert_doc_score_query_to_string(&self, query: &Query) -> Result<()> {
     let query_string = query.to_string("ignored")?;
+    // A merge can change doc IDs. Check the abbreviated ID and score lists and the maximum score
+    // of 1 without requiring a particular hit.
     assert!(query_string.starts_with("DocAndScoreQuery["));
     assert!(query_string.contains(",...]["));
     assert!(query_string.contains(",...],"));

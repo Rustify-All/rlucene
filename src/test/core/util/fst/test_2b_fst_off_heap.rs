@@ -16,7 +16,7 @@
  */
 use crate::core::store::IO_CONTEXT_DEFAULT;
 
-// Similar to Test2BFST but builds and reads the FST off-heap and can be run with a small heap.
+// Like test_2b_fst, but builds and reads a file-backed FST to reduce heap usage.
 //
 // Run something like this:
 // cargo test --features monster test_2b_fst_off_heap::test -- --ignored --nocapture
@@ -51,7 +51,7 @@ struct Test2BFSTOffHeap;
 
 const LIMIT: i64 = 3 * 1024 * 1024 * 1024;
 
-// Java documents about 4.5 hours for this test.
+// The original test took about 4.5 hours.
 #[cfg(feature = "monster")]
 #[test]
 #[ignore = "monster"]

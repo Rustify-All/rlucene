@@ -14,4 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! High-performance, single-document, in-memory full-text search for Lucene.
+
 pub mod memory_index;

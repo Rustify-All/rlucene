@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Lucene 9.5 file format.
+
 pub mod has_index_slice;
 pub mod off_heap_byte_vector_values;
 pub mod off_heap_float_vector_values;

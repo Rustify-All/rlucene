@@ -89,6 +89,8 @@ impl TestNearSpansOrdered {
   }
 }
 
+// The commented fixture at the end of Lucene's test repeats these seven
+// documents in this order. Document 6 is the "go to webpage" hit.
 const DOC_FIELDS: [&str; 7] = [
   "w1 w2 w3 w4 w5",
   "w1 w3 w2 w3 zz",
@@ -184,8 +186,9 @@ fn test_near_spans_next() -> Result<()> {
   test.tear_down()
 }
 
-/// In this fixture each matching document has one span, so advancing to
-/// the next document visits the same spans as successive positions.
+/// For this query each matching document has a single span, so advancing
+/// to `doc + 1` visits the same spans as iterating through positions.
+/// Advancing that way can skip matches in documents with multiple spans.
 #[test]
 fn test_near_spans_advance_like_next() -> Result<()> {
   let mut random = random();

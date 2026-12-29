@@ -14,7 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Comparable object wrappers.
+//! Mutable wrappers for comparable values.
 
 pub mod mutable_value;
 pub mod mutable_value_bool;

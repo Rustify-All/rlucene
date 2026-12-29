@@ -51,6 +51,7 @@ impl BaseLockFactoryTestCase for TestSleepingLockWrapper {
   }
 }
 
+// TODO: Add tests specific to `SleepingLockWrapper` in addition to the shared lock tests.
 mod base_lock_factory_test_case_tests {
   use super::TestSleepingLockWrapper;
   use crate::core::util::error::lucene_error::Result;

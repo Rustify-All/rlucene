@@ -20,17 +20,28 @@ use crate::core::search::scorable::Scorable;
 use crate::core::util::error::lucene_error::Result;
 use std::fmt::Display;
 
+/// Collects matches from one leaf. Collection and scoring are separate so
+/// collectors that only count hits can skip scoring. To obtain a score, call
+/// `scorer.score()` on the scorer borrowed by [`Self::collect`]. Use
+/// `ScoreCachingWrappingScorer` when several consumers need the same score.
+///
+/// Document IDs are relative to this leaf. To record hits in an index-wide
+/// bit set, allocate space for the reader's `max_doc`, save the leaf context's
+/// `doc_base` when creating the collector, then mark
+/// `doc_base + doc as usize` for every match. A collector that only counts
+/// hits can ignore the base.
+///
+/// This API is experimental.
 pub trait LeafCollector: Display {
   type CompetitiveIterator<'a>: DocIdSetIterator
   where
     Self: 'a;
   /// Called before successive calls to [`LeafCollector::collect`].
   ///
-  /// Implementations that need the score of the current document (passed in
-  /// to `collect`) should save the passed-in
-  /// [`Scorer`](crate::core::search::scorer::Scorer) and call
-  /// `scorer.score()` when needed.
+  /// The scorer is borrowed only during this call. Use the scorer passed
+  /// to [`Self::collect`] to compute the current hit's score when needed.
   fn set_scorer<SC: Scorable + ?Sized>(&mut self, _scorer: &mut SC) -> Result<()> {
+    // Collectors that use the scorer only during collection need no setup here.
     Ok(())
   }
   /// Called once for every document matching a query, with the unbased document number.

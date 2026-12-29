@@ -14,6 +14,222 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Searching indexes.
+//!
+//! # Search basics
+//!
+//! Most query implementations live here or in the [queries module](mod@crate::queries).
+//! Combine queries to express complex conditions and retrieve information about
+//! where matches occur in the collection. Applications typically pass a query
+//! and the requested hit count to [`IndexSearcher::search`](index_searcher::IndexSearcher::search).
+//! After setup the searcher delegates to a weight and its scorers or bulk scorers.
+//!
+//! # Queries
+//!
+//! ## Terms
+//!
+//! [`TermQuery`](term_query::TermQuery) is a simple, commonly used query. It
+//! matches and scores every document containing a particular term in a given
+//! field. This example looks for the word `term` in `fieldName`.
+//!
+//! ```rust
+//! use rlucene::core::{index::term::Term, search::term_query::TermQuery};
+//! let query = TermQuery::new(Term::from_text("fieldName", "term"));
+//! # let _ = query;
+//! ```
+//!
+//! ## Boolean combinations
+//!
+//! A [`BooleanQuery`](boolean_query::BooleanQuery) combines subqueries in
+//! [`BooleanClause`](boolean_clause::BooleanClause) values. Each clause has
+//! an [`Occur`](boolean_clause::Occur) operator.
+//!
+//! | Operator | Requirement | Contributes to the score |
+//! | --- | --- | --- |
+//! | `Should` | Optional. When all clauses are optional, at least one must match. | Yes |
+//! | `Must` | Every result must satisfy the clause. | Yes |
+//! | `Filter` | Every result must satisfy the clause. | No |
+//! | `MustNot` | No result may satisfy the clause. | No |
+//!
+//! Combining too many clauses can produce a `TooManyClauses` error. A typical
+//! cause is rewriting a wildcard query into a Boolean query with many term
+//! clauses. The default limit is 1024. Change it with
+//! [`index_searcher::set_max_clause_count`].
+//!
+//! ## Phrases
+//!
+//! * [`PhraseQuery`](phrase_query::PhraseQuery) matches a sequence of terms.
+//!   Slop determines how far positions may move to match. The default of zero
+//!   requires an exact phrase.
+//! * `MultiPhraseQuery` accepts alternatives at a position, for example synonyms.
+//! * [Interval queries](crate::queries::intervals) also express phrase and
+//!   proximity constraints.
+//!
+//! ## Numeric ranges
+//!
+//! [`PointRangeQuery`](point_range_query::PointRangeQuery) matches documents in
+//! a numeric range. Index the numbers with point fields such as `IntPoint`,
+//! `LongPoint`, `FloatPoint` or `DoublePoint`.
+//!
+//! ## Prefixes, wildcards and regular expressions
+//!
+//! [`PrefixQuery`](prefix_query::PrefixQuery) finds terms that begin with a given
+//! string. It has a specialized implementation for this particular wildcard
+//! pattern. [`WildcardQuery`](wildcard_query::WildcardQuery) supports `*` for
+//! zero or more characters and `?` for one character. Wildcard queries can be
+//! slow, especially with a leading `*` or `?`. Some parsers reject these by
+//! default and expose a `set_allow_leading_wildcard` setting to opt in.
+//! [`RegexpQuery`](regexp_query::RegexpQuery) accepts more general regular
+//! expression patterns.
+//!
+//! ## Fuzzy matches
+//!
+//! [`FuzzyQuery`](fuzzy_query::FuzzyQuery) matches terms similar to the supplied
+//! term using [Levenshtein distance](https://en.wikipedia.org/wiki/Levenshtein_distance)
+//! or its transposition-aware variant. This can account for spelling differences.
+//!
+//! # How scoring works
+//!
+//! Why might a document containing five query terms rank below a document
+//! containing just one? The Boolean logic of a query determines which documents
+//! match. A retrieval model assigns scores to those matches. For a specific
+//! document, inspect [`IndexSearcher::explain`](index_searcher::IndexSearcher::explain)
+//! and review how the fields were [indexed](crate::core::index). Lucene users
+//! also discuss scoring questions on `java-user@lucene.apache.org`.
+//!
+//! Lucene's [similarity API](similarities_impl) supports pluggable
+//! [retrieval models](https://en.wikipedia.org/wiki/Information_retrieval#Model_types)
+//! with tuning parameters and extension points. The Lucene literature covers the
+//! [vector space model](https://en.wikipedia.org/wiki/Vector_space_model),
+//! [probabilistic models](https://en.wikipedia.org/wiki/Probabilistic_relevance_model)
+//! such as [Okapi BM25](https://en.wikipedia.org/wiki/Okapi_BM25) and
+//! [DFR](https://en.wikipedia.org/wiki/Divergence-from-randomness_model), and
+//! [language models](https://en.wikipedia.org/wiki/Language_model). See also the
+//! [Lucene information retrieval references](https://wiki.apache.org/lucene-java/InformationRetrieval).
+//!
+//! ## Fields, documents and boosts
+//!
+//! A document is a collection of fields. A field type determines properties
+//! such as tokenization and storage. Lucene scores fields and combines their
+//! contributions to score documents. Length normalization can therefore give
+//! different scores to identical content split across two fields or indexed
+//! in a single field. Wrap part of a query in a [`BoostQuery`](boost_query::BoostQuery)
+//! to change its contribution.
+//!
+//! ## Changing the scoring formula
+//!
+//! Use the same similarity when indexing and searching so norms are encoded
+//! and decoded consistently. Lucene does not check this for you. Choose a
+//! built-in model, adjust its parameters, substitute a component such as the
+//! term frequency normalizer in a modular model, or implement a new model.
+//! See [ranking models and configuration](similarities_impl) for the writer and
+//! searcher entry points.
+//!
+//! ## Incorporating field values
+//!
+//! A document can have features that measure its quality independently of the
+//! query. Index them with [`FeatureField`](crate::core::document::feature_field::FeatureField)
+//! and combine their scores linearly with the similarity score. The following
+//! query preserves the original matches and computes
+//! `similarity_score + 0.7 * feature_score`.
+//!
+//! ```rust
+//! use rlucene::core::document::feature_field::FeatureField;
+//! use rlucene::core::index::term::Term;
+//! use rlucene::core::search::{
+//!     boolean_clause::Occur, boolean_query::Builder, boost_query::BoostQuery, term_query::TermQuery,
+//! };
+//! # fn main() -> rlucene::core::util::error::lucene_error::Result<()> {
+//! let mut original = Builder::new();
+//! original.add(TermQuery::new(Term::from_text("body", "apache")), Occur::Should)?;
+//! original.add(TermQuery::new(Term::from_text("body", "lucene")), Occur::Should)?;
+//! let feature = FeatureField::new_saturation_query("features", "pagerank")?;
+//! let mut combined = Builder::new();
+//! combined.add(original.build(), Occur::Must)?;
+//! combined.add(BoostQuery::new(feature, 0.7)?, Occur::Should)?;
+//! let query = combined.build();
+//! # let _ = query;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! For more flexibility at a higher execution cost, store features in doc
+//! values and combine them using
+//! [`FunctionScoreQuery`](crate::queries::function::function_score_query::FunctionScoreQuery).
+//! For example, index `popularity` in a `NumericDocValuesField` and compute
+//! `similarity_score * ln(popularity)`. One way to implement this formula
+//! is to store the natural logarithm of each positive popularity value as
+//! the bits of an `f64` in the field. Read it with
+//! [`double_values_source::from_double_field`] and pass the resulting source to
+//! [`FunctionScoreQuery::boost_by_value`](crate::queries::function::function_score_query::FunctionScoreQuery::boost_by_value).
+//! The original query still determines which documents match.
+//!
+//! # Custom queries
+//!
+//! A custom query is an advanced extension. It is useful for new retrieval
+//! research or when existing queries cannot provide the required match details,
+//! as with the original development of span queries. When asking for help with
+//! a custom implementation, be prepared to share its code.
+//!
+//! ## Query
+//!
+//! The [`Query`](query::Query) represents the information requested by the user.
+//! The query coordinates creation of weights and scorers.
+//! Two important operations are defined by [`QueryBase`](query::QueryBase).
+//!
+//! * `create_weight` takes a searcher, score mode and boost and creates the
+//!   internal representation for this index.
+//! * `rewrite` reduces the query to primitive queries, including term and
+//!   Boolean queries and other queries that implement weight creation.
+//!
+//! ## Weight
+//!
+//! A [`Weight`](weight::Weight) specializes a reusable query for the searcher.
+//! Keep searcher-dependent state such as index statistics in the weight so that
+//! the query remains reusable.
+//!
+//! * `scorer` creates a scorer for a segment.
+//! * `explain` describes how a particular document in a leaf was scored. For
+//!   example, a term weight can delegate to `SimScorer::explain` with an
+//!   explanation of the frequency and the document norm.
+//! * `matches` provides positions and offsets for a match in a leaf, useful for
+//!   highlighting.
+//!
+//! ## Scorer
+//!
+//! A [`Scorer`](scorer::Scorer) iterates matches for one segment and scores
+//! the current document. Its document iterator advances through matching IDs,
+//! `doc_id` identifies the current document, and `score` calculates its score.
+//! A term scorer delegates to the configured similarity's `SimScorer::score`
+//! with frequency and norm. The scorer's children expose the scoring hierarchy
+//! for more detailed inspection.
+//!
+//! ## Bulk scorer
+//!
+//! A [`BulkScorer`](bulk_scorer::BulkScorer) scores a range of documents.
+//! Its scoring operation accepts a leaf collector, accepted-document bits
+//! and a range with an exclusive upper bound. The default implementation
+//! iterates a scorer's hits. Some queries, such as Boolean queries, can score
+//! a range more efficiently.
+//!
+//! # Search algorithm
+//!
+//! 1. The application passes a query and requested hit count to the searcher.
+//!    The searcher rewrites the query and creates a reusable weight using the
+//!    score mode and boost. An optional `Sort` changes result ordering without
+//!    changing the raw score.
+//! 2. For score order, the searcher uses a `TopScoreDocCollector` to retain
+//!    the best hits in a priority queue. A field sort uses a `TopFieldCollector`.
+//!    The searcher passes the weight and collector through the lower-level
+//!    search API. The resulting hits are returned in `TopDocs`.
+//! 3. The weight supplies the scorer appropriate to each query and segment.
+//!    For a typical multi-term Boolean query, `BooleanWeight` combines scorers
+//!    for required, optional and prohibited clauses. The original Lucene
+//!    walkthrough calls this combination `BooleanScorer2`.
+//! 4. In the iterator path, each `next_doc` advances to the next match. A
+//!    simple OR combines the subscorers for its terms and sums the matching
+//!    contributions, the role of `DisjunctionSumScorer` in that walkthrough.
+
 mod abstract_knn_collector;
 pub mod approximation_disi;
 pub mod boost_attribute;

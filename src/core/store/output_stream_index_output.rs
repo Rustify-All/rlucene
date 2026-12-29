@@ -28,8 +28,7 @@ use crate::core::util::close::{Closeable, CloseableWrite};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::io_utils::IOUtils;
 
-/// Implementation struct for buffered [`IndexOutput`] that writes to an
-/// [`OutputStream`](Write).
+/// A buffered [`IndexOutput`] that writes to a [`Write`] implementation.
 pub struct OutputStreamIndexOutput<W>
 where
   W: Write,
@@ -37,7 +36,9 @@ where
   os: Option<XBufferedOutputStream<W>>,
   bytes_written: usize,
   flushed_on_close: bool,
+  /// The name used to create the file, without the rest of its path.
   name: String,
+  /// Opaque description shown by `Display`, typically including the full path.
   resource_description: String,
 }
 impl<W: CloseableWrite> OutputStreamIndexOutput<W>
@@ -51,8 +52,7 @@ where
   ///   internally.
   ///
   /// # Errors
-  /// Returns an [`IllegalArgumentError`](crate::core::util::error::IllegalArgumentError) if the given buffer size is less than
-  /// [`BitUtil::LONG_BYTES`].
+  /// Returns `IllegalArgument` if `buffer_size` is smaller than [`BitUtil::LONG_BYTES`].
   pub fn new<R: Into<String>, N: Into<String>>(
     resource_description: R,
     name: N,
@@ -229,6 +229,8 @@ where
     if let Some(mut output_stream) = self.os.take()
       && !self.flushed_on_close
     {
+      // Mark the attempt before flushing, even if the flush fails or panics.
+      // Flush explicitly so a later close cannot hide a buffered write error.
       self.flushed_on_close = true;
       let flush_result =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| output_stream.flush()));
@@ -259,6 +261,8 @@ where
   }
 }
 
+/// Internal buffer and checksum used by [`OutputStreamIndexOutput`] to write
+/// primitive values directly.
 pub struct XBufferedOutputStream<W: Write> {
   inner: BufWriter<W>,
   hasher: Hasher,
@@ -292,6 +296,7 @@ impl<W: CloseableWrite> XBufferedOutputStream<W> {
     self.hasher.update(buf);
   }
 
+  /// Writes one byte under the same exclusive borrow as other primitive writes.
   pub fn write_u8(&mut self, value: u8) -> Result<()> {
     self.inner.write_u8(value)?;
     self.update_checksum(&[value]);

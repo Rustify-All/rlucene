@@ -37,6 +37,8 @@ impl TermAutomatonQueryBase for CustomTermAutomatonQuery {
     IRC: IndexReaderContext,
     crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
   {
+    // Keep the automaton intact so these tests explain its own matches even when a simpler query
+    // would produce the same hits.
     Ok(None)
   }
 }

@@ -118,6 +118,7 @@ fn test() -> Result<()> {
 
   let writer = RandomIndexWriter::with_config(&mut random, dir.clone(), config);
 
+  // Record the expected maximum term frequency for each document.
   let mut expected = Vec::new();
   let mut doc = Document::new();
   doc.add(TextField::from_string("foo", "", Store::No)?);

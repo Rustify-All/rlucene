@@ -91,19 +91,19 @@ impl TokenGroup {
     self.tot = 0.0;
   }
 
-  /// Returns the score of the token at index `0..get_num_tokens()`.
+  /// Returns the score of the token at `index`, which must be in `0..self.get_num_tokens()`.
   pub fn get_score(&self, index: usize) -> f32 {
     self.scores[index]
   }
 
-  /// The earliest start offset of a matching token (score > 0) in this group,
+  /// The earliest start offset in the original text of a matching token (score > 0) in this group,
   /// or the earliest offset of any token in the group if none match.
   pub fn get_start_offset(&self) -> i32 {
     self.match_start_offset
   }
 
-  /// The latest end offset of a matching token (score > 0) in this group,
-  /// or the group's end offset if none match.
+  /// The latest end offset in the original text of a matching token (score > 0) in this group,
+  /// or the first token's end offset if none match.
   pub fn get_end_offset(&self) -> i32 {
     self.match_end_offset
   }

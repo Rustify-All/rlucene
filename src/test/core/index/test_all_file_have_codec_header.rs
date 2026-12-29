@@ -48,6 +48,7 @@ fn test() -> Result<()> {
 
   let riw = RandomIndexWriter::with_config(&mut random, dir.clone(), conf);
 
+  // Use varied documents to cover as many codec features as possible, including points.
   let mut docs = LineFileDocs::new(&mut random)?;
 
   for i in 0..100 {
@@ -148,7 +149,9 @@ where
     );
   }
 
+  // Read the format version.
   input.read_int()?;
+  // Verify the segment ID in the header.
   CodecUtil::check_index_header_id(&mut input, id)?;
 
   Ok(())

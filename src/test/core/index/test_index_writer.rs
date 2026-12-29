@@ -156,6 +156,7 @@ fn test_doc_count() -> Result<()> {
     let a = MockAnalyzer::new(&mut random);
     let config = new_index_writer_config_with_analyzer(&mut random, a)?;
     let writer = IndexWriter::new(dir.clone(), config)?;
+    // Start with 100 live documents.
     for i in 0..100 {
       add_doc_with_index(&mut random, &writer, i, &mut field_types)?;
       if random.random_bool(0.5) {
@@ -172,6 +173,7 @@ fn test_doc_count() -> Result<()> {
     let mut config = new_index_writer_config(&mut random)?;
     config.set_merge_policy(KeepFullyDeletedSegmentsMergePolicy::default());
     let writer = IndexWriter::new(dir.clone(), config)?;
+    // Delete 40 but retain their segments so max_doc still includes the deleted slots.
     for i in 0..40 {
       writer.delete_documents_with_terms(vec![Term::from_text("id", i.to_string())])?;
       if random.random_bool(0.5) {
@@ -192,6 +194,7 @@ fn test_doc_count() -> Result<()> {
   }
 
   {
+    // A full merge should reclaim all 40 deleted slots.
     let writer = IndexWriter::new(dir.clone(), new_index_writer_config(&mut random)?)?;
     assert_eq!(60, writer.get_doc_stats()?.num_docs);
     writer.force_merge(1)?;
@@ -202,6 +205,7 @@ fn test_doc_count() -> Result<()> {
   }
 
   {
+    // Verify that a fresh reader reports the same counts.
     let reader = directory_reader::open(dir.clone())?;
     assert_eq!(60, reader.max_doc()?);
     assert_eq!(60, reader.num_docs()?);
@@ -209,6 +213,7 @@ fn test_doc_count() -> Result<()> {
   }
 
   {
+    // Creating over the existing index should reset both counts to zero.
     let mut config = new_index_writer_config(&mut random)?;
     config.set_open_mode(OpenMode::Create);
     let writer = IndexWriter::new(dir, config)?;
@@ -220,12 +225,14 @@ fn test_doc_count() -> Result<()> {
   Ok(())
 }
 
+// Recreating an index while a reader holds it open used to fail on Windows before lockless commits.
 #[test]
 fn test_create_with_reader() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
 
   let mock = MockAnalyzer::new(&mut random);
+  // Publish a one-document index.
   let config = new_index_writer_config_with_analyzer(&mut random, mock)?;
   let writer = IndexWriter::new(dir.clone(), config)?;
   let mut field_types = HashMap::new();
@@ -233,10 +240,12 @@ fn test_create_with_reader() -> Result<()> {
   writer.close()?;
   drop(writer);
 
+  // Keep this reader open while replacing the index.
   let reader = directory_reader::open(dir.clone())?;
   assert_eq!(1, reader.num_docs()?);
 
   let mock = MockAnalyzer::new(&mut random);
+  // Create a fresh index in the same directory.
   let mut config = new_index_writer_config_with_analyzer(&mut random, mock)?;
   config.set_open_mode(OpenMode::Create);
 
@@ -353,6 +362,7 @@ where
   Ok(segments.len())
 }
 
+// Both RAM and document flush thresholds can change during one writing session.
 #[test]
 fn test_changing_ram_buffer() -> Result<()> {
   let mut random = random();
@@ -384,7 +394,7 @@ fn test_changing_ram_buffer() -> Result<()> {
     if j == 1 {
       last_flush_count = flush_count;
     } else if j < 10 {
-      // No new files should be created
+      // No additional flush should occur before the next threshold.
       assert_eq!(flush_count, last_flush_count);
     } else if j == 10 {
       assert!(flush_count > last_flush_count);
@@ -444,6 +454,7 @@ fn test_enabling_norms() -> Result<()> {
   let mut custom_type = FieldType::from_ref(&*crate::core::document::text_field::TYPE_STORED)?;
   custom_type.set_omit_norms(true)?;
   let mut field_types = HashMap::new();
+  // Enable norms on just one document before the first flush.
   for j in 0..10 {
     let mut doc = Document::new();
     let f = if j != 8 {
@@ -477,6 +488,7 @@ fn test_enabling_norms() -> Result<()> {
     .set_max_buffered_docs(10);
   let writer = IndexWriter::new(dir.clone(), config)?;
 
+  // Enable norms on a single document after the first flush.
   for j in 0..27 {
     let mut doc = Document::new();
     let f = if j != 26 {
@@ -515,6 +527,7 @@ fn test_high_freq_term() -> Result<()> {
   config.set_ram_buffer_size_mb(0.01);
   let writer = IndexWriter::new(dir.clone(), config)?;
 
+  // Generate 131,072 occurrences of the same token in one document.
   let mut b = String::with_capacity(1024 * 1024);
   for _ in 0..4096 {
     b.push_str(" a a a a a a a a");
@@ -573,12 +586,14 @@ fn test_flush_with_no_merging() -> Result<()> {
     writer.add_document(&mut doc)?;
   }
   writer.flush_with_apply_merge_deletes(false, true)?;
+  // Flushing with merges disabled should leave ten separate segments.
   assert_eq!(10, writer.get_segment_count());
   writer.close()?;
 
   Ok(())
 }
 
+// Flush a segment with norms, then flush an empty document with no norms.
 #[test]
 fn test_empty_doc_after_flushing_real_doc() -> Result<()> {
   let mut random = random();
@@ -616,6 +631,7 @@ fn test_empty_doc_after_flushing_real_doc() -> Result<()> {
   Ok(())
 }
 
+/// Checks indexing a single empty field with term vectors enabled.
 #[test]
 fn test_bad_segment() -> Result<()> {
   let mut random = random();
@@ -668,6 +684,7 @@ fn test_variable_schema() -> Result<()> {
     let custom_type = FieldType::from_ref(&*crate::core::document::text_field::TYPE_STORED)?;
 
     if i == 7 {
+      // Include an empty text field among the populated documents.
       doc.add(new_text_field(
         &mut random,
         "content3",
@@ -733,6 +750,7 @@ fn test_variable_schema() -> Result<()> {
   Ok(())
 }
 
+// LUCENE-1084 checks that long fields are not silently truncated.
 #[test]
 fn test_unlimited_max_field_length() -> Result<()> {
   let mut random = random();
@@ -760,6 +778,7 @@ fn test_unlimited_max_field_length() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-1179.
 #[test]
 fn test_empty_field_name() -> Result<()> {
   let mut random = random();
@@ -878,6 +897,7 @@ fn test_empty_field_name_with_empty_term() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-1222.
 #[test]
 fn test_do_before_after_flush() -> Result<()> {
   let mut random = random();
@@ -923,6 +943,7 @@ fn test_do_before_after_flush() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-1255.
 #[test]
 fn test_negative_positions() -> Result<()> {
   let mut random = random();
@@ -947,6 +968,7 @@ fn test_negative_positions() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-2529.
 #[test]
 fn test_position_increment_gap_empty_field() -> Result<()> {
   let mut random = random();
@@ -1039,6 +1061,7 @@ fn test_deadlock() -> Result<()> {
   writer.add_document(&mut doc)?;
   writer.add_document(&mut doc)?;
   writer.add_document(&mut doc)?;
+  // Finish the first batch before adding the other index.
   writer.commit()?;
 
   let dir2 = new_directory_shared(&mut random)?;
@@ -1076,6 +1099,7 @@ fn test_index_store_combos() -> Result<()> {
   let writer = IndexWriter::new(dir.clone(), iwc)?;
   let b: Vec<u8> = (0..50).map(|i| i + 77).collect();
 
+  // Configure the type before passing it to each token-stream field.
   let mut custom_type = FieldType::new();
   custom_type.set_tokenized(true)?;
   custom_type.set_index_options(IndexOptions::Docs)?;
@@ -1110,6 +1134,7 @@ fn test_index_store_combos() -> Result<()> {
     FieldTokenStreamEnum::custom(field2),
     custom_type2.clone(),
   )?);
+  // Add the first pair together to exercise in-memory merging.
   writer.add_document(doc)?;
 
   let r = random_from_seed(rng.random());
@@ -1142,6 +1167,7 @@ fn test_index_store_combos() -> Result<()> {
   )?);
   writer.add_document(doc)?;
 
+  // Flush this pair separately so the third document must be merged from another segment.
   writer.commit()?;
   let r = random_from_seed(rng.random());
   let mut field1 = MockTokenizer::with_default_max_token_length(r, WHITESPACE.clone(), false);
@@ -1168,6 +1194,7 @@ fn test_index_store_combos() -> Result<()> {
   )?);
   writer.add_document(doc)?;
   writer.commit()?;
+  // Merge both segments before inspecting the fields.
   writer.force_merge(1)?;
   writer.close()?;
 
@@ -1204,6 +1231,7 @@ fn test_index_store_combos() -> Result<()> {
     stored_fields.document(2)?.get("string")?.unwrap().as_ref()
   );
 
+  // Check the indexed terms as well as the stored values.
   assert_ne!(
     TestUtil::docs_with_reader(
       &mut rng,
@@ -1375,9 +1403,8 @@ fn test_delete_unused_files2() -> Result<()> {
 
 #[test]
 fn test_empty_fs_dir_with_no_lock() -> Result<()> {
-  // Tests that if FSDir is opened w/ a NoLockFactory (or SingleInstanceLF),
-  // then IndexWriter ctor succeeds. Previously (LUCENE-2386) it failed
-  // when list_all() was called in IndexFileDeleter.
+  // LUCENE-2386. Opening a writer in an empty directory without locking must succeed when the file
+  // deleter lists the directory.
   let mut random = random();
   let temp_dir = create_temp_dir()?;
   let dir = Arc::new(new_fs_directory_with_lock_factory(
@@ -1393,6 +1420,8 @@ fn test_empty_fs_dir_with_no_lock() -> Result<()> {
 #[test]
 fn test_empty_dir_rollback() -> Result<()> {
   let mut random = random();
+  // TODO: Generalize the rollback test beyond a newly created index.
+  // Flushing without committing must leave no index files behind after rollback.
   let dir = new_directory_shared(&mut random)?;
 
   let orig_files = dir.list_all()?;
@@ -1404,6 +1433,7 @@ fn test_empty_dir_rollback() -> Result<()> {
   let writer = IndexWriter::new(dir.clone(), config)?;
   let mut files = dir.list_all()?;
 
+  // Opening the writer may create a write lock, but no segment files.
   let extra_file_count = files.len() - orig_files.len();
   if extra_file_count == 1 {
     assert!(files.contains(&WRITE_LOCK_NAME.to_string()));
@@ -1420,6 +1450,7 @@ fn test_empty_dir_rollback() -> Result<()> {
   custom_type.set_store_term_vector_offsets(true)?;
 
   let mut field_types = HashMap::new();
+  // Exercise as many file types as possible.
   let mut doc = Document::new();
   doc.add(new_field(
     &mut random,
@@ -1430,12 +1461,14 @@ fn test_empty_dir_rollback() -> Result<()> {
   )?);
   writer.add_document(doc)?;
 
+  // One document is below the flush threshold.
   let mut computed_extra_file_count = 0;
   for file in dir.list_all()? {
     if file == WRITE_LOCK_NAME
       || file.starts_with(IndexFileNames::SEGMENTS)
       || CODEC_FILE_PATTERN.is_match(&file)
     {
+      // Stored fields and term vectors may already have files or temporary outputs.
       let should_count = match file.rsplit_once('.') {
         None => true,
         Some((_, ext)) => !matches!(ext, "fdm" | "fdt" | "tvm" | "tvd" | "tmp"),
@@ -1458,6 +1491,7 @@ fn test_empty_dir_rollback() -> Result<()> {
     &custom_type,
     &mut field_types,
   )?);
+  // The second document reaches the flush threshold.
   writer.add_document(doc)?;
 
   assert!(
@@ -1465,6 +1499,7 @@ fn test_empty_dir_rollback() -> Result<()> {
     "flush should have occurred and files should have been created"
   );
 
+  // Rollback must remove all files produced by the flush.
   writer.rollback()?;
   let all_files = dir.list_all()?;
   assert_eq!(
@@ -1473,6 +1508,7 @@ fn test_empty_dir_rollback() -> Result<()> {
     "no files should exist in the directory after rollback"
   );
 
+  // Closing after rollback should have no effect.
   writer.close()?;
   let all_files = dir.list_all()?;
   assert_eq!(
@@ -1663,9 +1699,9 @@ impl Tokenizer for StringSplitTokenizer {
   }
 }
 
+/// Rejects the document containing an oversized term and verifies that later documents are indexed.
 #[test]
 fn test_wicked_long_term() -> Result<()> {
-  // Make sure we skip wicked long terms.
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let analyzer = StringSplitAnalyzer {
@@ -1835,9 +1871,8 @@ fn test_nrt_reader_version() -> Result<()> {
 #[test]
 fn test_whether_delete_all_deletes_write_lock() -> Result<()> {
   let mut random = random();
-  // Must use SimpleFSLockFactory...
-  // NativeFSLockFactory somehow "knows" a lock is held against write.lock
-  // even if you remove that file:
+  // Use SimpleFSLockFactory so removing write.lock would allow a second writer in. A native lock
+  // could remain held after the directory entry disappears.
   let temp_dir = create_temp_dir()?;
   let dir = Arc::new(new_fs_directory_with_lock_factory(
     &mut random,
@@ -1878,6 +1913,7 @@ fn test_has_blocks_merge_fully_del_segments() -> Result<()> {
   writer.commit()?;
 
   if random.random_bool(0.5) {
+    // Optionally create a second segment.
     writer.update_documents_with_term(Term::from_text("foo", "bar"), [new_doc()?, new_doc()?])?;
     writer.commit()?;
   }
@@ -1982,6 +2018,7 @@ fn test_carry_over_has_blocks() -> Result<()> {
     assert!(!segment_info.info.get_has_blocks());
   }
 
+  // The update now writes a block of two documents.
   docs.push(Document::new());
 
   w.update_documents_with_term(Term::from_text("foo", "bar"), docs)?;
@@ -2019,6 +2056,7 @@ fn test_carry_over_has_blocks() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-3872.
 #[test]
 fn test_prepare_commit_then_close() -> Result<()> {
   let mut random = random();
@@ -2047,6 +2085,7 @@ fn test_prepare_commit_then_close() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-3872.
 #[test]
 fn test_prepare_commit_then_rollback() -> Result<()> {
   let mut random = random();
@@ -2064,6 +2103,7 @@ fn test_prepare_commit_then_rollback() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-3872.
 #[test]
 fn test_prepare_commit_then_rollback2() -> Result<()> {
   let mut random = random();
@@ -2153,6 +2193,7 @@ impl Analyzer for DontInvokeAnalyzer {
 
 crate::impl_analyzer_close!(DontInvokeAnalyzer);
 
+// LUCENE-1468 checks that creating an index leaves unrelated files alone.
 #[test]
 fn test_other_files() -> Result<()> {
   let mut random = random();
@@ -2184,6 +2225,7 @@ fn test_other_files() -> Result<()> {
   Ok(())
 }
 
+// LUCENE-3849 checks position gaps across multiple values of the same field.
 #[test]
 fn test_stopwords_pos_inc_hole() -> Result<()> {
   let mut random = random();
@@ -2205,15 +2247,18 @@ fn test_stopwords_pos_inc_hole() -> Result<()> {
   builder.add(Term::from_text("body", "just"), 0)?;
   builder.add(Term::from_text("body", "test"), 2)?;
   let pq = builder.build()?;
+  // Removing a stop word leaves one position between "just" and "test".
   assert_eq!(1, searcher.search(pq, 5)?.total_hits.value());
 
   Ok(())
 }
 
+// LUCENE-3849 checks position gaps across multiple values of the same field.
 #[test]
 fn test_stopwords_pos_inc_hole2() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
+  // Chain two stop filters so both contribute to the position gap.
   let second_set = Automata::make_string("foobar")?;
   let analyzer = StopwordsPosIncHole2Analyzer {
     stored_value: AnalyzerStoredValue::new(),
@@ -2233,6 +2278,7 @@ fn test_stopwords_pos_inc_hole2() -> Result<()> {
   builder.add(Term::from_text("body", "just"), 0)?;
   builder.add(Term::from_text("body", "test"), 3)?;
   let pq = builder.build()?;
+  // The two filters leave two empty positions between "just" and "test".
   assert_eq!(1, searcher.search(pq, 5)?.total_hits.value());
 
   Ok(())
@@ -2284,6 +2330,7 @@ impl Analyzer for StopwordsPosIncHole2Analyzer {
 
 crate::impl_analyzer_close!(StopwordsPosIncHole2Analyzer);
 
+// Regression test for LUCENE-4575.
 #[test]
 fn test_commit_with_user_data_only() -> Result<()> {
   let mut random = random();
@@ -2310,7 +2357,7 @@ fn test_commit_with_user_data_only() -> Result<()> {
       .map(String::as_str)
   );
 
-  // Now check setCommitData and prepareCommit/commit sequence.
+  // Set the next commit data before preparing the commit.
   let mut data = HashMap::new();
   data.insert("key".to_string(), "value1".to_string());
   writer.set_live_commit_data(data);
@@ -2321,7 +2368,7 @@ fn test_commit_with_user_data_only() -> Result<()> {
   data.insert("key".to_string(), "value2".to_string());
   writer.set_live_commit_data(data);
 
-  // Should commit the first commitData only, per protocol.
+  // Publish only the commit data captured by prepare_commit.
   writer.commit()?;
 
   let r = directory_reader::open(dir.clone())?;
@@ -2756,9 +2803,11 @@ fn test_has_uncommitted_changes() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let mock = MockAnalyzer::new(&mut random);
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, mock)?;
+  // Keep commits from scheduling merges that would immediately create uncommitted changes.
   iwc.set_merge_policy(NoMergePolicy::default());
   let writer = IndexWriter::new(dir.clone(), iwc)?;
 
+  // Even an empty index needs its first commit.
   assert!(writer.has_uncommitted_changes()?);
 
   let mut doc = Document::new();
@@ -2766,6 +2815,7 @@ fn test_has_uncommitted_changes() -> Result<()> {
   writer.add_document(&mut doc)?;
   assert!(writer.has_uncommitted_changes()?);
 
+  // Commit again after merges finish to include any changes made by those merges.
   writer.commit()?;
   writer.wait_for_merges()?;
   writer.commit()?;
@@ -2850,6 +2900,7 @@ fn test_merge_all_deleted() -> Result<()> {
   Ok(())
 }
 
+// LUCENE-5239 checks that a delete term cannot match text in a different field.
 #[test]
 fn test_delete_same_term_across_fields() -> Result<()> {
   let mut random = random();
@@ -2863,6 +2914,7 @@ fn test_delete_same_term_across_fields() -> Result<()> {
   doc.add(TextField::from_string("a", "foo", Store::No)?);
   writer.add_document(doc)?;
 
+  // The second delete uses "foo" in another field and must not match field "a".
   writer.delete_documents_with_terms(vec![
     Term::from_text("a", "xxx"),
     Term::from_text("b", "foo"),
@@ -2870,6 +2922,7 @@ fn test_delete_same_term_across_fields() -> Result<()> {
 
   let reader = directory_reader::open_from_writer(&writer)?;
   writer.close()?;
+  // Confirm that the document survived both deletes.
   assert_eq!(1, reader.num_docs()?);
 
   Ok(())
@@ -2881,6 +2934,7 @@ fn test_has_uncommitted_changes_after_exception() -> Result<()> {
   let analyzer = MockAnalyzer::new(&mut random);
 
   let directory = new_directory_shared(&mut random)?;
+  // Use the writer directly so the randomized wrapper cannot add extra DocValues.
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   iwc.set_merge_policy(new_log_merge_policy(&mut random)?);
   let iwriter = IndexWriter::new(directory, iwc)?;
@@ -2924,6 +2978,7 @@ fn test_double_close() -> Result<()> {
   ));
   w.add_document(doc)?;
   w.close()?;
+  // Closing twice should have no effect.
   w.close()?;
   Ok(())
 }
@@ -3035,16 +3090,16 @@ fn test_close_while_merge_is_running() -> Result<()> {
   Ok(())
 }
 
+/// Checks that closing the writer waits for an in-progress commit.
 #[test]
 fn test_close_during_commit() -> Result<()> {
-  // Make sure that close waits for any still-running commits.
   let mut random = random();
   let (start_commit_sender, start_commit_receiver) = mpsc::channel();
   let (finish_commit_sender, finish_commit_receiver) = mpsc::channel();
 
   let dir = new_directory_shared(&mut random)?;
   let iwc = IndexWriterConfig::new()?;
-  // use an InfoStream that "takes a long time" to commit
+  // Use a test point to signal when the commit is in progress so close can race with it.
   let iw = Arc::new(RandomIndexWriter::mock_index_writer_with_test_point(
     &mut random,
     dir,
@@ -3070,6 +3125,7 @@ fn test_close_during_commit() -> Result<()> {
   commit_thread
     .join()
     .expect("commit thread should not panic")?;
+  // Depending on scheduling, close can encounter a prepared commit or succeed normally.
   if let Err(error) = close_result
     && !error.is_illegal_state_error()
   {
@@ -3093,6 +3149,7 @@ impl TestPoint for CloseDuringCommitTestPoint {
   }
 }
 
+/// Checks identifiers for both individual segments and commits (LUCENE-5895).
 #[test]
 fn test_ids() -> Result<()> {
   let mut random = random();
@@ -3192,6 +3249,7 @@ fn test_many_separate_threads() -> Result<()> {
   iwc.set_max_buffered_docs(1000);
   let writer = IndexWriter::new(dir.clone(), iwc)?;
 
+  // Index 100 documents on fresh threads, allowing only one thread into the writer at a time.
   for _ in 0..100 {
     let writer = &writer;
     thread::scope(|scope| -> Result<()> {
@@ -3213,6 +3271,7 @@ fn test_many_separate_threads() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-6505.
 #[test]
 fn test_nrt_segments_file() -> Result<()> {
   let mut random = random();
@@ -3263,6 +3322,7 @@ fn test_nrt_segments_file() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-6505.
 #[test]
 fn test_nrt_after_commit() -> Result<()> {
   let mut random = random();
@@ -3278,7 +3338,8 @@ fn test_nrt_after_commit() -> Result<()> {
   let r = directory_reader::open_from_writer(&w)?;
   w.commit()?;
 
-  // commit even with no other changes counts as a "change" that NRT reader reopen will see:
+  // No documents were added after opening the near-real-time reader. A new directory reader should
+  // see the second commit.
   let r2 = directory_reader::open(dir.clone())?;
   let commit2 = r2.get_index_commit()?;
   assert_eq!(2, commit2.get_generation());
@@ -3292,6 +3353,7 @@ fn test_nrt_after_commit() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-6505.
 #[test]
 fn test_nrt_after_set_user_data_without_commit() -> Result<()> {
   let mut random = random();
@@ -3307,7 +3369,7 @@ fn test_nrt_after_set_user_data_without_commit() -> Result<()> {
   m.insert("foo".to_string(), "bar".to_string());
   w.set_live_commit_data(m);
 
-  // setLiveCommitData with no other changes should count as an NRT change:
+  // Updating live commit data alone should make the near-real-time reader reopen.
   let r2 = directory_reader::open_if_changed(&r)?.unwrap();
 
   r2.close()?;
@@ -3318,6 +3380,7 @@ fn test_nrt_after_set_user_data_without_commit() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-6505.
 #[test]
 fn test_nrt_after_set_user_data_with_commit() -> Result<()> {
   let mut random = random();
@@ -3333,7 +3396,7 @@ fn test_nrt_after_set_user_data_with_commit() -> Result<()> {
   m.insert("foo".to_string(), "bar".to_string());
   w.set_live_commit_data(m);
   w.commit()?;
-  // setLiveCommitData and also commit, with no other changes, should count as an NRT change:
+  // Updating live commit data and committing should also make the reader reopen.
   let r2 = directory_reader::open_if_changed(&r)?.unwrap();
 
   r.close()?;
@@ -3344,6 +3407,7 @@ fn test_nrt_after_set_user_data_with_commit() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-6523.
 #[test]
 fn test_commit_immediately_after_nrt_reopen() -> Result<()> {
   let mut random = random();
@@ -3385,6 +3449,7 @@ fn test_pending_delete_dv_generation() -> Result<()> {
   let analyzer = MockAnalyzer::new(&mut random);
   let mut iwc = IndexWriterConfig::with_analyzer(analyzer)?;
   iwc.set_use_compound_file(false);
+  // Keep the selected file from disappearing in a merge.
   iwc.set_merge_policy(NoMergePolicy::default());
   iwc.set_max_buffered_docs(2);
   iwc.set_ram_buffer_size_mb(-1.0);
@@ -3524,6 +3589,7 @@ fn test_leftover_temp_files() -> Result<()> {
   let iwc = IndexWriterConfig::with_analyzer(analyzer)?;
   let writer = IndexWriter::new(dir.clone(), iwc)?;
 
+  // Opening the writer must remove the unreferenced file.
   assert!(
     dir.open_input(&temp_name, io_context).is_err(),
     "did not hit error"
@@ -3561,6 +3627,7 @@ fn test_massive_field() -> Result<()> {
     err.unwrap_err().to_string()
   );
 
+  // Check that the rejected document did not make the writer unusable.
   let mut doc2 = Document::new();
   doc2.add(StringField::from_string("id", "foo", Store::Yes)?);
   writer.add_document(doc2)?;
@@ -3640,6 +3707,7 @@ where
   thread::scope(|scope| -> Result<()> {
     let mut threads = Vec::new();
 
+    // Exercise more than one indexing thread state.
     for _ in 0..num_threads {
       let latch = &latch;
 
@@ -3888,7 +3956,7 @@ fn test_hold_lock_on_largest_writer() -> Result<()> {
     };
 
     locked.wait();
-    // Access a synced method to ensure we never lock while we hold the flush control monitor.
+    // Exercise a locking method to check that we never take this lock while holding the flush control lock.
     w.doc_writer.flush_control.active_bytes(None);
     wait.wait();
 
@@ -4132,6 +4200,7 @@ fn test_soft_update_documents() -> Result<()> {
     .expect("version should have a string value");
   assert_eq!("2", version.as_ref());
 
+  // Apply the update to the on-disk value.
   let mut doc = Document::new();
   doc.add(StringField::from_string("id", "1", Store::Yes)?);
   doc.add(StringField::from_string("version", "3", Store::Yes)?);
@@ -4156,6 +4225,7 @@ fn test_soft_update_documents() -> Result<()> {
     .expect("version should have a string value");
   assert_eq!("3", version.as_ref());
 
+  // Soft-delete the replacement without adding another document.
   writer.update_doc_values(
     Term::from_text("id", "1"),
     vec![NumericDocValuesField::new("soft_delete", 1).into()],
@@ -4540,6 +4610,7 @@ where
   let dir_files: HashSet<String> = writer
     .get_directory()
     .list_all()?
+    // Ignore unrelated extra files created by the test directory.
     .into_iter()
     .filter(|f| f != EXTRA_FILE_NAME)
     .filter(|f| filter(f))
@@ -4556,6 +4627,7 @@ fn test_fully_deleted_segments_release_files() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
 
   let mut config = new_index_writer_config(&mut random)?;
+  // Avoid a RAM-triggered flush so the test controls when segments are written.
   config.set_ram_buffer_size_mb(i32::MAX as f64);
   config.set_max_buffered_docs(2);
   let writer = IndexWriter::new(dir.clone(), config)?;
@@ -4587,6 +4659,7 @@ fn test_segment_info_is_snapshot() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
 
   let mut config = new_index_writer_config(&mut random)?;
+  // Avoid a RAM-triggered flush so the test controls when segments are written.
   config.set_ram_buffer_size_mb(i32::MAX as f64);
   config.set_max_buffered_docs(2);
   let writer = IndexWriter::new(dir.clone(), config)?;
@@ -4851,6 +4924,7 @@ fn test_broken_payload() -> Result<()> {
   let mut token = token::with_range(Some("bar"), 0, 3)?;
 
   let mut evil = BytesRef::from_bytes(vec![0u8; 1024]);
+  // Move the offset far enough that the active byte range exceeds its backing storage.
   evil.offset = 1000;
 
   token.sub.token.set_payload(Some(evil));
@@ -5022,6 +5096,7 @@ fn test_set_index_created_version() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-8639.
 #[test]
 fn test_flush_while_starting_new_threads() -> Result<()> {
   let mut random = random();
@@ -5164,6 +5239,7 @@ fn test_closeable_queue() -> Result<()> {
     let t = scope.spawn(move || -> Result<()> {
       match thread_queue.process_events(writer) {
         Ok(_) => Ok(()),
+        // The queue may close before the worker gets to process the events.
         Err(error) if matches!(error.kind(), LuceneErrorKind::AlreadyClosed(_)) => Ok(()),
         Err(e) => Err(e),
       }
@@ -5591,7 +5667,7 @@ fn test_ensure_max_seq_no_is_accurate_during_flush() -> Result<()> {
     )),
   )?;
 
-  // we produce once DWPT with 1 doc
+  // Start with one per-thread writer holding one document.
   writer.add_document(Document::new())?;
   assert_eq!(1, writer.doc_writer.flush_control.per_thread_pool.size());
   let max_completed_sequence_number = writer.get_max_completed_sequence_number()?;
@@ -5611,8 +5687,7 @@ fn test_ensure_max_seq_no_is_accurate_during_flush() -> Result<()> {
       reader.close()
     });
 
-    // now we wait until the refresh has swapped the deleted queue and assert that
-    // we see an accurate seqId
+    // Wait until the refresh replaces the delete queue before checking the sequence number.
     while {
       let current_delete_queue = writer.doc_writer.flush_control.delete_queue.lock().clone();
       Arc::ptr_eq(&current_delete_queue, &delete_queue)
@@ -5687,6 +5762,7 @@ fn test_segment_commit_info_id() -> Result<()> {
 
       id = segment_commit_infos.info(0).unwrap().get_id();
 
+      // Start the second segment.
       writer.add_document(Document::new())?;
       writer.commit()?;
 
@@ -5933,6 +6009,7 @@ fn test_get_field_names() -> Result<()> {
       "expected [\"f1\"], actual: {actual_fields:?}"
     );
 
+    // Keep the original field names as a separate snapshot.
     let field_set = writer.get_field_names();
 
     add_doc_with_field(&mut random, &writer, "f2", &mut field_types)?;
@@ -5941,6 +6018,7 @@ fn test_get_field_names() -> Result<()> {
       actual_fields.len() == 2 && actual_fields.contains("f1") && actual_fields.contains("f2"),
       "expected [\"f1\", \"f2\"], actual: {actual_fields:?}"
     );
+    // Adding a field must not change the earlier snapshot.
     assert!(
       field_set.len() == 1 && field_set.contains("f1"),
       "expected [\"f1\"], actual: {field_set:?}"
@@ -6344,7 +6422,6 @@ fn test_doc_values_skipping_index_without_doc_values() -> Result<()> {
   Ok(())
 }
 
-// Make sure we can flush segment w/ norms, then add empty doc (no norms) and flush
 struct MockIndexWriter {
   after_was_called: Arc<AtomicBool>,
   before_was_called: Arc<AtomicBool>,

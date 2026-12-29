@@ -35,11 +35,11 @@ use crate::core::util::numeric_utils::NumericUtils;
 use std::borrow::Cow;
 use std::fmt;
 use std::fmt::Write as _;
-/// An indexed 2-Dimension Bounding Box field for the Geospatial Lat/Lon Coordinate system.
+/// An indexed two-dimensional bounding box field for geographic latitude and longitude.
 ///
 /// A box is specified by `min_lat`, `min_lon`, `max_lat`, and `max_lon`, in `f64` precision.
 ///
-/// Multiple values for the same field in one document is supported.
+/// A document can have multiple values for the same field.
 ///
 /// Associated functions construct queries over coordinate ranges:
 ///
@@ -62,18 +62,18 @@ pub struct LatLonBoundingBox {
 }
 
 impl LatLonBoundingBox {
-  /// Uses the same number of encoded bytes per coordinate as [`LatLonPoint`].
+  /// Uses the same encoding and number of bytes per coordinate as [`LatLonPoint`].
   pub const BYTES: usize = LatLonPoint::BYTES;
 
-  /// Create a new 2D GeoBoundingBoxField representing a 2 dimensional geospatial bounding box.
+  /// Creates a field representing a two-dimensional geospatial bounding box.
   ///
   /// # Arguments
   ///
   /// - `name` - Field name.
-  /// - `min_lat` - Minimum latitude value (in degrees); valid in `-90.0..=90.0`.
-  /// - `min_lon` - Minimum longitude value (in degrees); valid in `-180.0..=180.0`.
-  /// - `max_lat` - Maximum latitude value (in degrees); valid in `min_lat..=90.0`.
-  /// - `max_lon` - Maximum longitude value (in degrees); valid in `min_lon..=180.0`.
+  /// - `min_lat` - Minimum latitude in degrees, in `-90.0..=90.0`.
+  /// - `min_lon` - Minimum longitude in degrees, in `-180.0..=180.0`.
+  /// - `max_lat` - Maximum latitude in degrees, in `min_lat..=90.0`.
+  /// - `max_lon` - Maximum longitude in degrees, in `min_lon..=180.0`.
   pub fn new<T>(name: T, min_lat: f64, min_lon: f64, max_lat: f64, max_lon: f64) -> Result<Self>
   where
     T: Into<Cow<'static, str>>,
@@ -83,6 +83,7 @@ impl LatLonBoundingBox {
     Ok(Self { parent_field })
   }
 
+  /// Sets the field type for the minimum and maximum coordinates of each dimension.
   fn get_type(geo_dimensions: usize) -> Result<FieldType> {
     let mut ft = FieldType::new();
     ft.set_dimensions(geo_dimensions * 2, Self::BYTES)?;
@@ -91,6 +92,17 @@ impl LatLonBoundingBox {
   }
 
   /// Changes the values of the field.
+  ///
+  /// # Arguments
+  ///
+  /// - `min_lat` - Minimum latitude in degrees, in `-90.0..=90.0`.
+  /// - `min_lon` - Minimum longitude in degrees, in `-180.0..=180.0`.
+  /// - `max_lat` - Maximum latitude in degrees, in `min_lat..=90.0`.
+  /// - `max_lon` - Maximum longitude in degrees, in `min_lon..=180.0`.
+  ///
+  /// # Errors
+  ///
+  /// Returns an error if any minimum or maximum coordinate is invalid.
   pub fn set_range_values(
     &mut self,
     min_lat: f64,
@@ -128,20 +140,20 @@ impl LatLonBoundingBox {
     encode_point(max_lat, max_lon, bytes, 2 * Self::BYTES)
   }
 
-  /// Create a new 2d query that finds all indexed 2d GeoBoundingBoxField values that intersect the
-  /// defined 3d bounding ranges.
+  /// Creates a query for all indexed two-dimensional bounding boxes that intersect
+  /// the specified bounding box.
   ///
   /// # Arguments
   ///
   /// - `field` - Field name.
-  /// - `min_lat` - Minimum latitude value (in degrees); valid in `-90.0..=90.0`.
-  /// - `min_lon` - Minimum longitude value (in degrees); valid in `-180.0..=180.0`.
-  /// - `max_lat` - Maximum latitude value (in degrees); valid in `min_lat..=90.0`.
-  /// - `max_lon` - Maximum longitude value (in degrees); valid in `min_lon..=180.0`.
+  /// - `min_lat` - Minimum latitude in degrees, in `-90.0..=90.0`.
+  /// - `min_lon` - Minimum longitude in degrees, in `-180.0..=180.0`.
+  /// - `max_lat` - Maximum latitude in degrees, in `min_lat..=90.0`.
+  /// - `max_lon` - Maximum longitude in degrees, in `min_lon..=180.0`.
   ///
   /// # Returns
   ///
-  /// Query for matching intersecting 2d bounding boxes.
+  /// Query for matching intersecting 2D bounding boxes.
   pub fn new_intersects_query<T>(
     field: T,
     min_lat: f64,
@@ -162,20 +174,20 @@ impl LatLonBoundingBox {
     )
   }
 
-  /// Create a new 2d query that finds all indexed 2d GeoBoundingBoxField values that are within the
-  /// defined 2d bounding box.
+  /// Creates a query for all indexed two-dimensional bounding boxes that are within
+  /// the specified bounding box.
   ///
   /// # Arguments
   ///
   /// - `field` - Field name.
-  /// - `min_lat` - Minimum latitude value (in degrees); valid in `-90.0..=90.0`.
-  /// - `min_lon` - Minimum longitude value (in degrees); valid in `-180.0..=180.0`.
-  /// - `max_lat` - Maximum latitude value (in degrees); valid in `min_lat..=90.0`.
-  /// - `max_lon` - Maximum longitude value (in degrees); valid in `min_lon..=180.0`.
+  /// - `min_lat` - Minimum latitude in degrees, in `-90.0..=90.0`.
+  /// - `min_lon` - Minimum longitude in degrees, in `-180.0..=180.0`.
+  /// - `max_lat` - Maximum latitude in degrees, in `min_lat..=90.0`.
+  /// - `max_lon` - Maximum longitude in degrees, in `min_lon..=180.0`.
   ///
   /// # Returns
   ///
-  /// Query for matching 3d bounding boxes that are within the defined bounding box.
+  /// Query for matching 2D bounding boxes that are within the defined bounding box.
   pub fn new_within_query<T>(
     field: T,
     min_lat: f64,
@@ -189,20 +201,20 @@ impl LatLonBoundingBox {
     Self::new_range_query(field, min_lat, min_lon, max_lat, max_lon, QueryType::Within)
   }
 
-  /// Create a new 2d query that finds all indexed 2d GeoBoundingBoxField values that contain the
-  /// defined 2d bounding box.
+  /// Creates a query for all indexed two-dimensional bounding boxes that contain
+  /// the specified bounding box.
   ///
   /// # Arguments
   ///
   /// - `field` - Field name.
-  /// - `min_lat` - Minimum latitude value (in degrees); valid in `-90.0..=90.0`.
-  /// - `min_lon` - Minimum longitude value (in degrees); valid in `-180.0..=180.0`.
-  /// - `max_lat` - Maximum latitude value (in degrees); valid in `min_lat..=90.0`.
-  /// - `max_lon` - Maximum longitude value (in degrees); valid in `min_lon..=180.0`.
+  /// - `min_lat` - Minimum latitude in degrees, in `-90.0..=90.0`.
+  /// - `min_lon` - Minimum longitude in degrees, in `-180.0..=180.0`.
+  /// - `max_lat` - Maximum latitude in degrees, in `min_lat..=90.0`.
+  /// - `max_lon` - Maximum longitude in degrees, in `min_lon..=180.0`.
   ///
   /// # Returns
   ///
-  /// Query for matching 2d bounding boxes that contain the defined bounding box.
+  /// Query for matching 2D bounding boxes that contain the defined bounding box.
   pub fn new_contains_query<T>(
     field: T,
     min_lat: f64,
@@ -223,20 +235,20 @@ impl LatLonBoundingBox {
     )
   }
 
-  /// Create a new 2d query that finds all indexed 2d GeoBoundingBoxField values that cross the
-  /// defined 3d bounding box.
+  /// Creates a query for all indexed two-dimensional bounding boxes that cross
+  /// the specified bounding box.
   ///
   /// # Arguments
   ///
   /// - `field` - Field name.
-  /// - `min_lat` - Minimum latitude value (in degrees); valid in `-90.0..=90.0`.
-  /// - `min_lon` - Minimum longitude value (in degrees); valid in `-180.0..=180.0`.
-  /// - `max_lat` - Maximum latitude value (in degrees); valid in `min_lat..=90.0`.
-  /// - `max_lon` - Maximum longitude value (in degrees); valid in `min_lon..=180.0`.
+  /// - `min_lat` - Minimum latitude in degrees, in `-90.0..=90.0`.
+  /// - `min_lon` - Minimum longitude in degrees, in `-180.0..=180.0`.
+  /// - `max_lat` - Maximum latitude in degrees, in `min_lat..=90.0`.
+  /// - `max_lon` - Maximum longitude in degrees, in `min_lon..=180.0`.
   ///
   /// # Returns
   ///
-  /// Query for matching 2d bounding boxes that cross the defined bounding box.
+  /// Query for matching 2D bounding boxes that cross the defined bounding box.
   pub fn new_crosses_query<T>(
     field: T,
     min_lat: f64,
@@ -256,7 +268,7 @@ impl LatLonBoundingBox {
       QueryType::Crosses,
     )
   }
-  /// helper method to create a two-dimensional geospatial bounding box query
+  /// Creates a two-dimensional geospatial bounding box query for the given relation.
   fn new_range_query<T>(
     field: T,
     min_lat: f64,
@@ -365,13 +377,16 @@ impl fmt::Display for LatLonBoundingBox {
   }
 }
 
+/// Validates the bounds in both dimensions.
 fn check_args(min_lat: f64, min_lon: f64, max_lat: f64, max_lon: f64) -> Result<()> {
+  // Crossing the dateline is unsupported.
   if min_lon > max_lon {
     return Err(LuceneError::illegal_argument(format!(
       "cannot have minLon [{}] exceed maxLon [{}].",
       min_lon, max_lon
     )));
   }
+  // Crossing a pole is unsupported.
   if min_lat > max_lat {
     return Err(LuceneError::illegal_argument(format!(
       "cannot have minLat [{}] exceed maxLat [{}].",
@@ -381,6 +396,7 @@ fn check_args(min_lat: f64, min_lon: f64, max_lat: f64, max_lon: f64) -> Result<
   Ok(())
 }
 
+/// Encodes a two-dimensional geospatial bounding box as bytes.
 pub(crate) fn encode(min_lat: f64, min_lon: f64, max_lat: f64, max_lon: f64) -> Result<Vec<u8>> {
   let mut bytes = vec![0u8; LatLonBoundingBox::BYTES * 4];
   encode_point(min_lat, min_lon, &mut bytes, 0)?;
@@ -388,6 +404,7 @@ pub(crate) fn encode(min_lat: f64, min_lon: f64, max_lat: f64, max_lon: f64) -> 
   Ok(bytes)
 }
 
+/// Encodes a two-dimensional point (latitude, longitude) into the given byte slice.
 fn encode_point(lat: f64, lon: f64, result: &mut [u8], offset: usize) -> Result<()> {
   NumericUtils::int_to_sortable_bytes(GeoEncodingUtils::encode_latitude(lat)?, result, offset);
   NumericUtils::int_to_sortable_bytes(

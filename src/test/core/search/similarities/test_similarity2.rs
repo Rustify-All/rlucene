@@ -63,6 +63,7 @@ macro_rules! for_each_similarity {
   }};
 }
 
+// TODO: Share the common similarity edge cases with the other similarity tests.
 /// Tests that similarities handle statistics for a field absent from an empty index.
 #[test]
 fn test_empty_index() -> Result<()> {
@@ -200,6 +201,7 @@ fn test_no_field_skew() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let mut iw_config = new_index_writer_config(&mut random)?;
+  // Keep document 0 stable across merges so we compare scores for the same document.
   iw_config.set_merge_policy(new_log_merge_policy(&mut random)?);
   let iw = RandomIndexWriter::with_config(&mut random, dir.clone(), iw_config);
   let mut field_to_type = HashMap::new();
@@ -218,6 +220,7 @@ fn test_no_field_skew() -> Result<()> {
   query_builder.add(TermQuery::new(Term::from_text("foo", "baz")), Occur::Should)?;
   let query = query_builder.build();
 
+  // Record the original explanation for each similarity.
   let mut scores = Vec::new();
   {
     let ir = iw.get_reader(&mut random)?;
@@ -232,12 +235,15 @@ fn test_no_field_skew() -> Result<()> {
     });
   }
 
+  // Add documents without the queried field.
   let num_extra_docs = random.random_range(1..=1000);
   for _ in 0..num_extra_docs {
     iw.add_document(&mut random, Document::new())?;
   }
 
   {
+    // Growing the index without changing field statistics should leave the original scores
+    // unchanged.
     let ir = iw.get_reader(&mut random)?;
     let searcher = new_searcher_with_reader(Arc::new(ir))?;
     for_each_similarity!(sim, i, {

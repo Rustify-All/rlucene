@@ -70,11 +70,16 @@ pub struct TopFieldCollector {
   num_hits: usize,
   total_hits_threshold: usize,
   can_set_min_score: bool,
+  // Whether the search sort is a prefix of the index sort, once known.
   search_sort_part_of_index_sort: Option<bool>,
+  // Share the highest minimum competitive score reported by collectors across leaves.
   min_score_acc: Option<Arc<MaxScoreAccumulator>>,
+  // Last local threshold sent to the current scorer.
   min_competitive_score: f32,
   #[allow(dead_code)]
   num_comparators: usize,
+  // TODO: Prefilling with entries worse than any real hit could avoid testing this on each
+  // insert.
   queue_full: bool,
   doc_base: i32,
   needs_scores: bool,
@@ -307,6 +312,7 @@ where
   T: IntoQuery,
   S: ScoreDocLike,
 {
+  // Visit hits in doc ID order without changing the order of the caller's results.
   let mut top_docs_idxs: SmallVec<usize, 16> = SmallVec::with_capacity(top_docs.len());
   top_docs_idxs.extend(0..top_docs.len());
   top_docs_idxs.sort_unstable_by_key(|idx| top_docs[*idx].doc());
@@ -343,6 +349,7 @@ where
         LuceneError::illegal_argument(format!("Doc id {} doesn't match the query", doc))
       })?;
 
+      // We need random access to selected hits, so request a scorer for a single lookup.
       current_scorer = Some(scorer_supplier.get(1, ctx, searcher)?);
     }
 
@@ -536,6 +543,7 @@ where
       && !self.base.score_mode.is_exhaustive()
       && self.base.total_hits_relation() == Relation::EqualTo
     {
+      // Notify comparators once when we first exceed the threshold for exact hit counts.
       let comparators = self.base.comparators_mut();
       self.comparator.set_hits_threshold_reached(comparators)?;
       self
@@ -562,9 +570,8 @@ where
       cmp <= 0
     };
     if !COMPARE_ONLY && cmp_check {
-      // since docs are visited in doc Id order, if compare is 0, it means
-      // this document is larger than anything else in the queue, and
-      // therefore not competitive.
+      // A tie with the bottom hit cannot improve the queue because document IDs
+      // are visited in increasing order.
       if self.base.search_sort_part_of_index_sort.unwrap_or(false) {
         if self.base.total_hits() > self.base.total_hits_threshold {
           self
@@ -601,10 +608,12 @@ where
         CompareEnum2::A(one) => one.one_comparator.as_mut(),
         CompareEnum2::B(multi) => multi.comparators.as_mut(),
       };
+      // Reuse the least competitive hit's slot for this document and restore heap order.
       let bottom_slot = bottom.slot;
       self
         .comparator
         .copy(bottom_slot, doc, scorer, comparators)?;
+      // Only the doc ID changes here. The score was initialized to NaN when the slot was added.
       bottom.base.doc = doc + doc_base;
       if singleton {
         // Without children to compare, the same slot and comparators are still valid.
@@ -727,6 +736,7 @@ fn can_early_terminate_on_prefix(search_sort: &Sort, index_sort: Option<&Sort>) 
     let fields1 = search_sort.get_sort();
     let fields2 = index_sort.get_sort();
 
+    // The search sort must be a prefix of the index sort for early termination to be safe.
     if fields1.len() > fields2.len() {
       return Ok(false);
     }
@@ -783,10 +793,12 @@ impl Collector for SimpleFieldCollector {
     W: Weight<IRC, SIM> + ?Sized,
     IndexSearcher<IRC, SIM>: Sync,
   {
+    // A new leaf starts with no minimum score propagated to its scorer.
     self.base.min_competitive_score = 0.0;
     self.base.doc_base = context.doc_base as i32;
     let needs_scores = self.base.needs_scores;
     let collector = SimpleFieldLeafCollector::new(&mut self.base, &self.sort, context, searcher)?;
+    // A comparator may request the score both to compare a hit and to copy it into the queue.
     if needs_scores {
       Ok(SimpleLeafCollector::B(
         ScoreCachingWrappingLeafCollector::new(collector),
@@ -1286,6 +1298,7 @@ impl Collector for PagingFieldCollector {
     W: Weight<IRC, SIM> + ?Sized,
     IndexSearcher<IRC, SIM>: Sync,
   {
+    // Reset the competitive score before switching to the next leaf's scorer.
     self.base.min_competitive_score = 0.0;
     self.base.doc_base = context.doc_base as i32;
     let after_doc = self.after.doc - self.base.doc_base;
@@ -1300,6 +1313,7 @@ impl Collector for PagingFieldCollector {
       &mut self.collected_hits,
     )?;
 
+    // Cache the score across comparisons with the page boundary and copies into the queue.
     if needs_scores {
       Ok(PagingLeafCollector::B(
         ScoreCachingWrappingLeafCollector::new(collector),

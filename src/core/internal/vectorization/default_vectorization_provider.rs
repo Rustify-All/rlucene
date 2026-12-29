@@ -20,6 +20,7 @@ use crate::core::internal::vectorization::posting_decoding_util::PostingDecoding
 use crate::core::internal::vectorization::vectorization_provider::VectorizationProvider;
 use crate::core::store::IndexInput;
 
+/// Default provider for target-specific vector arithmetic and postings decoding.
 #[derive(Default)]
 pub struct DefaultVectorizationProvider;
 impl VectorizationProvider for DefaultVectorizationProvider {

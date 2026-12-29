@@ -74,6 +74,7 @@ pub struct Lucene101CodecPostingsFormatBase {
 impl PerFieldPostingsFormatBase for Lucene101CodecPostingsFormatBase {
   type Format = DefaultPostingsFormat;
 
+  /// Selects `Lucene101` for every field written to a new segment.
   fn get_postings_format_for_field(&self, _field: &str) -> Result<&Self::Format> {
     Ok(&self.default_postings_format)
   }
@@ -86,6 +87,7 @@ pub struct Lucene101CodecDocValuesFormatBase {
 impl PerFieldDocValuesFormatBase for Lucene101CodecDocValuesFormatBase {
   type Format = DefaultDocValuesFormat;
 
+  /// Selects `Lucene90` for every field written to a new segment.
   fn get_doc_values_format_for_field(&self, _field: &str) -> Result<&Self::Format> {
     Ok(&self.default_doc_values_format)
   }
@@ -98,11 +100,19 @@ pub struct Lucene101CodecKnnVectorsFormatBase {
 impl PerFieldKnnVectorsFormatBase for Lucene101CodecKnnVectorsFormatBase {
   type Format = KnnVectorsFormats;
 
+  /// Selects `Lucene99HnswVectorsFormat` for every field written to a new segment.
   fn get_knn_vectors_format_for_field(&self, _field: &str) -> Result<&Self::Format> {
     Ok(&self.default_knn_vectors_format)
   }
 }
 
+/// Experimental codec implementing the [Lucene 10.1 index format](super::lucene101).
+///
+/// To reuse individual formats in another codec, delegate to this codec
+/// and supply your own selectors for fields that need different encodings.
+/// Only the standard formats are covered by Lucene's backward compatibility
+/// guarantees. If you change a selector, ensure future readers can still
+/// decode all of the formats it selects.
 #[derive(Clone)]
 pub struct Lucene101Codec {
   postings_format: Lucene101CodecPostingsFormat,
@@ -113,12 +123,12 @@ pub struct Lucene101Codec {
 }
 
 impl Lucene101Codec {
-  /// Instantiates a new codec using the default stored fields compression mode.
+  /// Uses the default stored fields compression mode, [`Mode::BestSpeed`].
   pub fn new() -> Result<Self> {
     Self::with_mode(Mode::BestSpeed)
   }
 
-  /// Instantiates a new codec, specifying the stored fields compression mode to use.
+  /// Uses `mode` to compress stored fields in newly flushed or merged segments.
   pub fn with_mode(mode: Mode) -> Result<Self> {
     Ok(Self {
       stored_fields_format: Lucene90StoredFieldsFormat::with_mode(mode.stored_mode()),

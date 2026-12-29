@@ -48,11 +48,13 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 /// A single point used as a degenerate bounding box or circle.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct GeoDegeneratePoint {
   /// The only edge point is the point itself.
   point: GeoPoint,
-  /// This shape extends the point with a model of its own.
+  /// The planet model stored alongside the point.
   planet_model: Arc<PlanetModel>,
 }
 
@@ -166,8 +168,8 @@ impl GeoShape for GeoDegeneratePoint {
 
 impl GeoAreaShape for GeoDegeneratePoint {
   fn intersects_shape<S: GeoShape>(&self, geo_shape: &S) -> Result<bool> {
-    // We have no way of computing this properly, so return isWithin(), as we are allowed by
-    // contract.
+    // For a single point the intersection contract allows a containment test. Ask whether the
+    // other shape contains this point.
     geo_shape.is_within_vector(self)
   }
 }
@@ -255,8 +257,10 @@ impl GeoArea for GeoDegeneratePoint {
   /// A shape containing this point contains the entire degenerate box.
   fn get_relationship<S: GeoShape>(&self, shape: &S) -> Result<i32> {
     if shape.is_within_vector(self)? {
+      // eprintln!("Degenerate point {self} lies inside {shape:p}");
       return Ok(CONTAINS);
     }
+    // eprintln!("Degenerate point {self} lies outside {shape:p}");
     Ok(DISJOINT)
   }
 }

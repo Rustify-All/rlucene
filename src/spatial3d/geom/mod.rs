@@ -14,7 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Geometry for shapes on a sphere or ellipsoid, originally contributed as Geo3D.
+//! Shapes on a sphere or ellipsoid implemented with three-dimensional planar geometry.
+//! Originally contributed as Geo3D, this geometry is independent of field and query APIs.
 //!
 //! A [planet model](planet_model::PlanetModel) defines the surface in Cartesian
 //! coordinates centered on the planet. The positive Z axis passes through the
@@ -26,7 +27,6 @@
 //! corners. Both the corners and the extrema along the arcs contribute to
 //! [geographic](lat_lon_bounds::LatLonBounds) or [Cartesian](xyz_bounds::XYZBounds)
 //! bounds.
-
 //!
 //! A [distance style](distance_style::DistanceStyle) determines how to measure
 //! the distance to a point or a bounded arc. A [composite](geo_base_composite_shape::GeoBaseCompositeShape)

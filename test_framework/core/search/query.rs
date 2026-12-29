@@ -69,6 +69,7 @@ use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 
+/// Deliberately corrupts the match status or score to test explanation checks.
 #[derive(Clone)]
 pub struct BrokenExplainTermQuery {
   id: Identity,
@@ -285,6 +286,7 @@ impl crate::core::util::accountable::Accountable for BrokenExplainTermQuery {
   }
 }
 
+/// Counts rewrites over the lifetime of the query, sharing the counter across clones.
 #[derive(Clone)]
 pub struct TestRewriteQuery {
   num_rewrites: Arc<AtomicUsize>,
@@ -380,6 +382,8 @@ impl crate::core::util::accountable::Accountable for TestRewriteQuery {
   }
 }
 
+/// Requires bulk scoring. Asking the supplier for a regular scorer returns an
+/// unsupported-operation error.
 #[derive(Clone, Debug)]
 pub struct CrazyMustUseBulkScorerQuery {
   id: Identity,
@@ -966,6 +970,7 @@ impl crate::core::util::accountable::Accountable for BitSetQuery {
 pub struct RandomQuery {
   id: Identity,
   seed: u64,
+  // Probability of selecting a document, between zero and one.
   density: f32,
   doc_values: Arc<Vec<Option<BytesRef<Vec<u8>>>>>,
   #[allow(clippy::type_complexity)]
@@ -989,6 +994,8 @@ impl RandomQuery {
   where
     LR: LeafReader,
   {
+    // Cache matches for the entire leaf. Each partition gets its own iterator over the shared
+    // bits and collects only its assigned document range.
     let key = context.base().id().clone();
     if let Some(bits) = self.bitsets.lock().get(&key).cloned() {
       return Ok(bits);
@@ -2323,6 +2330,7 @@ impl QueryBase for WANDScorerQuery {
   where
     QV: QueryVisitor,
   {
+    // This scorer-only test query exposes no terms to the visitor.
     Ok(())
   }
 }
@@ -2384,6 +2392,7 @@ where
   where
     crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
   {
+    // This test weight exercises WAND scoring only. It should never be asked for an explanation.
     unreachable!("")
   }
 

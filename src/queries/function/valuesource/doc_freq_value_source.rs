@@ -33,6 +33,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 /// Returns the number of documents containing the term.
+///
+/// This is an internal API.
 #[derive(Clone, Debug)]
 pub struct DocFreqValueSource {
   pub(super) field: Arc<str>,

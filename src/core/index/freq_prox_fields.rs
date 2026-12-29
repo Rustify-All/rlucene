@@ -318,6 +318,8 @@ impl<'data> TermsEnum for FreqProxTermsEnum<'data> {
 
     let sorted_term_ids = self.terms.base.get_sorted_term_ids();
 
+    // Binary-search the sorted terms. Keeping the original term hash intact could allow a
+    // direct lookup instead.
     let mut lo = 0;
     let mut hi = self.num_terms as i32 - 1;
     let mut last_position = None;
@@ -339,6 +341,7 @@ impl<'data> TermsEnum for FreqProxTermsEnum<'data> {
       } else if cmp > 0 {
         hi = mid - 1;
       } else {
+        // Keep both the term and its ordinal at the matching probe.
         self.current_term_position = Some(position);
         self.ord = Some(mid_index);
         debug_assert_eq!(self.term()?.compare_to(text).to_int(), 0);
@@ -513,6 +516,8 @@ impl<'data> TermsEnum for FreqProxTermsEnum<'data> {
     Err(LuceneError::unsupported_operation(""))
   }
 
+  /// Returns a placeholder term state. It cannot restore a dictionary
+  /// position or attribute state. Keep any required attributes separately.
   fn term_state(&mut self) -> Result<TermStateEnum> {
     Ok(BaseTermsEnumTermStateImpl.into())
   }

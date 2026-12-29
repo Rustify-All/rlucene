@@ -29,13 +29,14 @@ use crate::core::util::group_vint_util::GroupVIntUtil;
 /// [`DataInput`] backed by a byte array.
 ///
 /// # Warning
-/// This struct omits all low-level checks.
+/// Reads rely on slice indexing and do not check the logical end of the input.
+/// Reading past the backing bytes panics instead of returning an EOF error.
 ///
 /// # Note
 /// This is an experimental API.
 #[derive(Default)]
 pub struct ByteArrayDataInput<B>
-// TODO: 这里可以考虑改成引用bytes或者所有权
+// TODO: Consider separate representations for borrowed and owned bytes.
 {
   pub(crate) bytes: B,
   pos: usize,
@@ -78,8 +79,8 @@ impl<B> ByteArrayDataInput<B> {
     self.pos = offset;
     self.limit = offset + length;
   }
-  // NOTE: sets pos to 0, which is not right if you had
-  // called reset w/ non-zero offset!!
+  /// Resets the position to zero, even if the last reset used a nonzero offset.
+  /// In that case this moves the cursor before the start of the selected range.
   pub fn rewind(&mut self) {
     self.pos = 0;
   }
@@ -111,6 +112,7 @@ impl<B> DataInput for ByteArrayDataInput<B>
 where
   B: ByteSource,
 {
+  // Indexing beyond the backing slice panics. Callers must check the limit.
   fn read_byte(&mut self) -> Result<u8> {
     let bytes = self.bytes.as_slice();
     let pos = self.pos;
@@ -124,6 +126,7 @@ where
     Ok(std::borrow::Cow::Borrowed(bytes))
   }
 
+  // As with a single byte, an out-of-range read panics at the slice operation.
   fn read_bytes(&mut self, b: &mut [u8], offset: usize, len: usize) -> Result<()> {
     let copy_source = &self.bytes.as_slice()[self.pos..self.pos + len];
     b[offset..][..copy_source.len()].copy_from_slice(copy_source);

@@ -16,7 +16,7 @@
  */
 use crate::queries::function::value_source::ValueSource;
 
-/// Parent of value sources that apply boolean logic to their values.
+/// Shared trait for [`ValueSource`] implementations that apply Boolean logic to their values.
 pub trait BoolFunction: ValueSource {
   // TODO: Placeholder for a return type and other shared functionality.
 }

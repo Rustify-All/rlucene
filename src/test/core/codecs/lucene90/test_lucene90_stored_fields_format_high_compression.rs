@@ -91,7 +91,7 @@ impl TestLucene90StoredFieldsFormatHighCompression {
       );
     }
     reader.close()?;
-    // checkindex
+    // Closing the test directory runs the index check.
     dir.close()?;
     Ok(())
   }

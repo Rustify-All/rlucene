@@ -96,7 +96,7 @@ pub trait BaseSpatialTestCase {
       at_least_usize(random, 3)
     };
 
-    // Every doc has 2 points:
+    // Repeat one shape across all documents so every copy has the same coordinates.
     let the_shape = self.next_shape(random)?;
     let shapes = vec![Some(the_shape); num_shapes];
 
@@ -348,10 +348,10 @@ pub trait BaseSpatialTestCase {
     };
     let writer = IndexWriter::new(dir.clone(), iwc)?;
 
-    // Index random polygons.
+    // Index the generated shapes, including documents with no shape.
     self.index_random_shapes(random, &writer, shapes)?;
 
-    // Query testing.
+    // Check random queries against the original shapes, starting with bounding boxes.
     let reader = Arc::new(directory_reader::open_from_writer(&writer)?);
     self.verify_random_queries(random, reader.clone(), shapes)?;
 

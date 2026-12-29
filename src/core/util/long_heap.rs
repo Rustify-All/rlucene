@@ -45,6 +45,7 @@ impl LongHeap {
   /// Returns `Err` if `max_size` is invalid to prevent confusing
   /// out-of-memory errors.
   pub fn new(max_size: usize) -> Result<Self> {
+    // Reject invalid capacities before allocating the extra slot for one-based indexing.
     if !(1..ArrayUtil::MAX_ARRAY_LENGTH).contains(&max_size) {
       return Err(LuceneError::illegal_argument(format!(
         "max_size must be > 0 and < {}; got: {max_size}",
@@ -102,6 +103,8 @@ impl LongHeap {
   /// Returns error if the heap is empty.
   pub fn pop(&mut self) -> Result<i64> {
     if self.size > 0 {
+      // Save the minimum before replacing it with the last element and restoring heap
+      // order.
       let result = self.heap[1];
       self.heap[1] = self.heap[self.size];
       self.size -= 1;
@@ -147,11 +150,13 @@ impl LongHeap {
       slot = parent;
       parents = head;
     }
+    // Place the saved value in the gap left by the last parent moved down.
     *slot = value;
     Ok(())
   }
 
   fn down_heap(&mut self, mut i: usize) {
+    // Keep the original value aside while moving the smaller child up at each level.
     let value = self.heap[i];
     while i <= self.size / 2 {
       let left = i << 1;
@@ -168,6 +173,7 @@ impl LongHeap {
       i = child;
     }
 
+    // The saved value now fits between its parent and both children.
     self.heap[i] = value;
   }
   /// Pushes all elements from another heap into this heap.

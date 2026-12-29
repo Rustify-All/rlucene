@@ -32,11 +32,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// The Cartesian coordinates determine equality and hashing. A point built
 /// from angles retains those angles, including the chosen longitude at a pole.
 /// A point built from coordinates alone computes the angles on first access.
+///
+/// This API is experimental.
 #[derive(Debug)]
 pub struct GeoPoint {
   vector: Vector,
-  // As with Java's volatile doubles, concurrent readers may compute the same
-  // value independently. Each publishes the complete value in one store.
+  // Concurrent readers may compute the same value independently because each
+  // calculation depends only on immutable coordinates. Publish each result
+  // with one atomic store.
   // Negative infinity marks an unknown value in each of the three caches.
   /// Length of the vector from the planet's center.
   magnitude: AtomicU64,
@@ -74,6 +77,8 @@ impl AsRef<GeoPoint> for GeoPoint {
 impl GeoPoint {
   /// Projects a direction onto the planet using precomputed sines and cosines.
   /// The supplied latitude and longitude are checked and retained in radians.
+  /// The pairs `(sin_lat, cos_lat)` and `(sin_lon, cos_lon)` must describe
+  /// the supplied angles. Their consistency is left to the caller.
   pub fn from_sin_cos_with_lat_lon(
     planet_model: &PlanetModel,
     sin_lat: f64,
@@ -100,6 +105,7 @@ impl GeoPoint {
 
   /// Projects a direction onto the planet using only the sines and cosines
   /// of the latitude and longitude. The angles are recovered lazily.
+  /// Supply `sin_lat` and `cos_lat` for latitude, `sin_lon` and `cos_lon` for longitude.
   pub fn from_sin_cos(
     planet_model: &PlanetModel,
     sin_lat: f64,
@@ -125,7 +131,7 @@ impl GeoPoint {
   /// Latitude ranges from `-π/2` to `π/2` and longitude from `-π` to `π`.
   /// The direction is scaled to intersect the model's surface.
   pub fn new(planet_model: &PlanetModel, lat: f64, lon: f64) -> Result<Self> {
-    // Share the angle reduction between Math.sin and Math.cos for each coordinate.
+    // Share the angle reduction between sine and cosine for each coordinate.
     let (sin_lat, cos_lat) = java_sin_cos(lat);
     let (sin_lon, cos_lon) = java_sin_cos(lon);
     Self::from_sin_cos_with_lat_lon(planet_model, sin_lat, sin_lon, cos_lat, cos_lon, lat, lon)
@@ -155,6 +161,8 @@ impl GeoPoint {
 
   /// Stores the five values from the stream without checking the angles or
   /// projecting the Cartesian coordinates onto the surface a second time.
+  /// This also accepts externally supplied angles in radians and a point already
+  /// on the target ellipsoid.
   pub fn from_lat_lon_xyz(lat: f64, lon: f64, x: f64, y: f64, z: f64) -> Self {
     Self {
       vector: Vector::new(x, y, z),
@@ -238,7 +246,7 @@ impl GeoPoint {
     Tools::safe_acos(self.dot_product(v.vector()) / (self.magnitude() * v.magnitude()))
   }
 
-  /// Returns the angle to another position given by its Cartesian coordinates.
+  /// Returns the angle in radians to the position given by `(x, y, z)`.
   pub fn arc_distance_xyz(&self, x: f64, y: f64, z: f64) -> f64 {
     Tools::safe_acos(
       self.dot_product_xyz(x, y, z) / (self.magnitude() * Vector::magnitude_xyz(x, y, z)),
@@ -247,6 +255,7 @@ impl GeoPoint {
 
   /// Returns the latitude in radians, deriving it from Z and the magnitude if needed.
   pub fn get_latitude(&self) -> f64 {
+    // Read the cached latitude just once.
     let mut lat = self.stored_latitude();
     if lat == f64::NEG_INFINITY {
       lat = libm::asin(self.z / self.magnitude());
@@ -258,6 +267,7 @@ impl GeoPoint {
   /// Returns the longitude in radians. When deriving it at a pole, both
   /// horizontal components are negligible and the longitude defaults to zero.
   pub fn get_longitude(&self) -> f64 {
+    // Read the cached longitude just once.
     let mut lon = self.stored_longitude();
     if lon == f64::NEG_INFINITY {
       lon =
@@ -290,6 +300,7 @@ impl VectorBase for GeoPoint {
 
   /// Reuses the supplied scale or computes the Cartesian length on first access.
   fn magnitude(&self) -> f64 {
+    // Read the cached magnitude just once.
     let mut mag = f64::from_bits(self.magnitude.load(Ordering::SeqCst));
     if mag == f64::NEG_INFINITY {
       mag = self.vector.magnitude();

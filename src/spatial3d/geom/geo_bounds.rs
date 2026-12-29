@@ -24,4 +24,6 @@ use crate::spatial3d::geom::planet_object::PlanetObject;
 /// to test the north pole of the model returned by [`PlanetObject::get_planet_model`].
 /// If the shape includes the pole, it can drop the upper latitude and longitude
 /// limits and add the pole itself to the Cartesian bounds.
+///
+/// This API is experimental.
 pub trait GeoBounds: Bounded + Membership + PlanetObject {}

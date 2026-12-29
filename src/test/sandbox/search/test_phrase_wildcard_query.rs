@@ -276,6 +276,7 @@ fn test_segment_optimization_single_field() -> Result<()> {
 
   test.search_and_check_results_with_options(FIELDS[0], 100, 0, true, &["t?e", "b*", "e*"])?;
   // "t?e" visits both segments and skips the second. Each later multi-term visits the first.
+  // The two initial visits and one for each of "b*" and "e*" give four visits and one skip.
   test
     .assert_counters()?
     .multi_term_analysis(3)
@@ -395,7 +396,8 @@ fn test_explain() -> Result<()> {
     );
   }
 
-  // Verify that the weight still scores correctly when its scorer is requested again by explain.
+  // Requesting a scorer twice on the same weight is unusual. Check that explain
+  // still scores correctly after the first scorer has been consumed.
   let mut result_count = 0;
   let weight = query.create_weight(&test.searcher, &ScoreMode::TopScores, 1.0)?;
   for leaf in test.searcher.get_leaf_contexts()? {
@@ -419,8 +421,9 @@ fn test_explain() -> Result<()> {
 }
 
 impl TestPhraseWildcardQuery {
-  /// When the expansions of one multi-term are a subset of the other's (e.g. "tim*" and "t*"),
-  /// the scores of [SpanNearQuery] can differ from [PhraseWildcardQuery] and [MultiPhraseQuery].
+  /// When the expansions of one multi-term are a subset of the other's (e.g. `tim*` and `t*`),
+  /// we expect [PhraseWildcardQuery] and [MultiPhraseQuery] to agree on scores.
+  /// [SpanNearQuery] can assign different scores.
   fn expect_different_score_for_span_near_query_with_multi_term_subset<F>(
     &mut self,
     run: F,
@@ -601,7 +604,8 @@ impl TestPhraseWildcardQuery {
     segment_optimization_enabled: bool,
   ) -> Result<()> {
     // Compare with MultiPhraseQuery. Segment optimization can change scores, so compare scores
-    // only when it is disabled.
+    // only when it is disabled. The ranking usually stays the same, but we only
+    // check the set of matching documents when scores can differ.
     let same_score_expected = !segment_optimization_enabled;
     self.search_and_check_same_results_with_reference(
       test_query.clone(),

@@ -48,8 +48,9 @@ pub struct SnapshotDeletionPolicy<D> {
 }
 
 struct SnapshotPolicyShared<D> {
+  /// Deletion policy wrapped by this snapshot policy.
   primary: IndexDeletionPolicyEnum<D>,
-  // The policy and its commit wrappers share the same reentrant monitor.
+  // The policy and its commit wrappers share the same reentrant mutex.
   inner: ReentrantMutex<RefCell<Inner<D>>>,
 }
 
@@ -214,7 +215,7 @@ where
       let mut inner = guard.borrow_mut();
       inner.init_called = true;
     }
-    // Keep the monitor held, but release the mutable borrow before delete() reenters it.
+    // Keep the mutex locked and end the mutable borrow before delete() reenters.
     self.shared.primary.on_init(&wrapped_commits)?;
     let mut inner = guard.borrow_mut();
     for commit in commits {

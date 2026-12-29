@@ -432,6 +432,7 @@ fn test_doc_values_field_exists_but_no_docs_have_field() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let iw = RandomIndexWriter::new(&mut random, dir.clone())?;
 
+  // Only the first document has numeric doc values for this field.
   let mut doc = Document::new();
   doc.add(NumericDocValuesField::new("f", 1));
   iw.add_document(&mut random, doc)?;
@@ -718,6 +719,7 @@ fn test_norms_field_exists_but_no_docs_have_field() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let iw = RandomIndexWriter::new(&mut random, dir.clone())?;
 
+  // The first document supplies the text field and its norms. The second has neither.
   let mut doc = Document::new();
   doc.add(TextField::from_string("f", "value", Store::No)?);
   iw.add_document(&mut random, doc)?;
@@ -1036,6 +1038,7 @@ fn test_knn_vector_field_exists_but_no_docs_have_field() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let iw = RandomIndexWriter::new(&mut random, dir.clone())?;
 
+  // Only the first document contains the vector field.
   let mut doc = Document::new();
   doc.add(KnnFloatVectorField::new(
     "vector",

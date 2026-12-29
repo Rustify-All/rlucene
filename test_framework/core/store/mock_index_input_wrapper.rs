@@ -37,7 +37,7 @@ use std::time::Duration;
 
 static NEXT_HANDLE_ID: AtomicUsize = AtomicUsize::new(0);
 
-/// An IndexInput wrapper that tracks whether the input has been closed.
+/// Wraps an `IndexInput` for `MockDirectoryWrapper` and tracks when it closes.
 pub(crate) struct MockIndexInputWrapper<D>
 where
   D: Directory,
@@ -48,7 +48,7 @@ where
   in_: D::IndexInput,
   closed: Arc<AtomicBool>,
 
-  // The closed state of the original input, or None if this is the original.
+  // Clones share the original input's closed flag. Only the original has `None` here.
   parent: Option<Arc<AtomicBool>>,
   confined: bool,
   thread: ThreadId,
@@ -62,6 +62,8 @@ where
   D: Directory,
   D::IndexInput: IndexInput<IndexInput = D::IndexInput>,
 {
+  /// Wraps `delegate` and records the creating thread for confined reads.
+  /// For a clone, `parent` is always the original input's closed flag.
   pub(crate) fn new<T>(
     dir: MockDirectoryWrapper<D>,
     name: T,
@@ -89,6 +91,7 @@ where
   }
 
   fn ensure_open(&self) -> Result<()> {
+    // Every read must check both the current handle and the original input.
     if self.closed.load(Ordering::SeqCst) {
       return Err(LuceneError::already_closed("Abusing closed IndexInput!"));
     }
@@ -111,6 +114,7 @@ where
     Ok(())
   }
 
+  // A clone of a clone must refer directly to the original's closed state.
   fn original_closed_state(&self) -> Arc<AtomicBool> {
     self
       .parent
@@ -140,6 +144,7 @@ where
     if self.dir.state.verbose_clone.load(Ordering::SeqCst) {
       eprintln!("clone: {self}");
     }
+    // LUCENE-686. Count clones separately from open files until every clone must be closed.
     self
       .dir
       .state
@@ -167,11 +172,13 @@ where
       thread::sleep(Duration::from_millis(50));
     }
     if self.closed.swap(true, Ordering::SeqCst) {
+      // Pass repeated closes through so they can expose bugs in the underlying input.
       self.in_.close()?;
       return Ok(());
     }
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      // Only original handles are tracked as open files. See LUCENE-686.
       if self.parent.is_none() {
         self.dir.remove_index_input(self.handle_id, &self.name);
       }

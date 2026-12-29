@@ -42,6 +42,7 @@ use std::cell::Cell;
 #[allow(dead_code)] // for quick search
 pub struct TestPositiveScoresOnlyCollector;
 
+// Include both positive and negative scores to exercise the collector's filter.
 const SCORES: [f32; 13] = [
   0.7767749,
   -1.7839992,
@@ -182,6 +183,7 @@ impl DocIdSetIterator for SimpleScorer {
 
 #[test]
 fn test_negative_scores() -> Result<()> {
+  // The wrapped top collector can retain nonpositive hits. The outer collector must exclude them.
   let num_positive_scores = SCORES.iter().filter(|score| **score > 0.0).count();
 
   let mut random = random();

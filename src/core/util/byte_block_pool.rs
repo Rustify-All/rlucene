@@ -38,6 +38,7 @@ use crate::core::util::ram_usage_estimator::{size_of_array_capacity, size_of_vec
 /// This is an internal API.
 #[derive(Debug)]
 pub struct ByteBlockPool {
+  /// Buffers used by this pool, allocated on demand.
   buffers: smallvec::SmallVec<Vec<u8>, 1>,
   // Current head buffer's index
   pub(crate) buffer_upto: Option<usize>,
@@ -47,6 +48,7 @@ pub struct ByteBlockPool {
   /// maintains this offset because it is the first to overflow if there
   /// are too many allocated blocks.
   pub(crate) byte_offset: i32,
+  /// Next write position within the current head buffer.
   pub(crate) byte_upto: i32,
 }
 impl Default for ByteBlockPool {
@@ -130,12 +132,13 @@ impl ByteBlockPool {
 
     if next_upto == self.buffers.len() {
       let block = self.allocator.get_byte_block();
+      // When the inline slot fills, reserve space for the next few block pointers.
       if self.buffers.len() == 1 && !self.buffers.spilled() {
         self.buffers.reserve_exact(3);
       }
       self.buffers.push(block);
     }
-    // Allocate new buffer and advance the pool to it
+    // Advance to the next block, allocating it above only if the pool did not already have one.
     self.buffer_upto = Some(next_upto);
     self.byte_upto = 0;
     match self.byte_offset.checked_add(BYTE_BLOCK_SIZE) {
@@ -174,6 +177,7 @@ impl ByteBlockPool {
     result.length = length;
     let buffer_index: i32 = (offset >> BYTE_BLOCK_SHIFT).try_convert()?;
     if pos + length <= BYTE_BLOCK_SIZE as usize {
+      // The usual case needs only a borrowed view of one block.
       let block = &self.buffers[buffer_index as usize];
       let _ = &block[pos..pos + length];
       let previous = std::mem::replace(&mut result.bytes, Cow::Borrowed(block));
@@ -182,6 +186,7 @@ impl ByteBlockPool {
       }
       result.offset = pos;
     } else {
+      // A slice crossing a block boundary needs contiguous owned storage.
       let bytes = result.bytes.to_mut();
       result.offset = 0;
       self.read_bytes(offset, bytes, 0, length)?;
@@ -254,6 +259,8 @@ impl ByteBlockPool {
     let buffer_upto = self
       .buffer_upto
       .ok_or_else(|| LuceneError::number_format("buffer not initialized"))?;
+    // The entire copy fits in this destination block, but its source may span several
+    // blocks. Recompute the source position at each boundary.
     while length > 0 {
       let src_buffer_index: i32 = (src_offset >> BYTE_BLOCK_SHIFT).try_convert()?;
       let src_pos = (src_offset & BYTE_BLOCK_MASK as i64) as usize;
@@ -373,6 +380,7 @@ impl ByteBlockPool {
   pub fn get_buffer_mut(&mut self, buffer_index: usize) -> &mut Vec<u8> {
     &mut self.buffers[buffer_index]
   }
+  /// Returns the buffer at `buffer_index` in the pool.
   pub fn get_buffer(&self, buffer_index: usize) -> &Vec<u8> {
     &self.buffers[buffer_index]
   }

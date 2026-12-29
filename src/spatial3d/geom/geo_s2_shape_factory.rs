@@ -20,12 +20,15 @@ use crate::spatial3d::geom::geo_s2_shape::GeoS2Shape;
 use crate::spatial3d::geom::planet_model::PlanetModel;
 use std::sync::Arc;
 
-/// Constructs a polygon from the four corners of an S2 cell.
+/// Constructs a polygon from the four corners of a Google S2 cell.
+///
+/// This API is experimental.
 pub struct GeoS2ShapeFactory;
 
 impl GeoS2ShapeFactory {
   /// Creates a convex polygon bounded by four planes on the given planet.
-  /// Supply the corners in counterclockwise order. Convexity is not checked.
+  /// Supply `point1`, `point2`, `point3` and `point4` in counterclockwise order on
+  /// `planet_model`. For speed this assumes the corners already define a convex cell.
   pub fn make_geo_s2_shape(
     planet_model: Arc<PlanetModel>,
     point1: GeoPoint,

@@ -226,7 +226,9 @@ impl QueryBase for TermRangeQuery {
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
+  /// Formats the term range relative to the supplied field.
   fn to_string(&self, field: &str) -> Result<String> {
+    // TODO: Format raw term bytes too, as range endpoints need not be valid UTF-8.
     let lower_str = match self.lower_term() {
       Some(term) => {
         let s = BytesRefValue::utf8_to_string(term)?;
@@ -368,6 +370,7 @@ pub fn to_automaton(
   mut include_lower: bool,
   mut include_upper: bool,
 ) -> Result<Automaton> {
+  // The binary interval builder requires inclusive flags on unbounded endpoints.
   if lower_term.is_none() {
     include_lower = true;
   }

@@ -31,12 +31,16 @@ impl<IC> IndexDeletionPolicy<IC> for KeepOnlyLastCommitDeletionPolicy
 where
   IC: IndexCommit + Clone,
 {
+  /// Deletes every commit except the most recent one.
   fn on_init(&self, commits: &[IC]) -> Result<()> {
+    // An index maintained by this policy normally opens with just its latest commit.
     self.on_commit(commits)
   }
 
   /// Deletes all commits except the most recent one.
   fn on_commit(&self, commits: &[IC]) -> Result<()> {
+    // Normally we see the previous and the new commit. Also handle an empty list or older
+    // commits left by another policy.
     let size = commits.len().saturating_sub(1);
     for commit in commits.iter().take(size) {
       commit.delete()?;

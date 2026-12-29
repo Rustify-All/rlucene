@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+/// Converts numbers to English words for use in tests.
 pub struct English;
 
 impl English {
@@ -33,6 +34,8 @@ impl English {
       result.push_str("minus ");
       i = -i;
     }
+    // Process the largest scale first, from quintillions down to hundreds. Spell out each
+    // quotient recursively and carry only its remainder to the next scale.
     if i >= 1_000_000_000_000_000_000 {
       Self::long_to_english_into(i / 1_000_000_000_000_000_000, result);
       result.push_str("quintillion, ");
@@ -68,6 +71,7 @@ impl English {
       result.push_str("hundred ");
       i %= 100;
     }
+    // The remaining tens and units are below 100 and fit in i32.
     if i >= 20 {
       match (i as i32) / 10 {
         9 => result.push_str("ninety"),

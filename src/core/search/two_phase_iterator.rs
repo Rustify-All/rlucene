@@ -173,6 +173,7 @@ pub struct TwoPhaseIteratorAsDocIdSetIterator<TPI> {
 }
 
 impl<TPI> TwoPhaseIteratorAsDocIdSetIterator<TPI> {
+  /// Adapts the supplied two-phase iterator to visit only confirmed matches.
   pub fn new(two_phase_iterator: TPI) -> Self {
     Self { two_phase_iterator }
   }
@@ -237,6 +238,8 @@ where
   TwoPhaseIteratorAsDocIdSetIterator::new(tpi)
 }
 
+/// Consumes the adapter returned by [`as_doc_id_set_iterator`] and recovers
+/// its underlying two-phase iterator.
 pub fn unwrap<TPI>(tp: TwoPhaseIteratorAsDocIdSetIterator<TPI>) -> TPI
 where
   TPI: TwoPhaseIterator,

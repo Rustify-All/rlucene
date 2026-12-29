@@ -30,6 +30,8 @@ fn test_neighbors_product() -> Result<()> {
   assert!(nn.insert_with_overflow(1, 0.2)?);
   assert!(nn.insert_with_overflow(3, 1.0)?);
 
+  // Check the score direction. The two highest scores survive, with the lower of those at
+  // the top.
   assert!((nn.top_score() - 0.5).abs() < f32::EPSILON);
   nn.pop()?;
   assert!((nn.top_score() - 1.0).abs() < f32::EPSILON);
@@ -52,6 +54,7 @@ fn test_neighbors_max_heap() -> Result<()> {
 }
 #[test]
 fn test_top_max_heap() -> Result<()> {
+  // When smaller scores are better, a max-heap exposes the worst score.
   let mut nn = NeighborQueue::<true>::new(2)?;
 
   nn.add(1, 2.0)?;
@@ -64,6 +67,7 @@ fn test_top_max_heap() -> Result<()> {
 }
 #[test]
 fn test_top_min_heap() -> Result<()> {
+  // When larger scores are better, a min-heap exposes the worst score.
   let mut nn = NeighborQueue::<false>::new(2)?;
 
   nn.add(1, 0.5)?;
@@ -126,7 +130,7 @@ fn test_unbounded_queue() -> Result<()> {
   let mut max_node: Option<usize> = None;
 
   for i in 0..256 {
-    // initial size is 32
+    // Insert well beyond the initial capacity of one to exercise queue growth.
     let score: f32 = random.random();
     if score > max_score {
       max_score = score;

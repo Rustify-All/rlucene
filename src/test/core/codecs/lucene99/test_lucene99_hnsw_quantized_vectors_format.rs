@@ -307,6 +307,8 @@ fn test_quantized_vectors_write_and_read() -> Result<()> {
     }
     let mut randomly_reused_vector = vec![0.0; dim];
 
+    // Write with the quantized codec under test and keep the vectors together in one
+    // segment.
     let dir = new_directory_shared(random)?;
     let mut config = IndexWriterConfig::new()?;
     config.set_codec(case.get_codec()?);
@@ -316,6 +318,8 @@ fn test_quantized_vectors_write_and_read() -> Result<()> {
     let writer = IndexWriter::new(dir.clone(), config)?;
     for vector in &vectors {
       let vector = vector.as_ref();
+      // Sometimes stage the input in reusable scratch space. Clone it before handing the
+      // field its owned vector.
       let value = if random.random_bool(0.5) {
         randomly_reused_vector.copy_from_slice(vector);
         randomly_reused_vector.clone()

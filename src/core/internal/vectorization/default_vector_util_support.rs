@@ -45,6 +45,8 @@ impl DefaultVectorUtilSupport {
     let mut i = 0;
     let mut res = 0.0;
     if a.len() > 2 * Self::LANES {
+      // Process the full vector-width prefix for long inputs and leave the tail to the
+      // scalar loop.
       i = a.len() / Self::LANES * Self::LANES;
       res += Self::square_distance_body(a, b, i);
     }
@@ -70,6 +72,8 @@ impl DefaultVectorUtilSupport {
     ));
 
   fn fma_vector(a: FloatVector, b: FloatVector, c: FloatVector) -> FloatVector {
+    // Use fused multiply-add on targets selected by the compile-time policy. The fallback
+    // rounds the product before adding.
     if Self::HAS_FAST_FMA {
       a.mul_add(b, c)
     } else {
@@ -91,6 +95,7 @@ impl DefaultVectorUtilSupport {
   )]
   fn dot_product_body(a: &[f32], b: &[f32], limit: usize) -> f32 {
     let mut i = 0;
+    // Accumulate four vectors independently per full iteration, then reduce their sums.
     let mut acc1 = FloatVector::splat(0.0);
     let mut acc2 = FloatVector::splat(0.0);
     let mut acc3 = FloatVector::splat(0.0);
@@ -175,6 +180,8 @@ impl DefaultVectorUtilSupport {
   )]
   fn square_distance_body(a: &[f32], b: &[f32], limit: usize) -> f32 {
     let mut i = 0;
+    // Use four independent accumulators for the squared differences in each full group of
+    // vectors.
     let mut acc1 = FloatVector::splat(0.0);
     let mut acc2 = FloatVector::splat(0.0);
     let mut acc3 = FloatVector::splat(0.0);
@@ -219,6 +226,8 @@ impl DefaultVectorUtilSupport {
   )]
   fn cosine_body(a: &[f32], b: &[f32], limit: usize) -> [f32; 3] {
     let mut i = 0;
+    // Process two vectors per full iteration with separate dot products and squared norms for
+    // each half.
     let mut sum1 = FloatVector::splat(0.0);
     let mut sum2 = FloatVector::splat(0.0);
     let mut norm1_1 = FloatVector::splat(0.0);
@@ -626,6 +635,8 @@ impl DefaultVectorUtilSupport {
   /// Accepts borrowed array or mapped bytes.
   pub fn cosine_memory_segment(a: &[u8], b: &[u8]) -> f32 {
     let mut i = 0;
+    // A signed byte product can reach 16,384. The scalar tail uses wrapping arithmetic for both
+    // the dot product and the squared norms.
     let mut sum = 0i32;
     let mut norm1 = 0i32;
     let mut norm2 = 0i32;
@@ -661,6 +672,8 @@ impl DefaultVectorUtilSupport {
   pub fn square_distance_memory_segment(a: &[u8], b: &[u8]) -> i32 {
     debug_assert_eq!(a.len(), b.len());
     let mut i = 0;
+    // A signed byte difference can reach 255, so each square fits in i32 but a long sum may
+    // wrap.
     let mut res = 0i32;
     if a.len() >= 16 && Self::HAS_FAST_INTEGER_VECTORS {
       if Self::VECTOR_BITSIZE >= 256 {

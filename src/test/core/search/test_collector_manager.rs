@@ -72,7 +72,8 @@ fn test_collection() -> Result<()> {
       .copied()
       .filter(|doc| odd_predicate.test(*doc));
 
-    // Test only wrapping one of the collector managers:
+    // One composite manager combines both collectors. Compare its result with the
+    // union of the expected even and odd document IDs.
     let mut result = collect_all(&mut random, &leaves[0], &expected, &cm)?;
     result.sort_unstable();
     let mut expected_result: Vec<i32> = expected_even.chain(expected_odd).collect();

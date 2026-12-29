@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Query parsers and the query parsing framework.
+
 mod charstream;
 pub mod classic;
 pub mod flexible;

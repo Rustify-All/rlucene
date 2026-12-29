@@ -159,6 +159,8 @@ impl<D: DocIdSetIterator> DocIdSetIterator for NotDocDocIdSetIterator<D> {
   }
 
   fn cost(&self) -> Result<i64> {
+    // Finding the complement can require scanning all max_doc positions even when few
+    // documents match.
     Ok(self.max_doc as i64)
   }
 }

@@ -30,8 +30,8 @@ use crate::core::index::standard_directory_reader::{ReaderCommit, StandardDirect
 /// [`DirectoryReader`] is an implementation of [`CompositeReader`] that can read indexes
 /// from a [`Directory`].
 ///
-/// [`DirectoryReader`] instances are usually constructed by calling one of the static
-/// `open()` methods, for example `DirectoryReader::open(directory)`.
+/// Open a committed index with [`open`], or use [`open_from_writer`] for a
+/// near-real-time view of a writer's changes.
 ///
 /// For efficiency, in this API documents are often referred to via *document numbers*,
 /// non-negative integers that uniquely identify documents within the index.
@@ -39,19 +39,17 @@ use crate::core::index::standard_directory_reader::{ReaderCommit, StandardDirect
 /// deleted from an index. Clients should therefore **not rely** on a document having the
 /// same number between sessions.
 ///
-///
 /// ## Thread Safety
 ///
-/// **NOTE:** [`IndexReader`](crate::core::index::index_reader::IndexReader) instances are completely thread-safe, meaning multiple threads
-/// can invoke any of its methods concurrently.
-/// If your application requires external synchronization, you should **not** synchronize
-/// on the [`IndexReader`](crate::core::index::index_reader::IndexReader) instance itself; instead, use your own (non-Lucene) synchronization
-/// objects.
+/// Multiple threads can call shared methods concurrently when the concrete
+/// reader is `Sync`. If operations need additional coordination, use a
+/// separate application lock and keep it independent of reader internals.
 pub trait DirectoryReader:
   BaseCompositeReader<SubReader = <Self as CompositeReader>::LeafReader>
 {
   type DirectoryReader: DirectoryReader;
   type Directory: Directory;
+  // A reopened reader may still need the original directory after the original reader closes.
   /// The index directory
   fn directory(&self) -> &DirectoryReaderBase<Self::Directory>;
   /// If this reader does not support reopen, return `None` so that client code behaves correctly.
@@ -242,7 +240,7 @@ where
 /// Expert: returns an [`IndexReader`](crate::core::index::index_reader::IndexReader) reading the index on the given [`IndexCommit`].
 ///
 /// This method allows opening indices that were created with a Lucene version older than N-1,
-/// provided that all codecs for this index are available in the classpath and the segment file
+/// provided that this build can resolve every codec used by the index and the segment file
 /// format used was created with Lucene 7 or newer.
 /// Users of this API must be aware that Lucene does not guarantee semantic compatibility for
 /// indices created with versions older than N-1. All backwards compatibility aside from the file
@@ -418,12 +416,16 @@ where
     if file_name.starts_with(IndexFileNames::SEGMENTS)
       && generation_from_segments_file_name(&file_name)? < current_gen
     {
+      // Propagate errors from a corrupt segments file. Only a file that disappeared after
+      // listing can be skipped.
       let sis = match SegmentInfos::read_commit(dir.clone(), &file_name) {
         Ok(sis) => Some(sis),
         Err(error) => match error.kind() {
           LuceneErrorKind::Io { source, .. } | LuceneErrorKind::IoWithPath { source, .. }
             if source.kind() == std::io::ErrorKind::NotFound =>
           {
+            // LUCENE-948: A stale directory listing, for example on NFS, can still include a
+            // commit that another writer has removed.
             None
           },
           _ => return Err(error),
@@ -436,6 +438,7 @@ where
     }
   }
 
+  // Return commit points in ascending generation order regardless of directory listing order.
   commits.sort();
 
   Ok(commits)
@@ -480,9 +483,11 @@ where
   Ok(false)
 }
 pub struct DirectoryReaderBase<D> {
+  /// Shared handle to the index directory.
   pub directory: Arc<D>,
 }
 impl<D> DirectoryReaderBase<D> {
+  /// Stores a shared handle to the directory backing this reader.
   pub fn new(directory: Arc<D>) -> Self {
     Self { directory }
   }

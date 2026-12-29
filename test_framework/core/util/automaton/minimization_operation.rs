@@ -14,6 +14,32 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// dk.brics.automaton
+//
+// Copyright (c) 2001-2009 Anders Moeller
+// All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions
+// are met:
+// 1. Redistributions of source code must retain the above copyright
+//    notice, this list of conditions and the following disclaimer.
+// 2. Redistributions in binary form must reproduce the above copyright
+//    notice, this list of conditions and the following disclaimer in the
+//    documentation and/or other materials provided with the distribution.
+// 3. The name of the author may not be used to endorse or promote products
+//    derived from this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+// IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+// OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+// IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+// INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+// NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+// THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
@@ -41,12 +67,15 @@ impl MinimizationOperations {
   ///   [`Operations::DEFAULT_DETERMINIZE_WORK_LIMIT`](Operations::DEFAULT_DETERMINIZE_WORK_LIMIT)
   ///   as a decent default if you don't otherwise know what to specify.
   pub fn minimize(a: &Automaton, determinize_work_limit: usize) -> Result<Cow<'_, Automaton>> {
+    // Handle an empty automaton or an isolated rejecting start state before determinizing.
     if a.get_num_states() == 0 || (!a.is_accept(0) && a.get_num_transitions_with_state(0) == 0) {
       return Ok(Cow::Owned(Automaton::new()));
     }
+    // Hopcroft refinement requires a deterministic transition function.
     let a1 = Operations::determinize(a, determinize_work_limit)?;
 
     if a1.get_num_transitions_with_state(0) == 1 {
+      // An accepting start state with a single complete self-loop accepts every string.
       let mut t = Transition::default();
       a.get_transition(0, 0, &mut t);
       if t.dest == 0 && t.min == char::MIN as i32 && t.max == char::MAX as i32 {
@@ -62,6 +91,7 @@ impl MinimizationOperations {
     let sigma_len = sigma.len();
     let states_len = a.get_num_states() as usize;
 
+    // Allocate the reverse transitions and the sets used during partition refinement.
     let mut reverse = vec![vec![vec![]; sigma_len]; states_len];
     let mut partition = vec![HashSet::new(); states_len];
     let mut splitblock = vec![vec![]; states_len];
@@ -74,6 +104,7 @@ impl MinimizationOperations {
     let mut refine = BitSet::with_capacity(states_len);
     let mut refine2 = BitSet::with_capacity(states_len);
 
+    // Initially separate accepting from rejecting states and index incoming edges.
     let mut transition = Transition::default();
     for (q, state) in (0..a.get_num_states()).enumerate() {
       let j = if a.is_accept(state) { 0 } else { 1 };
@@ -106,6 +137,7 @@ impl MinimizationOperations {
         }
       }
     }
+    // For each symbol start with the smaller active set in the pending queue.
     for (x, (a0, a1)) in active[0]
       .iter()
       .zip(active[1].iter())
@@ -118,6 +150,7 @@ impl MinimizationOperations {
     }
 
     let mut k = 2;
+    // Refine the partition until there are no pending splitters.
     while let Some(ip) = pending.pop_front() {
       let p = ip.0;
       let x = ip.1;
@@ -142,6 +175,7 @@ impl MinimizationOperations {
         m = m_rc.borrow().next.clone();
       }
 
+      // Split each affected block and move its active states to the new block.
       let mut k1 = refine.next_set_bit(0);
       while k1 >= 0 {
         let j = k1 as usize;
@@ -167,6 +201,7 @@ impl MinimizationOperations {
           }
           #[allow(clippy::needless_range_loop)]
           for c in 0..sigma_len {
+            // Update pending work for the two parts of this block.
             let aj = active[j][c].size;
             let ak = active[k][c].size;
             let ofs = c * states_len;
@@ -196,6 +231,7 @@ impl MinimizationOperations {
     let mut state_map = vec![0; states_len];
     let mut state_rep = vec![0; k];
 
+    // Map each equivalence group to a new state and reserve zero for the start state.
     result.create_state()?;
 
     for states in partition.iter().take(k) {
@@ -208,10 +244,12 @@ impl MinimizationOperations {
       for &q in states {
         state_map[q] = new_state;
         result.set_accept(new_state, a.is_accept(q as i32));
+        // Any member of the group can represent its outgoing transitions.
         state_rep[new_state as usize] = q as i32;
       }
     }
 
+    // Rebuild transitions from each representative using the new state numbers.
     for (n, &rep_state) in state_rep.iter().take(k).enumerate() {
       let num_transitions = a.init_transition(rep_state, &mut t);
       for _ in 0..num_transitions {

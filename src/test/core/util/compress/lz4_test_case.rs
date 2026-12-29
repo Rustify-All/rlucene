@@ -29,7 +29,8 @@ pub(crate) trait LZ4TestCase {
   where
     R: Rng + ?Sized,
   {
-    // this triggers special reset logic for high compression
+    // For some short inputs, place the data across the 64 KiB boundary to exercise the
+    // high-compression chain table's wraparound reset.
     let offset = if data.len() >= (1 << 16) || random.random_bool(0.5) {
       random.random_range(0..10)
     } else {
@@ -76,8 +77,7 @@ pub(crate) trait LZ4TestCase {
       // skip literals
       off += literal_len;
       decompressed_off += literal_len;
-      // check that the stream ends with literals and that there are
-      // at least 5 of them
+      // End with at least five literals unless the entire input was encoded as literals.
       if off == compressed.len() {
         assert_eq!(length, decompressed_off);
         assert!(literal_len >= LZ4::LAST_LITERALS as usize || literal_len == length);
@@ -87,6 +87,8 @@ pub(crate) trait LZ4TestCase {
       let match_dec = (compressed[off] as usize) | ((compressed[off + 1] as usize) << 8);
       off += 2;
 
+      // A match must refer back to already decoded bytes, with a strictly positive
+      // distance.
       assert!(match_dec > 0 && match_dec <= decompressed_off);
 
       let mut match_len = token as usize & 0x0F;

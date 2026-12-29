@@ -243,6 +243,8 @@ fn test_doc_with_missing_schema_options_throws_error() -> Result<()> {
   }
   writer.add_document(&mut doc0)?;
 
+  // Within the same segment, omit each required structure in turn. Each rejected document
+  // consumes a deleted slot.
   let mut num_not_indexed_docs = 0;
   for missing_field_idx in 0..fields.len() {
     num_not_indexed_docs += 1;
@@ -266,6 +268,8 @@ fn test_doc_with_missing_schema_options_throws_error() -> Result<()> {
     reader.leaves()?[0].reader().num_deleted_docs()?
   );
 
+  // Repeat the omissions in a fresh segment to check that the schema is enforced across the
+  // index.
   num_not_indexed_docs = 0;
   for missing_field_idx in 0..fields.len() {
     num_not_indexed_docs += 1;
@@ -276,6 +280,7 @@ fn test_doc_with_missing_schema_options_throws_error() -> Result<()> {
       "cannot change field \"myfield\" from ",
     )?;
   }
+  // A complete document must still be accepted after the failed attempts.
   writer.add_document(&mut doc0)?;
   writer.flush()?;
   let reader = directory_reader::open_from_writer(&writer)?;
@@ -305,6 +310,7 @@ fn test_doc_with_extra_schema_options_throws_error() -> Result<()> {
   add_field(&mut doc0, &fields[existing_field_idx])?;
   writer.add_document(&mut doc0)?;
 
+  // Add one previously unused structure at a time to the same field within this segment.
   let mut num_not_indexed_docs = 0;
   for extra_field_index in 0..fields.len() {
     if extra_field_index == existing_field_idx {
@@ -331,6 +337,7 @@ fn test_doc_with_extra_schema_options_throws_error() -> Result<()> {
     reader.leaves()?[0].reader().num_deleted_docs()?
   );
 
+  // A new segment must still reject structures absent from the established schema.
   num_not_indexed_docs = 0;
   for extra_field_index in 0..fields.len() {
     if extra_field_index == existing_field_idx {
@@ -344,6 +351,7 @@ fn test_doc_with_extra_schema_options_throws_error() -> Result<()> {
       "cannot change field \"myfield\" from ",
     )?;
   }
+  // Verify that the original field definition still works.
   writer.add_document(&mut doc0)?;
   writer.flush()?;
   let reader = directory_reader::open_from_writer(&writer)?;

@@ -38,6 +38,7 @@ use std::collections::HashMap;
 
 #[allow(dead_code)] // for quick search
 pub struct TestFlex;
+// Exercise the document-level API over the term dictionary.
 #[test]
 fn test_non_flex() -> Result<()> {
   let mut random = random();
@@ -139,6 +140,7 @@ fn test_term_ord() -> Result<()> {
 
   match terms_enum.ord() {
     Ok(ord) => assert_eq!(0, ord),
+    // The codec need not support ordinal lookup.
     Err(error) if matches!(error.kind(), LuceneErrorKind::UnsupportedOperation(_)) => {},
     Err(err) => return Err(err),
   }

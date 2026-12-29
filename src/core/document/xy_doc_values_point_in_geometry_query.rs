@@ -329,6 +329,7 @@ where
   }
 
   fn match_cost(&self) -> f32 {
+    // TODO: Estimate the cost of testing a point against the supplied geometry.
     1000f32
   }
 }

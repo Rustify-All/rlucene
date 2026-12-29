@@ -218,6 +218,7 @@ where
     // }
     //
 
+    // Compilation is complete. Run the same checks on either reader representation.
     let fst = match fst_enums {
       Some(FSTEnums::FST1(fst)) => Some(FSTEnums::FST1(self.run_steps(fst)?)),
       Some(FSTEnums::FST2(fst)) => Some(FSTEnums::FST2(self.run_steps(fst)?)),
@@ -248,12 +249,13 @@ where
     let v = self.step2(self.input_mode, Some(reuse), &terms_map)?;
     reuse = v.base.fst;
 
-    // step 3
+    // Mix sequential reads and seeks in the third verification step.
     let num = at_least(&mut self.random, 100);
     for i in 0..num {
       if cfg!(feature = "test_log_verbose") {
         println!("TEST: iter {}", i);
       }
+      // Start each sequence with a fresh enumerator positioned before the first term.
       let fst_enum = IntsRefFSTEnum::new(reuse)?;
       let v = self.step3(self.input_mode, fst_enum, &terms_map)?;
       reuse = v.base.fst;
@@ -397,6 +399,7 @@ where
       println!("TEST: verify random accepted terms");
     }
 
+    // Walk random accepted paths and check each result against the original input map.
     let mut scratch = IntsRefBuilder::default();
     let num = at_least(&mut self.random, 500);
     for _ in 0..num {
@@ -416,6 +419,7 @@ where
     if cfg!(feature = "test_log_verbose") {
       println!("TEST: verify seek");
     }
+    // Exercise exact, floor, and ceiling seeks on both present and absent terms.
     let mut fst_enum = IntsRefFSTEnum::new(fst.unwrap())?;
     let num_seek = at_least(&mut self.random, 100);
     // let num_seek = 1;
@@ -573,6 +577,8 @@ where
   {
     let mut fst_enum = IntsRefFSTEnum::new(fst.unwrap())?;
 
+    // Visit all expected inputs in order and verify acceptance and output independently of
+    // enumeration.
     for pair in &self.pairs {
       let term = &pair.input;
       let output = run(&fst_enum.base.fst, term, None)?;
@@ -583,6 +589,7 @@ where
       );
       assert!(self.outputs_equal(&pair.output, output.as_ref().unwrap()));
 
+      // The enumerator must yield this same input and output next.
       let t = fst_enum.next_value()?;
       assert!(t.is_some(), "expected more terms");
       let t = t.unwrap();
@@ -725,6 +732,7 @@ where
     write!(s, " {term}")?;
     Ok(s)
   } else {
+    // The other input mode stores one Unicode code point per integer.
     term.ints.access(|ints| {
       let mut s = UnicodeUtil::new_string(ints, term.offset, term.length)?;
       write!(s, " {term}")?;
@@ -754,10 +762,14 @@ where
     length: len,
   }
 }
+/// Generates an FST test key by choosing between a realistic Unicode string
+/// and a simple random string. This helper is shared for FST-specific tests
+/// (LUCENE-9600). Use a general string generator for unrelated tests.
 pub fn get_random_string<R>(random: &mut R) -> String
 where
   R: Rng + ?Sized,
 {
+  // Mix in a small alphabet to encourage shared paths even in tiny term sets.
   if random.random_bool(0.5) {
     TestUtil::random_realistic_unicode_string(random)
   } else {
@@ -916,6 +928,8 @@ where
   let mut reader = fst.get_bytes_reader()?;
 
   loop {
+    // Collect every outgoing arc before sampling, including the end arc when this path is
+    // accepted.
     fst.read_first_target_arc(&arc.clone(), &mut arc, &mut reader)?;
     let mut new_arc = Arc::default();
     new_arc.copy_from(&arc);
@@ -926,9 +940,11 @@ where
       new_arc.copy_from(&arc);
       arcs.push(new_arc);
     }
+    // Choose uniformly from the arcs at this node.
     let idx = random.random_range(0..arcs.len());
     arc = arcs[idx].clone();
     arcs.clear();
+    // Accumulate the arc output even if the arc ends the word.
     output = fst
       .outputs
       .add(&output, &arc.output())
@@ -937,6 +953,7 @@ where
     if arc.label() == END_LABEL {
       break;
     }
+    // Append only real input labels.
     in_builder.append(arc.label())?;
   }
 

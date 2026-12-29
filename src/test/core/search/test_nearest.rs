@@ -67,8 +67,7 @@ fn test_nearest_neighbor_with_deleted_docs() -> Result<()> {
   w.add_document(&mut random, doc)?;
 
   let r = w.get_reader(&mut random)?;
-  // can't wrap because we require Lucene60PointsFormat directly but e.g. ParallelReader wraps
-  // with its own points impl:
+  // Use the reader's point tree directly to check nearest hits before deletion.
   let mut s = new_searcher_with_reader(r)?;
   let top_field_docs = LatLonPoint::nearest(&s, "point", 40.0, 50.0, 1)?;
   let hit = top_field_docs.score_docs()[0].as_field().unwrap();
@@ -88,8 +87,7 @@ fn test_nearest_neighbor_with_deleted_docs() -> Result<()> {
 
   w.delete_documents_with_terms(&mut random, vec![Term::from_text("id", "0")])?;
   let r = w.get_reader(&mut random)?;
-  // can't wrap because we require Lucene60PointsFormat directly but e.g. ParallelReader wraps
-  // with its own points impl:
+  // Search the reopened reader's point tree with its updated live documents.
   s = new_searcher_with_reader(r)?;
   let top_field_docs = LatLonPoint::nearest(&s, "point", 40.0, 50.0, 1)?;
   let hit_ref = top_field_docs.score_docs()[0].as_field();
@@ -128,8 +126,7 @@ fn test_nearest_neighbor_with_all_deleted_docs() -> Result<()> {
   w.add_document(&mut random, doc)?;
 
   let r = w.get_reader(&mut random)?;
-  // can't wrap because we require Lucene60PointsFormat directly but e.g. ParallelReader wraps
-  // with its own points impl:
+  // Check the original point tree before deleting all documents.
   let mut s = new_searcher_with_reader(r)?;
   let top_field_docs = LatLonPoint::nearest(&s, "point", 40.0, 50.0, 1)?;
   let hit = top_field_docs.score_docs()[0].as_field().unwrap();
@@ -151,8 +148,7 @@ fn test_nearest_neighbor_with_all_deleted_docs() -> Result<()> {
   w.delete_documents_with_terms(&mut random, vec![Term::from_text("id", "1")])?;
 
   let r = w.get_reader(&mut random)?;
-  // can't wrap because we require Lucene60PointsFormat directly but e.g. ParallelReader wraps
-  // with its own points impl:
+  // Search the reopened reader directly after all documents have been deleted.
   s = new_searcher_with_reader(r)?;
   assert_eq!(
     0,
@@ -183,8 +179,7 @@ fn test_tie_break_by_doc_id() -> Result<()> {
   w.add_document(doc)?;
 
   let r = directory_reader::open_from_writer(&w)?;
-  // can't wrap because we require Lucene60PointsFormat directly but e.g. ParallelReader wraps
-  // with its own points impl:
+  // Use the original reader so distance ties are broken by its document IDs.
   let searcher = new_searcher_with_reader(r)?;
   let top_field_docs = LatLonPoint::nearest(&searcher, "point", 45.0, 50.0, 2)?;
 
@@ -231,8 +226,7 @@ fn test_nearest_neighbor_with_no_docs() -> Result<()> {
   let w = RandomIndexWriter::with_config(&mut random, dir.clone(), iwc);
 
   let r = w.get_reader(&mut random)?;
-  // can't wrap because we require Lucene60PointsFormat directly but e.g. ParallelReader wraps
-  // with its own points impl:
+  // Check the empty reader directly, without substituting a point implementation.
   let searcher = new_searcher_with_reader(r)?;
   assert_eq!(
     0,
@@ -293,8 +287,7 @@ fn test_nearest_neighbor_random() -> Result<()> {
 
   let r = w.get_reader(&mut random)?;
 
-  // can't wrap because we require Lucene60PointsFormat directly but e.g. ParallelReader wraps
-  // with its own points impl:
+  // Keep the reader's point trees and document IDs aligned with the reference arrays.
   let s = new_searcher_with_reader(r)?;
   let iters = at_least(&mut random, 100);
 

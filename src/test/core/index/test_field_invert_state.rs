@@ -41,6 +41,7 @@ use std::sync::Arc;
 #[allow(dead_code)] // for quick search
 pub struct TestFieldInvertState;
 
+/// Retains the field inversion state for verification after indexing.
 struct NeverForgetsSimilarity {
   last_state: Arc<Mutex<FieldInvertState>>,
 }

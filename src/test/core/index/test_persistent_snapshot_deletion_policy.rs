@@ -250,6 +250,7 @@ fn test_exception_during_save() -> Result<()> {
     "unexpected error: {error}"
   );
   fail_on_persist.store(false, Ordering::SeqCst);
+  // A failed attempt to persist a snapshot must not leave it registered.
   assert_eq!(0, psdp.get_snapshot_count());
   writer.close()?;
   assert_eq!(1, directory_reader::list_commits(dir.clone())?.len());

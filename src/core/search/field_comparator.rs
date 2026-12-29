@@ -217,6 +217,7 @@ impl FieldComparator for RelevanceComparator {
   type V = f32;
 
   fn compare(&self, slot1: usize, slot2: usize) -> i32 {
+    // Reverse the natural floating-point order so larger scores sort first.
     let slot1_v = self.scores[slot2];
     let slot2_v = self.scores[slot1];
     CoreHelper::compare_f32(slot1_v, slot2_v).to_int()
@@ -1156,6 +1157,7 @@ impl TermValComparator {
     val1: Option<&BytesRef<Vec<u8>>>,
     val2: Option<&BytesRef<Vec<u8>>>,
   ) -> i32 {
+    // Use the configured placement of missing values when just one side is absent.
     match (val1, val2) {
       (None, None) => 0,
       (None, Some(_)) => self.missing_sort_cmp,
@@ -1278,6 +1280,7 @@ where
   {
     let (comparator, doc_terms) = (&comparator, &mut self.doc_terms);
     let doc_value = Self::get_value_for_doc(doc_terms, doc)?;
+    // The last hit of the previous page may have had no value for this field.
     let top_value = comparator
       .top_value
       .as_ref()

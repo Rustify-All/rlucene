@@ -31,15 +31,19 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::ram_usage_estimator::{size_of_vec, size_of_vec_deque};
 use crate::core::util::{ReadableCursorExt, TryIntoInt, WritableCursorExt};
 
-/// A [`DataOutput`] storing data in a list of [`Cursor<Vec<u8>>`](Cursor).
+/// A [`DataOutput`] backed by a sequence of growable byte blocks.
 pub struct ByteBuffersDataOutput {
-  // All data within each block is considered valid.
+  /// Storage blocks. Each cursor marks the end of its written bytes.
   blocks: VecDeque<Cursor<Vec<u8>>>,
+  /// Maximum block capacity in bytes is `2^max_bits_per_block`.
   max_bits_per_block: i32,
+  /// Current block capacity in bytes is `2^block_bits`.
   block_bits: i32,
-  // it is necessary when we want to reuse the data output
+  /// Index of the write block. Resetting for reuse can leave more blocks after it.
   current_block_index: usize,
+  /// Whether to retain allocated blocks on reset.
   reuse: bool,
+  /// Estimated RAM used across the blocks, or a negative value if unknown.
   cached_ram_bytes: AtomicI64,
   observed_size: Option<Arc<AtomicUsize>>,
 }
@@ -58,11 +62,12 @@ impl ByteBuffersDataOutput {
   /// Maximum number of blocks at the current `block_bits` block size before we
   /// increase the block size (and thus decrease the number of blocks).
   pub const MAX_BLOCKS_BEFORE_BLOCK_EXPANSION: usize = 100;
-  /// Default `max_bits_per_block`
+  /// Default maximum block size exponent, giving 64 MiB.
   pub const DEFAULT_MAX_BITS_PER_BLOCK: i32 = 26;
-  /// Default `min_bits_per_block`
+  /// Default minimum block size exponent, giving 1,024 bytes.
   pub const DEFAULT_MIN_BITS_PER_BLOCK: i32 = 10;
 
+  /// Uses the default block sizes and releases blocks on reset.
   pub fn new() -> Self {
     Self::with_validated_bits(
       Self::DEFAULT_MIN_BITS_PER_BLOCK,
@@ -70,7 +75,7 @@ impl ByteBuffersDataOutput {
       false,
     )
   }
-  ///Creates a new output with all defaults.
+  /// Uses the default block sizes and retains blocks for reuse on reset.
   pub fn new_resettable_instance() -> Self {
     Self::with_validated_bits(
       Self::DEFAULT_MIN_BITS_PER_BLOCK,
@@ -78,12 +83,8 @@ impl ByteBuffersDataOutput {
       true,
     )
   }
-  /// Expert: Creates a new output with custom parameters.
-  ///
-  /// # Arguments
-  /// * `min_bits_per_block` - Minimum bits per block.
-  /// * `max_bits_per_block` - Maximum bits per block.
-  /// * `reuse` - Reuse this Instance.
+  /// Creates an output with block capacities ranging from `2^min_bits_per_block`
+  /// to `2^max_bits_per_block` bytes. Set `reuse` to keep blocks on reset.
   pub fn with_reuse(min_bits_per_block: i32, max_bits_per_block: i32, reuse: bool) -> Result<Self> {
     if min_bits_per_block < Self::LIMIT_MIN_BITS_PER_BLOCK {
       return Err(LuceneError::illegal_argument(format!(
@@ -167,10 +168,9 @@ impl ByteBuffersDataOutput {
     self.rewrite_blocks(target_block_bits)?;
     Ok(())
   }
-  // create larger blocks and copy data from smaller blocks
-  // TODO: the first old_block's data could be reused ,first do expansion by
-  // `push_back` and then move to tail and continue copy the second
-  // old_block's data to it
+  /// Rewrites the data using larger blocks. Consume old blocks from the front
+  /// so their storage can be released or reused as copying proceeds. When
+  /// possible, grow an old block in place and append the following blocks.
   pub fn rewrite_blocks(&mut self, target_block_bits: i32) -> Result<()> {
     self.cached_ram_bytes.store(-1, Ordering::Relaxed);
     debug_assert!(target_block_bits > self.block_bits);
@@ -179,7 +179,7 @@ impl ByteBuffersDataOutput {
     let mut new_block = Cursor::new(vec![0; block_size]);
     let mut old_block_count = self.blocks.len();
     while let Some(mut old_block) = self.blocks.pop_front() {
-      // read from head
+      // Start copying at the beginning of the source block.
       old_block.set_position(0);
       if new_block.remain()? == 0 && old_block.get_ref().len() <= block_size {
         self.blocks.push_back(new_block);
@@ -235,7 +235,7 @@ impl ByteBuffersDataOutput {
     self.publish_size();
     Ok(())
   }
-  /// Copies the current content of this object into another [`DataOutput`].
+  /// Copies the bytes written so far into another [`DataOutput`].
   pub(crate) fn copy_to<DA>(&self, output: &mut DA) -> Result<()>
   where
     DA: DataOutput,
@@ -250,7 +250,7 @@ impl ByteBuffersDataOutput {
         let end = block.position() as usize;
         output.write_bytes_range(block.get_ref(), 0, end)?;
       } else {
-        // this block is reused
+        // A retained block may not have been written since the last reset.
         if block.position() == 0 {
           continue;
         }
@@ -292,13 +292,11 @@ impl ByteBuffersDataOutput {
   fn block_size(&self) -> usize {
     1 << self.block_bits
   }
-  /// Resets this object to a clean (zero-size) state and publishes any
-  /// currently allocated buffers for reuse according to the reuse
-  /// strategy provided when this value was created.
+  /// Resets the written length to zero. When reuse is enabled, rewind the
+  /// allocated blocks for later writes. Otherwise release them.
   ///
-  /// # Warning
-  /// Sharing byte buffers for reads and writes is dangerous and may lead to
-  /// hard-to-debug issues. Use with great caution.
+  /// A reset can overwrite data on later writes. Use an owned copy if a reader
+  /// needs the old contents after the output is reused.
   #[inline]
   pub fn reset(&mut self) {
     self.cached_ram_bytes.store(-1, Ordering::Relaxed);
@@ -317,8 +315,8 @@ impl ByteBuffersDataOutput {
     self.blocks.iter().map(|block| block.get_ref().as_slice())
   }
 
-  /// Returns a list of read-only views of [`Cursor<Vec<u8>>`](Cursor) blocks
-  /// over the current content written to the output.
+  /// Returns the written length and read-only cursors over the allocated blocks.
+  /// Only the first `size` bytes of the combined blocks belong to the output.
   pub fn to_buffer_list_ref(&self) -> (usize, Vec<Cursor<&[u8]>>) {
     let mut data: Vec<_> = self
       .blocks
@@ -335,9 +333,8 @@ impl ByteBuffersDataOutput {
     }
     (self.size(), data)
   }
-  /// Moves the blocks out of the current object, transferring ownership.
-  /// # Parameters
-  /// - `init_blocks`: If init_blocks is true, then after taking ownership of blocks, we pre-allocate the space so it can be reused.
+  /// Transfers ownership of the blocks and returns the written length alongside them.
+  /// Set `init_blocks` to preallocate replacement blocks so the output can be reused.
   pub fn to_buffer_list_owner(&mut self, init_blocks: bool) -> (usize, Vec<Cursor<Vec<u8>>>) {
     self.cached_ram_bytes.store(-1, Ordering::Relaxed);
     let size = self.size();
@@ -374,18 +371,18 @@ impl ByteBuffersDataOutput {
       .map(Cursor::into_inner)
   }
 
+  /// Reserved for direct mutable access to the backing blocks. Use
+  /// [`Self::to_buffer_list_ref`] to borrow read-only views of the written data.
+  ///
+  /// # Panics
+  ///
+  /// Always panics because mutable block access is not implemented.
   pub fn get_writeable_buffer_list(&mut self) -> Vec<&mut Cursor<Vec<u8>>> {
     todo!()
   }
-  /// Returns a contiguous array containing the current content written to the
-  /// output. The returned array is always a copy and can be safely
-  /// mutated. # Note
-  /// If reset is called immediately after get_array_copy,
-  /// or if ByteBuffersDataOutput will no longer be used,
-  /// then [`try_get_array_ownership`](Self::try_get_array_ownership) should
-  /// be used instead. If the number of blocks is 1, we take ownership to
-  /// avoid copying. See
-  /// [`try_get_array_ownership`](Self::try_get_array_ownership)
+  /// Copies the current contents into one contiguous, independently mutable vector.
+  /// If the output will be reset or discarded, [`Self::try_get_array_ownership`]
+  /// can avoid copying a single block.
   pub fn get_array_copy(&self) -> Vec<u8> {
     let mut buffer = Vec::with_capacity(self.size());
     for block in &self.blocks {
@@ -407,7 +404,8 @@ impl ByteBuffersDataOutput {
     self.get_array_copy()
   }
 
-  /// See [`get_array_copy`](Self::get_array_copy) Before use this method.
+  /// Takes the sole block when possible or copies the written bytes from multiple
+  /// blocks. Use [`Self::get_array_copy`] to leave the output intact.
   pub fn try_get_array_ownership(&mut self) -> Vec<u8> {
     self.cached_ram_bytes.store(-1, Ordering::Relaxed);
     match self.blocks.len() {
@@ -447,15 +445,9 @@ impl ByteBuffersDataOutput {
     ByteBuffersDataInput::new(data, length)
   }
 
-  /// Returns a [`ByteBuffersDataInput`] that owns its internal buffers.
-  ///
-  /// This method consumes the written buffer content into owned `[u8]`
-  /// vectors, and constructs a self-contained input stream that can
-  /// outlive `self`.
-  ///
-  /// Use this when the data needs to be retained or passed independently.
-  /// # Parameters
-  /// - `init_blocks`: If init_blocks is true, then after taking ownership of blocks, we pre-allocate the space so it can be reused.
+  /// Transfers the written blocks into an owned [`ByteBuffersDataInput`] that
+  /// can outlive this output. Set `init_blocks` to allocate replacement blocks
+  /// for reuse.
   pub fn get_data_input_owner(&mut self, init_blocks: bool) -> Result<ByteBuffersDataInputOwned> {
     let (length, data) = self.to_buffer_list_owner(init_blocks);
     ByteBuffersDataInput::new(data, length)
@@ -494,7 +486,7 @@ impl ByteBuffersDataOutput {
           })?;
       } else {
         self.append_block()?;
-        // it is safe to get by `back_mut` because blocks are not reused
+        // No retained block was available, so the new write block is at the back.
         last_block = self
           .blocks
           .back_mut()
@@ -513,6 +505,8 @@ impl ByteBuffersDataOutput {
   }
 }
 
+// Specialized writes use the current block when the value fits and fall back
+// to the general path when a value spans a block boundary.
 impl DataOutput for ByteBuffersDataOutput {
   #[inline]
   fn write_byte(&mut self, b: u8) -> Result<()> {
@@ -637,6 +631,7 @@ impl DataOutput for ByteBuffersDataOutput {
   }
 
   fn write_string(&mut self, s: &str) -> Result<()> {
+    // The string is already UTF-8. Write its byte count, then stream it across blocks.
     let bytes = s.as_bytes();
     let length = bytes.len();
     self.write_vint(length.try_convert()?)?;
@@ -667,6 +662,7 @@ impl DataOutput for ByteBuffersDataOutput {
 }
 
 impl Accountable for ByteBuffersDataOutput {
+  /// Estimates the memory allocated for the block queue and its byte buffers.
   #[inline]
   fn ram_bytes_used(&self) -> Result<i64> {
     let cached = self.cached_ram_bytes.load(Ordering::Relaxed);

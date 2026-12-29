@@ -27,6 +27,8 @@ use std::sync::Arc;
 
 /// Defines how a [`PayloadScoreQuery`](super::payload_score_query::PayloadScoreQuery)
 /// aggregates the cumulative payload scores for a document.
+///
+/// This trait and its implementations are experimental and subject to change.
 pub trait PayloadFunction: Send + Sync {
   /// Calculates the cumulative score for a document and field up to the
   /// current payload.
@@ -37,6 +39,9 @@ pub trait PayloadFunction: Send + Sync {
   /// - `num_payloads_seen` is the number of payloads processed so far.
   /// - `current_score` is the cumulative score before this payload.
   /// - `current_payload_score` is the score for this payload.
+  ///
+  /// Returns the updated score. See [`Spans`](crate::queries::span::spans::Spans)
+  /// for the positions of the matching spans.
   #[allow(clippy::too_many_arguments)]
   fn current_score(
     &self,

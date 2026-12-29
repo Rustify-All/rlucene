@@ -46,10 +46,11 @@ use crate::test_framework::core::util::failure_context::{
 };
 use std::io::{Error, ErrorKind, Write};
 
+/// Optional destination for diagnostics when loading `segments_N` files.
 static INFO_STREAM: Mutex<Option<OutputEnum>> = Mutex::new(None);
 
-/// A collection of [`SegmentInfo`](crate::core::index::segment_info::SegmentInfo) objects with methods for operating on those
-/// segments in relation to the file system.
+/// Tracks segment metadata for an index and manages its files on disk.
+/// Each [`SegmentCommitInfo`] describes one segment at a particular commit.
 ///
 /// The active segments in the index are stored in the segment info file,
 /// `segments_N`. There may be one or more `segments_N` files in the index;
@@ -133,11 +134,12 @@ pub struct SegmentInfos<D> {
   /// Generation of the "segments_N" for the next commit.
   generation: i64,
   /// Generation of the "segments_N" file we last successfully read or wrote.
+  // A failed write can advance generation without changing this last successful value.
   last_generation: i64,
   /// Opaque `HashMap<String, String>` that user can specify during
   /// `IndexWriter::commit`.
   pub user_data: HashMap<String, String>,
-  /// List of [`SegmentCommitInfo`] objects.
+  /// Segments in this commit, in index order.
   pub(crate) segments: Vec<SegmentCommitInfo<D>>,
   /// [`SegmentCommitInfo`]s removed from `segments` but still needed by
   /// concurrent reader-pool work.
@@ -207,6 +209,7 @@ impl<D> SegmentInfos<D> {
       .iter()
       .find(|sci| sci.info.get_id_key() == seg_id)
   }
+  /// Borrows the segment commit at index `i`, or returns `None` if out of bounds.
   pub fn info(&self, i: usize) -> Option<&SegmentCommitInfo<D>> {
     self.segments.get(i)
   }
@@ -600,6 +603,7 @@ impl<D> SegmentInfos<D> {
         if matches!(error.kind(), LuceneErrorKind::IllegalArgument(_))
           && name.starts_with("Lucene") =>
       {
+        // A missing Lucene codec may be a former default that moved to the backward codecs.
         Err(LuceneError::illegal_argument(format!(
           "Could not load codec '{name}'. Did you forget to add lucene-backward-codecs.jar?"
         )))
@@ -703,6 +707,7 @@ impl<D> SegmentInfos<D> {
 
     out.write_vint(self.index_created_version_major)?;
     CodecUtil::write_be_long(out, self.version)?;
+    // Persist the counter used to generate new segment names.
     out.write_vlong(self.counter)?;
     CodecUtil::write_be_int(out, self.segments.len().try_convert()?)?;
 
@@ -730,6 +735,7 @@ impl<D> SegmentInfos<D> {
       out.write_vint(min_version.minor)?;
       out.write_vint(min_version.bug_fix)?;
     }
+    // Write each segment's metadata after the shared version header.
     for si_per_commit in self.segments.iter() {
       let si = &si_per_commit.info;
       if self.index_created_version_major >= 7 && si.min_version.is_none() {
@@ -773,6 +779,8 @@ impl<D> SegmentInfos<D> {
       }
       CodecUtil::write_be_int(out, soft_del_count)?;
 
+      // A segment upgraded outside the writer can lack a commit ID. Record whether the ID is
+      // present and check its length before writing it.
       if let Some(sci_id) = si_per_commit.get_id() {
         out.write_byte(1)?;
         let sci_id_len = sci_id.len();
@@ -821,6 +829,7 @@ impl<D> SegmentInfos<D> {
 
     for segment_commit_info in self.segments.iter() {
       // debug_assert!(segment_commit_info.info.codec.is_some());
+      // Use add so the clone performs the usual segment validation before insertion.
       cloned.add(segment_commit_info.clone())?;
     }
     Ok(cloned)
@@ -986,9 +995,7 @@ impl<D> SegmentInfos<D> {
         Ok(())
       }));
       if !success_rename_and_sync {
-        // at this point we already created the file but missed to sync directory let's also
-        // remove the
-        // renamed file
+        // The rename succeeded but directory sync failed. Remove the file at its final name.
         IOUtils::delete_files_ignoring_exceptions(directory, std::iter::once(&dest));
       }
       unwrap_caught_result!(sync_result)?;
@@ -1137,6 +1144,8 @@ impl<D> SegmentInfos<D> {
           "merge output segment info is missing",
         ));
       };
+      // Replace the first merged input in segment order. If all inputs disappeared, put the
+      // result at the front.
       self.segments.insert(insertion_index.unwrap_or(0), output);
     }
 
@@ -1144,6 +1153,7 @@ impl<D> SegmentInfos<D> {
   }
 
   pub fn create_backup_segment_infos(&self) -> Result<Vec<SegmentCommitInfo<D>>> {
+    // Clone the commit metadata for each segment into a fresh list.
     let mut list = Vec::with_capacity(self.segments.len());
     for segment_commit_info in self.segments.iter() {
       list.push(segment_commit_info.clone());
@@ -1309,6 +1319,9 @@ impl<D> fmt::Display for SegmentInfos<D> {
   }
 }
 
+/// Runs an operation on the current segments file. A concurrent lock-free
+/// commit can delete that file between discovery and opening, reading or
+/// checking its timestamp. In that case discovery may need to be repeated.
 pub trait FindSegmentsFile {
   type V;
   type D: Directory;
@@ -1351,6 +1364,8 @@ pub trait FindSegmentsFile {
       files.sort_unstable();
       files2.sort_unstable();
       if files != files2 {
+        // Directory listings are weakly consistent. Retry if a concurrent commit changed the
+        // visible set of files.
         continue;
       }
       gen_ = get_last_commit_generation(&files)?;
@@ -1375,6 +1390,7 @@ pub trait FindSegmentsFile {
           },
           Err(err) if err.is_io_error() => {
             let error_message = err.to_string();
+            // Preserve the original cause in case retrying the commit does not help.
             if exc.is_none() {
               exc = Some(err);
             }

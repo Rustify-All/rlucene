@@ -58,7 +58,8 @@ impl MultiFloatFunction for MinFloatFunction {
     Ok(if none_found { 0.0 } else { val })
   }
 
-  /// A document has a value if any of the arguments has a value.
+  /// Returns `true` if any argument has a value for the document, otherwise
+  /// `false`. See [`multi_function::any_exists`].
   fn exists<V: FunctionValues>(doc: i32, values: &mut [V]) -> Result<bool> {
     multi_function::any_exists(doc, values)
   }

@@ -71,6 +71,7 @@ where
   let mock = MockAnalyzer::new(random);
   let mut config = new_index_writer_config_with_analyzer(random, mock)?;
 
+  // Keep doc IDs stable because the assertions identify matches by ID.
   config.set_merge_policy(new_log_merge_policy(random)?);
   let w = IndexWriter::new(dir.clone(), config)?;
 
@@ -117,6 +118,7 @@ fn test_term_conjunctions_with_omit_tf() -> Result<()> {
 
   let top_docs = searcher.search(query, 3)?;
   assert_eq!(1, top_docs.total_hits().value());
+  // The matching document has one occurrence of "nutch" in F1 and two of "is" in F2.
   assert!(
     (top_docs.score_docs()[0].score - 3.0).abs() < 0.001,
     "expected score 3.0, got {}",

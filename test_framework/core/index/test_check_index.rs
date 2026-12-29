@@ -36,6 +36,7 @@ impl<IC> IndexDeletionPolicy<IC> for DeleteNothingIndexDeletionPolicy
 where
   IC: IndexCommit + Clone,
 {
+  // Keep every commit at startup.
   fn on_init(&self, _commits: &[IC]) -> Result<()> {
     Ok(())
   }

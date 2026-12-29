@@ -14,6 +14,40 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Codecs customize the encoding and structure of an index.
+//!
+//! A [`Codec`] selects the format used to store each kind of index data.
+//!
+//! | Index data | Format |
+//! | --- | --- |
+//! | Postings lists | [`postings_format::PostingsFormat`] |
+//! | Doc values | [`doc_values_format::DocValuesFormat`] |
+//! | Stored fields | [`stored_fields_format::StoredFieldsFormat`] |
+//! | Term vectors | [`term_vectors_format::TermVectorsFormat`] |
+//! | Points | [`points_format::PointsFormat`] |
+//! | Field metadata | [`field_infos_format::FieldInfosFormat`] |
+//! | Segment metadata | [`segment_info_format::SegmentInfoFormat`] |
+//! | Norms | [`norms_format::NormsFormat`] |
+//! | Compound files | [`compound_format::CompoundFormat`] |
+//! | Live documents | [`live_docs_format::LiveDocsFormat`] |
+//! | Numeric vectors | [`knn_vectors_format::KnnVectorsFormat`] |
+//!
+//! See the [additional codecs](crate::codec) for concrete implementations beyond
+//! Lucene's standard index format.
+//!
+//! # Selecting formats
+//!
+//! Implement [`Codec`] and choose the associated type for each format. The
+//! name returned by [`Codec::get_name`] identifies the codec in the index.
+//! Reading a segment requires [`codec::for_name`] to resolve that name to
+//! a [`Codecs`] variant. Implementing the trait alone does not register a name.
+//!
+//! To customize postings alone, keep the other formats and supply a postings
+//! format that selects an encoding for each field with
+//! `get_postings_format_for_field`. The corresponding doc values selector is
+//! `get_doc_values_format_for_field`. See [`lucene101_codec::Lucene101Codec`]
+//! and [`perfield`] for examples.
+
 pub mod block_term_state;
 pub mod codec;
 pub mod codec_formats;

@@ -160,6 +160,7 @@ where
   bytes_used: SharedCounter,
   terms_hash: FreqProxTermsWriter<D>,
   doc_values_byte_pool: ByteBlockPool,
+  // Writes the stored fields for this segment.
   stored_fields_consumer: StoredFieldsConsumer<D>,
   vector_values_consumer: VectorValuesConsumer<D>,
   field_hash: smallvec::SmallVec<Option<NonZeroU32>, 2>,
@@ -253,7 +254,9 @@ where
     let vector_values_consumer = VectorValuesConsumer::new(codec, directory, info_stream.clone())?;
     Ok(IndexingChain {
       bytes_used,
+      // Feed postings and term vectors from the same inversion pass.
       terms_hash,
+      // Share storage for DocValues terms across fields.
       doc_values_byte_pool,
       stored_fields_consumer,
       vector_values_consumer,
@@ -394,6 +397,8 @@ where
 
     // finish & flush stored fields
     let t0 = Instant::now();
+    // Finish stored fields through max_doc even if every document failed with a non-aborting
+    // error.
     self.stored_fields_consumer.finish(max_doc, segment_info)?;
     self
       .stored_fields_consumer
@@ -632,6 +637,8 @@ where
               .schema
               .field_info()
               .ok_or_else(|| LuceneError::illegal_state("field info is missing"))?;
+            // A writer for a field that declares no DocValues indicates inconsistent indexing
+            // state.
             if *field_info.get_doc_values_type() == DocValuesType::None {
               return Err(LuceneError::illegal_state(format!(
                 "segment= {}: field={} has no docvalues but wrote them",
@@ -673,6 +680,10 @@ where
     }
     unwrap_caught_result!(body_result)?;
 
+    // The segment must declare DocValues exactly when a consumer was opened. This check cannot
+    // detect a missing value for an individual document.
+    // DocValues are column-based. A missing field can read differently across segments, so
+    // callers must not rely on a particular substitute for missing data.
     if !state.field_infos.has_doc_values() {
       if has_dv_consumer {
         return Err(LuceneError::illegal_state(format!(
@@ -758,6 +769,7 @@ where
       Ok(())
     }));
     let close_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      // Also close any files left open by the term vectors writer.
       self.terms_hash.abort(
         &mut self.context.freq_prox_term_int_pool,
         &mut self.context.byte_pool,
@@ -791,6 +803,7 @@ where
         field.next = target.replace(index);
       }
     }
+    // Redistribute the collision chains using the new bucket mask.
     self.hash_mask = new_size - 1;
   }
 
@@ -848,20 +861,16 @@ where
     let mut indexed_field_count = 0;
     let mut doc_field_idx = 0;
     self.fields.clear();
-    // NOTE: we need two passes here, in case there are
-    // multi-valued fields, because we must process all
-    // instances of a given field at once, since the
-    // analyzer is free to reuse TokenStream across fields
-    // (i.e., we cannot have more than one TokenStream
-    // running "at once"):
+    // Build the complete schema for each name across all its values before indexing.
+    // In the second pass, finish each token stream before starting the next because
+    // the analyzer may reuse a stream across fields.
     self.terms_hash.start_document()?;
     self.start_stored_fields(doc_id, info, aborting_exception_consumer)?;
 
     let mut document = DF::take_field_buffer(&mut self.field_buffer);
     // Keep the first field inline while retaining both schema and indexing passes.
     let mut first_field = None;
-    // 1st pass over doc fields – verify that doc schema matches the index schema
-    // build schema for each unique doc field
+    // Collect the schema of each distinct field name in the first pass.
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
       // Preserve the iterable's size_hint callback before inspecting any fields.
@@ -994,6 +1003,9 @@ where
         )?;
       }
       self.finish_stored_fields(aborting_exception_consumer)?;
+      // Even a rejected document must finish the terms hash. A failure here may leave term
+      // vectors inconsistent on disk, so abort the segment.
+      // TODO: Look for a cheaper way to finish the terms hash for a rejected document.
       catch_aborting_exception!(
         &mut self.has_hit_aborting_exception,
         aborting_exception_consumer,
@@ -1031,10 +1043,8 @@ where
     // During the creation of FieldInfo there is also verification of the correctness of all its
     // parameters.
 
-    // If the field info doesn't exist in globalFieldNumbers for the whole index,
-    // it will be added there.
-    // If the field already exists in globalFieldNumbers (i.e. field present in other segments),
-    // we check consistency of its schema with schema for the whole index.
+    // Register new names in the index-wide field number map. For an existing name,
+    // check that the schema agrees with the one recorded by other segments.
     let pf = &mut self.per_fields[per_field_index];
     let s = &mut pf.schema;
 
@@ -1137,6 +1147,8 @@ where
     Ok(())
   }
 
+  /// Processes one field occurrence. Returns `true` for the first occurrence
+  /// of a field with postings in this document.
   fn process_field<T, T2>(
     &mut self,
     doc_id: i32,
@@ -1279,6 +1291,7 @@ where
     let pf_idx = slot as usize;
     {
       let pf = &mut self.per_fields[pf_idx];
+      // Reserved fields must already have been registered before we process user fields.
       if pf.reserved != is_reserved {
         return Err(LuceneError::illegal_argument(format!(
           "\"{}\" is a reserved field and should not be added to any document",
@@ -1355,6 +1368,7 @@ where
 
     self.total_field_count += 1;
 
+    // Keep the hash table at most half full.
     if self.total_field_count >= (self.field_hash.len() >> 1) {
       self.rehash();
     }
@@ -1376,6 +1390,7 @@ where
         field_type.store_term_vectors(),
       )?;
     } else {
+      // TODO: Consider validating unindexed field options when constructing the field type.
       Self::verify_unindexed_field_type(field_name, field_type)?;
     }
 
@@ -1486,6 +1501,7 @@ where
     }
   }
 
+  /// Returns the slot for a known field name, or `None` for an unseen name.
   fn get_per_field(&self, name: &str) -> Option<usize> {
     let hash_pos = CoreHelper::calculate_hash(name) as usize & self.hash_mask;
     let mut per_field_index = self.field_hash[hash_pos];
@@ -1499,6 +1515,8 @@ where
     }
     None
   }
+  /// Registers a field name for internal use by the per-thread document
+  /// writer. Applications must not reuse a reserved name.
   pub(crate) fn mark_as_reserved(&mut self, field: &Fields) -> Result<()> {
     self.get_or_add_per_field(field.name(), true).map(|_| ())
   }
@@ -1523,6 +1541,7 @@ where
     Ok(None)
   }
 }
+/// Indexes the doc value of one field while processing a document.
 fn index_doc_value(
   doc_id: i32,
   fp: &mut PerField,
@@ -1712,6 +1731,9 @@ impl TokenStreamVisitor for TokenStreamInversion<'_> {
     } else {
       self.consume_tokens::<false, S>(stream, has_term_attribute)?;
     }
+    // Let the stream publish its final position increment and offset before advancing the field
+    // state for the next value.
+    // TODO: Consider validating these final increments here, before the field is seen again.
     stream.end()?;
     self.state.position += stream.get_attribute_source().get_position_increment()?;
     self.state.offset += stream.get_attribute_source().end_offset()?;
@@ -1821,6 +1843,7 @@ impl TokenStreamInversion<'_> {
     match add_result {
       Ok(Ok(())) => Ok(()),
       Ok(Err(e)) if matches!(e.kind(), LuceneErrorKind::MaxBytesLengthExceeded(_)) => {
+        // An oversized term invalidates this document. The caller will mark it deleted.
         let bytes_ref = attribute_source
           .get_bytes_ref()?
           .ok_or_else(|| LuceneError::illegal_state("BytesRef is None in attribute_source"))?;
@@ -1851,18 +1874,25 @@ impl TokenStreamInversion<'_> {
 
 pub(crate) struct PerFieldInversion {
   state: FieldInvertState,
+  // Keep the stream for reuse on the next value of this field.
   token_stream: Option<ReusedIndexingTokenStream>,
   pub(super) terms_hash: Option<Box<FreqProxTermsWriterPerField>>,
   norms: Option<Box<NormValuesWriter>>,
 }
 
+/// Holds the field schema and write state across documents, including the
+/// optional term hash and per-field inversion state.
 pub(crate) struct PerField {
   pub(crate) schema: FieldSchema,
   pub(crate) reserved: bool,
   pub(super) invert_state: Option<Box<PerFieldInversion>>,
+  // Present once this field has supplied DocValues in the segment.
   pub(crate) doc_values_writer: Option<DocValuesWriterEnum>,
+  // Present once this field has supplied points in the segment.
   pub(crate) point_values_writer: Option<Box<PointValuesWriter>>,
+  // One-based index of the next field in this hash bucket.
   next: Option<NonZeroU32>,
+  // Whether this is the first occurrence of the field in the current document.
   pub(crate) first: bool,
 }
 impl PerField {
@@ -2089,6 +2119,7 @@ impl PerField {
         .token_stream(analyzer, token_stream)?
         .ok_or_else(|| LuceneError::illegal_state("Analyzer token_stream is not initialized"))?;
       let stream_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // Reset the stream before consuming the first token.
         stream.reset()?;
         let inversion = TokenStreamInversion {
           state: invert_state,
@@ -2111,6 +2142,7 @@ impl PerField {
           stream.visit_after_reset(inversion)
         }
       }));
+      // Only a successful return without an error or panic marks this field as processed.
       succeeded_in_processing_field = matches!(&stream_result, Ok(Ok(())));
       let close_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stream.close()));
       IOUtils::use_or_suppress_caught_result(stream_result, close_result)
@@ -2299,6 +2331,7 @@ pub(crate) struct FieldSchema {
 
 struct FieldVectorState {
   schema: FieldVectorSchema,
+  // Index of the field's vector writer once one has been allocated for this segment.
   writer_index: Option<usize>,
 }
 

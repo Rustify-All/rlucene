@@ -363,7 +363,7 @@ fn test_search_with_skewed_accept_ords() -> Result<()> {
     let mut builder = create(scorer_supplier, 16, 100, random.random::<u64>())?;
     let hnsw = builder.build(vectors.size())?;
 
-    // Skip over half of the documents that are closest to the query vector.
+    // Exclude the first 500 vectors, which are closest to the query, from the accepted results.
     let mut accept_ords = FixedBitSet::new(n_doc);
     for i in 500..n_doc {
       crate::core::util::bit_set::BitSet::set(&mut accept_ords, i)?;

@@ -585,6 +585,7 @@ where
   }
 }
 
+/// Records which bytes are read from files in the wrapped directory.
 pub(crate) struct ReadBytesDirectoryWrapper<D> {
   in_: D,
   read_bytes: Mutex<HashMap<String, Arc<Mutex<FixedBitSet>>>>,
@@ -603,6 +604,7 @@ where
     }
   }
 
+  /// Returns information about the bytes read so far.
   pub(crate) fn get_read_bytes(&self) -> HashMap<String, FixedBitSet> {
     self
       .read_bytes
@@ -736,6 +738,7 @@ where
   }
 }
 
+/// Checks common to all index file formats.
 pub trait BaseIndexFileFormatTestCase: Sized {
   type Defaults: BaseIndexFileFormatTestCaseDefaults<Self>;
 
@@ -769,11 +772,13 @@ pub trait BaseIndexFileFormatTestCase: Sized {
 
   fn set_up(&self) -> Result<DefaultCodecGuard> {
     let saved_codec = codec::get_default();
+    // Install the codec under test as the default for any indirectly created writers.
     codec::set_default(self.get_codec()?);
     Ok(DefaultCodecGuard { saved_codec })
   }
 
   fn tear_down(&self, codec_guard: DefaultCodecGuard) {
+    // Restore the previous default by dropping the guard.
     drop(codec_guard);
   }
 
@@ -1063,6 +1068,8 @@ pub trait BaseIndexFileFormatTestCase: Sized {
     let dir = self.apply_created_version_major(random, dir)?;
     dir.set_throttling(Throttling::Never);
     dir.set_use_slow_open_closers(false);
+    // Inject failures across the codec to catch index corruption and leaked handles. Individual
+    // format tests can exercise specific failure paths more precisely.
     dir.set_random_io_exception_rate(0.001); // More rare.
     let directory = Arc::new(DirEnum::B(dir.clone()));
 
@@ -1094,7 +1101,9 @@ pub trait BaseIndexFileFormatTestCase: Sized {
         )?);
         self.add_random_fields(random, &mut document)?;
 
+        // Insert one document and attempt its deletion only if indexing succeeds.
         let operation = writer.add_document(document).and_then(|_| {
+          // Delete the document just added.
           writer
             .delete_documents_with_terms(vec![Term::from_text("id", i.to_string())])
             .map(|_| ())
@@ -1103,12 +1112,14 @@ pub trait BaseIndexFileFormatTestCase: Sized {
           Ok(()) => {},
           Err(error) if matches!(error.kind(), LuceneErrorKind::AlreadyClosed(_)) => {
             // The writer was closed by abort; reopen it now.
+            // Suspend open failures while recovering the aborted writer.
             dir.set_random_io_exception_rate_on_open(0.0);
             assert!(writer.is_deleter_closed()?);
             assert!(allow_already_closed);
             allow_already_closed = false;
             let analyzer = MockAnalyzer::new(random);
             let mut config = new_index_writer_config_with_analyzer(random, analyzer)?;
+            // Keep merge scheduling serial after reopening so injected failures stay reproducible.
             config.set_merge_scheduler(SerialMergeScheduler::new());
             config.set_codec(self.get_codec()?);
             writer = IndexWriter::new(directory.clone(), config)?;
@@ -1125,6 +1136,7 @@ pub trait BaseIndexFileFormatTestCase: Sized {
           let flush_result = if random.random_bool(0.5) {
             match directory_reader::open_from_writer(&writer) {
               Ok(reader) => {
+                // Disable open failures while checking this reader.
                 dir.set_random_io_exception_rate_on_open(0.0);
                 let check_result = TestUtil::check_reader(&reader);
                 IOUtils::use_or_suppress_result(check_result, reader.close())
@@ -1149,12 +1161,15 @@ pub trait BaseIndexFileFormatTestCase: Sized {
             Ok(()) => {},
             Err(error) if matches!(error.kind(), LuceneErrorKind::AlreadyClosed(_)) => {
               // The writer was closed by abort; reopen it now.
+              // Suspend open failures while recovering the aborted writer.
               dir.set_random_io_exception_rate_on_open(0.0);
               assert!(writer.is_deleter_closed()?);
               assert!(allow_already_closed);
               allow_already_closed = false;
               let analyzer = MockAnalyzer::new(random);
               let mut config = new_index_writer_config_with_analyzer(random, analyzer)?;
+              // Keep merge scheduling serial after reopening so injected failures stay
+              // reproducible.
               config.set_merge_scheduler(SerialMergeScheduler::new());
               config.set_codec(self.get_codec()?);
               writer = IndexWriter::new(directory.clone(), config)?;
@@ -1168,6 +1183,7 @@ pub trait BaseIndexFileFormatTestCase: Sized {
         }
       }
 
+      // Do not inject open errors into the file-existence checks performed during close.
       dir.set_random_io_exception_rate_on_open(0.0);
       match writer.close() {
         Ok(()) => {},

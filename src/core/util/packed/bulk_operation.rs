@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Keep the operation table in sync with Lucene's generated BulkOperation.
 use crate::core::util::packed::bulk_operation_packed::BulkOperationPacked;
 use crate::core::util::packed::bulk_operation_packed_enum::BulkOperationPackedEnum;
 use crate::core::util::packed::bulk_operation_packed_single_block::BulkOperationPackedSingleBlock;
@@ -108,6 +109,7 @@ pub(crate) const PACKED_BULK_OPS: [BulkOperationPackedEnum; 64] = [
   BulkOperationPackedEnum::Packed(BulkOperationPacked::new(63)),
   BulkOperationPackedEnum::Packed(BulkOperationPacked::new(64)),
 ];
+// This table is sparse. Unsupported widths have no bulk operation.
 pub(crate) const PACKED_SINGLE_BLOCK_BULK_OPS: [Option<BulkOperationPackedEnum>; 32] = [
   Some(BulkOperationPackedEnum::SinglePacked(
     BulkOperationPackedSingleBlock::new(1),
@@ -170,6 +172,7 @@ pub(crate) const PACKED_SINGLE_BLOCK_BULK_OPS: [Option<BulkOperationPackedEnum>;
     BulkOperationPackedSingleBlock::new(32),
   )),
 ];
+/// Efficient sequential reading and writing of packed integers.
 pub(crate) trait BulkOperation: Decoder + Encoder {
   fn write_long(&self, block: u64, blocks: &mut [u8], mut blocks_offset: usize) -> usize {
     for j in 1..=8 {

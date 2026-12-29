@@ -65,6 +65,8 @@ use std::collections::HashMap;
 #[allow(dead_code)] // for quick search
 pub struct TestPostingsOffsets;
 
+// TODO: Request only documents or frequencies after indexing offsets. Some codecs store proximity
+// information together with the other postings data.
 #[test]
 fn test_basic() -> Result<()> {
   let mut random = random();
@@ -149,6 +151,7 @@ fn do_test_numbers(with_payloads: bool) -> Result<()> {
     MockAnalyzer::new(&mut random).into()
   };
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
+  // Skipping below relies on stable document IDs.
   iwc.set_merge_policy(new_log_merge_policy(&mut random)?);
   let w = RandomIndexWriter::with_config(&mut random, dir, iwc);
 
@@ -201,8 +204,11 @@ fn do_test_numbers(with_payloads: bool) -> Result<()> {
         assert!(start >= 0);
         let end = dp.end_offset()?;
         assert!(end >= 0 && end >= start);
+        // Use the offsets to recover the term from the original text.
         assert_eq!(term, &stored_numbers[start as usize..end as usize]);
+        // The mock analyzer can supply payloads even if the test did not request them.
         if with_payloads {
+          // Require a position payload with the expected prefix.
           let payload = dp.get_payload()?.expect("payload must exist");
           assert!(payload.utf8_to_string()?.starts_with("pos:"));
         }
@@ -210,6 +216,7 @@ fn do_test_numbers(with_payloads: bool) -> Result<()> {
     }
   }
 
+  // Verify the same information after skipping.
   let num_skipping_tests = at_least(&mut random, 50);
   for _ in 0..num_skipping_tests {
     let num = TestUtil::next_int(&mut random, 100, (num_docs - 1).min(999));
@@ -229,14 +236,18 @@ fn do_test_numbers(with_payloads: bool) -> Result<()> {
       assert!(start >= 0);
       let end = dp.end_offset()?;
       assert!(end >= 0 && end >= start);
+      // Use the offsets to recover the term from the original text.
       assert_eq!("hundred", &stored_numbers[start as usize..end as usize]);
+      // The mock analyzer can supply payloads even if the test did not request them.
       if with_payloads {
+        // Require a position payload with the expected prefix.
         let payload = dp.get_payload()?.expect("payload must exist");
         assert!(payload.utf8_to_string()?.starts_with("pos:"));
       }
     }
   }
 
+  // Exercise the fields that do not store offsets as well.
   for i in 0..num_docs {
     let mut dp =
       get_term_postings_enum_with_flag(&reader, "id", &BytesRef::from_string(&i.to_string()), 0)?
@@ -250,6 +261,7 @@ fn do_test_numbers(with_payloads: bool) -> Result<()> {
 
 #[test]
 fn test_random() -> Result<()> {
+  // Group reference tokens by term text, then document ID.
   let mut actual_tokens: HashMap<String, HashMap<i32, Vec<token::Token>>> = HashMap::new();
 
   let mut random = random();
@@ -261,6 +273,7 @@ fn test_random() -> Result<()> {
   let num_docs = at_least(&mut random, 20);
 
   let mut ft = FieldType::from_ref(&*crate::core::document::text_field::TYPE_NOT_STORED)?;
+  // TODO: Vary the index options, including changes while a segment is still buffered.
   ft.set_index_options(IndexOptions::DocsAndFreqsAndPositionsAndOffsets)?;
   if random.random_bool(0.5) {
     ft.set_store_term_vectors(true)?;
@@ -310,6 +323,7 @@ fn test_random() -> Result<()> {
         offset + off_incr + token_offset,
       )?;
       pos += pos_incr;
+      // Save the absolute position in the token type for later comparison.
       token.sub.set_type(&pos.to_string());
       actual_tokens
         .entry(text.to_string())
@@ -356,6 +370,7 @@ fn test_random() -> Result<()> {
           assert_eq!(expected.len() as i32, docs.freq()?);
         }
 
+        // Read the positions without inspecting offsets in this pass.
         let mut docs_and_positions = terms_enum.postings_with_flags(Some(docs), ALL as i32)?;
         while docs_and_positions.next_doc()? != NO_MORE_DOCS {
           let doc = docs_and_positions.doc_id();
@@ -376,6 +391,7 @@ fn test_random() -> Result<()> {
 
         let mut docs_and_positions_and_offsets =
           terms_enum.postings_with_flags(Some(docs_and_positions), ALL as i32)?;
+        // TODO: Exercise advance as well as sequential iteration.
         while docs_and_positions_and_offsets.next_doc()? != NO_MORE_DOCS {
           let doc = docs_and_positions_and_offsets.doc_id();
           let expected = actual_tokens
@@ -434,10 +450,12 @@ fn test_add_field_twice() -> Result<()> {
     custom_type3,
   )?);
   iw.add_document(&mut random, doc)?;
+  // Finish writing both field instances before the index is checked.
   iw.close(&mut random)?;
   Ok(())
 }
 
+// These checks exercise token validation before the invalid offsets can reach indexing.
 #[test]
 fn test_negative_offsets() {
   assert!(token::with_pos_inc("foo", 1, -1, -1).is_err());
@@ -495,6 +513,7 @@ fn test_crazy_offset_gap() -> Result<()> {
   let iwc = IndexWriterConfig::with_analyzer(analyzer)?;
   let iw = RandomIndexWriter::with_config(&mut random, dir.clone(), iwc);
 
+  // Add a valid document after the rejected one.
   let mut doc = Document::new();
   iw.add_document(&mut random, &mut doc)?;
 
@@ -513,6 +532,7 @@ fn test_crazy_offset_gap() -> Result<()> {
   iw.commit(&mut random)?;
   iw.close(&mut random)?;
 
+  // Make sure the valid document is still visible.
   let r = directory_reader::open(dir)?;
   assert_eq!(1, r.num_docs()?);
   Ok(())
@@ -536,6 +556,7 @@ fn test_legal_but_very_large_offsets() -> Result<()> {
   let token_stream = CannedTokenStream::new(vec![t1, t2]);
   let mut ft = FieldType::from_ref(&*crate::core::document::text_field::TYPE_NOT_STORED)?;
   ft.set_index_options(IndexOptions::DocsAndFreqsAndPositionsAndOffsets)?;
+  // Store term vectors so index verification can cross-check the offsets.
   ft.set_store_term_vectors(true)?;
   ft.set_store_term_vector_positions(true)?;
   ft.set_store_term_vector_offsets(true)?;
@@ -549,6 +570,7 @@ fn test_legal_but_very_large_offsets() -> Result<()> {
   Ok(())
 }
 
+// TODO: Exercise more combinations of token streams.
 fn check_tokens(field1: Vec<token::Token>, field2: Option<Vec<token::Token>>) -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
@@ -558,6 +580,7 @@ fn check_tokens(field1: Vec<token::Token>, field2: Option<Vec<token::Token>>) ->
 
   let mut ft = FieldType::from_ref(&*crate::core::document::text_field::TYPE_NOT_STORED)?;
   ft.set_index_options(IndexOptions::DocsAndFreqsAndPositionsAndOffsets)?;
+  // Store term vectors so index verification can cross-check the offsets.
   ft.set_store_term_vectors(true)?;
   ft.set_store_term_vector_positions(true)?;
   ft.set_store_term_vector_offsets(true)?;
@@ -568,6 +591,7 @@ fn check_tokens(field1: Vec<token::Token>, field2: Option<Vec<token::Token>>) ->
     FieldTokenStreamEnum::custom(CannedTokenStream::new(field1)),
     ft.clone(),
   )?);
+  // The optional second value uses the same term-vector settings.
   if let Some(field2) = field2 {
     doc.add(Field::from_token_stream(
       "body",

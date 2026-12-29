@@ -156,7 +156,7 @@ fn test_multi_term_docs() -> Result<()> {
   let mr2 = MultiReader::new(vec![reader1_0, reader1_1])?;
   let mr3 = MultiReader::new(vec![reader2_0, reader2_1, reader2_2])?;
 
-  // test mixing up TermDocs and TermEnums from different readers.
+  // Pass postings from mr2 to the terms iterator from mr3 to test reuse across readers.
   let terms2 = multi_terms::get_terms(&mr2, "body")?.unwrap();
   let mut te2 = terms2.iterator()?;
   assert_eq!(
@@ -176,8 +176,7 @@ fn test_multi_term_docs() -> Result<()> {
 
   let mut ret = 0;
 
-  // This should blow up if we forget to check that the TermEnum is from the same
-  // reader as the TermDocs.
+  // Iteration must use the new reader's postings even when the previous iterator cannot be reused.
   while td.next_doc()? != NO_MORE_DOCS {
     ret += td.doc_id();
   }
@@ -252,6 +251,7 @@ fn test_is_current() -> Result<()> {
   reader.close()?;
   Ok(())
 }
+/// Checks which field names the reader exposes after indexing.
 #[test]
 fn test_get_field_names() -> Result<()> {
   let mut random = random();
@@ -415,7 +415,7 @@ fn test_get_field_names() -> Result<()> {
   assert!(all_field_names.contains("tvpositionoffset"));
 
   // verify that only indexed fields were returned
-  assert_eq!(11, indexed_field_names.len()); // 6 original + the 5 termvector fields
+  assert_eq!(11, indexed_field_names.len()); // Six original fields plus five, including tvnot.
   assert!(indexed_field_names.contains("keyword"));
   assert!(indexed_field_names.contains("text"));
   assert!(indexed_field_names.contains("unstored"));
@@ -434,7 +434,7 @@ fn test_get_field_names() -> Result<()> {
   assert!(not_indexed_field_names.contains("unindexed2"));
 
   // verify index term vector fields
-  assert_eq!(4, tv_field_names.len(), "{:?}", tv_field_names); // 4 field has term vector only
+  assert_eq!(4, tv_field_names.len(), "{:?}", tv_field_names); // Four fields store term vectors.
   assert!(tv_field_names.contains("termvector"));
 
   reader.close()?;
@@ -620,7 +620,7 @@ fn test_files_open_close() -> Result<()> {
   writer.close()?;
   dir.close()?;
 
-  // Try to erase the data - this ensures that the writer closed all files
+  // Remove the writer's files to expose any handles that prevent deletion on this filesystem.
   IOUtils::rm([Some(&path)])?;
   let dir = Arc::new(new_fs_directory_with_lock_factory(
     &mut random,
@@ -647,7 +647,7 @@ fn test_files_open_close() -> Result<()> {
   reader.close()?;
   dir.close()?;
 
-  // The following will fail if reader did not close all files
+  // An open reader handle can prevent this removal on filesystems that lock open files.
   IOUtils::rm([Some(&path)])?;
   Ok(())
 }
@@ -657,6 +657,7 @@ fn test_open_reader_after_delete() -> Result<()> {
   let dir_file = create_temp_dir_with_prefix("deletetest")?;
   let path = dir_file.path().to_path_buf();
   let dir = new_fs_directory(&mut random, dir_file)?;
+  // The directory is deliberately removed, so the wrapper cannot verify it on close.
   dir.set_check_index_on_close(false);
 
   match (directory_reader::open(dir.clone())).map_err(LuceneError::into_kind) {
@@ -862,6 +863,7 @@ fn test_get_index_commit() -> Result<()> {
   let mut field_to_type = HashMap::new();
 
   let mock = MockAnalyzer::new(&mut random);
+  // Configure the writer for the initial commit.
   let mut config = new_index_writer_config_with_analyzer(&mut random, mock)?;
   config.set_max_buffered_docs(2);
   config.set_merge_policy(
@@ -888,6 +890,7 @@ fn test_get_index_commit() -> Result<()> {
   assert!(c == r.get_index_commit()?);
 
   let mock = MockAnalyzer::new(&mut random);
+  // Modify the index while retaining the earlier commit.
   let mut config = new_index_writer_config_with_analyzer(&mut random, mock)?;
   config.set_open_mode(OpenMode::Append);
   config.set_max_buffered_docs(2);
@@ -942,6 +945,7 @@ where
   Ok(doc)
 }
 
+// Opening a missing directory should report a meaningful error (LUCENE-1468).
 #[test]
 fn test_no_dir() -> Result<()> {
   let mut random = random();
@@ -954,6 +958,7 @@ fn test_no_dir() -> Result<()> {
   Ok(())
 }
 
+// Check for duplicate file names within a commit (LUCENE-1509).
 #[test]
 fn test_no_dup_commit_file_names() -> Result<()> {
   let mut random = random();
@@ -987,6 +992,7 @@ fn test_no_dup_commit_file_names() -> Result<()> {
   Ok(())
 }
 
+// Check the unique term count (LUCENE-1586).
 #[test]
 fn test_unique_term_count() -> Result<()> {
   let mut random = random();
@@ -1029,6 +1035,7 @@ fn test_unique_term_count() -> Result<()> {
   Ok(())
 }
 
+// Check reader currency during a two-phase commit (LUCENE-2046).
 #[test]
 fn test_prepare_commit_is_current() -> Result<()> {
   let mut random = random();
@@ -1055,6 +1062,7 @@ fn test_prepare_commit_is_current() -> Result<()> {
   Ok(())
 }
 
+// Check which commits are visible to list_commits (LUCENE-2753).
 #[test]
 fn test_list_commits() -> Result<()> {
   let mut random = random();
@@ -1098,6 +1106,7 @@ fn test_list_commits() -> Result<()> {
   Ok(())
 }
 
+// Cached term dictionary entries must preserve total term frequency.
 #[test]
 fn test_total_term_freq_cached() -> Result<()> {
   let mut random = random();
@@ -1111,6 +1120,7 @@ fn test_total_term_freq_cached() -> Result<()> {
   let r = directory_reader::open_from_writer(&writer)?;
   writer.close()?;
 
+  // Only assert the value if the codec provides total term frequencies.
   if r.total_term_freq(&crate::core::index::term::Term::new(
     "f",
     BytesRef::from_string("b"),
@@ -1159,6 +1169,7 @@ fn test_get_sum_doc_freq() -> Result<()> {
   let r = directory_reader::open_from_writer(&writer)?;
   writer.close()?;
 
+  // A codec may omit the sum of document frequencies.
   if r.get_sum_doc_freq("f")? != -1 {
     assert_eq!(2, r.get_sum_doc_freq("f")?);
   }
@@ -1182,6 +1193,7 @@ fn test_get_doc_count() -> Result<()> {
   let r = directory_reader::open_from_writer(&writer)?;
   writer.close()?;
 
+  // A codec may omit the document count for a field.
   if r.get_doc_count("f")? != -1 {
     assert_eq!(2, r.get_doc_count("f")?);
   }
@@ -1205,6 +1217,7 @@ fn test_get_sum_total_term_freq() -> Result<()> {
   let r = directory_reader::open_from_writer(&writer)?;
   writer.close()?;
 
+  // A codec may omit the sum of total term frequencies.
   if r.get_sum_total_term_freq("f")? != -1 {
     assert_eq!(6, r.get_sum_total_term_freq("f")?);
   }
@@ -1212,6 +1225,7 @@ fn test_get_sum_total_term_freq() -> Result<()> {
   Ok(())
 }
 
+// Check listener notification when the reader is finished (LUCENE-2474).
 #[test]
 fn test_reader_finished_listener() -> Result<()> {
   let mut random = random();
@@ -1243,7 +1257,7 @@ fn test_reader_finished_listener() -> Result<()> {
     }))?;
   reader.close()?;
 
-  // Close the top reader, it's the only one that should be closed.
+  // Closing the top-level reader should trigger exactly one close notification.
   assert_eq!(1, close_count.load(Ordering::SeqCst));
   writer.close()?;
 

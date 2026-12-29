@@ -397,6 +397,8 @@ where
   }
 }
 
+/// Preserves the wrapped iterator's exact matches while introducing
+/// random false positives that require two-phase verification.
 pub struct RandomTwoPhaseView<DISI> {
   approximation: RandomApproximation<StdRng, DISI>,
   last_doc: i32,
@@ -416,6 +418,7 @@ where
     Self {
       approximation: random_approximation,
       last_doc: -1,
+      // Vary the estimated cost between zero and 200.
       random_match_cost: random.random::<f32>() * 200f32,
     }
   }

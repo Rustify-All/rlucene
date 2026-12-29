@@ -38,28 +38,27 @@ use std::sync::atomic::Ordering::SeqCst;
 use std::sync::atomic::{AtomicU32, AtomicU64};
 use std::{fs, io};
 
-/// Base trait for [`Directory`] implementations that store index files in the
-/// file system. There are currently two core implementations:
+/// A [`Directory`] that stores index files on the filesystem.
 ///
-/// - [`MMapDirectory`]: Reserved for a
-///   memory-mapped directory implementation.
-/// - [`NIOFSDirectory`](crate::core::store::nio_fs_directory::NIOFSDirectory): Uses
-///   `std::fs::File` positional reads so multiple threads can read from the same file without a
-///   shared seek position.
+/// Choose a read backend to suit the index and platform.
 ///
-/// The default locking implementation is [`NativeFSLockFactory`],
-/// but it can be replaced with a custom [`LockFactory`].
+/// - The [`MMapDirectory` backend](crate::core::store::mmap_directory::MMapDirectory)
+///   maps files into memory. It works well when the process has plenty of virtual
+///   address space relative to the size of the index, typically on 64-bit targets.
+/// - The [`NIOFSDirectory` backend](crate::core::store::nio_fs_directory::NIOFSDirectory)
+///   uses positional reads, allowing concurrent readers of one file to keep
+///   independent positions.
 ///
-/// # See Also
-/// [`Directory`]
+/// [`NativeFSLockFactory`] provides the default locking mechanism. Use
+/// [`Self::with_lock_factory`] to supply another [`LockFactory`].
 pub struct FSDirectory<D, T>
 where
   D: LockFactory,
   T: FSDirectoryBase,
 {
+  /// Directory path used to locate the index files and obtain locks.
   pub(crate) directory: PathBuf,
-  /// Maps files that we are trying to delete (or we tried already but
-  /// failed) before attempting to delete that key.
+  /// Names hidden from readers while deletion is pending.
   pending_deletes: Mutex<HashSet<String>>,
   ops_since_last_delete: AtomicU32,
   /// Used to generate temp file names in
@@ -77,6 +76,12 @@ where
   D: LockFactory,
   T: FSDirectoryBase,
 {
+  /// Opens `directory` with the supplied `lock_factory` and read backend,
+  /// creating the directory if it does not exist. Propagates filesystem errors.
+  ///
+  /// The supplied path is stored as given. Use a stable path for the lifetime of
+  /// the index. Before retargeting a symlink, close all writers and construct a new
+  /// directory for the new target so that file operations and locks stay together.
   pub fn with_lock_factory<P>(
     directory: P,
     lock_factory: D,
@@ -86,6 +91,7 @@ where
     P: Into<PathBuf>,
   {
     let directory = directory.into();
+    // Skip creation for existing directories, which may be read-only.
     if !directory.is_dir() {
       fs::create_dir(&directory)?;
     }
@@ -101,6 +107,8 @@ where
     })
   }
 
+  /// Lists files and subdirectories except names in `skip_names`.
+  /// Propagates errors opening or iterating over the directory.
   fn list_all(dir: &Path, skip_names: Option<&HashSet<String>>) -> Result<Vec<String>> {
     let mut entries = Vec::new();
 
@@ -122,12 +130,16 @@ where
 
     Ok(entries)
   }
+  /// Periodically retries pending deletions. Waiting for roughly one operation
+  /// per pending name avoids quadratic retry work when many files remain open.
   pub fn maybe_delete_pending_files(
     directory: &Path,
     pending_deletes: &mut HashSet<String>,
     ops_since_last_delete: &AtomicU32,
   ) -> Result<()> {
     if !pending_deletes.is_empty() {
+      // Space retries in proportion to the pending set so repeated failures do not make a
+      // sequence of deletions quadratic.
       let count = ops_since_last_delete.fetch_add(1, SeqCst) + 1;
 
       if count as usize >= pending_deletes.len() {
@@ -151,14 +163,14 @@ where
     IOUtils::fsync(&self.directory.join(name), false)
   }
 
-  /// Try to delete any pending files that we had previously tried to delete
-  /// but failed because we are on Windows and the files were still held
-  /// open.
+  /// Retries deletions deferred after an earlier failure, such as a file still
+  /// held open on Windows.
   pub fn delete_pending_files(
     directory: &Path,
     pending_deletes: &mut HashSet<String>,
   ) -> Result<()> {
     if !pending_deletes.is_empty() {
+      // TODO: Consider retrying as soon as filesystem inputs close.
       // Snapshot the names since private_delete_file mutates the set.
       let files_to_delete: Vec<String> = pending_deletes.iter().cloned().collect();
 
@@ -182,15 +194,13 @@ where
         Ok(())
       },
       Err(e) if e.kind() == io::ErrorKind::NotFound => {
+        // A first attempt to remove a missing file must report the error.
         pending_deletes.remove(name);
 
         if is_pending_delete && cfg!(windows) {
-          // LUCENE-6684: we suppress this check for Windows, since a
-          // file could be in a confusing "pending
-          // delete" state, failing the first
-          // delete attempt with access denied and then apparently
-          // falsely failing here when we try ot
-          // delete it again, with NSFE/FNFE
+          // On Windows an initial access-denied error can leave deletion pending.
+          // A retry may then report NotFound even if the first attempt succeeded
+          // (LUCENE-6684). Treat the file as gone.
           Ok(())
         } else {
           Err(LuceneError::io_with_path(
@@ -200,9 +210,9 @@ where
         }
       },
       Err(_e) => {
-        // On windows, a file delete can fail because there's still an
-        // open file handle against it.  We record this
-        // in pending_deletes and try again later.
+        // An open handle can prevent deletion on Windows. A network mount can
+        // behave similarly on other systems, so queue the name for a retry.
+        // TODO: Distinguish transient sharing errors from permanent failures.
 
         pending_deletes.reserve(1);
         if !pending_deletes.contains(name) {
@@ -224,11 +234,12 @@ where
 }
 
 impl FSDirectory<LockFactoryEnum, FSDirectoryBaseEnum> {
-  /// Selects a directory implementation for internal tools and tests.
+  /// Opens or creates a directory for internal tools and tests, using native locks.
+  /// Selects memory mapping on 64-bit targets and positional reads elsewhere.
   ///
-  /// Unlike Java's public factory, this is crate-private because its enum return
-  /// type can carry backend dispatch into reads. Public callers should construct
-  /// `MMapDirectory` or `NIOFSDirectory` directly to retain the concrete input type.
+  /// This choice can change. Public callers should construct their preferred
+  /// backend directly to keep the concrete input type and avoid dispatch through
+  /// an enum on reads.
   pub(crate) fn open<P>(directory: P) -> Result<FSDirectories>
   where
     P: Into<PathBuf>,
@@ -236,11 +247,8 @@ impl FSDirectory<LockFactoryEnum, FSDirectoryBaseEnum> {
     Self::open_with_lock(directory, fs_lock_factory::get_default())
   }
 
-  /// Just like [`FSDirectory::open`], but uses the provided lock factory.
-  ///
-  /// Unlike Java's public overload, this is crate-private to keep the enum-backed
-  /// factory for internal tools and tests. Public callers should use a concrete
-  /// backend's `with_lock_factory` constructor to retain its concrete input type.
+  /// Like [`FSDirectory::open`], with a custom lock factory. Use the concrete
+  /// backend's `with_lock_factory` constructor to retain its input type.
   pub(crate) fn open_with_lock<L, P>(directory: P, lock_factory: L) -> Result<FSDirectories>
   where
     L: Into<LockFactoryEnum>,
@@ -259,6 +267,8 @@ impl<T> FSDirectory<NativeFSLockFactory, T>
 where
   T: FSDirectoryBase,
 {
+  /// Opens `directory` with the supplied read backend and native filesystem locks.
+  /// Creates it if absent. See [`Self::with_lock_factory`] for path and error handling.
   pub fn new<P>(directory: P, sub_fs_directory: T) -> Result<FSDirectory<NativeFSLockFactory, T>>
   where
     P: Into<PathBuf>,
@@ -288,6 +298,7 @@ where
       let pending_deletes = self.pending_deletes.lock();
       Self::list_all(&self.directory, Some(&pending_deletes))?
     };
+    // Hide filesystem-specific enumeration order, as required by Directory::list_all.
     entries.sort_unstable();
     Ok(entries)
   }
@@ -334,8 +345,10 @@ where
       &self.ops_since_last_delete,
     )?;
 
+    // Reuse a pending name only after a best-effort attempt to delete the old file.
     if pending_deletes.remove(name) {
       Self::private_delete_file(&self.directory, name, true, &mut pending_deletes)?;
+      // A failed attempt can reinsert the name. Remove it before creating the file.
       pending_deletes.remove(name);
     }
     drop(pending_deletes);
@@ -392,6 +405,7 @@ where
           );
         },
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+          // Retry with the next counter value.
           continue;
         },
         Err(e) => {
@@ -423,6 +437,8 @@ where
 
   fn sync_metadata(&self) -> Result<()> {
     self.ensure_open()?;
+    // TODO: Consider syncing directory metadata after removing old segments_N files to help
+    // list_commits.
     IOUtils::fsync(&self.directory, true)?;
     Self::maybe_delete_pending_files(
       &self.directory,
@@ -447,9 +463,9 @@ where
     )?;
 
     if pending_deletes.remove(dest) {
-      Self::private_delete_file(&self.directory, dest, true, &mut pending_deletes)?; // try again to delete it - this is the best effort
-      pending_deletes.remove(dest); // watch out if the delete fails, it's
-      // back in here
+      // Retry deletion, then clear the name again in case the retry put it back.
+      Self::private_delete_file(&self.directory, dest, true, &mut pending_deletes)?;
+      pending_deletes.remove(dest);
     }
     drop(pending_deletes);
 
@@ -546,5 +562,5 @@ where
   }
 }
 
-/// File output write-buffer capacity in bytes.
+/// Buffer size for filesystem outputs, in bytes.
 const CHUNK_SIZE: usize = 8192;

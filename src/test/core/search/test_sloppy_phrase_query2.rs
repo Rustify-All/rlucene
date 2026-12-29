@@ -30,6 +30,7 @@ use rand_chacha::rand_core::Rng;
 use rand_chacha::rand_core::SeedableRng;
 use std::sync::LazyLock;
 
+/// Randomized checks for phrase queries with slop.
 pub struct TestSloppyPhraseQuery2 {
   meta: SearchEquivalenceTestBaseMeta,
 }
@@ -56,6 +57,7 @@ impl SearchEquivalenceTestBase for TestSloppyPhraseQuery2 {
   }
 }
 #[test]
+/// All matches for `"A B"~N` must also match with slop `N + 1`.
 fn test_increasing_sloppiness() -> Result<()> {
   let mut random = random();
   let case = TestSloppyPhraseQuery2::new(&mut random);
@@ -70,6 +72,7 @@ fn test_increasing_sloppiness() -> Result<()> {
 }
 
 #[test]
+/// Checks the two-term inclusion property with gaps between positions.
 fn test_increasing_sloppiness_with_holes() -> Result<()> {
   let mut random = random();
   let case = TestSloppyPhraseQuery2::new(&mut random);
@@ -89,6 +92,7 @@ fn test_increasing_sloppiness_with_holes() -> Result<()> {
 }
 
 #[test]
+/// All matches for `"A B C"~N` must also match with slop `N + 1`.
 fn test_increasing_sloppiness3() -> Result<()> {
   let mut random = random();
   let case = TestSloppyPhraseQuery2::new(&mut random);
@@ -115,6 +119,7 @@ fn test_increasing_sloppiness3() -> Result<()> {
 }
 
 #[test]
+/// Checks the three-term inclusion property with gaps between positions.
 fn test_increasing_sloppiness3_with_holes() -> Result<()> {
   let mut random = random();
   let case = TestSloppyPhraseQuery2::new(&mut random);
@@ -138,6 +143,7 @@ fn test_increasing_sloppiness3_with_holes() -> Result<()> {
 }
 
 #[test]
+/// All matches for `"A A"~N` must also match with slop `N + 1`.
 fn test_repetitive_increasing_sloppiness() -> Result<()> {
   let mut random = random();
   let case = TestSloppyPhraseQuery2::new(&mut random);
@@ -152,6 +158,7 @@ fn test_repetitive_increasing_sloppiness() -> Result<()> {
 }
 
 #[test]
+/// Checks repeated terms with gaps between positions as slop increases.
 fn test_repetitive_increasing_sloppiness_with_holes() -> Result<()> {
   let mut random = random();
   let case = TestSloppyPhraseQuery2::new(&mut random);
@@ -170,6 +177,7 @@ fn test_repetitive_increasing_sloppiness_with_holes() -> Result<()> {
 }
 
 #[test]
+/// All matches for `"A A A"~N` must also match with slop `N + 1`.
 fn test_repetitive_increasing_sloppiness3() -> Result<()> {
   let mut random = random();
   let case = TestSloppyPhraseQuery2::new(&mut random);
@@ -219,6 +227,7 @@ fn test_repetitive_increasing_sloppiness3_with_holes() -> Result<()> {
 }
 
 #[test]
+/// Increasing a random multi-phrase query's slop by one must preserve all matches.
 fn test_random_increasing_sloppiness() -> Result<()> {
   let mut random = random();
   let case = TestSloppyPhraseQuery2::new(&mut random);

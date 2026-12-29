@@ -101,9 +101,11 @@ static MAX_CLAUSE_COUNT: AtomicUsize = AtomicUsize::new(DEFAULT_MAX_CLAUSE_COUNT
 thread_local! {
   static MAX_CLAUSE_COUNT: Cell<usize> = const { Cell::new(DEFAULT_MAX_CLAUSE_COUNT) };
 }
+/// Count hits exactly up to 1,000 by default so that counting does not
+/// dominate the work of finding the top hits.
 const TOTAL_HITS_THRESHOLD: usize = 1000;
-/// Thresholds for index slice allocation logic.
-/// To change the default, extend IndexSearcher and use custom values
+/// Default document limit when grouping segments into slices. Pass custom
+/// limits to [`do_slices`] to change how leaves are grouped.
 const MAX_DOCS_PER_SLICE: i32 = 250000;
 const MAX_SEGMENTS_PER_SLICE: usize = 5;
 pub static MAX_CACHED_QUERIES: i32 = 1000;
@@ -114,6 +116,8 @@ pub static MAX_RAM_BYTES_USED: LazyLock<i64> = LazyLock::new(|| {
   };
   sys.refresh_memory();
   let total_mem_bytes = sys.total_memory() * 1024;
+  // Cap the default budget at 32 MiB or five percent of the memory estimate, whichever is
+  // smaller.
   let five_percent = total_mem_bytes / 20;
   debug_assert!(five_percent <= i64::MAX as u64);
   std::cmp::min(32 * (1 << 20), five_percent as i64)
@@ -152,6 +156,7 @@ thread_local! {
     RefCell::new(new_default_caching_policy());
 }
 
+/// Returns the query cache to use for newly created searchers, if enabled.
 fn default_query_cache() -> Option<Arc<DefaultQueryCache>> {
   #[cfg(not(test))]
   {
@@ -163,6 +168,7 @@ fn default_query_cache() -> Option<Arc<DefaultQueryCache>> {
   }
 }
 
+/// Returns the query caching policy to use for newly created searchers.
 fn default_caching_policy() -> Arc<QueryCachingPolicyEnum> {
   #[cfg(not(test))]
   {
@@ -174,7 +180,7 @@ fn default_caching_policy() -> Arc<QueryCachingPolicyEnum> {
   }
 }
 
-/// Expert: sets the default query cache instance.
+/// Sets the default query cache for new searchers. Pass `None` to disable caching.
 pub fn set_default_query_cache(query_cache: Option<Arc<DefaultQueryCache>>) {
   #[cfg(not(test))]
   let previous = {
@@ -189,7 +195,7 @@ pub fn set_default_query_cache(query_cache: Option<Arc<DefaultQueryCache>>) {
   drop(previous);
 }
 
-/// Expert: sets the default query caching policy instance.
+/// Sets the default query caching policy for new searchers.
 pub fn set_default_query_caching_policy(query_caching_policy: Arc<QueryCachingPolicyEnum>) {
   #[cfg(not(test))]
   let previous = {
@@ -207,6 +213,28 @@ pub fn set_default_query_caching_policy(query_caching_policy: Arc<QueryCachingPo
   drop(previous);
 }
 
+/// Searches a single [`IndexReader`]. Most applications can use [`Self::search`].
+///
+/// Reuse a searcher for as long as the index is unchanged. To see changes,
+/// use `directory_reader::open_if_changed` and build a searcher for the new
+/// reader. Once the reader is available, constructing a searcher is relatively
+/// cheap. For near-real-time results, open a reader directly from the writer
+/// with `directory_reader::open_from_writer`.
+///
+/// # Hit counts
+///
+/// Counting every match can cost more than finding the top hits. The default
+/// search and pagination methods count accurately up to 1,000 hits. Beyond
+/// that threshold the reported total can be a lower bound. The returned top
+/// hits are still accurate. To choose a different threshold, configure a
+/// `TopScoreDocCollectorManager` or `TopFieldCollectorManager` and call
+/// [`Self::search_with_collector_manager`].
+///
+/// # Concurrent use
+///
+/// A searcher that implements `Sync` can serve concurrent searches. Configure
+/// it before sharing it. If the application needs additional synchronization,
+/// use a separate lock for the application state.
 pub struct IndexSearcher<
   IRC: 'static,
   SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,
@@ -215,6 +243,7 @@ pub struct IndexSearcher<
 {
   hook: IndexSearcherHook,
   pub reader_context: IRC,
+  /// The similarity this searcher uses to score matches.
   similarity: Arc<SIM>,
   leaf_slices: OnceLock<Arc<Vec<LeafSlice>>>,
   // Serializes fallible initialization; cached reads use leaf_slices directly.
@@ -237,11 +266,15 @@ impl<IRC> DefaultIndexSearcher<IRC>
 where
   IRC: IndexReaderContext + 'static,
 {
+  /// Creates a searcher for a top-level reader context, as returned by
+  /// `IndexReader::get_context`. Searches run on the calling thread.
   pub fn new(context: IRC) -> Result<Self> {
     Self::new_with_executor(context, None, Arc::clone(get_default_similarity()))
   }
 
-  /// Runs searches for each segment separately, using the provided executor.
+  /// Creates a searcher for the top-level reader context. The supplied
+  /// executor can search groups of segments concurrently, one task per slice.
+  /// This API is experimental.
   pub fn with_executor(context: IRC, executor: Arc<ThreadPool>) -> Result<Self> {
     Self::new_with_executor(
       context,
@@ -256,7 +289,8 @@ where
   SIM: Similarity,
   IRC: IndexReaderContext + 'static,
 {
-  /// Creates a searcher with a concrete similarity type and an optional executor.
+  /// Creates a searcher for a top-level reader context with a concrete
+  /// similarity type and an optional executor.
   ///
   /// The similarity and its scorer type are preserved throughout weight construction
   /// and per-document scoring. Pass `None` to execute searches on the calling thread.
@@ -294,6 +328,7 @@ where
     })
   }
 }
+/// Creates a searcher for this index reader using its top-level context.
 pub fn from_reader<IR>(reader: IR) -> Result<DefaultIndexSearcher<IndexReaderContextType<IR>>>
 where
   IR: IndexReader,
@@ -301,6 +336,8 @@ where
   IndexSearcher::new(reader.get_context()?)
 }
 
+/// Creates a searcher for this reader that can search slices concurrently
+/// on the supplied thread pool. This API is experimental.
 pub fn from_reader_with_executor<IR>(
   reader: IR,
   executor: Arc<ThreadPool>,
@@ -331,6 +368,29 @@ where
     self
   }
 
+  /// Opens a stored-fields reader for this index, equivalent to
+  /// `self.get_index_reader().stored_fields()`. A reader is available even
+  /// when the index contains no stored fields. Use it on one thread only.
+  ///
+  /// ```no_run
+  /// use rlucene::core::index::stored_fields::StoredFields;
+  /// # use rlucene::core::index::index_reader_context::IndexReaderContext;
+  /// # use rlucene::core::search::{index_searcher::DefaultIndexSearcher, query::Query};
+  /// # use rlucene::core::util::error::lucene_error::Result;
+  /// # fn read_hits<IRC: IndexReaderContext + 'static>(
+  /// #   searcher: &DefaultIndexSearcher<IRC>, query: Query,
+  /// # ) -> Result<()> where DefaultIndexSearcher<IRC>: Sync {
+  /// let hits = searcher.search(query, 10)?;
+  /// let mut fields = searcher.stored_fields()?;
+  /// for hit in hits.score_docs {
+  ///     let doc = fields.document(hit.doc)?;
+  ///     println!("{} stored fields", doc.get_fields().len());
+  /// }
+  /// # Ok(())
+  /// # }
+  /// ```
+  ///
+  /// Returns an error if the underlying reader cannot open the stored fields.
   pub fn stored_fields(&self) -> Result<<IRC::IndexReader as IndexReader>::StoredFields> {
     self.reader_context.reader().stored_fields()
   }
@@ -354,6 +414,10 @@ where
     self.task_executor.set_offloaded_task_counter(counter);
   }
 
+  /// Returns the leaf slices used for concurrent searches. The first call
+  /// computes the slices and subsequent calls share the cached result.
+  ///
+  /// This API is experimental.
   pub fn get_slices(&self) -> Result<Arc<Vec<LeafSlice>>> {
     if let Some(slices) = self.leaf_slices.get() {
       Ok(Arc::clone(slices))
@@ -390,6 +454,10 @@ where
       .ok_or_else(|| LuceneError::illegal_state("leaf slices are missing"))
   }
 
+  /// Finds the top `num_hits` matches by score after a previous result.
+  /// Pass `None` for the first page and the last hit from each page as
+  /// `after` for the next. This allows efficient paging through large result
+  /// sets. Returns an error if the query exceeds [`get_max_clause_count`].
   pub fn search_after_score<Q>(
     &self,
     after: Option<ScoreDoc>,
@@ -416,6 +484,8 @@ where
   {
     self.query_timeout = Some(Arc::new(query_timeout.into()))
   }
+  /// Finds the top `n` matches for `query` by score. Returns an error if
+  /// the query exceeds [`get_max_clause_count`].
   pub fn search<Q>(&self, query: Q, n: usize) -> Result<TopDocs<ScoreDoc>>
   where
     Self: Sync,
@@ -423,11 +493,8 @@ where
   {
     self.hook.search(self, query.into_query(), n)
   }
-  /// Search implementation with arbitrary sorting, plus control over whether hit scores and max
-  /// score should be computed.
   /// Finds the top `n` hits for `query`, sorting the hits by the criteria in `sort`.
   /// If `do_doc_scores` is `true`, the score of each hit will be computed and returned.
-  /// If `do_max_score` is `true`, the maximum score over all collected hits will be computed.
   ///
   /// # Errors
   /// Returns a [`LuceneErrorKind::TooManyClauses`] if a query would exceed
@@ -450,7 +517,7 @@ where
   ///
   /// * `query` — The query to search for
   /// * `n` — Return only the top `n` results
-  /// * `sort` — The [`Sort`] object
+  /// * `sort` — The [`Sort`] criteria for ordering hits
   ///
   /// # Returns
   /// The top docs, sorted according to the supplied [`Sort`] instance.
@@ -468,9 +535,12 @@ where
       .search_with_sort(self, query.into_query(), n, sort.into())
   }
 
+  /// Borrows the top-level reader context for this searcher.
   pub fn get_top_reader_context(&self) -> &IRC {
     &self.reader_context
   }
+  /// Returns the similarity used to compute scores, either the configured
+  /// similarity or the default when no custom similarity was supplied.
   pub fn get_similarity(&self) -> Arc<SIM> {
     self.similarity.clone()
   }
@@ -490,6 +560,11 @@ where
     self.hook.count(self, query.into_query())
   }
 
+  /// Finds the top `num_hits` matches after `after`, ordered by `sort`.
+  /// For efficient paging, start with `None` and pass the last hit from
+  /// each page to the next call. Set `do_doc_scores` to compute and return
+  /// the score of each hit. Returns an error if the query exceeds
+  /// [`get_max_clause_count`].
   pub fn search_after_field_with_score<Q, T>(
     &self,
     after: Option<FieldDoc>,
@@ -505,6 +580,10 @@ where
   {
     self.do_search_after_field(after, query, num_hits, sort, do_doc_scores)
   }
+  /// Finds the top `num_hits` matches after `after` in the specified sort
+  /// order. Pass `None` for the first page and the last hit of the previous
+  /// page for efficient paging through large result sets. Returns an error
+  /// if the query exceeds [`get_max_clause_count`].
   pub fn search_after<Q, T>(
     &self,
     after: Option<FieldDoc>,
@@ -581,6 +660,11 @@ where
     Ok(top_field_docs)
   }
 
+  /// Searches all leaves with the supplied [`CollectorManager`]. When an
+  /// executor is available, collection can run in parallel across the
+  /// configured [slices](Self::get_slices). The manager combines the results.
+  ///
+  /// This low-level API is experimental.
   pub fn search_with_collector_manager<CM, Q>(
     &self,
     query: Q,
@@ -596,6 +680,9 @@ where
       .hook
       .search_with_collector_manager(self, query.into_query(), collector_manager)
   }
+  /// Sends each matching document to the corresponding leaf collector.
+  /// Prefer [`Self::search_with_collector_manager`] for concurrent collection.
+  /// Returns an error if the query exceeds [`get_max_clause_count`].
   pub fn search_with_collector<C, Q>(&self, query: Q, collector: &mut C) -> Result<()>
   where
     C: Collector,
@@ -633,6 +720,8 @@ where
         &initialized_slices
       },
     };
+    // There is no work to schedule, but the collector manager still needs to produce the empty
+    // result.
     if leaf_slices.is_empty() {
       debug_assert!(self.reader_context.leaves()?.is_empty());
       return reduce_single(collector_manager, first_collector);
@@ -679,6 +768,10 @@ where
     collector_manager.reduce(results)
   }
 
+  /// Searches only the specified partitions, calling `search_leaf` once
+  /// per partition. The weight selects matches for the collector. To search
+  /// the entire index, include partitions covering every leaf context.
+  /// Returns an error if the query exceeds [`get_max_clause_count`].
   pub(crate) fn search_partitions<W, C>(
     &self,
     partitions: &[LeafReaderContextPartition],
@@ -694,6 +787,9 @@ where
       .hook
       .search_partitions(self, partitions, weight, collector)
   }
+  /// Searches leaf `ctx_ord` for matches of `weight` in the half-open range
+  /// `min_doc_id..max_doc_id`. Each matching document is passed to the leaf
+  /// collector. Returns an error if the query exceeds [`get_max_clause_count`].
   pub(crate) fn search_leaf<W, C>(
     &self,
     ctx_ord: usize,
@@ -711,6 +807,9 @@ where
       .hook
       .search_leaf(self, ctx_ord, min_doc_id, max_doc_id, weight, collector)
   }
+  /// Repeatedly rewrites a query until it can be executed as a primitive
+  /// query. Returns an error if the query exceeds [`get_max_clause_count`],
+  /// including the cumulative limit across nested clauses.
   pub fn rewrite<Q>(&self, query: Q) -> Result<Query>
   where
     Q: IntoQuery,
@@ -747,6 +846,7 @@ where
     if needs_scores {
       return self.rewrite(original);
     }
+    // Constant-score rewriting can simplify additional clauses when scoring is unnecessary.
     #[cfg(test)]
     if !matches!(self.hook, IndexSearcherHook::Default) {
       return self.rewrite(ConstantScoreQuery::new(original));
@@ -794,8 +894,7 @@ where
     let weight = self.create_weight(query, ScoreMode::Complete, 1.0)?;
     self.explain_from_weight(&weight, doc)
   }
-  /// Expert: low-level implementation method Returns an Explanation that describes how `doc`
-  /// scored against `weight`.
+  /// Explains how `doc` scored against an existing `weight`.
   ///
   /// This is intended to be used in developing Similarity implementations, and, for good
   /// performance, should not be displayed with every hit. Computing an explanation is as expensive
@@ -828,6 +927,8 @@ where
     weight.explain(ctx, de_based_doc as i32, self)
   }
 
+  /// Creates a weight for the query and applies the configured query cache
+  /// when the score mode permits caching. This API is experimental.
   #[allow(clippy::type_complexity)]
   pub fn create_weight<T>(
     &self,
@@ -845,19 +946,14 @@ where
 
   /// Returns [`TermStatistics`] for a term.
   ///
-  /// This method can be overridden, for example, to return a term's statistics across
-  /// a distributed collection.
+  /// A searcher hook can provide statistics for a distributed collection.
   ///
   /// # Arguments
   ///
   /// * `doc_freq` — The document frequency of the term. It must be greater or equal to 1.
   /// * `total_term_freq` — The total term frequency.
   ///
-  /// # Returns
-  ///
-  /// A [`TermStatistics`] (never `None`).
-  ///
-  /// **Lucene Experimental**
+  /// This method always returns statistics on success. This API is experimental.
   pub fn term_statistics<T>(
     &self,
     term: T,
@@ -874,30 +970,42 @@ where
   /// Returns [`CollectionStatistics`] for a field, or `None` if the field does not exist
   /// (has no indexed terms).
   ///
-  ///
-  /// This method can be overridden, for example, to return a field's statistics across
-  /// a distributed collection.
+  /// A searcher hook can provide field statistics for a distributed collection.
   pub fn collection_statistics(&self, field: &str) -> Result<Option<CollectionStatistics>> {
     self.hook.collection_statistics(self, field)
   }
+  /// Borrows this searcher's leaf contexts. This internal API is exposed
+  /// for tests.
   pub fn get_leaf_contexts(&self) -> Result<&[LeafReaderContext<IRC::LeafReader>]> {
     self.reader_context.leaves()
   }
+  /// Returns the index reader searched by this searcher.
   pub fn get_index_reader(&self) -> &IRC::IndexReader {
     self.reader_context.reader()
   }
 
+  /// Sets the query cache for searches that do not need scores. Pass
+  /// `None` to disable caching. Configure the cache before searching.
+  /// When caching is enabled, avoid modifying queries after submitting them.
+  ///
+  /// This API is experimental.
   pub fn set_query_cache(&mut self, query_cache: Option<QueryCacheEnum<IRC, SIM>>) {
     self.query_cache = query_cache;
   }
+  /// Returns the configured cache or the default cache when unchanged.
+  /// Returns `None` if caching is disabled. This API is experimental.
   pub fn get_query_cache(&self) -> Option<&QueryCacheEnum<IRC, SIM>> {
     self.query_cache.as_ref()
   }
 
+  /// Returns the configured query caching policy or the default policy
+  /// when unchanged. This API is experimental.
   pub fn get_query_caching_policy(&self) -> Arc<QueryCachingPolicyEnum> {
     self.query_caching_policy.clone()
   }
 
+  /// Sets the policy that decides which queries to cache. Configure it
+  /// before searching. This API is experimental.
   pub fn set_query_caching_policy<T>(&mut self, query_caching_policy: T)
   where
     T: QueryCachingPolicyArc,
@@ -910,7 +1018,7 @@ where
 ///
 /// Adding more than the permitted number of clauses returns a [`TooManyClauses`] error.
 ///
-/// Tests can change this value with [`set_max_clause_count`].
+/// Change this value with [`set_max_clause_count`].
 pub fn get_max_clause_count() -> usize {
   #[cfg(test)]
   {
@@ -921,7 +1029,8 @@ pub fn get_max_clause_count() -> usize {
     MAX_CLAUSE_COUNT.load(Ordering::Relaxed)
   }
 }
-/// Set the maximum number of clauses permitted per Query. Default value is 1024.
+/// Sets the maximum number of clauses permitted per query. The default
+/// is 1,024. Values less than one return an error.
 pub fn set_max_clause_count(value: usize) -> Result<()> {
   if value < 1 {
     return Err(LuceneError::illegal_argument("maxClauseCount must be >= 1"));
@@ -960,6 +1069,12 @@ where
   }
 }
 
+/// Groups `leaves` into slices according to `max_docs_per_slice` and
+/// `max_segments_per_slice`. When `allow_segment_partitions` is true, a
+/// segment larger than the document limit is split into up to five nearly
+/// equal partitions, each assigned its own slice. Otherwise, that segment
+/// occupies a slice by itself. Groups of whole segments may cross the
+/// document limit when the final segment is added.
 pub fn do_slices<LR>(
   leaves: &[LeafReaderContext<LR>],
   max_docs_per_slice: i32,
@@ -969,6 +1084,7 @@ pub fn do_slices<LR>(
 where
   LR: LeafReader,
 {
+  // Sort a separate list by descending document count, preserving the reader's leaf order.
   let mut sorted_leaves: SmallVec<_, 8> = SmallVec::with_capacity(leaves.len());
 
   for ctx in leaves {
@@ -1012,11 +1128,9 @@ where
         let group_ref = group.get_or_insert_default();
         group_ref.push(LeafReaderContextPartition::create_for_entire_segment(ctx)?);
         current_slice_num_docs += ctx_max_doc;
-        // We only split a segment when it does not fit entirely in a slice. We don't partition
-        // the
-        // segment that makes the current slice (which holds multiple segments) go over
-        // `max_docs_per_slice`. This means that a slice either contains multiple entire segments, or a
-        // single partition of a segment.
+        // Only split a segment that is too large for a slice on its own.
+        // Keep the last segment whole even if adding it takes the group over
+        // `max_docs_per_slice`. A slice contains whole segments or one partition.
         if group_ref.len() >= max_segments_per_slice || current_slice_num_docs > max_docs_per_slice
         {
           grouped_leaf_partitions.push(std::mem::take(group_ref));
@@ -1079,15 +1193,13 @@ where
   }
   Ok(slices)
 }
-/// Expert: Creates an array of [`LeafSlice`] each holding a subset of the given leaves.
-/// Each [`LeafSlice`] is executed in a single thread.
+/// Groups leaves into [`LeafSlice`]s, each searched by one thread.
+/// By default, a segment with more than `MAX_DOCS_PER_SLICE` documents
+/// gets a slice of its own.
 ///
-/// By default, segments with more than `MAX_DOCS_PER_SLICE` will get their own thread.
-///
-///
-/// It is possible to leverage intra-segment concurrency by splitting segments into multiple
-/// partitions. Such behaviour is not enabled by default as there is still a performance penalty
-/// for queries that require segment-level computation ahead of time, such as points/range queries.
+/// [`do_slices`] can also split a segment into partitions for parallel search.
+/// This is disabled by default because it costs more for queries such as
+/// point range queries that need up-front work for each segment.
 ///
 /// This is an implementation limitation that we expect to improve in future releases,
 /// see [the corresponding GitHub issue](https://github.com/apache/lucene/issues/13745).
@@ -1138,6 +1250,8 @@ where
   let msg = msg.into();
   LuceneError::too_many_clauses(msg)
 }
+/// Identifies the error reported during query rewriting when the cumulative
+/// number of clauses across a query and its children exceeds [`get_max_clause_count`].
 pub struct TooManyNestedClauses;
 pub fn new_nested() -> LuceneError {
   LuceneError::too_many_nested_clauses(format!(
@@ -2024,6 +2138,7 @@ impl IndexSearcherDefaults {
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
   {
+    // Rewrite without scores before looking for a two-term disjunction we can count directly.
     let mut rewritten = searcher.rewrite(ConstantScoreQuery::new(query))?;
     let query = match &mut rewritten {
       Query::ConstantScore(csq) => csq.query.as_mut(),
@@ -2038,6 +2153,8 @@ impl IndexSearcherDefaults {
         let count_term1 = searcher.count(query0)?;
         let count_term2 = searcher.count(query1)?;
 
+        // The intersection can be no larger than the rarer term. Use inclusion-exclusion only
+        // when this makes the intersection cheap relative to the union.
         if count_term1 == 0 || count_term2 == 0 {
           return Ok(count_term1.max(count_term2));
         } else if (count_term1.min(count_term2) as f64) / (count_term1.max(count_term2) as f64)
@@ -2134,6 +2251,7 @@ impl IndexSearcherDefaults {
     let weight = searcher.create_weight(query, collector.score_mode(), 1.0)?;
     collector.set_weight(Some(&weight))?;
     let leaves = searcher.get_leaf_contexts()?;
+    // Search every leaf with the shared weight and collector.
     for ctx in leaves {
       searcher.search_leaf(ctx.ord, 0, NO_MORE_DOCS, &weight, collector)?;
     }
@@ -2205,6 +2323,7 @@ impl IndexSearcherDefaults {
   {
     collector.set_weight(Some(weight))?;
 
+    // Search each assigned document range of each leaf.
     for partition in partitions {
       searcher.search_leaf(
         partition.ctx,
@@ -2302,6 +2421,8 @@ impl IndexSearcherDefaults {
     Ok(query)
   }
 
+  /// Creates a visitor that checks the cumulative number of clauses in the
+  /// query tree and reports a nested-clause error when the limit is exceeded.
   fn get_num_clauses_check_visitor() -> NumClausesCheckVisitor {
     NumClausesCheckVisitor { num_clauses: 0 }
   }
@@ -2335,6 +2456,7 @@ impl IndexSearcherDefaults {
     doc_freq: i32,
     total_term_freq: i64,
   ) -> Result<TermStatistics> {
+    // The constructor rejects a nonpositive document frequency.
     TermStatistics::new(term, doc_freq as i64, total_term_freq)
   }
 

@@ -100,6 +100,7 @@ where
   pub(crate) version: i32,
   pub(crate) direct_addressing_expansion_credit: i64,
   pub(crate) data_output: DataOutputEnum<DO>,
+  // Stage one node at a time before appending its final encoding.
   pub(crate) scratch_bytes: GrowableByteArrayDataOutput,
   pub(crate) num_bytes_written: i64,
   /// Current frontier. Every allocated slot contains a reusable node.
@@ -133,7 +134,11 @@ where
     let padding_byte_pending = true;
 
     let fst_meta = FSTMetadata::new(input_type, outputs, None, -1, version, 0);
+    // NodeHash reads its own copy of frozen nodes. The compiler can therefore write to an
+    // output that provides no reverse reader.
     let fst = FST::new(fst_meta, NullFSTReader);
+    // Only the current input path needs mutable nodes. Reuse the frontier by depth,
+    // starting with the root at depth zero.
     let mut frontier = Vec::with_capacity(16);
     frontier.push(UnCompiledNode::new(0));
     Ok(Self {
@@ -207,6 +212,8 @@ where
         // as non-final (the FST can represent this), but
         // FSTEnum, Util, etc., have trouble w/ non-final
         // dead-end states:
+        // TODO: Check whether a non-final leaf can still occur now that compilation no longer
+        // prunes nodes.
         let is_final = node.is_final || node.num_arcs == 0;
         let label = self.last_input.int_at(prev_idx);
         (label, next_final_output, is_final, prev_idx)
@@ -216,9 +223,8 @@ where
       let next_final_output = next_final_output.or_else(|| node.output.take());
       node.clear();
       let parent = &mut self.frontier[prev_idx];
-      // this node makes it and we now compile it.  first,
-      // compile any targets that were previously
-      // undecided:
+      // Replace the parent's pending arc target with the newly compiled child, preserving its
+      // final output and acceptance flag.
       parent.replace_last(
         label,
         NodeEnum::CompiledNode(compiled),
@@ -241,6 +247,8 @@ where
   /// [`IntSequenceOutputs`](crate::core::util::fst_impl::int_sequence_outputs::IntSequenceOutputs)), then you cannot reuse them across calls.
   /// Empty outputs must be supplied as `None`; `Some` contains a nonempty payload.
   pub fn add(&mut self, input: &IntsRef<Vec<i32>>, mut output: Option<O::V>) -> Result<()> {
+    // None already represents the unique empty output, so no empty-value normalization is
+    // needed here.
     let ints = &input.ints;
 
     debug_assert!(
@@ -388,8 +396,8 @@ where
     self.data_output.close()
   }
 
-  // serializes new node by appending its bytes to the end
-  // of the current byte buffer
+  // Serialize a node into scratch space and append it to the output. A node without arcs needs
+  // only a sentinel address.
   pub(crate) fn add_node(&mut self, node_in_idx: usize) -> Result<i64> {
     let node_in = &self.frontier[node_in_idx];
     if node_in.num_arcs == 0 {
@@ -424,6 +432,9 @@ where
             flags |= BIT_LAST_ARC;
           }
 
+          // An implicit target saves address bytes, but reading it may require scanning to
+          // the end of the node. Restricting this to arcs near the end could trade space
+          // for speed.
           if self.last_frozen_node == target.node && !do_fixed_length_arcs {
             flags |= BIT_TARGET_NEXT;
           }
@@ -452,7 +463,7 @@ where
           self.scratch_bytes.write_byte(flags)?;
 
           let label_start = self.scratch_bytes.get_position();
-          // this code should be keep same with `self.write_label`;
+          // Encode the label inline using the input type recorded in the FST metadata.
           {
             debug_assert!(arc.label >= 0, "v = {}", arc.label);
 
@@ -492,6 +503,8 @@ where
           }
 
           if do_fixed_length_arcs {
+            // The first pass writes variable-width arcs and measures each arc and label.
+            // Keep maxima with and without labels for the candidate layouts.
             let arc_length = self.scratch_bytes.get_position() - last_arc_start;
             let num_arc_bytes: i32 = arc_length.try_convert()?;
             self.arc_sizes.push([num_arc_bytes, num_label_bytes]);
@@ -506,24 +519,12 @@ where
         },
       }
     }
-    /*
-     *
-     * Upstream LUCENE-4682 discussion of a possible heuristic:
-     * It could involve some of these:
-     * 1. how "busy" the node is: nodeIn.inputCount relative to frontier[0].inputCount?
-     * 2. how much binSearch saves over scan: nodeIn.numArcs
-     * 3. waste: numBytes vs numBytesExpanded
-     *
-     * the one below just looks at #3
-    if (doFixedLengthArcs) {
-      // rough heuristic: make this 1.25 "waste factor" a parameter to the phd ctor????
-      int numBytes = lastArcStart - startAddress;
-      int numBytesExpanded = maxBytesPerArc * nodeIn.numArcs;
-      if (numBytesExpanded > numBytes*1.25) {
-        doFixedLengthArcs = false;
-      }
-    }
-     */
+    // TODO (LUCENE-4682): Consider rejecting fixed-width layouts with excessive padding. A
+    // proposed cutoff was 1.25 times the compact size. A fuller heuristic could weigh the
+    // traffic through the node and the savings from searching instead of scanning its
+    // outgoing arcs.
+    // The second pass expands arcs to a common width. Consecutive labels need neither
+    // per-arc labels nor a presence table.
     if do_fixed_length_arcs {
       debug_assert!(max_bytes_per_arc > 0);
       let label_range = node_in.arcs[last_arc].label - node_in.arcs[0].label + 1;
@@ -597,6 +598,7 @@ where
   }
 
   pub fn get_node_count(&self) -> i64 {
+    // Include the implicit final node at address -1.
     1 + self.node_count
   }
 
@@ -661,22 +663,15 @@ where
       + self.arc_sizes[0][1]
       + max_bytes_per_arc_without_label * node_in.num_arcs as i32;
 
-    // Determine the allowed oversize compared to binary search.
-    // This is defined by a parameter of FST Builder (default 1: no
-    // oversize).
+    // Scale the binary-search size by the configured oversizing factor. The default factor of one
+    // gives both layouts the same initial budget.
     let allowed_oversize =
       (size_for_binary_search as f32 * self.get_direct_addressing_max_oversizing_factor()) as i32;
     let expansion_cost = size_for_direct_addressing - allowed_oversize;
 
-    // Select direct addressing if either:
-    // - Direct addressing size is smaller than binary search. In this case,
-    //   increment the credit by the reduced size (to use it later).
-    // - Direct addressing size is larger than binary search, but the positive
-    //   credit allows the oversizing. In this case, decrement the credit by the
-    //   oversize.
-    // In addition, do not try to oversize to a clearly too large node size
-    // (this is the DIRECT_ADDRESSING_MAX_OVERSIZE_WITH_CREDIT_FACTOR
-    // parameter).
+    // An exact fit needs no credit. Smaller direct-addressed nodes earn the unused budget as
+    // credit for later nodes. A larger node must fit both the accumulated credit and the per-node
+    // expansion cap.
     if expansion_cost == 0
       || (self.direct_addressing_expansion_credit >= expansion_cost as i64
         && size_for_direct_addressing
@@ -723,6 +718,8 @@ where
       let mut src_pos = src_pos;
       let mut dest_pos = dest_pos;
       let max_bytes_per_arc = max_bytes_per_arc as usize;
+      // Step back by the original length in the source and by the full slot width in the
+      // destination. Moving the last arc first protects the unread bytes.
       for arc_idx in (0..node_in.num_arcs).rev() {
         dest_pos -= max_bytes_per_arc;
         let arc_len = arc_bytes[arc_idx][0] as usize;
@@ -783,12 +780,9 @@ where
     label_range: i32,
     continuous: bool,
   ) -> Result<()> {
-    // Expand the arcs backwards in a buffer because we remove the labels.
-    // So the obtained arcs might occupy less space. This is the reason why
-    // this whole method is more complex.
-    // Drop the label bytes since we can infer the label based on the arc
-    // index, the presence bits, and the first label. Keep the first
-    // label.
+    // Removing labels can make even fixed-width arcs smaller, so copy backwards into a separate
+    // buffer. Recover each label from the first label and its range index. Presence bits identify
+    // gaps unless the labels are continuous.
     let header_max_len = 11;
     let num_presence_bytes = if continuous {
       0
@@ -812,6 +806,7 @@ where
       let src_arc_len = self.arc_sizes[arc_idx][0] as usize;
       src_pos -= src_arc_len;
       let label_len = self.arc_sizes[arc_idx][1] as usize;
+      // Keep the one-byte flags at the front of each slot.
       self
         .scratch_bytes
         .write_to(src_pos, buffer, buffer_offset, 1);
@@ -1110,7 +1105,7 @@ where
   pub fn data_output(&mut self, data_output: DataOutputEnum<DO>) {
     self.data_output = Some(data_output);
   }
-  /// Overrides the default maximum oversizing of fixed array allowed to
+  /// Sets the maximum extra space a fixed array may occupy to
   /// enable direct addressing of arcs instead of binary search.
   ///
   /// Setting this factor to a negative value (e.g. `-1`) effectively disables
@@ -1141,6 +1136,8 @@ where
   pub fn build(mut self) -> Result<FSTCompiler<O, DO>> {
     let data_output = match self.data_output.take() {
       Some(data_output) => data_output,
+      // With no destination supplied, keep the encoded bytes in memory for reading after
+      // compilation.
       None => DataOutputEnum::ReadWriter(get_on_heap_reader_writer(15)?),
     };
     FSTCompiler::new(
@@ -1241,16 +1238,15 @@ where
 /// Expert: holds a pending (seen but not yet serialized) arc.
 /// `T` is the payload type; an empty output is stored as `None`.
 pub(crate) struct Arc<T> {
-  pub label: i32, // really an "unsigned" byte
+  pub label: i32, // Unsigned byte for Byte1, wider label for Byte2 or Byte4.
   pub target: NodeEnum,
   pub is_final: bool,
   pub output: Option<T>,
   pub next_final_output: Option<T>,
 }
 /// # NOTE:
-/// Not many instances of Node or CompiledNode are in
-/// memory while the FST is being built; it's only the
-/// current "frontier":
+/// During construction only the nodes on the current frontier need to
+/// remain in memory.
 #[allow(dead_code)] // Retained Node trait and is_compiled implementations currently have no callers.
 pub(crate) trait Node {
   fn is_compiled(&self) -> bool;
@@ -1281,6 +1277,8 @@ impl Node for CompiledNode {
 pub(crate) struct UnCompiledNode<T> {
   pub(crate) num_arcs: usize,
   pub(crate) arcs: SmallVec<Arc<T>, 1>,
+  // TODO: Consider representing acceptance and its output with an end-label arc, as the
+  // reader does.
   pub(crate) output: Option<T>,
   pub(crate) is_final: bool,
 
@@ -1499,6 +1497,9 @@ pub(crate) const FIXED_LENGTH_ARC_DEEP_NUM_ARCS: usize = 10;
 ///
 /// See [`FSTCompiler::should_expand_node_with_direct_addressing`](FSTCompiler::should_expand_node_with_direct_addressing).
 const DIRECT_ADDRESSING_MAX_OVERSIZE_WITH_CREDIT_FACTOR: f32 = 1.66;
+/// Creates an in-memory output with a block size of `1 << block_bits` bytes.
+/// The FST can be read immediately after writing and optionally copied to an
+/// external output.
 pub fn get_on_heap_reader_writer(block_bits: i32) -> Result<ReadWriteDataOutput> {
   ReadWriteDataOutput::new(block_bits, true)
 }

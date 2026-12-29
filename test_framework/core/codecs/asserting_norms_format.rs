@@ -131,6 +131,7 @@ where
 {
   fn close(&mut self) -> Result<()> {
     self.in_.close()?;
+    // Closing the norms consumer twice must be harmless.
     self.in_.close()
   }
 }
@@ -162,6 +163,7 @@ where
 {
   fn close(&self) -> Result<()> {
     self.in_.close()?;
+    // Exercise the same repeated-close contract on the producer.
     self.in_.close()
   }
 }

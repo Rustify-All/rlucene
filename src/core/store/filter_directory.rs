@@ -14,5 +14,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+/// Placeholder for a directory wrapper that delegates to another directory.
+///
+/// Wrappers can add restrictions or test checks by forwarding selected operations.
+/// For a new storage implementation, implement `Directory` directly and reuse
+/// `BaseDirectoryBase` for locking as needed. This marker supplies no forwarding.
 #[allow(dead_code)]
 pub struct FilterDirectory;

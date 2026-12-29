@@ -29,7 +29,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
-/// Default noCFSRatio. If a merge's size is >= 10% of the index, then we disable compound file for it.
+/// Default threshold for using compound files. If a merge's size is >= 10% of the index, then we disable compound file for it.
 pub const DEFAULT_NO_CFS_RATIO: f64 = 0.1;
 /// Merges segments of approximately equal size, subject to an allowed number of segments per tier.
 /// This is similar to [`LogByteSizeMergePolicy`](crate::core::index::log_byte_size_merge_policy::LogByteSizeMergePolicy), except this merge policy is able to merge
@@ -57,7 +57,7 @@ pub const DEFAULT_NO_CFS_RATIO: f64 = 0.1;
 ///
 /// **NOTE** Starting with Lucene 7.5, if you call [`IndexWriter::force_merge`](crate::core::index::index_writer::IndexWriter::force_merge) with
 /// this (default) merge policy, if [`TieredMergePolicy::set_max_merged_segment_mb`] is in conflict
-/// with `maxNumSegments` passed to [`IndexWriter::force_merge`](crate::core::index::index_writer::IndexWriter::force_merge) then `maxNumSegments` wins. For
+/// with `max_num_segments` passed to [`IndexWriter::force_merge`](crate::core::index::index_writer::IndexWriter::force_merge) then `max_num_segments` wins. For
 /// example, if your index has 50 1 GB segments, and you have
 /// [`TieredMergePolicy::set_max_merged_segment_mb`] at 1024 (1 GB), and you call `force_merge(10)`,
 /// the two settings are clearly in conflict. [`TieredMergePolicy`] will choose to break the
@@ -142,7 +142,7 @@ impl TieredMergePolicy {
     };
     Ok(self)
   }
-  /// Returns the current maxMergedSegmentMB setting.
+  /// Returns the maximum merged segment size in MiB.
   pub fn get_max_merged_segment_mb(&self) -> f64 {
     self.max_merged_segment_bytes as f64 / 1024.0 / 1024.0
   }
@@ -196,13 +196,13 @@ impl TieredMergePolicy {
     Ok(self)
   }
 
-  /// Returns the current floorSegmentMB.
+  /// Returns the segment size floor in MiB.
   ///
   /// See also [`TieredMergePolicy::set_floor_segment_mb`].
   pub fn get_floor_segment_mb(&self) -> f64 {
     self.floor_segment_bytes as f64 / (1024.0 * 1024.0)
   }
-  /// When forceMergeDeletes is called, we only merge away a segment if its delete percentage is over
+  /// When `force_merge_deletes` is called, we only merge away a segment if its delete percentage is over
   /// this threshold. Default is 10%.
   pub fn set_force_merge_deletes_pct_allowed(&mut self, v: f64) -> Result<&mut Self> {
     // NaN passes this range check.
@@ -238,7 +238,7 @@ impl TieredMergePolicy {
     Ok(self)
   }
 
-  /// Returns the current segmentsPerTier setting.
+  /// Returns the permitted number of segments per tier.
   ///
   /// See also [`TieredMergePolicy::set_segments_per_tier`].
   pub fn get_segments_per_tier(&self) -> f64 {
@@ -267,9 +267,8 @@ impl TieredMergePolicy {
   pub fn get_target_search_concurrency(&self) -> i32 {
     self.target_search_concurrency
   }
-  // The size can change concurrently while we are running here, because deletes
-  // are now applied concurrently, and this can piss off TimSort! So we
-  // call size() once per segment and sort by that:
+  // Concurrent deletions can change segment sizes during selection. Compute each
+  // size once before sorting so every comparison uses the same snapshot.
   fn get_sorted_by_segment_size<'a, D, MC>(
     &self,
     infos: &'a SegmentInfos<D>,
@@ -332,11 +331,9 @@ impl TieredMergePolicy {
     to_be_merged.reserve(sorted_eligible.len());
 
     let mut spec = None;
-    // Cycle to possibly select more than one merge:
-    // The trigger point for total deleted documents in the index leads to a bunch of large segment
-    // merges at the same time. So only put one large merge in the list of merges per cycle. We'll
-    // pick up another
-    // merge next time around.
+    // Crossing the index-wide deletion threshold can make many large merges
+    // eligible together. Select at most one large natural merge per cycle, leaving
+    // the others for later. Forced deletion merges may run several at once.
     let mut have_one_large_merge = false;
     let mut candidate: smallvec::SmallVec<SegmentSizeAndDocs<'_, D>, 4> = smallvec::SmallVec::new();
     let mut best: smallvec::SmallVec<SegmentSizeAndDocs<'_, D>, 4> = smallvec::SmallVec::new();
@@ -392,10 +389,8 @@ impl TieredMergePolicy {
         let mut idx = start_idx;
         while idx < sorted_eligible.len()
                     && candidate.len() < self.max_merge_at_once as usize
-                    // We allow merging more than merge_factor segments together if the merged segment
-                    // would be less than the floor segment size. This is important because segments
-                    // below the floor segment size are more aggressively merged by this policy, so we
-                    // need to grow them as quickly as possible.
+                    // While the candidate is below the floor size, allow extra inputs beyond the
+                    // merge factor so that tiny segments grow quickly.
                     && (candidate.len() < merge_factor as usize
                     || bytes_this_merge < self.floor_segment_bytes)
                     && bytes_this_merge < max_merged_segment_bytes
@@ -414,8 +409,8 @@ impl TieredMergePolicy {
             // segments of the maximum size which will no longer be eligible for merging for a long
             // time (until they accumulate enough deletes).
             hit_too_large |= bytes_this_merge + seg_bytes > max_merged_segment_bytes;
-            // We should never have something coming in that _cannot_ be merged, so handle
-            // singleton merges
+            // Keep an oversized first input as a singleton candidate. With earlier inputs
+            // already selected, skip this one and look for smaller segments that fit.
             if !candidate.is_empty() {
               // NOTE: we continue, so that we can try
               // "packing" smaller segments into this merge
@@ -433,8 +428,7 @@ impl TieredMergePolicy {
           doc_count_this_merge += seg_doc_count as i64;
           idx += 1;
         }
-        // We should never see an empty candidate: we iterated over max_merge_at_once
-        // segments, and already pre-excluded the too-large segments:
+        // The first eligible input is always accepted, even if it fills the candidate by itself.
         debug_assert!(!candidate.is_empty());
 
         let max_candidate_segment_size = &candidate[0];
@@ -454,7 +448,7 @@ impl TieredMergePolicy {
           // without introducing new segments of a similar size for instance.
           continue;
         }
-        // A singleton merge with no deletes makes no sense. We can get here when forceMerge is
+        // A singleton merge with no deletes makes no sense. We can get here when `force_merge` is
         // looping around...
         if candidate.len() == 1 && max_candidate_segment_size.del_count == 0 {
           continue;
@@ -484,6 +478,9 @@ impl TieredMergePolicy {
           )?;
         }
 
+        // Avoid another size-limited candidate while a maximum-size merge is already running.
+        // TODO: Consider favoring smaller merges while another large merge is running. The
+        // scheduler could also make that choice.
         if best_score
           .as_ref()
           .is_none_or(|best_score| score.score() < best_score.score())
@@ -499,10 +496,7 @@ impl TieredMergePolicy {
       if best_score.is_none() {
         return Ok(spec);
       }
-      // `MergeType::ForceMergeDeletes` can create many concurrent large merges.
-      // If it shares the behavior of `find_forced_merges` and
-      // cycle through
-      // we should remove this.
+      // Apply the large-merge limit only to ordinary selection.
       if !have_one_large_merge || !best_too_large || merge_type == MergeType::ForceMergeDeletes {
         have_one_large_merge |= best_too_large;
 
@@ -533,8 +527,8 @@ impl TieredMergePolicy {
           )?;
         }
       }
-      // whether we're going to return this list in the spec of not, we need to remove it from
-      // consideration on the next loop.
+      // Exclude these inputs from the next iteration even if the large-merge limit
+      // kept this candidate out of the specification.
       for s in &best {
         to_be_merged.insert(s.seg_info.info.get_id_key());
       }
@@ -761,10 +755,8 @@ where
     // segments on the highest tier without over-merging on the lower tiers.
     let mut concurrency_count = 0;
     let mut allowed_seg_count: f64 = 0.0;
-    // remove large segments from consideration under two conditions.
-    // 1> Overall percent deleted docs relatively small and this segment is larger than 50%
-    // maxSegSize
-    // 2> overall percent deleted docs large and this segment is large and has few deleted docs
+    // Exclude segments larger than half the maximum unless both the index and
+    // the segment exceed the permitted deletion percentage.
     sorted_infos.retain(|seg| {
       let seg_del_pct = 100.0 * seg.del_count as f64 / seg.max_doc as f64;
 
@@ -867,9 +859,8 @@ where
     let mut total_merge_bytes: i64 = 0;
     let merging = merge_context.get_merging_segments(inner);
     let mut force_merge_running = false;
-    // Trim the list down, remove if we're respecting max segment size and it's not original.
-    // Presumably it's been merged before and is close enough to the max segment size we
-    // shouldn't add it in again.
+    // Keep segments selected for the forced merge that are not already merging.
+    // Use their combined size to estimate the output size needed for the target.
     sorted_size_and_docs.retain(|seg| {
       let seg_id = seg.seg_info.info.get_id_key();
       let is_original = segments_to_merge.get(seg_id).copied();
@@ -896,13 +887,8 @@ where
         ((total_merge_bytes as f64) / (max_segment_count as f64)) as i64,
         self.max_merged_segment_bytes,
       );
-      // Fudge this up a bit so we have a better chance of not having to do a second pass of merging
-      // to get
-      // down to the requested target segment count. If we use the exact size, it's almost
-      // guaranteed
-      // that the segments selected below won't fit perfectly and we'll be left with more segments
-      // than
-      // we want and have to re-merge in the code at the bottom of this method.
+      // Allow 25% extra space because segment sizes rarely pack exactly into the
+      // target number of outputs. This reduces the chance of another merge pass.
       max_merge_bytes = (max_merge_bytes as f64 * 1.25) as i64;
     }
 
@@ -914,14 +900,14 @@ where
         .copied();
 
       if seg.del_count != 0 {
-        // This is forceMerge; all segments with deleted docs should be merged.
+        // During a forced merge, all segments with deleted docs should be merged.
         if matches!(is_original, Some(Some(true))) {
           found_deletes = true;
         }
         return true;
       }
 
-      // Let the scoring handle whether to merge large segments.
+      // With no segment-count target, skip clean outputs of earlier forced merges.
       if max_segment_count == i32::MAX as usize && matches!(is_original, Some(Some(false))) {
         return false;
       }
@@ -939,7 +925,7 @@ where
       return Ok(None);
     }
     let sorted_size_and_docs_len = sorted_size_and_docs.len();
-    // We only bail if there are no deletions
+    // Check whether the target is already met only if no original input still has deletions.
     if !found_deletes {
       let info_zero = sorted_size_and_docs[0].seg_info;
       let info_zero_id = info_zero.info.get_id_key();
@@ -978,7 +964,7 @@ where
     }
     let starting_segment_count = sorted_size_and_docs.len();
     if force_merge_running {
-      // hmm this is a little dangerous -- if a user kicks off a forceMerge, it is taking forever,
+      // hmm this is a little dangerous -- if a user starts a forced merge, it is taking forever,
       // lots of
       // new indexing/segments happened since, and they want to kick off another to ensure those
       // newly
@@ -1013,9 +999,8 @@ where
         let sorted_size_and_doc = &sorted_size_and_docs[current_index];
         let initial_candidate_size = candidate.len();
         let current_segment_size = sorted_size_and_doc.size_in_seg;
-        // We either add to the bin because there's space or because the it is the smallest possible
-        // bin since
-        // decrementing the index will move us to even larger segments.
+        // Take at least two inputs when possible, even if they exceed the byte limit.
+        // We start with the smallest segments, so later pairs cannot fit any better.
         if current_candidate_bytes + current_segment_size <= max_merge_bytes
           || initial_candidate_size < 2
         {
@@ -1037,9 +1022,8 @@ where
 
       let candidate_size = candidate.len();
 
-      // While a force merge is running, only merges that cover the maximum allowed number of
-      // segments or that create a segment close to the
-      // maximum allowed segment sized are permitted
+      // If a forced merge is already running, schedule another only when its inputs
+      // exceed 70% of the byte limit. Every candidate must combine at least two segments.
       if candidate_size > 1
         && (!force_merge_running
           || (current_candidate_bytes as f64) > 0.7 * (max_merge_bytes as f64))

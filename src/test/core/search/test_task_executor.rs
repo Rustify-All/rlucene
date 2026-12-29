@@ -218,6 +218,7 @@ fn test_invoke_all_does_not_leave_tasks_behind() -> Result<()> {
     .invoke_all(tasks)
     .expect_err("the first callable must fail");
   assert!(matches!(error.kind(), LuceneErrorKind::IllegalState(_)));
+  // Only the failing callable should run. Cancelled tasks must leave their bodies untouched.
   assert_eq!(1, tasks_executed.load(Ordering::SeqCst));
   Ok(())
 }
@@ -226,11 +227,13 @@ fn test_invoke_all_does_not_leave_tasks_behind() -> Result<()> {
 /// suppressed errors to the first one caught.
 #[test]
 fn test_invoke_all_catches_multiple_exceptions() -> Result<()> {
+  // Use two worker slots so both failures can occur before cancellation takes effect.
   let task_executor = TaskExecutor::new(new_search_executor(2)?);
   let barrier = Arc::new(Barrier::new(2));
   let tasks = ["error A", "error B"].into_iter().map(|message| {
     let barrier = barrier.clone();
     move || -> Result<()> {
+      // Wait for both tasks to start before either returns an error.
       barrier.wait();
       Err(LuceneError::illegal_state(message))
     }
@@ -269,6 +272,7 @@ fn test_cancel_tasks_on_exception() -> Result<()> {
         }
         return Err(LuceneError::illegal_state("error"));
       }
+      // Direct execution is sequential, so the failing task must be the last one started.
       assert!(index < throwing_task, "task should not have started");
       executed_tasks.fetch_add(1, Ordering::SeqCst);
       Ok(())
@@ -378,11 +382,14 @@ impl LeafCollector for NestedInvocationCollector<'_> {
     match &self.invocation {
       NestedInvocation::SameSearcher(task_executor) => {
         task_executor.invoke_all(vec![|| -> Result<()> {
+          // Exercise another nested invocation to detect deadlocks beyond the first level.
           task_executor.invoke_all(vec![|| -> Result<()> { Ok(()) }])?;
           Ok(())
         }])?;
       },
       NestedInvocation::MultipleSearchers { reader, executor } => {
+        // The new searcher has its own task executor but can share the same pool. Nested work
+        // must still be able to complete.
         let context = reader.clone().get_context()?;
         let searcher = match executor {
           Some(executor) => IndexSearcher::with_executor(context, executor.clone())?,

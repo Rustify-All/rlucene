@@ -85,6 +85,7 @@ fn test_read_and_write() -> Result<()> {
       bytes_ref_builder.copy_chars_from_string(&value)?;
       pool.append_bytes_ref(bytes_ref_builder.get_bytes_mut_ref())?;
     }
+    // Read each original value back at its cumulative byte offset.
     let mut position = 0;
     let mut builder = BytesRefBuilder::new();
     for expected in list.iter() {
@@ -94,6 +95,7 @@ fn test_read_and_write() -> Result<()> {
       let value = random.random_range(0..2);
       match value {
         0 => {
+          // Exercise the explicit copy path as well as the borrowed-or-owned view below.
           pool.read_bytes(
             position,
             &mut bytes_ref_builder.get_bytes_mut_ref().bytes,
@@ -121,6 +123,8 @@ fn test_read_and_write() -> Result<()> {
       }
       position += bytes_ref_builder.length() as i64;
     }
+    // Prepare the next round and verify the memory charge with and without retaining the
+    // first block.
     pool.reset(random.random_bool(0.5), reuse_first);
     if reuse_first {
       assert_eq!(BYTE_BLOCK_SIZE as i64, pool.get_bytes_used())
@@ -182,6 +186,8 @@ fn test_too_many_allocs() -> Result<()> {
   pool.next_buffer()?;
 
   let result = (|| {
+    // The last allocation attempt overflows the byte offset even though the mock allocates
+    // no data.
     for _ in 0..(i32::MAX / BYTE_BLOCK_SIZE + 1) {
       pool.next_buffer()?;
     }

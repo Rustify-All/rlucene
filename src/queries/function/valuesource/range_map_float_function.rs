@@ -244,7 +244,7 @@ impl Hash for RangeMapFloatFunction {
 
 impl PartialEq for RangeMapFloatFunction {
   fn eq(&self, other: &Self) -> bool {
-    // Keep Eq reflexive for NaN and use Java's primitive == for distinct sources.
+    // Keep Eq reflexive for NaN and use floating-point equality for distinct sources.
     std::ptr::eq(self, other)
       || (self.min == other.min
         && self.max == other.max

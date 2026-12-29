@@ -113,23 +113,28 @@ where
 
     let mut doc;
 
+    // The first conjunction hit contains "foo bar".
     doc = scorer.next_doc()?;
     assert_eq!(2, doc);
     assert!((scorer.score()? - 1.0).abs() <= 0.0);
 
+    // Updating the threshold must leave the iterator on its current hit.
     scorer.set_min_competitive_score(2.0)?;
     assert_eq!(doc, (scorer).scoring_doc_id()?);
     assert_eq!(doc, (scorer).scoring_doc_id()?);
     assert!((scorer.score()? - 1.0).abs() <= 0.0);
 
+    // "bar foo" contains both terms in the opposite order.
     doc = scorer.next_doc()?;
     assert_eq!(3, doc);
     assert!((scorer.score()? - 1.0).abs() <= 0.0);
 
+    // The conjunction also matches "foo not bar" despite the gap.
     doc = scorer.next_doc()?;
     assert_eq!(4, doc);
     assert!((scorer.score()? - 1.0).abs() <= 0.0);
 
+    // "foo bar foo" supplies the last match.
     doc = scorer.next_doc()?;
     assert_eq!(5, doc);
     assert!((scorer.score()? - 1.0).abs() <= 0.0);
@@ -151,6 +156,7 @@ fn test_matching_score_mode_top_scores() -> Result<()> {
 
     let mut doc;
 
+    // Start on "foo bar" before raising the competitive threshold.
     doc = scorer.next_doc()?;
     assert_eq!(2, doc);
     assert_eq!(1.0, scorer.score()?);
@@ -189,15 +195,19 @@ where
 
     let mut doc;
 
+    // The first exact phrase match is "foo bar".
     doc = scorer.next_doc()?;
     assert_eq!(2, doc);
     assert_eq!(1.0, scorer.score()?);
 
+    // Changing the threshold must preserve the current position.
     scorer.set_min_competitive_score(2.0)?;
     assert_eq!(doc, (scorer).scoring_doc_id()?);
     assert_eq!(doc, (scorer).scoring_doc_id()?);
     assert_eq!(1.0, scorer.score()?);
 
+    // "foo not bar" passes the approximation but fails phrase confirmation. The next exact match
+    // is "foo bar foo".
     doc = scorer.next_doc()?;
     assert_eq!(5, doc);
     assert_eq!(1.0, scorer.score()?);
@@ -219,6 +229,7 @@ fn test_two_phase_matching_score_mode_top_scores() -> Result<()> {
 
     let mut doc;
 
+    // Position on "foo bar" before making all subsequent matches noncompetitive.
     doc = scorer.next_doc()?;
     assert_eq!(2, doc);
     assert_eq!(1.0, scorer.score()?);
@@ -342,6 +353,7 @@ fn test_early_termination() -> Result<()> {
 
   let ir = directory_reader::open_from_writer(&iw)?;
 
+  // Check the exact number of visited hits with a single searcher.
   let is = new_searcher_with_reader(ir)?;
 
   let mut c = TopScoreDocCollectorManager::new(10, 10)?;

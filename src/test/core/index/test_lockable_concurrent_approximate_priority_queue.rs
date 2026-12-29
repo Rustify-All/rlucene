@@ -119,6 +119,7 @@ fn test_never_return_none_on_non_empty_queue() {
         let mut lock = WeightedLock::new();
         lock.lock();
         lock.weight += 1;
+        // Simulate increased RAM usage by a per-thread documents writer.
         let weight = lock.weight;
         q.add_and_unlock(Arc::new(lock), weight).unwrap();
         for _ in 0..10_000 {

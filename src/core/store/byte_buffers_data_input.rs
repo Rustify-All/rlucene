@@ -64,7 +64,7 @@ impl ByteBuffersDataInputBlock for Arc<Vec<u8>> {
   }
 }
 
-/// A [`DataInput`] implementing [`RandomAccessInput`]
+/// A [`DataInput`] over contiguous byte blocks that also supports [`RandomAccessInput`].
 /// and reading data from a list of [`Cursor<Vec<u8>>`](Cursor).
 pub struct ByteBuffersDataInput<B> {
   pub(crate) blocks: InputBlocks<B>,
@@ -102,11 +102,10 @@ impl<B> Deref for InputBlocks<B> {
   }
 }
 
-/// Reads data from a set of contiguous buffers.
-/// All data buffers except for the last one must have an identical number of
-/// remaining bytes (which must be a power of two). The last buffer can have an
-/// arbitrary remaining length.
 impl<B: ByteBuffersDataInputBlock> ByteBuffersDataInput<B> {
+  /// Reads `length` bytes from `blocks`, starting at the first cursor's position.
+  /// With multiple blocks, use a common power-of-two block size except for the
+  /// last block, which may have an arbitrary remaining length.
   pub fn new<I>(blocks: I, length: usize) -> Result<Self>
   where
     I: IntoIterator<Item = Cursor<B>>,
@@ -121,8 +120,10 @@ impl<B: ByteBuffersDataInputBlock> ByteBuffersDataInput<B> {
 
   fn from_blocks(blocks: InputBlocks<B>, length: usize) -> Result<Self> {
     let (block_bits, block_mask) = if blocks.len() <= 1 {
+      // A single block needs neither a power-of-two length nor a page mask.
       (32, !0)
     } else {
+      // The first block sets the page size for all intermediate blocks.
       let block_bytes = blocks[0].get_ref().as_slice().len();
       let block_bits = block_bytes.trailing_zeros() as usize;
       (block_bits, (1 << block_bits) - 1)
@@ -202,7 +203,7 @@ impl<B: ByteBuffersDataInputBlock> ByteBuffersDataInput<B> {
         .get(self.block_offset(pos)..)
         .and_then(|bytes| bytes.get(..total_bytes))
     {
-      // Java advances the cursor before decoding a complete block chunk.
+      // Advance the cursor before decoding a complete chunk from one block.
       self.pos += total_bytes;
       output
         .iter_mut()
@@ -350,8 +351,7 @@ where
     let start_block_index = (abs_start / block_bytes) as usize;
     let end_block_index = ((abs_end / block_bytes) as usize).min(blocks.len() - 1);
 
-    // Create a new Cursor for each block and adjust the position and underlying
-    // data range as needed
+    // Preserve block sizes and use the first cursor to indicate the slice start.
     blocks[start_block_index..=end_block_index]
       .iter()
       .enumerate()
@@ -360,13 +360,11 @@ where
 
         let mut new_cursor = Cursor::new(vec_data);
         if i == 0 {
-          // first block we need to set position to start_offset to keep
-          // al blocks same length
+          // Only the first block can begin at a nonzero offset.
           let block_offset = abs_start & block_mask;
           new_cursor.set_position(block_offset);
         } else {
-          // other blocks we can use full block, so we only need set
-          // position to 0
+          // Later blocks start at byte zero.
           new_cursor.set_position(0);
         }
         new_cursor
@@ -531,6 +529,8 @@ where
     Ok(std::borrow::Cow::Borrowed(&self.scratch[..len]))
   }
 
+  /// Reads exactly `len` bytes into `b` starting at `offset`, which must leave
+  /// enough room for the entire request. Returns an EOF error for short input.
   fn read_bytes(&mut self, b: &mut [u8], offset: usize, len: usize) -> Result<()> {
     let output = &mut b[offset..(offset + len)];
     if len == 1 {
@@ -539,7 +539,7 @@ where
     }
     let available = (self.length + self.offset).saturating_sub(self.pos);
     if len > available {
-      // Preserve the readable prefix and cursor progress before reporting EOF, as Java does.
+      // Preserve the readable prefix and cursor progress before reporting EOF.
       self.do_read_bytes(self.pos, available, &mut output[..available])?;
       self.pos += available;
       return Err(LuceneError::eof(format!("{}", self.pos)));
@@ -616,6 +616,8 @@ where
     let input_remain = (self.length + self.offset).saturating_sub(self.pos);
     let remain = block_remain.min(input_remain);
     let pos = self.position()?;
+    // Decoding reads the flag byte through this input, which advances the cursor.
+    // Add the remaining byte count to that updated position so the flag counts too.
     let len = GroupVIntUtil::read_group_vint_i32_with_reader(self, remain, pos, dst, offset)?;
     self.pos += len;
     Ok(())
@@ -667,9 +669,8 @@ where
 }
 
 impl<B> DataInputExt for ByteBuffersDataInput<B> where B: ByteBuffersDataInputBlock {}
-// TODO: In the current implementation, after performing a random read of a
-// specific value, it is not possible to use sequential reads to access the next
-// value at the subsequent position. TODO: should we support this feature?
+// Absolute reads leave the sequential position unchanged.
+// TODO: Consider a separate operation to resume reading just after an absolute read.
 impl<B> RandomAccessInput for ByteBuffersDataInput<B>
 where
   B: ByteBuffersDataInputBlock,
@@ -816,6 +817,8 @@ where
   }
 }
 
+// Estimate the size of allocated blocks and scratch space. Borrowed slices
+// contribute their descriptors without charging for the underlying byte storage.
 impl Accountable for ByteBuffersDataInput<Vec<u8>> {
   fn ram_bytes_used(&self) -> Result<i64> {
     let mut size = size_of_slice(&self.blocks).saturating_add(size_of_vec(&self.scratch));

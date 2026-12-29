@@ -306,6 +306,8 @@ fn test_too_many_clauses() -> Result<()> {
     )?;
   }
 
+  // Reject the excess clause immediately, even if a rewrite builds the query before the searcher
+  // checks the whole tree.
   let res = bq.add(
     TermQuery::new(Term::from_text("foo", "bar-MAX")),
     Occur::Should,
@@ -337,6 +339,7 @@ fn test_null_or_sub_scorer() -> Result<()> {
   w.add_document(&mut random, doc)?;
 
   let reader = w.get_reader(&mut random)?;
+  // Use the classic similarity for the empty-subscorer regression (LUCENE-1630).
   let s =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       Arc::new(reader),
@@ -346,10 +349,12 @@ fn test_null_or_sub_scorer() -> Result<()> {
   let mut q = Builder::new();
   q.add(TermQuery::new(Term::from_text("field", "a")), Occur::Should)?;
 
+  // An empty phrase contributes no scorer, so the other optional clause can still match.
   let pq = PhraseQuery::from_terms_no_slop("field", Vec::<&str>::new().as_slice())?;
   q.add(pq, Occur::Should)?;
   assert_eq!(1, s.search(q.build(), 10)?.total_hits.value());
 
+  // Requiring the empty phrase instead makes the whole query match nothing.
   let mut q = Builder::new();
   let pq = PhraseQuery::from_terms_no_slop("field", Vec::<&str>::new().as_slice())?;
   q.add(TermQuery::new(Term::from_text("field", "a")), Occur::Should)?;
@@ -399,6 +404,7 @@ fn test_de_morgan() -> Result<()> {
   let reader2 = iw2.get_reader(&mut random)?;
   iw2.close(&mut random)?;
 
+  // Require foo and exclude every term matching ba*.
   let mut query = Builder::new();
   query.add(TermQuery::new(Term::from_text("field", "foo")), Occur::Must)?;
   let wildcard_query = WildcardQuery::with_rewrite(
@@ -515,6 +521,7 @@ fn test_bs2_disjunction_next_vs_advance() -> Result<()> {
           next_upto = upto;
           next_doc = scorer.next_doc()?;
         } else {
+          // Advance to a randomly selected document from the reference hits.
           let inc = TestUtil::next_usize(&mut random, 1, left - 1);
           next_upto = upto + inc - 1;
           next_doc = scorer.advance(hits[next_upto].doc)?;
@@ -526,6 +533,7 @@ fn test_bs2_disjunction_next_vs_advance() -> Result<()> {
           let hit = &hits[next_upto];
           assert_eq!(hit.doc, next_doc);
           let actual = scorer.score()?;
+          // Require exact score equality, with no tolerance for rounding.
           assert_eq!(
             hit.score, actual,
             "doc {} has wrong score: expected={} actual={}",
@@ -712,28 +720,34 @@ fn test_filter_clause_does_not_impact_score() -> Result<()> {
 
   let mut q_builder = Builder::new();
   q_builder.add(TermQuery::new(Term::from_text("field", "a")), Occur::Filter)?;
+  // A single filter must contribute zero score even after rewriting.
   assert_same_scores_without_filters(&searcher, q_builder.clone().build())?;
 
+  // A conjunction of two filters must still contribute zero.
   q_builder.add(TermQuery::new(Term::from_text("field", "b")), Occur::Filter)?;
   let mut q = q_builder.clone().build();
   assert_same_scores_without_filters(&searcher, q)?;
 
+  // With a scoring clause, the scores must agree with that term query alone.
   q_builder.add(TermQuery::new(Term::from_text("field", "c")), Occur::Should)?;
   q = q_builder.build();
   assert_same_scores_without_filters(&searcher, q)?;
 
+  // Pair a filter with an optional term that has no hits.
   let mut q_builder = Builder::new();
   q_builder.add(TermQuery::new(Term::from_text("field", "a")), Occur::Filter)?;
   q_builder.add(TermQuery::new(Term::from_text("field", "e")), Occur::Should)?;
   q = q_builder.build();
   assert_same_scores_without_filters(&searcher, q)?;
 
+  // Mix a non-scoring filter with a required scoring term.
   let mut q_builder = Builder::new();
   q_builder.add(TermQuery::new(Term::from_text("field", "a")), Occur::Filter)?;
   q_builder.add(TermQuery::new(Term::from_text("field", "d")), Occur::Must)?;
   q = q_builder.build();
   assert_same_scores_without_filters(&searcher, q)?;
 
+  // Apply a minimum number of optional matches alongside a required filter.
   let mut q_builder = Builder::new();
   q_builder.add(TermQuery::new(Term::from_text("field", "b")), Occur::Filter)?;
   q_builder.add(TermQuery::new(Term::from_text("field", "a")), Occur::Should)?;
@@ -963,6 +977,7 @@ fn test_req_opt_propagates_approximations() -> Result<()> {
   Ok(())
 }
 
+// Exercise the per-leaf count optimization added in LUCENE-9620.
 #[test]
 fn test_query_matches_count() -> Result<()> {
   let mut random = random();
@@ -1154,7 +1169,7 @@ fn test_disjunction_matches_count() -> Result<()> {
 
   let leaf = &searcher.get_leaf_contexts()?[0];
 
-  // Both queries match a single doc, BooleanWeight can't figure out the count of the disjunction
+  // Both clauses match one document. Their counts alone cannot reveal whether they overlap.
   let mut builder = Builder::new();
   builder
     .add(
@@ -1167,7 +1182,7 @@ fn test_disjunction_matches_count() -> Result<()> {
   let weight = searcher.create_weight(query, ScoreMode::Complete, 1.0)?;
   assert_eq!(-1, weight.count(leaf, &searcher)?);
 
-  // One query has a count of 0, the disjunction count is the other count
+  // The missing term leaves only the point query's match.
   let mut builder = Builder::new();
   builder
     .add(
@@ -1188,11 +1203,11 @@ fn test_disjunction_matches_count() -> Result<()> {
     )?
     .add(LongPoint::new_exact_query("long", 5)?, Occur::Should)?;
   let query = builder.build();
-  // One query has a count of 0, the disjunction count is the other count
+  // The absent point value leaves only the term query's match.
   let weight = searcher.create_weight(query, ScoreMode::Complete, 1.0)?;
   assert_eq!(1, weight.count(leaf, &searcher)?);
 
-  // One query matches all docs, the count of the disjunction is the number of docs
+  // The range includes both indexed values, so adding the term cannot change the count.
   let mut builder = Builder::new();
   builder
     .add(
@@ -1212,7 +1227,7 @@ fn test_disjunction_matches_count() -> Result<()> {
     .add(LongPoint::new_range_query("long", 1, 5)?, Occur::Should)?;
   let query = builder.build();
   let weight = searcher.create_weight(query, ScoreMode::Complete, 1.0)?;
-  // One query matches all docs, the count of the disjunction is the number of docs
+  // MatchAllDocs covers both documents even though the point range covers only one.
   assert_eq!(2, weight.count(leaf, &searcher)?);
 
   // Unknown-count query on a 3D `i64` point range.
@@ -1255,9 +1270,8 @@ fn test_disjunction_matches_count() -> Result<()> {
     )?;
   let query = builder.build();
   let weight = searcher.create_weight(query, ScoreMode::Complete, 1.0)?;
-  // count of the first MUST_NOT clause is unknown, though the second MUST_NOT clause matche one
-  // doc, we can't figure out the number of
-  // docs
+  // The second exclusion matches just one document. With the first exclusion's
+  // count unknown, the remaining count is also unknown.
   assert_eq!(-1, weight.count(leaf, &searcher)?);
 
   // test pure disjunction
@@ -1278,9 +1292,7 @@ fn test_disjunction_matches_count() -> Result<()> {
   )?;
   let query = builder.build();
   let weight = searcher.create_weight(query, ScoreMode::Complete, 1.0)?;
-  // count of the first SHOULD clause is unknown, though the second SHOULD clause matche one doc,
-  // we can't figure out the number of
-  // docs
+  // One known hit does not resolve the unknown count of the first SHOULD clause.
   assert_eq!(-1, weight.count(leaf, &searcher)?);
 
   Ok(())
@@ -1331,6 +1343,7 @@ fn test_two_clause_term_disjunction_count_optimization() -> Result<()> {
   {
     hook.reset();
 
+    // Neither term matches, so the two individual counts suffice.
     let mut builder = Builder::new();
     builder.add(
       TermQuery::new(Term::from_text("foo", "no match")),
@@ -1349,6 +1362,7 @@ fn test_two_clause_term_disjunction_count_optimization() -> Result<()> {
   {
     hook.reset();
 
+    // Only the second term matches.
     let mut builder = Builder::new();
     builder.add(
       TermQuery::new(Term::from_text("foo", "no match")),
@@ -1367,6 +1381,7 @@ fn test_two_clause_term_disjunction_count_optimization() -> Result<()> {
   {
     hook.reset();
 
+    // Reverse the terms so only the first contributes to the count.
     let mut builder = Builder::new();
     builder.add(
       TermQuery::new(Term::from_text("foo", "small")),
@@ -1385,6 +1400,8 @@ fn test_two_clause_term_disjunction_count_optimization() -> Result<()> {
   {
     hook.reset();
 
+    // Put the rarer term first. The frequency gap is large enough to count the intersection
+    // separately.
     let mut builder = Builder::new();
     builder.add(
       TermQuery::new(Term::from_text("foo", "small")),
@@ -1418,6 +1435,7 @@ fn test_two_clause_term_disjunction_count_optimization() -> Result<()> {
   {
     hook.reset();
 
+    // The same threshold should trigger with the more frequent term first.
     let mut builder = Builder::new();
     builder.add(
       TermQuery::new(Term::from_text("foo", "large")),
@@ -1451,6 +1469,7 @@ fn test_two_clause_term_disjunction_count_optimization() -> Result<()> {
   {
     hook.reset();
 
+    // Equally frequent terms should avoid the extra intersection count.
     let mut builder = Builder::new();
     builder.add(
       TermQuery::new(Term::from_text("foo", "small")),
@@ -1469,6 +1488,7 @@ fn test_two_clause_term_disjunction_count_optimization() -> Result<()> {
   }
   Ok(())
 }
+// Exercise block-max MaxScore on a two-clause disjunction.
 #[test]
 fn test_disjunction_two_clauses_matches_count_and_score() -> Result<()> {
   let mut random = random();
@@ -1621,6 +1641,7 @@ fn test_prohibited_matches_count() -> Result<()> {
     b.add(LongPoint::new_exact_query("long", 3)?, Occur::MustNot)?;
     let query = b.build();
     let weight = searcher.create_weight(query, ScoreMode::Complete, 1.0)?;
+    // Each clause matches one document. Their counts alone cannot tell us whether they overlap.
     assert_eq!(-1, weight.count(&leaves[0], &searcher)?);
   }
 
@@ -1634,6 +1655,7 @@ fn test_prohibited_matches_count() -> Result<()> {
     b.add(LongPoint::new_exact_query("long", 3)?, Occur::MustNot)?;
     let query = b.build();
     let weight = searcher.create_weight(query, ScoreMode::Complete, 1.0)?;
+    // A missing required term rules out all matches regardless of the exclusion.
     assert_eq!(0, weight.count(&leaves[0], &searcher)?);
   }
 
@@ -1647,6 +1669,7 @@ fn test_prohibited_matches_count() -> Result<()> {
     b.add(LongPoint::new_exact_query("long", 5)?, Occur::MustNot)?;
     let query = b.build();
     let weight = searcher.create_weight(query, ScoreMode::Complete, 1.0)?;
+    // An empty exclusion leaves the positive count unchanged.
     assert_eq!(1, weight.count(&leaves[0], &searcher)?);
   }
 
@@ -1660,6 +1683,7 @@ fn test_prohibited_matches_count() -> Result<()> {
     b.add(LongPoint::new_range_query("long", 0, 10)?, Occur::MustNot)?;
     let query = b.build();
     let weight = searcher.create_weight(query, ScoreMode::Complete, 1.0)?;
+    // An exclusion covering the whole leaf rules out every hit.
     assert_eq!(0, weight.count(&leaves[0], &searcher)?);
   }
 
@@ -1673,6 +1697,7 @@ fn test_prohibited_matches_count() -> Result<()> {
     )?;
     let query = b.build();
     let weight = searcher.create_weight(query, ScoreMode::Complete, 1.0)?;
+    // The required range covers the leaf, so subtract the excluded count from its size.
     assert_eq!(1, weight.count(&leaves[0], &searcher)?);
   }
 
@@ -1817,6 +1842,8 @@ fn test_query_visitor() -> Result<()> {
 #[test]
 #[ignore = "Java-only: BooleanQuery clause accessors return immutable Rust slices by type"]
 fn test_clause_sets_immutability() -> Result<()> {
+  // The clause views preserve repeated scoring clauses and deduplicate filters and exclusions.
+  // Immutable slices prevent callers from modifying either view.
   test_not_required_in_rust_lucene!();
 }
 

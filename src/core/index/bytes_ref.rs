@@ -24,24 +24,22 @@ use std::fmt::{Debug, Display};
 use std::hash::Hash;
 use std::sync::Arc;
 
-/// Represents a `&[u8]` as a slice (offset + length) into an existing byte
-/// array. The `bytes` member should never be `None`;
+/// A range of bytes in borrowed, shared or owned storage. The active slice
+/// starts at `offset` and contains `length` bytes.
 ///
-/// # Important Note
-/// To convert them to a Rust `String` (which is UTF-8), use `utf8_to_string`.
-/// Using code like `String::from_utf8_lossy(&bytes[offset.offset+length])` is
-/// the correct way to handle this. Avoid constructing strings incorrectly, as
-/// it may result in wrong results.
+/// Text terms in the index use UTF-8. Decode only the active range with
+/// [`Self::utf8_to_string`]. Invalid UTF-8 returns an error. Lossy decoding
+/// can replace invalid bytes and change the term.
 ///
-/// # Sorting
-/// This struct implements `Ord`. The underlying byte arrays are sorted
-/// lexicographically, treating elements as unsigned. This is identical to
-/// Unicode codepoint order.
+/// Ordering compares the active bytes lexicographically as unsigned values.
+/// For well-formed UTF-8 this is Unicode code point order.
 #[derive(Debug, Default)]
 pub struct BytesRef<AV> {
-  /// The contents of the BytesRef
+  /// Backing storage, which can extend beyond the active range.
   pub bytes: AV,
+  /// Index of the first byte in the active range.
   pub offset: usize,
+  /// Number of bytes in the active range.
   pub length: usize,
 }
 
@@ -106,7 +104,9 @@ impl BytesRef<Vec<u8>> {
 }
 
 impl BytesRef<Arc<Vec<u8>>> {
-  /// compare: same bytes reference, same offset, same length
+  /// Tests whether both views share the same allocation. Callers must ensure
+  /// that views of the same allocation have equal offsets and lengths.
+  /// A debug assertion checks this invariant.
   pub fn equals(a: &BytesRef<Arc<Vec<u8>>>, b: &BytesRef<Arc<Vec<u8>>>) -> bool {
     let v = Arc::ptr_eq(&a.bytes, &b.bytes);
     // Check reference equality: if the bytes reference is the same,
@@ -126,6 +126,7 @@ impl<AV> BytesRef<AV>
 where
   AV: SharedAccessVec<u8>,
 {
+  /// Creates an empty range at offset zero.
   pub fn new() -> Self {
     BytesRef {
       bytes: AV::new(),
@@ -134,6 +135,7 @@ where
     }
   }
 
+  /// Allocates `capacity` zero bytes. Both offset and active length start at zero.
   pub fn with_capacity(capacity: usize) -> Result<Self> {
     Ok(BytesRef {
       bytes: AV::from_vec(vec![0; capacity]),
@@ -141,6 +143,7 @@ where
       length: 0,
     })
   }
+  /// Uses the range `offset..offset + length` of `bytes` without copying it.
   pub fn from_slice(bytes: AV, offset: usize, length: usize) -> Self {
     let bytes_ref = BytesRef {
       bytes,
@@ -154,7 +157,7 @@ where
     }));
     bytes_ref
   }
-  /// This instance will directly share/ownership bytes w/o making a copy
+  /// Takes `bytes` as supplied and exposes the full range without making a copy.
   pub fn from_bytes(bytes: AV) -> Self {
     let len = bytes.access(|bytes| bytes.len());
     BytesRef {
@@ -163,7 +166,7 @@ where
       length: len,
     }
   }
-  /// Initialize the byte container from UTF-8 text.
+  /// Copies the UTF-8 bytes of `s`. The `str` type guarantees valid Unicode text.
   pub fn from_string(s: &str) -> Self {
     let container = AV::from_vec(s.as_bytes().to_vec());
     let len = s.len();
@@ -173,11 +176,7 @@ where
       length: len,
     }
   }
-  /// Expert: compares the bytes against another BytesRef, returning true if
-  /// the bytes are equal.
-  ///
-  /// # Arguments
-  /// * `other` - Another BytesRef
+  /// Compares the active byte ranges, independent of their storage or offsets.
   pub fn bytes_equals(&self, other: &BytesRef<AV>) -> bool {
     with_other!(self.bytes, other.bytes, |ints_bytes, other_bytes| {
       let self_slice = &ints_bytes[self.offset..(self.offset + self.length)];
@@ -185,7 +184,8 @@ where
       self_slice == other_slice
     })
   }
-  /// Interprets the stored bytes as UTF-8, returning the resulting string.
+  /// Decodes the active range as UTF-8. Returns an error for an invalid
+  /// range or malformed UTF-8.
   pub fn utf8_to_string(&self) -> Result<String> {
     self.bytes.access(|bytes| {
       CoreHelper::check_from_index_size(self.offset, self.length, bytes.len())?;
@@ -195,6 +195,8 @@ where
         .map_err(LuceneError::from)
     })
   }
+  /// Copies the selected byte range into independent storage with offset zero.
+  /// Later changes to the original buffer cannot affect the result.
   pub fn deep_copy_of(other: &BytesRef<AV>) -> Result<Self> {
     other.bytes.access(|bytes| {
       CoreHelper::check_from_index_size(other.offset, other.length, bytes.len())?;
@@ -230,6 +232,9 @@ impl<AV> Clone for BytesRef<AV>
 where
   AV: SharedAccessVec<u8>,
 {
+  /// Preserves the offset and length, delegating the storage clone to `AV`.
+  /// Cloning a slice shares its bytes. Cloning a `Vec<u8>` copies the buffer.
+  /// Use `deep_copy_of` to copy just the selected range.
   fn clone(&self) -> Self {
     BytesRef::from_slice(self.bytes.clone(), self.offset, self.length)
   }
@@ -278,6 +283,9 @@ impl<AV> HashCode for BytesRef<AV>
 where
   AV: SharedAccessVec<u8>,
 {
+  /// Computes the term hash used during indexing. The current implementation
+  /// uses 32-bit MurmurHash3 with `GOOD_FAST_HASH_SEED`. The algorithm may
+  /// change between releases.
   fn hash_code(&self) -> i32 {
     StringHelper::murmurhash3_x86_32(self, *GOOD_FAST_HASH_SEED)
   }

@@ -137,6 +137,7 @@ fn test_flush_exceptions() -> Result<()> {
   let analyzer = MockAnalyzer::new(&mut random);
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   iwc.set_max_buffered_docs(2);
+  // Give even tiny merges the parallel executor.
   if matches!(iwc.get_merge_scheduler(), MergeSchedulerEnum::Concurrent(_)) {
     let merge_scheduler =
       ConcurrentMergeScheduler::with_hook(ConcurrentMergeSchedulerHook::Suppressing(
@@ -196,8 +197,7 @@ fn test_flush_exceptions() -> Result<()> {
           ));
           // Abort should have closed the deleter:
           assert!(writer.is_deleter_closed()?);
-          writer.close()?; // now wait for the close to actually happen if a merge thread did the
-          // close.
+          writer.close()?; // Wait for any close initiated by a merge thread.
           break 'outer;
         },
         Err(error) => return Err(error),
@@ -298,6 +298,7 @@ fn test_no_extra_files() -> Result<()> {
     let analyzer = MockAnalyzer::new(&mut random);
     let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
     iwc.set_open_mode(OpenMode::Append);
+    // Flush every two documents to keep merges frequent after reopening.
     iwc.set_max_buffered_docs(2);
     iwc.set_merge_scheduler(ConcurrentMergeScheduler::new());
     writer = IndexWriter::new(directory.clone(), iwc)?;
@@ -318,6 +319,7 @@ fn test_no_wait_close() -> Result<()> {
     .set_max_buffered_docs(2)
     .set_merge_policy(new_log_merge_policy_with_merge_factor(&mut random, 100)?)
     .set_commit_on_close(false);
+  // Give even tiny merges the parallel executor.
   if matches!(iwc.get_merge_scheduler(), MergeSchedulerEnum::Concurrent(_)) {
     iwc.set_merge_scheduler(ConcurrentMergeScheduler::with_hook(
       ConcurrentMergeSchedulerHook::AlwaysParallelIntraMerge,
@@ -806,7 +808,7 @@ fn test_dynamic_defaults() -> Result<()> {
   writer.add_document(Document::new())?;
   // flush + merge
 
-  // CMS should have now set true values:
+  // The first merge must replace both auto-detect sentinels with concrete limits.
   assert_ne!(AUTO_DETECT_MERGES_AND_THREADS, cms.get_max_merge_count());
   assert_ne!(AUTO_DETECT_MERGES_AND_THREADS, cms.get_max_thread_count());
   writer.close()?;
@@ -921,12 +923,9 @@ fn test_no_stall_merge_threads() -> Result<()> {
   Ok(())
 }
 
-/*
- * This test tries to produce 2 merges running concurrently with 2 segments per merge. While these
- * merges run we kick off a forceMerge that puts a pending merge in the queue but waits for things to happen.
- * While we do this we reduce max_merge_count to 1. If concurrency in CMS is not right the forceMerge will wait forever
- * since none of the currently running merges picks up the pending merge. This test fails every time.
- */
+// Hold two two-segment merges while force_merge waits for a queued merge. Lower the concurrent
+// merge limit to one, then release both workers. A worker must pick up the pending merge or
+// force_merge could wait forever.
 #[test]
 fn test_change_max_merge_county_while_force_merge() -> Result<()> {
   let mut random = random();

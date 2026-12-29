@@ -46,12 +46,15 @@ impl AutomatonTestUtil {
   pub const DEFAULT_MAX_DETERMINIZED_STATES: usize = 1000000;
   ///  Maximum level of recursion allowed in recursive operations.
   pub const MAX_RECURSION_LEVEL: usize = 1000;
+  /// Generates a valid random regular expression using the full Unicode range.
   pub fn random_regexp<R>(random: &mut R) -> Result<String>
   where
     R: Rng + ?Sized,
   {
     loop {
       let regexp = Self::random_regexp_string(random);
+      // Random syntax can produce invalid patterns. Keep only those accepted by the
+      // parser.
       let result = RegExp::parse(&regexp, RegExp::NONE, 0);
       if result.is_ok() {
         return Ok(regexp);
@@ -62,6 +65,7 @@ impl AutomatonTestUtil {
   where
     R: Rng + ?Sized,
   {
+    // Include the empty pattern.
     let end = random.random_range(0..20);
     let mut result = String::with_capacity(end * 2);
     let specials = ['.', '?', '*', '+', '(', ')', '-', '[', ']', '|'];
@@ -70,6 +74,8 @@ impl AutomatonTestUtil {
     while i < end {
       let t = random.random_range(0..15);
       if t == 0 && i < end - 1 {
+        // A supplementary scalar takes one Rust char but uses two units of the UTF-16
+        // length budget.
         let codepoint = random.random_range(0x10000..=0x10FFFF);
         if let Some(ch) = std::char::from_u32(codepoint) {
           result.push(ch);
@@ -90,7 +96,7 @@ impl AutomatonTestUtil {
     }
     result
   }
-  /// picks a random int code point, avoiding surrogates; returns
+  /// Picks a random Unicode code point outside the surrogate range.
   /// Returns an illegal-argument error if this transition accepts only surrogates.
   fn get_random_codepoint<R>(random: &mut R, min: i32, max: i32) -> Result<i32>
   where
@@ -101,7 +107,7 @@ impl AutomatonTestUtil {
       random.random_range(min..=max)
     } else if min >= UnicodeUtil::UNI_SUR_HIGH_START {
       if max > UnicodeUtil::UNI_SUR_LOW_END {
-        // Range is after surrogates
+        // Keep only the valid part above the surrogate range.
         random.random_range(UnicodeUtil::UNI_SUR_LOW_END + 1..=max)
       } else {
         return Err(LuceneError::illegal_argument(format!(
@@ -111,7 +117,7 @@ impl AutomatonTestUtil {
       }
     } else if max <= UnicodeUtil::UNI_SUR_LOW_END {
       if min < UnicodeUtil::UNI_SUR_HIGH_START {
-        // Range is before surrogates
+        // Keep only the valid part below the surrogate range.
         random.random_range(min..UnicodeUtil::UNI_SUR_HIGH_START)
       } else {
         return Err(LuceneError::illegal_argument(format!(
@@ -160,6 +166,8 @@ impl AutomatonTestUtil {
         }) {
         Ok(a) => return Ok(a),
         Err(error) if matches!(error.kind(), LuceneErrorKind::TooComplexToDeterminize(_)) => {
+          // Some random expressions exceed the determinization budget. Try a new
+          // expression in that case.
           continue;
         },
         Err(e) => return Err(e),
@@ -172,6 +180,8 @@ impl AutomatonTestUtil {
   where
     R: Rng + ?Sized,
   {
+    // Build two independent automata from random expressions, then combine them with a
+    // randomly chosen language operation.
     let a1 = AutomatonTestUtil::random_single_automaton(random)?;
     let a2 = AutomatonTestUtil::random_single_automaton(random)?;
 
@@ -246,6 +256,8 @@ impl AutomatonTestUtil {
       return Ok(Cow::Borrowed(a));
     }
 
+    // Use subset construction. Each distinct set of reachable NFA states becomes one DFA
+    // state.
     let points = a.get_start_points();
     let mut sets: HashSet<Rc<BTreeSet<i32>>> = HashSet::new();
     let mut worklist: VecDeque<Rc<BTreeSet<i32>>> = VecDeque::new();
@@ -392,6 +404,8 @@ impl AutomatonTestUtil {
     visited: &mut BitSet,
     level: usize,
   ) -> Result<bool> {
+    // Bound recursive traversal so a deeply nested automaton cannot exhaust the call stack
+    // unchecked.
     if level > Self::MAX_RECURSION_LEVEL {
       return Err(LuceneError::illegal_argument(format!(
         "input automaton is too large: level={}",
@@ -467,11 +481,13 @@ impl AutomatonTestUtil {
     assert!(!Operations::has_dead_states_from_initial(a2)?);
 
     if a1.get_num_states() == 0 {
+      // The empty language is a subset of every language.
       return Ok(true);
     } else if a2.get_num_states() == 0 {
       return Operations::is_empty(a1);
     }
 
+    // TODO: Iterate over edges directly instead of materializing both transition tables.
     let transitions1 = a1.get_sorted_transitions();
     let transitions2 = a2.get_sorted_transitions();
 
@@ -616,6 +632,7 @@ impl<'a> RandomAcceptedStrings<'a> {
       if self.a.is_accept(s)
         && (self.a.get_num_transitions_with_state(s) == 0 || random.random_bool(0.5))
       {
+        // An accepting state lets us stop now, and a terminal one requires it.
         break;
       }
 
@@ -626,12 +643,16 @@ impl<'a> RandomAcceptedStrings<'a> {
 
       let cheat = random.random_bool(0.5);
       let t = if cheat {
+        // Bias the walk toward transitions on shortest paths found by the reverse
+        // breadth-first search.
         let to_accept: Vec<&Transition> = transitions
           .iter()
           .filter(|t| self.leads_to_accept.contains_key(*t))
           .collect();
 
         if to_accept.is_empty() {
+          // A random detour into a cycle may leave no marked transition. Keep walking from
+          // here.
           transitions.choose(random).unwrap()
         } else {
           *to_accept.choose(random).unwrap()

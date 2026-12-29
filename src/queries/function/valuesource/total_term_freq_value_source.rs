@@ -31,6 +31,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 /// Returns the sum of a term's frequencies across all documents.
+///
+/// This is an internal API.
 #[derive(Clone, Debug)]
 pub struct TotalTermFreqValueSource {
   field: Arc<str>,

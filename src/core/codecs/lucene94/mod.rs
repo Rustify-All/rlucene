@@ -14,4 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Lucene 9.4 file format.
+
 pub mod lucene94_field_infos_format;

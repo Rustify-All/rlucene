@@ -110,7 +110,7 @@ impl ExtendedIntervalsSource {
   }
 }
 
-// The anonymous inNoOffsets iterator in ExtendedIntervalsSource.matches.
+// ExtendedIntervalsSource::matches uses this iterator to suppress offsets.
 pub struct WithoutOffsetsMatchesIterator<P> {
   source: Box<IntervalMatchesIteratorEnum<P>>,
 }

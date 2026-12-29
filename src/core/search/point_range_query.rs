@@ -180,6 +180,7 @@ impl PointRangeQuery {
       sb.push(':');
     }
 
+    // Render a separate interval for each dimension.
     for i in 0..self.num_dims {
       if i > 0 {
         sb.push(',');
@@ -210,6 +211,8 @@ impl PointRangeQuery {
 }
 
 #[cfg(debug_assertions)]
+/// Checks the inputs common to point range queries. The references require
+/// a field and both endpoints, so no presence checks are needed.
 pub fn check_args(_field: &String, _lower_point: &[u8], _upper_point: &[u8]) -> Result<()> {
   Ok(())
 }
@@ -303,6 +306,7 @@ impl PointRangeWeight {
   {
     let values = match values {
       Some(v) => v,
+      // No points are indexed for this field on the current leaf.
       None => return Ok(false),
     };
 
@@ -347,6 +351,7 @@ impl PointRangeWeight {
     T: PointTree,
     C: ByteArrayComparator,
   {
+    // Accumulate the matching point count in the visitor across recursive calls.
     let mut visitor = IntersectVisitorImpl2::new(self.point_range_query()?, comparator);
     self.point_count_with_visitor(&mut visitor, point_tree)?;
     Ok(visitor.matching_node_count)
@@ -450,6 +455,8 @@ where
   {
     let reader = context.reader();
 
+    // Let the point index identify candidates on the first pass instead of testing every document
+    // for inclusion.
     let values_opt = reader.get_point_values(&self.point_range_query()?.points.field)?;
     if !self.check_valid_point_values(values_opt.as_ref())? {
       return Ok(None);
@@ -542,10 +549,9 @@ impl PointRangeWeight {
         if comparator.compare(&q.points.lower, offset, field_packed_upper.as_ref(), offset) > 0
           || comparator.compare(&q.points.upper, offset, field_packed_lower.as_ref(), offset) < 0
         {
-          // If this query is a required clause of a boolean query, then returning None here
-          // This ensures that we do not call `ScorerSupplier::get` on other required clauses.
-          // of the same boolean query, which is an expensive operation for some queries (e.g.
-          // multi-term queries).
+          // The field bounds and query are disjoint on this axis. If the clause is required,
+          // returning None here saves the Boolean query from calling ScorerSupplier::get on
+          // its other required clauses. This can be costly for multi-term queries.
           return Ok(None);
         }
       }
@@ -581,6 +587,7 @@ impl PointRangeWeight {
     }
     let max_doc = reader.max_doc()?;
     if all_docs_match {
+      // Every document has a point and the range covers all indexed values.
       Ok(Some(
         ScorerSupplierImpl::new(self.base.score(), self.score_mode, max_doc).into(),
       ))
@@ -661,6 +668,7 @@ pub(crate) fn matches<C: ByteArrayComparator>(
   }
   Ok(true)
 }
+/// Creates a visitor that clears documents outside the requested range.
 fn get_inverse_intersect_visitor<'a, C: ByteArrayComparator>(
   result: &'a mut FixedBitSet,
   cost: i64,
@@ -1062,6 +1070,8 @@ impl<'a, C: ByteArrayComparator> IntersectVisitorImpl2<'a, C> {
 }
 impl<C: ByteArrayComparator> IntersectVisitor for IntersectVisitorImpl2<'_, C> {
   fn visit(&mut self, doc_id: i32) -> Result<()> {
+    // Counting crossing leaves requires packed values. A bare document ID cannot determine
+    // membership.
     Err(LuceneError::unsupported_operation(format!(
       "This IntersectVisitor does not perform any actions on a docID={} node being visited",
       doc_id

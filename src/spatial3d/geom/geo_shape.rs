@@ -25,6 +25,8 @@ use std::borrow::Cow;
 ///
 /// A [`GeoArea`](super::geo_area::GeoArea) can test the shape's edge samples
 /// for membership and check whether its own boundary planes meet the shape.
+///
+/// This API is experimental.
 pub trait GeoShape: GeoBounds {
   /// Returns samples from each distinct section of the shape's outer boundary.
   ///

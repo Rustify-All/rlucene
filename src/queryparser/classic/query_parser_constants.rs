@@ -15,13 +15,17 @@
  * limitations under the License.
  */
 
+/// Identifies the classic grammar's token constants. JavaCC assigns each
+/// regular expression in `QueryParser.jj` a numeric lexical rule ID.
 pub trait QueryParserConstants {}
 
+// Token definitions.
 /// End-of-input token ID.
 pub const EOF: i32 = 0;
 /// Lexical rule ID from `QueryParser.jj`.
 pub const _NUM_CHAR: i32 = 1;
-/// Lexical rule ID from `QueryParser.jj`.
+/// Lexical rule ID for an escape in `QueryParser.jj`. Every character
+/// following a backslash is treated as escaped.
 pub const _ESCAPED_CHAR: i32 = 2;
 /// Lexical rule ID from `QueryParser.jj`.
 pub const _TERM_START_CHAR: i32 = 3;

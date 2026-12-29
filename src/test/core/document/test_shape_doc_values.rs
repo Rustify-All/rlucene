@@ -151,7 +151,8 @@ fn compute_centroid<G: PolygonGeometry>(p: &G) -> Result<G::Point> {
     let cy = G::decode_y(t.c_y);
 
     let signed_area = (0.5 * ((bx - ax) * (cy - ay) - (cx - ax) * (by - ay))).abs();
-    // accumulate midPoints and signed area
+    // Weight each triangle's centroid by its absolute area and accumulate the total area for
+    // normalization.
     num_x_ply += ((ax + bx + cx) / 3.0) * signed_area;
     num_y_ply += ((ay + by + cy) / 3.0) * signed_area;
     total_signed_area += signed_area;

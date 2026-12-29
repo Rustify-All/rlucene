@@ -25,14 +25,28 @@ pub static VECTOR_UTIL: VectorUtil = VectorUtil {
   impl_: DefaultVectorUtilSupport,
 };
 
+/// Operations on numeric arrays, especially vector algebra such as dot products.
+/// [`VECTOR_UTIL`] uses the Rust backend selected at compile time.
+///
+/// The default backend chooses the SIMD width from the target features enabled
+/// at compile time. For floating-point operations it uses
+/// [fused multiply-add](https://en.wikipedia.org/wiki/Fused_multiply%E2%80%93add)
+/// for both scalar and vector calculations when the target enables `fma` or
+/// when targeting AArch64 with NEON outside macOS. Otherwise it uses separate
+/// multiplication and addition. The choice can affect rounding.
 pub struct VectorUtil {
   impl_: DefaultVectorUtilSupport,
 }
 
 impl VectorUtil {
   const EPSILON: f64 = 1e-4f64;
+  // Use 32-bit population counts on AArch64 and 64-bit counts elsewhere.
+  // Lucene chose this split because 64-bit counts failed to vectorize on ARM
+  // but were fastest on x86-64 in its benchmarks (OpenJDK JDK-8336000).
   const XOR_BIT_COUNT_STRIDE_AS_INT: bool = cfg!(target_arch = "aarch64");
 
+  /// Returns the dot product of `a` and `b`.
+  /// Returns an `IllegalArgument` error if their dimensions differ.
   #[inline]
   pub fn dot_product_f32(&self, a: &[f32], b: &[f32]) -> Result<f32> {
     if a.len() != b.len() {
@@ -47,6 +61,8 @@ impl VectorUtil {
     Ok(r)
   }
 
+  /// Returns the cosine similarity of `a` and `b`.
+  /// Returns an `IllegalArgument` error if their dimensions differ.
   #[inline]
   pub fn cosine_f32(&self, a: &[f32], b: &[f32]) -> Result<f32> {
     if a.len() != b.len() {
@@ -61,6 +77,8 @@ impl VectorUtil {
     Ok(r)
   }
 
+  /// Returns the cosine similarity of `a` and `b`, treating bytes as signed.
+  /// Returns an `IllegalArgument` error if their dimensions differ.
   pub fn cosine_u8(&self, a: &[u8], b: &[u8]) -> Result<f32> {
     if a.len() != b.len() {
       return Err(LuceneError::illegal_argument(format!(
@@ -72,6 +90,8 @@ impl VectorUtil {
     Ok(self.impl_.cosine_u8(a, b))
   }
 
+  /// Returns the sum of squared differences of `a` and `b`.
+  /// Returns an `IllegalArgument` error if their dimensions differ.
   #[inline]
   pub fn square_distance_f32(&self, a: &[f32], b: &[f32]) -> Result<f32> {
     if a.len() != b.len() {
@@ -86,6 +106,8 @@ impl VectorUtil {
     Ok(r)
   }
 
+  /// Returns the sum of squared differences of `a` and `b`, treating bytes as signed.
+  /// Returns an `IllegalArgument` error if their dimensions differ.
   #[inline]
   pub fn square_distance_u8(&self, a: &[u8], b: &[u8]) -> Result<i32> {
     if a.len() != b.len() {
@@ -98,6 +120,8 @@ impl VectorUtil {
     Ok(self.impl_.square_distance_u8(a, b))
   }
 
+  /// Normalizes `v` in place to unit length by dividing by its L2 norm.
+  /// Returns an `IllegalArgument` error for a zero vector.
   pub fn l2normalize(v: &mut [f32]) -> Result<()> {
     Self::l2normalize_with(v, true)
   }
@@ -107,6 +131,9 @@ impl VectorUtil {
     (l1norm - 1.0f64).abs() <= Self::EPSILON
   }
 
+  /// Normalizes `v` in place to unit length by dividing by its L2 norm.
+  /// If every component is zero, `throw_on_zero` selects between returning
+  /// an `IllegalArgument` error (`true`) and leaving the vector unchanged (`false`).
   pub fn l2normalize_with(v: &mut [f32], throw_on_zero: bool) -> Result<()> {
     let l1norm = VECTOR_UTIL.impl_.dot_product_f32(v, v) as f64;
     if l1norm == 0.0 {
@@ -129,6 +156,7 @@ impl VectorUtil {
     Ok(())
   }
 
+  /// Adds the components of `v` to the destination vector `u` in place.
   pub fn add(u: &mut [f32], v: &[f32]) -> Result<()> {
     for i in 0..u.len() {
       u[i] += v[i];
@@ -136,6 +164,8 @@ impl VectorUtil {
     Ok(())
   }
 
+  /// Returns the dot product of `a` and `b`, treating bytes as signed.
+  /// Returns an `IllegalArgument` error if their dimensions differ.
   pub fn dot_product_u8(&self, a: &[u8], b: &[u8]) -> Result<i32> {
     if a.len() != b.len() {
       return Err(LuceneError::illegal_argument(format!(
@@ -158,6 +188,19 @@ impl VectorUtil {
     Ok(self.impl_.int4_dot_product(a, false, b, false))
   }
 
+  /// Returns the dot product of two vectors of four-bit values in `0..=15`.
+  /// The first vector, `unpacked`, has even length. The second, `packed`, stores
+  /// two values per byte and has length `(unpacked.len() + 1) / 2`.
+  ///
+  /// For `n = packed.len()`, byte `i` pairs element `i` from the first half
+  /// of the raw vector with element `n + i` from the second half.
+  ///
+  /// ```text
+  /// packed[0]     = (raw[0]     << 4) | raw[n]
+  /// packed[1]     = (raw[1]     << 4) | raw[n + 1]
+  /// ...
+  /// packed[n - 1] = (raw[n - 1] << 4) | raw[2 * n - 1]
+  /// ```
   pub fn int4_dot_product_packed(&self, unpacked: &[u8], packed: &[u8]) -> Result<i32> {
     if packed.len() != ((unpacked.len() + 1) >> 1) {
       return Err(LuceneError::illegal_argument(format!(
@@ -169,6 +212,8 @@ impl VectorUtil {
     Ok(self.impl_.int4_dot_product(unpacked, false, packed, true))
   }
 
+  /// Counts the differing bits in two equal-dimensional byte vectors by
+  /// summing the set bits in their XOR. Signedness does not affect the bit count.
   pub fn xor_bit_count(&self, a: &[u8], b: &[u8]) -> Result<i32> {
     if a.len() != b.len() {
       return Err(LuceneError::illegal_argument(format!(
@@ -184,6 +229,7 @@ impl VectorUtil {
     }
   }
 
+  /// Counts set bits in the XOR four bytes at a time.
   pub(crate) fn xor_bit_count_int(&self, a: &[u8], b: &[u8]) -> i32 {
     let mut distance = 0u32;
     let mut i = 0usize;
@@ -197,6 +243,7 @@ impl VectorUtil {
       i += stride;
     }
 
+    // Count the remaining bytes after the last full word.
     while i < a.len() {
       distance = distance.wrapping_add((a[i] ^ b[i]).count_ones());
       i += 1;
@@ -205,6 +252,7 @@ impl VectorUtil {
     distance as i32
   }
 
+  /// Counts set bits in the XOR eight bytes at a time.
   pub(crate) fn xor_bit_count_long(&self, a: &[u8], b: &[u8]) -> i32 {
     let mut distance = 0u32;
     let mut i = 0usize;
@@ -218,6 +266,7 @@ impl VectorUtil {
       i += stride;
     }
 
+    // Count the remaining bytes after the last full word.
     while i < a.len() {
       distance = distance.wrapping_add((a[i] ^ b[i]).count_ones());
       i += 1;
@@ -226,11 +275,16 @@ impl VectorUtil {
     distance as i32
   }
 
+  /// Returns the dot product of equal-dimensional signed byte vectors `a`
+  /// and `b`, scaled to the score range `[0, 1]`.
   pub fn dot_product_score(&self, a: &[u8], b: &[u8]) -> Result<f32> {
+    // Divide by 2 * 2^14 * len. The largest absolute product of two signed bytes is 2^14.
     let denom = (a.len() as i32).wrapping_mul(1 << 15) as f32;
     Ok(0.5f32 + self.dot_product_u8(a, b)? as f32 / denom)
   }
 
+  /// Scales the raw dot product `vector_dot_product_similarity` to prevent
+  /// negative scores in maximum inner product search.
   pub fn scale_max_inner_product_score(vector_dot_product_similarity: f32) -> f32 {
     if vector_dot_product_similarity < 0.0 {
       return 1.0 / (1.0 + -vector_dot_product_similarity);
@@ -242,11 +296,12 @@ impl VectorUtil {
   ///
   /// # Arguments
   ///
-  /// * `v` - bytes containing a vector
+  /// * `v` — floating-point components to check without changing the input.
   ///
   /// # Errors
   ///
-  /// returns [`LuceneErrorKind::IllegalArgument`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalArgument) if any component of vector is not finite
+  /// Returns [`LuceneErrorKind::IllegalArgument`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalArgument)
+  /// if any component is infinite or NaN.
   #[inline]
   pub fn check_finite(v: &[f32]) -> Result<()> {
     use wide::{bytemuck::cast, u32x16};
@@ -278,6 +333,8 @@ impl VectorUtil {
     Ok(())
   }
 
+  /// Given a sorted prefix `buffer[..to]`, returns the first index in
+  /// `from..to` whose value is at least `target`, or `to` if none exists.
   pub fn find_next_geq(&self, buffer: &[i32], target: i32, from: usize, to: usize) -> usize {
     debug_assert!({
       let mut ok = true;

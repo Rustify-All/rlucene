@@ -142,6 +142,7 @@ fn test_keyword() -> Result<()> {
   assert_analyzes_to6(&mut random, &analyzer, "", &[])
 }
 
+// Use regular expressions as tokenization patterns.
 /// Test a configuration where each character is a term.
 #[test]
 fn test_single_char() -> Result<()> {
@@ -174,6 +175,7 @@ fn test_two_chars() -> Result<()> {
     Some(&[2, 4, 6]),
   )?;
 
+  // Check the final offset from end() when the last term only partially matches.
   let mut stream = analyzer.token_stream("bogus", ReaderEnum::from("fooba"))?;
   assert_token_stream_contents18(
     &mut *stream,
@@ -203,6 +205,7 @@ fn test_three_chars() -> Result<()> {
     Some(&[3, 6]),
   )?;
 
+  // Check the final offset from end() when the last term only partially matches.
   let mut stream = analyzer.token_stream("bogus", ReaderEnum::from("fooba"))?;
   assert_token_stream_contents18(
     &mut *stream,
@@ -397,6 +400,7 @@ fn test_forward_offsets() -> Result<()> {
   Ok(())
 }
 
+/// LUCENE-5153. An analyzer must be allowed to wrap its reader.
 #[test]
 fn test_wrap_reader() -> Result<()> {
   let mut random = random();
@@ -407,12 +411,14 @@ fn test_wrap_reader() -> Result<()> {
   check_one_term(&mut random, &analyzer, "abc", "aabc")
 }
 
+/// LUCENE-5324. Check configurable position and offset gaps directly on
+/// the mock analyzer.
 #[test]
 fn test_change_gaps() -> Result<()> {
   let mut random = random();
   let position_gap = random.random_range(0..1000);
   let offset_gap = random.random_range(0..1000);
-  // TODO IMPORTANT AnalyzerWrapper未实现
+  // TODO: Port AnalyzerWrapper to exercise the wrapper itself.
   let mut analyzer = MockAnalyzer::new(&mut random);
   analyzer.set_position_increment_gap(position_gap);
   analyzer.set_offset_gap(offset_gap);

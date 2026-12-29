@@ -23,7 +23,9 @@ use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::weight::Weight;
 use crate::core::util::error::lucene_error::Result;
 
+/// Experimental collector that handles every leaf with a single implementation.
 pub trait SimpleCollector: Collector + LeafCollector {
+  /// Called before collecting matches from the next leaf.
   fn do_set_next_reader<LR>(&mut self, _context: &LeafReaderContext<LR>) -> Result<()>
   where
     LR: LeafReader,

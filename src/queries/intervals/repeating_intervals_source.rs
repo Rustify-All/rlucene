@@ -22,7 +22,9 @@ use std::fmt::{self, Display, Formatter};
 /// occurrences of the term.
 ///
 /// The generated iterator specializes [`IntervalIterator::width`] to sum the
-/// contributions of the individual occurrences, excluding the gaps between them.
+/// contributions of individual occurrences, excluding the gaps between them.
+/// For a repeated term this counts one position per occurrence. For wider
+/// sub-intervals the iterator follows Lucene 10.1's `start - end + 1` formula.
 #[derive(Clone)]
 pub struct RepeatingIntervalsSource {
   input: Box<IntervalsSourceEnum>,

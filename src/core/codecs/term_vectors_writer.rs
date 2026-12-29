@@ -38,6 +38,7 @@ use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::iterator::IteratorExt;
 
+/// Tracks one source segment and its document map while merging term vectors.
 struct TermVectorsMergeSub<DM> {
   reader_index: usize,
   max_doc: i32,
@@ -46,6 +47,7 @@ struct TermVectorsMergeSub<DM> {
 }
 
 impl<DM> TermVectorsMergeSub<DM> {
+  /// Initializes the segment cursor before the first document.
   fn new(doc_map: SharedDocMap<DM>, reader_index: usize, max_doc: i32) -> Self {
     Self {
       reader_index,
@@ -76,12 +78,23 @@ where
   }
 }
 
+/// Experimental codec API for writing term vectors.
+///
+/// For each document, call [`Self::start_document`], then write its fields,
+/// terms and occurrences in that order. Finish each term, field and document
+/// before starting the next one. Once all documents have been written, call
+/// [`Self::finish`] to verify the counts, then [`Closeable::close`].
 pub trait TermVectorsWriter: Accountable + Closeable {
+  /// Starts a document followed by `num_vector_fields` calls to [`Self::start_field`].
+  /// When term vectors are enabled, call this even for a document without
+  /// vector fields, passing zero in that case.
   fn start_document(&mut self, num_vector_fields: i32) -> Result<()>;
 
   fn finish_document(&mut self) -> Result<()> {
     Ok(())
   }
+  /// Begins a field with `num_terms` calls to [`Self::start_term`]. The flags
+  /// specify whether positions, offsets and payloads are stored.
   fn start_field(
     &mut self,
     field_info: &FieldInfo,
@@ -95,12 +108,15 @@ pub trait TermVectorsWriter: Accountable + Closeable {
     Ok(())
   }
 
+  /// Begins a term with frequency `freq`. When positions or offsets are
+  /// enabled, call [`Self::add_position`] once per occurrence, `freq` times.
   fn start_term(&mut self, term: &BytesRef<&[u8]>, freq: i32) -> Result<()>;
 
   fn finish_term(&mut self) -> Result<()> {
     Ok(())
   }
 
+  /// Writes one occurrence with its position, offsets and optional payload.
   fn add_position(
     &mut self,
     position: i32,
@@ -109,11 +125,9 @@ pub trait TermVectorsWriter: Accountable + Closeable {
     payload: Option<&BytesRef<&[u8]>>,
   ) -> Result<()>;
 
-  /// Called before [`Closeable::close`], passing in the number of documents
-  /// that were written. Note that this is intentionally redundant (equivalent
-  /// to the number of calls to [`Self::start_document`]), but a codec should
-  /// check that this is the case to detect the JRE bug described in
-  /// LUCENE-1282.
+  /// Verifies the document count before [`Closeable::close`]. The count
+  /// is intentionally redundant. Check it against the number of calls to
+  /// [`Self::start_document`] to catch lost documents (LUCENE-1282).
   fn finish(&mut self, num_docs: i32) -> Result<()>;
 
   /// Called by [`IndexWriter`](crate::core::index::index_writer::IndexWriter) when writing new segments.
@@ -121,11 +135,9 @@ pub trait TermVectorsWriter: Accountable + Closeable {
   /// This is an expert API that allows the codec to consume positions and
   /// offsets directly from the indexer.
   ///
-  /// The default implementation calls [`Self::add_position`], but
-  /// implementations can override this if they want to efficiently write all
-  /// the positions, then all the offsets, for example.
-  ///
-  /// NOTE: This API is extremely expert and subject to change or removal!!!
+  /// The default implementation calls [`Self::add_position`]. A codec can
+  /// supply its own implementation to write all positions first and then
+  /// all offsets. This internal API may change or be removed.
   fn add_prox<DI, DI2>(
     &mut self,
     num_prox: usize,
@@ -142,8 +154,8 @@ pub trait TermVectorsWriter: Accountable + Closeable {
   /// implementation skips over deleted documents, and uses
   /// [`Self::start_document`], [`Self::start_field`], [`Self::start_term`],
   /// [`Self::add_position`], and [`Self::finish`], returning the number of
-  /// documents that were written. Implementations can override this method for
-  /// more sophisticated merging (bulk-byte copying, etc).
+  /// documents that were written. A codec can specialize merging, for example
+  /// by copying blocks of bytes directly.
   fn merge<D, CR>(&mut self, merge_state: &mut MergeState<D, CR>) -> Result<i32>
   where
     CR: CodecReader,
@@ -170,7 +182,8 @@ pub trait TermVectorsWriter: Accountable + Closeable {
 
     let mut num_fields = vectors.size()?;
     if num_fields == -1 {
-      // count manually
+      // Count manually when the field count is unknown. Could Fields::size
+      // eventually require an exact count?
       num_fields = 0;
       let mut it = vectors.iterator()?;
       while it.has_next()? {
@@ -223,8 +236,7 @@ pub trait TermVectorsWriter: Accountable + Closeable {
       if num_terms == -1 {
         num_terms = 0;
         let mut terms_enum = terms.iterator()?;
-        // count manually because `Terms::size` is optional.
-        // function
+        // Count manually because supplying a term count is optional.
         while terms_enum.next()?.is_some() {
           num_terms += 1;
         }
@@ -311,6 +323,7 @@ impl TermVectorsWriterDefaults {
         position += (code as u32 >> 1) as i32;
 
         if code & 1 != 0 {
+          // The low bit signals a payload for this position.
           let payload_len = pos_input.read_vint()? as usize;
           if payload_len > ArrayUtil::MAX_ARRAY_LENGTH {
             ArrayUtil::oversize(payload_len, 1)?;

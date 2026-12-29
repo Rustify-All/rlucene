@@ -106,6 +106,7 @@ impl CollectorManager for MyTopDocsCollectorMananger {
   }
 }
 
+// Keep MAX_SCORE in sync with the largest entry in this table.
 pub const SCORES: [f32; 30] = [
   0.7767749, 1.7839992, 8.9925785, 7.9608946, 0.07948637, 2.6356435, 7.4950366, 7.1490803,
   8.108544, 4.961808, 2.2423935, 7.285586, 4.6699767, 2.9655676, 6.953706, 5.383931, 6.9916306,
@@ -185,6 +186,7 @@ impl Collector for MyTopDocsCollector {
   }
 
   fn score_mode(&self) -> ScoreMode {
+    // The collector supplies its own test scores and never needs the scorer's score.
     CompleteNoScores
   }
 }
@@ -229,6 +231,7 @@ where
 {
   let mut random = random();
   let writer = RandomIndexWriter::new(&mut random, dir)?;
+  // Use one empty document per test score. MatchAllDocsQuery needs no indexed content.
   for _ in 0..30 {
     let _ = writer.add_document(&mut random, Document::new())?;
   }
@@ -394,6 +397,7 @@ fn test_illegal_arguments() -> Result<()> {
 
   Ok(())
 }
+// Check that extracting the top docs returns scores in non-increasing order.
 #[test]
 fn test_results_order() -> Result<()> {
   let mut random = random();
@@ -492,6 +496,7 @@ fn test_set_min_competitive_score() -> Result<()> {
   leaf_collector.collect(2, &mut scorer)?;
   assert_eq!(scorer.min_competitive_score, Some(2.0f32.next_up()));
 
+  // A noncompetitive hit must not trigger a minimum score update.
   scorer.score = 0.5;
   scorer.min_competitive_score = None;
   leaf_collector.collect(3, &mut scorer)?;
@@ -702,6 +707,7 @@ fn test_concurrent_min_score() -> Result<()> {
     collector2.min_score_acc.as_ref().unwrap()
   ));
   let min_value_checker = collector.min_score_acc.clone().unwrap();
+  // Force a check of the shared minimum score on every collection.
   assert_eq!(min_value_checker.mod_interval, 0);
 
   let mut scorer = Score::new();
@@ -887,6 +893,7 @@ fn test_realistic_concurrent_minimum_score() -> Result<()> {
   }
   assert!(term_count > 0);
 
+  // Sample about ten search terms on average.
   let chance = 10.0 / term_count as f64;
   let mut terms_enum = terms.iterator()?;
   while let Some(term) = terms_enum.next()? {

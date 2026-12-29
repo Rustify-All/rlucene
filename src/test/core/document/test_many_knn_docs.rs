@@ -47,15 +47,15 @@ mod monster {
   #[ignore = "monster"]
   fn test_large_segment() -> Result<()> {
     let mut iwc = IndexWriterConfig::new()?;
-    // ConfigurableMCodec(128) to make sure to use the ConfigurableMCodec instead
-    // of a random one.
+    // Pin the HNSW format to 128 maximum connections and the default beam width so random codec
+    // selection cannot change the graph parameters.
     iwc.set_codec(TestUtil::always_knn_vectors_format(
       Lucene99HnswVectorsFormat::with_graph_para(128, DEFAULT_BEAM_WIDTH)?,
     ));
     iwc.set_ram_buffer_size_mb(64.0); // Use a 64MB buffer to create larger initial segments.
     let mut mp = TieredMergePolicy::new();
-    mp.set_max_merge_at_once(256)?; // Avoid intermediate merges (waste of time with HNSW?).
-    mp.set_segments_per_tier(256.0)?; // Only merge once at the end when we ask.
+    mp.set_max_merge_at_once(256)?; // Allow up to 256 segments per merge.
+    mp.set_segments_per_tier(256.0)?; // Defer graph rebuilds until the final merge if possible.
     iwc.set_merge_policy(mp);
     let field_name = "field";
     let similarity_function = VectorSimilarityFunction::DotProduct;

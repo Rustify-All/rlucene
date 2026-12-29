@@ -124,6 +124,9 @@ where
   }
 }
 
+/// Shared tests focused on the doc values format. They aim to catch format
+/// defects in isolation. If a format passes here but fails elsewhere because of
+/// its doc values implementation, extend this suite to cover that case.
 pub trait LegacyBaseDocValuesFormatTestCase:
   BaseIndexFileFormatTestCase<Defaults = LegacyBaseDocValuesFormatTestCaseDefaults>
 {
@@ -153,6 +156,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.add_document(random, doc)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let isearcher = new_searcher_with_reader(ireader)?;
@@ -167,6 +171,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let hits = isearcher.search(query, 1)?;
     assert_eq!(1, hits.total_hits.value());
 
+    // Check the values associated with each hit.
     for score_doc in &hits.score_docs {
       let hit_doc = stored_fields.document(score_doc.doc)?;
       assert_eq!(text.as_str(), hit_doc.get("fieldname")?.unwrap().as_ref());
@@ -207,6 +212,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.add_document(random, doc)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let isearcher = new_searcher_with_reader(ireader)?;
@@ -221,6 +227,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let hits = isearcher.search(query, 1)?;
     assert_eq!(1, hits.total_hits.value());
 
+    // Check the values associated with each hit.
     for score_doc in &hits.score_docs {
       let doc_id = score_doc.doc;
       let hit_doc = stored_fields.document(doc_id)?;
@@ -263,6 +270,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.add_document(random, doc)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let isearcher = new_searcher_with_reader(ireader)?;
@@ -277,6 +285,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let hits = isearcher.search(query, 1)?;
     assert_eq!(1, hits.total_hits.value());
 
+    // Check the values associated with each hit.
     for score_doc in &hits.score_docs {
       let doc_id = score_doc.doc;
       let hit_doc = stored_fields.document(doc_id)?;
@@ -329,6 +338,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.add_document(random, doc)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let isearcher = new_searcher_with_reader(ireader)?;
@@ -343,6 +353,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let hits = isearcher.search(query, 1)?;
     assert_eq!(1, hits.total_hits.value());
 
+    // Check the values associated with each hit.
     for score_doc in &hits.score_docs {
       let hit_doc_id = score_doc.doc;
       let hit_doc = stored_fields.document(hit_doc_id)?;
@@ -380,12 +391,14 @@ pub trait LegacyBaseDocValuesFormatTestCase:
 
     let mut written_values: HashMap<i32, BytesRef<Vec<u8>>> = HashMap::new();
 
+    // A small byte alphabet gives the compressor repetitive input.
     let vocab_range = 1 + random.random_range(0..(u8::MAX as usize - 1));
 
     let mut field_to_type = HashMap::new();
     for i in 0..num_docs {
       let mut doc = Document::new();
 
+      // Vary the length and draw every byte from that alphabet.
       let mut value = vec![0u8; 500 + random.random_range(0..1024)];
       for b in &mut value {
         *b = random.random_range(0..vocab_range) as u8;
@@ -407,6 +420,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.force_merge(random, 1)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let isearcher = new_searcher_with_reader(ireader)?;
@@ -418,6 +432,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
       let hits = isearcher.search(query, 1)?;
       assert_eq!(1, hits.total_hits.value());
 
+      // Check the values associated with each hit.
       let hit_doc_id = hits.score_docs[0].doc;
       let hit_doc = stored_fields.document(hit_doc_id)?;
       assert_eq!(id.as_str(), hit_doc.get("id")?.unwrap().as_ref());
@@ -464,6 +479,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.add_document(random, doc)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let isearcher = new_searcher_with_reader(ireader)?;
@@ -478,6 +494,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let hits = isearcher.search(query, 1)?;
     assert_eq!(1, hits.total_hits.value());
 
+    // Check the values associated with each hit.
     for score_doc in &hits.score_docs {
       let doc_id = score_doc.doc;
       let hit_doc = stored_fields.document(doc_id)?;
@@ -534,6 +551,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.add_document(random, doc)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let isearcher = new_searcher_with_reader(ireader)?;
@@ -547,6 +565,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let mut stored_fields = isearcher.stored_fields()?;
     assert_eq!(1, hits.total_hits.value());
 
+    // Check the values associated with each hit.
     for score_doc in &hits.score_docs {
       let doc_id = score_doc.doc;
       let hit_doc = stored_fields.document(doc_id)?;
@@ -611,6 +630,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.add_document(random, doc)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let isearcher = new_searcher_with_reader(ireader)?;
@@ -624,6 +644,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let hits = isearcher.search(query, 1)?;
     assert_eq!(1, hits.total_hits.value());
 
+    // Check the values associated with each hit.
     for score_doc in &hits.score_docs {
       let doc_id = score_doc.doc;
       let hit_doc = stored_fields.document(doc_id)?;
@@ -675,6 +696,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.force_merge(random, 1)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let top_reader_context = (&ireader).get_context()?;
@@ -725,6 +747,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.force_merge(random, 1)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let top_reader_context = (&ireader).get_context()?;
@@ -768,6 +791,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.force_merge(random, 1)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let top_reader_context = (&ireader).get_context()?;
@@ -802,6 +826,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.force_merge(random, 1)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let top_reader_context = (&ireader).get_context()?;
@@ -846,6 +871,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.add_document(random, doc)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let isearcher = new_searcher_with_reader(ireader)?;
@@ -859,6 +885,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let hits = isearcher.search(query, 1)?;
     assert_eq!(1, hits.total_hits.value());
 
+    // Check the values associated with each hit.
     for score_doc in &hits.score_docs {
       let hit_doc_id = score_doc.doc;
       let hit_doc = stored_fields.document(hit_doc_id)?;
@@ -919,6 +946,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.force_merge(random, 1)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let top_reader_context = (&ireader).get_context()?;
@@ -1018,6 +1046,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.add_document(random, doc)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let isearcher = new_searcher_with_reader(ireader)?;
@@ -1029,6 +1058,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let query = TermQuery::new(Term::from_text("fieldname", "text"));
     let hits = isearcher.search(query, 1)?;
     assert_eq!(1, hits.total_hits.value());
+    // Check the values associated with each hit.
     let mut stored_fields = isearcher.stored_fields()?;
     for score_doc in &hits.score_docs {
       let doc_id = score_doc.doc;
@@ -1076,6 +1106,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.force_merge(random, 1)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let top_reader_context = (&ireader).get_context()?;
@@ -1127,6 +1158,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.force_merge(random, 1)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let top_reader_context = (&ireader).get_context()?;
@@ -1190,6 +1222,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.force_merge(random, 1)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let top_reader_context = (&ireader).get_context()?;
@@ -1197,6 +1230,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let leaves = top_reader_context.leaves()?;
     let leaf = leaves[0].reader();
     let mut dv = leaf.get_sorted_doc_values("dv")?.unwrap();
+    // The two distinct values must have separate ordinals after merging.
     assert_eq!(2, dv.get_value_count()?);
     assert_eq!(0, dv.next_doc()?);
     let ord = dv.ord_value()?;
@@ -1302,6 +1336,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.add_document(random, doc)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let top_reader_context = (&ireader).get_context()?;
@@ -1333,9 +1368,11 @@ pub trait LegacyBaseDocValuesFormatTestCase:
       new_bytes_ref_from_string(random, "hello world 2")?,
     ));
     iwriter.add_document(random, doc)?;
+    // Leave DocValues missing on the second document.
     iwriter.add_document(random, Document::new())?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let top_reader_context = (&ireader).get_context()?;
@@ -1396,6 +1433,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
 
     let mut terms_enum = dv.terms_enum()?;
 
+    // Enumerate the dictionary in order.
     assert_eq!("beer", terms_enum.next()?.unwrap().utf8_to_string()?);
     assert_eq!(0, terms_enum.ord()?);
     assert_eq!("hello", terms_enum.next()?.unwrap().utf8_to_string()?);
@@ -1403,6 +1441,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     assert_eq!("world", terms_enum.next()?.unwrap().utf8_to_string()?);
     assert_eq!(2, terms_enum.ord()?);
 
+    // Check the first term at or above each target.
     assert_eq!(
       SeekStatus::NotFound,
       terms_enum.seek_ceil(&new_bytes_ref_from_string::<_, Vec<u8>>(random, "ha!")?)?
@@ -1425,6 +1464,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     );
     assert_eq!(0, terms_enum.ord()?);
 
+    // Seek directly to an existing term.
     assert!(terms_enum.seek_exact(&new_bytes_ref_from_string::<_, Vec<u8>>(random, "beer")?)?);
     assert_eq!("beer", terms_enum.term()?.utf8_to_string()?);
     assert_eq!(0, terms_enum.ord()?);
@@ -1436,6 +1476,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     assert_eq!(2, terms_enum.ord()?);
     assert!(!terms_enum.seek_exact(&new_bytes_ref_from_string::<_, Vec<u8>>(random, "bogus")?)?);
 
+    // Seek by ordinal and check the corresponding term.
     terms_enum.seek_exact_with_ord(0)?;
     assert_eq!("beer", terms_enum.term()?.utf8_to_string()?);
     assert_eq!(0, terms_enum.ord()?);
@@ -1498,6 +1539,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.force_merge(random, 1)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let top_reader_context = (&ireader).get_context()?;
@@ -1541,6 +1583,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.force_merge(random, 1)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let top_reader_context = (&ireader).get_context()?;
@@ -1573,6 +1616,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.add_document(random, doc)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let top_reader_context = (&ireader).get_context()?;
@@ -1603,6 +1647,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.add_document(random, doc)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let top_reader_context = (&ireader).get_context()?;
@@ -1636,6 +1681,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.add_document(random, doc)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let top_reader_context = (&ireader).get_context()?;
@@ -1666,6 +1712,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwriter.add_document(random, doc)?;
     iwriter.close(random)?;
 
+    // Open the committed index for read-only checks.
     let ireader =
       self.maybe_wrap_with_merging_reader(directory_reader::open(directory.clone())?)?;
     let top_reader_context = (&ireader).get_context()?;
@@ -1680,6 +1727,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     Ok(())
   }
 
+  // Basic example of reading DocValues.
   fn test_doc_values_simple<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1822,6 +1870,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
 
     let searcher = new_searcher_with_reader(reader)?;
     for (id, expected) in &doc_to_string {
+      // Look up the document by its primary key.
       let hits = searcher.search(TermQuery::new(Term::from_text("id", id)), 2)?;
       assert_eq!(1, hits.total_hits.value());
       let doc_id = hits.score_docs[0].doc;
@@ -1866,10 +1915,13 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let analyzer = MockAnalyzer::new(random);
     let conf = new_index_writer_config_with_analyzer(random, analyzer)?;
     let writer = RandomIndexWriter::with_config(random, dir.clone(), conf);
+    // Go beyond 256 documents to exercise layouts other than those optimized for small value
+    // counts.
     let num_docs = at_least(random, (min_docs as f64 * 1.172) as i32);
     assert!(num_docs > 256);
     let mut field_to_type = HashMap::new();
 
+    // Index a reference stored field alongside the DocValues being tested.
     for i in 0..num_docs {
       if random.random::<f64>() > density {
         writer.add_document(random, Document::new())?;
@@ -1893,18 +1945,22 @@ pub trait LegacyBaseDocValuesFormatTestCase:
       }
     }
 
+    // Delete a random subset before checking the remaining values.
     let num_deletions = random.random_range(0..=(num_docs / 10).max(0));
     for _ in 0..num_deletions {
       let id = random.random_range(0..num_docs);
       writer.delete_documents_with_terms(random, vec![Term::from_text("id", id.to_string())])?;
     }
 
+    // Limit the segment count to exercise larger segments even when min_docs exceeds 256.
     writer.force_merge(random, (num_docs / std::cmp::max(256, min_docs)).max(1))?;
     writer.close(random)?;
 
+    // Compare the DocValues with the stored reference values.
     self.assert_dv_iterate(dir.clone())
   }
 
+  // Check DocValues against stored fields one document at a time.
   fn assert_dv_iterate<D>(&self, dir: Arc<D>) -> Result<()>
   where
     D: Directory + 'static,
@@ -1960,6 +2016,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
       let mut doc_values = match reader.get_sorted_numeric_doc_values(dv_field)? {
         Some(values) => values,
         None => {
+          // If the iterator has no values, no document should have the corresponding stored field.
           for doc in 0..max_doc {
             assert!(
               stored_fields
@@ -2001,6 +2058,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
         }
       }
 
+      // Probe exact document IDs, including documents without a value.
       let iters = 1 + random.random_range(0..3);
       for _ in 0..iters {
         let mut doc_values = reader.get_sorted_numeric_doc_values(dv_field)?.unwrap();
@@ -2026,15 +2084,18 @@ pub trait LegacyBaseDocValuesFormatTestCase:
             assert!(stored_values.is_empty());
           }
 
+          // Skip a random number of documents before the next probe.
           doc += 1 + random.random_range(0..5);
         }
       }
 
+      // Use advance to find the next document with a value at or beyond each target.
       for _ in 0..iters {
         let mut doc_values = reader.get_sorted_numeric_doc_values(dv_field)?.unwrap();
         let mut doc = random.random_range(0..max_doc);
         while doc != NO_MORE_DOCS {
           let next_doc = doc_values.advance(doc)?;
+          // No document skipped by the iterator may have a stored value.
           for d in doc..if next_doc == NO_MORE_DOCS {
             max_doc
           } else {
@@ -2064,6 +2125,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
               }
             }
 
+            // Skip a random number of documents before the next probe.
             let step = 1 + random.random_range(0..5);
             doc = if next_doc >= max_doc - step {
               NO_MORE_DOCS
@@ -2093,7 +2155,10 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let analyzer = MockAnalyzer::new(random);
     let conf = new_index_writer_config_with_analyzer(random, analyzer)?;
     let writer = RandomIndexWriter::with_config(random, dir.clone(), conf);
+    // Index a reference stored field alongside the DocValues being tested.
     let num_docs = at_least(random, 300);
+    // Go beyond 256 documents to exercise layouts other than those optimized for small value
+    // counts.
     assert!(num_docs > 256);
     let mut field_to_type = HashMap::new();
 
@@ -2126,6 +2191,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
       }
     }
 
+    // Delete a random subset before checking the remaining values.
     let num_deletions = random.random_range(0..=(num_docs / 10).max(0));
     for _ in 0..num_deletions {
       let id = random.random_range(0..num_docs);
@@ -2139,6 +2205,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
       self.compare_stored_field_with_sorted_numerics_dv(random, &reader, "stored", "dv")?;
     }
 
+    // Limit the segment count to exercise segments with more than 256 documents.
     writer.force_merge(random, (num_docs / 256).max(1))?;
     writer.commit(random)?;
 
@@ -2294,6 +2361,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let mut field_to_type = HashMap::new();
 
     let mut doc = Document::new();
+    // Index a reference stored field alongside the DocValues being tested.
     for i in 0..num_docs {
       if random.random::<f64>() > density {
         writer.add_document(random, Document::new())?;
@@ -2322,12 +2390,14 @@ pub trait LegacyBaseDocValuesFormatTestCase:
       }
     }
 
+    // Delete a random subset before checking the remaining values.
     let num_deletions = random.random_range(0..=(num_docs / 10).max(0));
     for _ in 0..num_deletions {
       let id = random.random_range(0..num_docs);
       writer.delete_documents_with_terms(random, vec![Term::from_text("id", id.to_string())])?;
     }
 
+    // Compare the DocValues with the stored reference values.
     let reader = writer.get_reader(random)?;
     TestUtil::check_reader(&reader)?;
     let context = (&reader).get_context()?;
@@ -2355,6 +2425,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     }
 
     reader.close()?;
+    // Repeat the comparison after merging into a single segment.
     writer.force_merge(random, 1)?;
 
     let reader = writer.get_reader(random)?;
@@ -2476,6 +2547,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let writer = RandomIndexWriter::with_config(random, dir.clone(), conf);
     let mut field_to_type = HashMap::new();
 
+    // Index a reference stored field alongside the DocValues being tested.
     for i in 0..num_docs {
       if random.random::<f64>() > density {
         writer.add_document(random, Document::new())?;
@@ -2504,12 +2576,14 @@ pub trait LegacyBaseDocValuesFormatTestCase:
       }
     }
 
+    // Delete a random subset before checking the remaining values.
     let num_deletions = random.random_range(0..=(num_docs / 10).max(0));
     for _ in 0..num_deletions {
       let id = random.random_range(0..num_docs);
       writer.delete_documents_with_terms(random, vec![Term::from_text("id", id.to_string())])?;
     }
 
+    // Compare the DocValues with the stored reference values.
     let reader = writer.get_reader(random)?;
     TestUtil::check_reader(&reader)?;
     let context = (&reader).get_context()?;
@@ -2538,6 +2612,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     }
 
     reader.close()?;
+    // Repeat the comparison after merging into a single segment.
     writer.force_merge(random, 1)?;
 
     let reader = writer.get_reader(random)?;
@@ -3149,6 +3224,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     assert_eq!(3, dv.get_value_count()?);
     let mut terms_enum = dv.terms_enum()?;
 
+    // Enumerate the dictionary in order.
     assert_eq!("beer", terms_enum.next()?.unwrap().utf8_to_string()?);
     assert_eq!(0, terms_enum.ord()?);
     assert_eq!("hello", terms_enum.next()?.unwrap().utf8_to_string()?);
@@ -3156,6 +3232,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     assert_eq!("world", terms_enum.next()?.unwrap().utf8_to_string()?);
     assert_eq!(2, terms_enum.ord()?);
 
+    // Check the first term at or above each target.
     assert_eq!(
       SeekStatus::NotFound,
       terms_enum.seek_ceil(&new_bytes_ref_from_string::<_, Vec<u8>>(random, "ha!")?)?
@@ -3173,6 +3250,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
       terms_enum.seek_ceil(&new_bytes_ref_from_string::<_, Vec<u8>>(random, "zzz")?)?
     );
 
+    // Seek directly to an existing term.
     assert!(terms_enum.seek_exact(&new_bytes_ref_from_string::<_, Vec<u8>>(random, "beer")?)?);
     assert_eq!("beer", terms_enum.term()?.utf8_to_string()?);
     assert_eq!(0, terms_enum.ord()?);
@@ -3184,6 +3262,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     assert_eq!(2, terms_enum.ord()?);
     assert!(!terms_enum.seek_exact(&new_bytes_ref_from_string::<_, Vec<u8>>(random, "bogus")?)?);
 
+    // Seek by ordinal and check the corresponding term.
     terms_enum.seek_exact_with_ord(0)?;
     assert_eq!("beer", terms_enum.term()?.utf8_to_string()?);
     assert_eq!(0, terms_enum.ord()?);
@@ -3238,6 +3317,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
       let mut doc_values = match reader.get_sorted_set_doc_values(dv_field)? {
         Some(values) => values,
         None => {
+          // If the iterator has no values, no document should have the corresponding stored field.
           for doc in 0..max_doc {
             assert!(
               stored_fields
@@ -3250,6 +3330,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
         },
       };
 
+      // Walk the values sequentially before trying random jumps.
       for doc in 0..max_doc {
         let stored_doc = stored_fields.document(doc)?;
         let stored_values = stored_doc.get_values(stored_field)?;
@@ -3280,6 +3361,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
         }
       }
 
+      // Probe exact document IDs, including documents without a value.
       let iters = 1 + random.random_range(0..3);
       for _ in 0..iters {
         let mut doc_values = reader.get_sorted_set_doc_values(dv_field)?.unwrap();
@@ -3307,15 +3389,18 @@ pub trait LegacyBaseDocValuesFormatTestCase:
           } else {
             assert!(stored_values.is_empty());
           }
+          // Skip a random number of documents before the next probe.
           doc += 1 + random.random_range(0..5);
         }
       }
 
+      // Use advance to find the next document with a value at or beyond each target.
       for _ in 0..iters {
         let mut doc_values = reader.get_sorted_set_doc_values(dv_field)?.unwrap();
         let mut doc = random.random_range(0..max_doc);
         while doc != NO_MORE_DOCS {
           let next_doc = doc_values.advance(doc)?;
+          // No document skipped by the iterator may have a stored value.
           for d in doc..if next_doc == NO_MORE_DOCS {
             max_doc
           } else {
@@ -3346,6 +3431,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
                 );
               }
             }
+            // Skip a random number of documents before the next probe.
             let step = 1 + random.random_range(0..5);
             doc = if next_doc >= max_doc - step {
               NO_MORE_DOCS
@@ -3386,6 +3472,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     }
     let unique_values = value_set.into_iter().collect::<Vec<_>>();
 
+    // Index a reference stored field alongside the DocValues being tested.
     let mut field_to_type = HashMap::new();
     for i in 0..num_docs {
       let mut doc = Document::new();
@@ -3397,15 +3484,18 @@ pub trait LegacyBaseDocValuesFormatTestCase:
         &mut field_to_type,
       )?);
       let num_values = TestUtil::next_usize(random, 0, max_values_per_doc);
+      // Use a set to generate distinct strings in sorted order.
       let mut values = BTreeSet::new();
       for _ in 0..num_values {
         values.insert(unique_values.choose(random).unwrap().clone());
       }
 
+      // Preserve this order in the reference stored fields.
       for value in &values {
         doc.add(StoredField::from_string("stored", value)?);
       }
 
+      // Supply the DocValues in arbitrary order so the codec has to sort them.
       let mut unordered = values.into_iter().collect::<Vec<_>>();
       unordered.shuffle(random);
       for value in unordered {
@@ -3421,6 +3511,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
       }
     }
 
+    // Delete a random subset before checking the remaining values.
     let num_deletions = random.random_range(0..=(num_docs / 10).max(0));
     for _ in 0..num_deletions {
       let id = random.random_range(0..num_docs);
@@ -3685,6 +3776,8 @@ pub trait LegacyBaseDocValuesFormatTestCase:
   where
     R: Rng + ?Sized,
   {
+    // The GCD of zero and i64::MIN has magnitude 2^63, which cannot be represented as a positive
+    // i64. Exercise codecs that use GCD compression.
     let num_iterations = at_least(random, 1);
     for _ in 0..num_iterations {
       self.do_test_numerics_vs_stored_fields(random, 1.0, &mut |r| {
@@ -4007,6 +4100,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     assert_eq!(NO_MORE_DOCS, dv.next_doc()?);
     Ok(())
   }
+  /// Compares binary, numeric and sorted doc values with stored fields across threads, with no missing values.
   fn test_threads<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -4016,6 +4110,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let conf = new_index_writer_config_with_analyzer(random, analyzer)?;
     let writer = RandomIndexWriter::with_config(random, dir.clone(), conf);
 
+    // Index a reference stored field alongside the DocValues being tested.
     let num_docs = at_least(random, 300);
     for i in 0..num_docs {
       let mut doc = Document::new();
@@ -4046,6 +4141,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
       }
     }
 
+    // Delete a random subset before checking the remaining values.
     let num_deletions = random.random_range(0..(num_docs / 10).max(1));
     for _ in 0..num_deletions {
       let id = random.random_range(0..num_docs);
@@ -4053,6 +4149,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     }
     writer.close(random)?;
 
+    // Compare the DocValues with the stored reference values.
     let reader =
       Arc::new(self.maybe_wrap_with_merging_reader(directory_reader::open(dir.clone())?)?);
     let num_threads = random.random_range(2..7);
@@ -4112,6 +4209,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     reader.close()?;
     Ok(())
   }
+  /// Compares all doc values types, including missing values, with stored fields across threads.
   #[cfg_attr(not(feature = "nightly"), allow(dead_code))]
   fn test_threads2<R>(&self, random: &mut R) -> Result<()>
   where
@@ -4122,6 +4220,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let conf = new_index_writer_config_with_analyzer(random, analyzer)?;
     let writer = RandomIndexWriter::with_config(random, dir.clone(), conf);
 
+    // Index a reference stored field alongside the DocValues being tested.
     let num_docs = TestUtil::next_int(random, 1025, 2047);
     for i in 0..num_docs {
       let length = TestUtil::next_usize(random, 0, 8);
@@ -4181,6 +4280,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
       }
     }
 
+    // Delete a random subset before checking the remaining values.
     let num_deletions = random.random_range(0..(num_docs / 10).max(1));
     for _ in 0..num_deletions {
       let id = random.random_range(0..num_docs);
@@ -4188,6 +4288,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     }
     writer.close(random)?;
 
+    // Compare the DocValues with the stored reference values.
     let reader =
       Arc::new(self.maybe_wrap_with_merging_reader(directory_reader::open(dir.clone())?)?);
     let num_threads = random.random_range(2..7);
@@ -4332,6 +4433,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     }
     writer.close(random)?;
 
+    // Have multiple threads read from the same reader at once.
     for _ in 0..10 {
       let reader =
         Arc::new(self.maybe_wrap_with_merging_reader(directory_reader::open(dir.clone())?)?);
@@ -4372,6 +4474,8 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     }
     Ok(())
   }
+  // LUCENE-5218 checks an empty value following successively larger power-of-two lengths at page
+  // boundaries.
   fn test_empty_binary_value_on_page_sizes<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -4423,6 +4527,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     writer.add_document(random, doc)?;
     writer.close(random)?;
 
+    // Reopen the index to verify the encoded values.
     let reader = self.maybe_wrap_with_merging_reader(directory_reader::open(directory)?)?;
     let context = (&reader).get_context()?;
     assert_eq!(1, context.leaves()?.len());
@@ -4451,6 +4556,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     writer.add_document(Document::new())?;
     writer.close()?;
 
+    // Reopen the index to verify the encoded values.
     let reader = self.maybe_wrap_with_merging_reader(directory_reader::open(directory)?)?;
     let context = (&reader).get_context()?;
     assert_eq!(1, context.leaves()?.len());
@@ -4523,6 +4629,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     writer.add_document(random, doc)?;
     writer.close(random)?;
 
+    // Reopen the index to verify the encoded values.
     let reader = self.maybe_wrap_with_merging_reader(directory_reader::open(directory)?)?;
     let context = (&reader).get_context()?;
     assert_eq!(1, context.leaves()?.len());
@@ -4550,6 +4657,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     writer.add_document(random, doc)?;
     writer.close(random)?;
 
+    // Reopen the index to verify the encoded values.
     let reader = self.maybe_wrap_with_merging_reader(directory_reader::open(directory)?)?;
     let context = (&reader).get_context()?;
     assert_eq!(1, context.leaves()?.len());
@@ -4580,6 +4688,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     writer.add_document(Document::new())?;
     writer.close()?;
 
+    // Reopen the index to verify the encoded values.
     let reader = self.maybe_wrap_with_merging_reader(directory_reader::open(directory)?)?;
     let context = (&reader).get_context()?;
     assert_eq!(1, context.leaves()?.len());
@@ -4616,6 +4725,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     writer.force_merge_with_wait(1, true)?;
     writer.close()?;
 
+    // Reopen the index to verify the encoded values.
     let reader = self.maybe_wrap_with_merging_reader(directory_reader::open(directory)?)?;
     let context = (&reader).get_context()?;
     assert_eq!(1, context.leaves()?.len());
@@ -4793,6 +4903,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
       return Ok(());
     }
 
+    // Advancing one terms iterator must not alter the current term of the other.
     let mut terms = Vec::new();
     {
       let mut dv = make_dv()?;
@@ -4815,6 +4926,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
 
     {
       let mut dv1 = make_dv()?;
+      // Check the same independence when seeking to a ceiling.
       let mut dv2 = make_dv()?;
       let mut enum1 = dv1.terms_enum()?;
       let mut enum2 = dv2.terms_enum()?;
@@ -4831,6 +4943,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
 
     {
       let mut dv1 = make_dv()?;
+      // Repeat the ceiling seek with an exact match.
       let mut dv2 = make_dv()?;
       let mut enum1 = dv1.terms_enum()?;
       let mut enum2 = dv2.terms_enum()?;
@@ -4843,6 +4956,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
 
     {
       let mut dv1 = make_dv()?;
+      // An exact seek must leave the other iterator's term intact too.
       let mut dv2 = make_dv()?;
       let mut enum1 = dv1.terms_enum()?;
       let mut enum2 = dv2.terms_enum()?;
@@ -4856,6 +4970,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     {
       let mut dv1 = make_dv()?;
       let mut dv2 = make_dv()?;
+      // Finally check independence when seeking by ordinal.
       let mut enum1 = dv1.terms_enum()?;
       let mut enum2 = dv2.terms_enum()?;
       let term2 = enum2.next()?.unwrap().into_owned();
@@ -4867,6 +4982,8 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     Ok(())
   }
 
+  // Repeat the merge that removes every value with more than 1,024 documents to exercise sparse
+  // encoding.
   fn test_sorted_merge_away_all_values_large_segment<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -4919,6 +5036,8 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     Ok(())
   }
 
+  // Repeat the merge that removes every value with more than 1,024 documents to exercise sparse
+  // encoding.
   fn test_sorted_set_merge_away_all_values_large_segment<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -4969,6 +5088,8 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     Ok(())
   }
 
+  // Repeat the merge that removes every value with more than 1,024 documents to exercise sparse
+  // encoding.
   fn test_numeric_merge_away_all_values_large_segment<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -5010,6 +5131,8 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     Ok(())
   }
 
+  // Repeat the merge that removes every value with more than 1,024 documents to exercise sparse
+  // encoding.
   fn test_sorted_numeric_merge_away_all_values_large_segment<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -5051,6 +5174,8 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     Ok(())
   }
 
+  // Repeat the merge that removes every value with more than 1,024 documents to exercise sparse
+  // encoding.
   fn test_binary_merge_away_all_values_large_segment<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -5116,6 +5241,8 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     Self::do_test_random_advance(random, fc)
   }
 
+  /// Exercises sorted-set ordinals requiring many packed bits
+  /// ([LUCENE-10159](https://issues.apache.org/jira/browse/LUCENE-10159)).
   #[cfg_attr(not(feature = "nightly"), allow(dead_code))]
   fn test_high_ords_sorted_set_dv<R>(&self, random: &mut R) -> Result<()>
   where
@@ -5127,6 +5254,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     iwc.set_ram_buffer_size_mb((8 + random.random_range(0..64)) as f64);
     let writer = IndexWriter::new(directory, iwc)?;
 
+    // Include documents with high ordinals in a large index.
     let num_docs = 20_000 + random.random_range(0..10_000);
     for _ in 1..num_docs {
       let num_ords = if random.random_range(0..100) <= 5 {
@@ -5192,6 +5320,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     let mut missing_ids = HashSet::new();
 
     for _ in 0..num_chunks {
+      // Vary the proportion of missing values independently for each chunk.
       let sparse_chance = random.random::<f64>();
       let doc_count = at_least(random, 1000);
       for _ in 0..doc_count {
@@ -5211,6 +5340,7 @@ pub trait LegacyBaseDocValuesFormatTestCase:
       writer.force_merge(random, 1)?;
     }
 
+    // Recover the expected missing documents from stored fields.
     let reader = writer.get_reader(random)?;
     let max_doc = reader.max_doc()?;
     let mut stored_fields = reader.stored_fields()?;
@@ -5241,8 +5371,10 @@ pub trait LegacyBaseDocValuesFormatTestCase:
         } else {
           let current = values.doc_id();
           let range = if random.random_range(0..10) == 7 {
+            // Allow a jump anywhere in the remaining range.
             max_doc - current
           } else {
+            // Keep most jumps short.
             25
           };
           let inc = TestUtil::next_int(random, 1, range);

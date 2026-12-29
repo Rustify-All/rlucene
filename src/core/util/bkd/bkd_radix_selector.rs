@@ -40,13 +40,13 @@ use std::sync::Arc;
 pub struct BKDRadixSelector<const N: usize = 0> {
   // histogram array
   histogram: [usize; 256],
-  // Number of bytes to sort: `config.bytes_per_dim() + INT_BYTES`.
+  // Sort on the selected dimension, then the data-only dimensions and the document ID.
   bytes_sorted: usize,
-  // flag to when we are moving to sort on heap
+  // Maximum number of points available for in-memory sorting across the partitions.
   max_points_sort_in_heap: usize,
   // reusable buffer
   offline_buffer: Vec<u8>,
-  // holder for partition points
+  // Bucket selected at each byte position of the partition key.
   partition_bucket: smallvec::SmallVec<usize, 8>,
   // scratch array to hold temporary data
   scratch: smallvec::SmallVec<u8, 16>,
@@ -107,9 +107,9 @@ impl BKDRadixSelector<0> {
 impl<const N: usize> BKDRadixSelector<N> {
   // size of the histogram
   const HISTOGRAM_SIZE: usize = 256;
-  // size of the online buffer: 8 KB
+  // Round the 8 KiB offline buffer down to a whole number of points.
   const MAX_SIZE_OFFLINE_BUFFER: usize = 1024 * 8;
-  /// Creates a new instance.
+  /// Sets up selection for this point layout and in-memory sorting limit.
   pub fn new_with_bytes<P: Into<Arc<str>>>(
     config: BKDConfig,
     max_points_sort_in_heap: usize,
@@ -172,6 +172,7 @@ impl<const N: usize> BKDRadixSelector<N> {
     D: Directory,
   {
     Self::check_args(from, to, partition_point)?;
+    // Select in place when the points are already in memory.
     if let PointWriterEnum::Heap(heap_writer) = points.writer {
       let partition = self.heap_radix_select(
         heap_writer,
@@ -291,11 +292,13 @@ impl<const N: usize> BKDRadixSelector<N> {
       let point_value = reader.point_value()?;
       let value = point_value.packed_value_doc_id_bytes();
 
+      // Use the first point’s selected dimension as the initial common prefix.
       let mut start = value.offset + offset;
       let mut end = start + self.config.bytes_per_dim;
       let copy_source = &value.bytes[start..end];
       self.scratch[..copy_source.len()].copy_from_slice(copy_source);
 
+      // Append data-only dimensions and the document ID as tie-breakers.
       start = value.offset + self.config.packed_index_bytes_length();
       end = start
         + ((self.config.num_dims - self.config.num_index_dims) * self.config.bytes_per_dim)
@@ -312,6 +315,8 @@ impl<const N: usize> BKDRadixSelector<N> {
           histogram_index = self.get_bucket(offset, common_prefix_position, &point_value);
           self.histogram[histogram_index] += 1;
         }
+        // The prefix has reached its known lower bound. Only the histogram still needs
+        // updating.
         for _ in (i + 1)..to {
           reader.next()?;
           let point_value = reader.point_value()?;
@@ -333,6 +338,8 @@ impl<const N: usize> BKDRadixSelector<N> {
         );
         if j == -1 {
           if common_prefix_position > self.config.bytes_per_dim {
+            // The indexed dimension matched. Continue the comparison in the data
+            // dimensions and document ID.
             let start_tie_break = self.config.packed_index_bytes_length();
             let end_tie_break =
               start_tie_break + common_prefix_position - self.config.bytes_per_dim;
@@ -374,6 +381,8 @@ impl<const N: usize> BKDRadixSelector<N> {
     while reader.next()? {
       let point_value = reader.point_value()?;
       let bucket = self.get_bucket(offset, byte_position, &point_value);
+      // Buckets on either side of the split go straight to their output. Only ties require
+      // another byte or a final count-based split.
       if bucket < self.partition_bucket[byte_position] {
         left.append_point_value(&point_value)?;
       } else if bucket > self.partition_bucket[byte_position] {
@@ -659,6 +668,8 @@ impl<const N: usize> BKDRadixSelector<N> {
       }
       unwrap_caught_result!(body_result)
     }));
+    // The partition writers now hold the points. Close the input reader successfully before
+    // deleting the original file.
     let close_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| reader.close()));
     IOUtils::use_or_suppress_caught_result(result, close_result)?;
     // Delete original file
@@ -842,8 +853,7 @@ impl<const N: usize> BKDRadixSelector<N> {
     D: Directory,
   {
     // As we recurse, we hold two on-heap point writers at any point.
-    // Therefore the max size for these objects is half of the total
-    // points we can have on-heap.
+    // Limit each writer to half the total number of points we can hold in memory.
     if count <= self.max_points_sort_in_heap / 2 {
       let size = count;
       Ok(PointWriterEnum::Heap(HeapPointWriter::<N>::new_with_bytes(
@@ -851,6 +861,7 @@ impl<const N: usize> BKDRadixSelector<N> {
         size,
       )))
     } else {
+      // Use the supplied temporary directory for partitions that exceed the in-memory budget.
       Ok(PointWriterEnum::Offline(OfflinePointWriter::new(
         self.config.clone(),
         temp_dir,

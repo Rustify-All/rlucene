@@ -144,34 +144,49 @@ use std::{
 ///
 /// # Overview
 ///
-/// Use a `MemoryIndex` in place of a RAM-resident directory for prospective
-/// search. Many structured or fuzzy full-text queries can be matched against
-/// each small, transient document as it arrives. Examples include XQuery-based
-/// XML message queues, publish-subscribe systems, news feeds, chat, data
-/// distribution, application-level routers, firewalls and classifiers.
+/// A `MemoryIndex` can replace a RAM-resident [`Directory`](crate::core::store::directory::Directory)
+/// for real-time matching that combines structured and fuzzy full-text search.
+/// Historical search runs occasional queries over large, persistent archives.
+/// Prospective search runs many queries over each small, transient document
+/// as it arrives. Think of a function that takes text and a query and returns
+/// a relevance score, such as `search(text: &str, query: Query) -> Result<f32>`.
+/// Applications include Nux XQuery-based XML message queues, publish-subscribe
+/// systems for blogs and news feeds, chat, data acquisition and distribution,
+/// application-level routers, firewalls and classifiers.
 ///
 /// An index holds at most one document with zero or more named fields.
 /// [`add_field`](Self::add_field) splits and transforms each field's text into
 /// zero or more terms according to the analyzer. An analyzer can split on
-/// whitespace, fold case, remove stop words, stem "fishing" to "fish", or
-/// resolve synonyms. See the [Lucene Analyzer Intro](http://today.java.net/pub/a/today/2003/07/30/LuceneIntro.html).
+/// whitespace, normalize text to lowercase for case-insensitive matching,
+/// remove common stop words such as "he", "in" and "and" that do little to
+/// distinguish documents, or stem "fishing" to "fish". Analyzers can also
+/// resolve synonyms and inflections or consult a thesaurus at indexing time,
+/// query time or both. See the [Lucene Analyzer Intro](http://today.java.net/pub/a/today/2003/07/30/LuceneIntro.html).
 ///
 /// Arbitrary Lucene queries can select fields by name and match their indexed
 /// terms. The original text passed to `add_field` is discarded after analysis.
-/// See [Query Parser Rules](http://today.java.net/pub/a/today/2003/11/07/QueryParserRules.html).
+/// See the [Lucene query syntax](crate::queryparser::classic::query_parser::QueryParser)
+/// and [Query Parser Rules](http://today.java.net/pub/a/today/2003/11/07/QueryParserRules.html).
 ///
 /// For background see Bob Wyman's [Prospective Search](http://bobwyman.pubsub.com/main/2005/05/mary_hodder_poi.html),
-/// Jim Gray's [A Call to Arms](http://www.acmqueue.org/modules.php?name=Content&pa=showpage&pid=293&page=4)
-/// and Tim Bray's [On Search](http://www.tbray.org/ongoing/When/200x/2003/07/30/OnSearchTOC).
+/// Jim Gray's [A Call to Arms – Custom subscriptions](http://www.acmqueue.org/modules.php?name=Content&pa=showpage&pid=293&page=4)
+/// and Tim Bray's [On Search, the Series](http://www.tbray.org/ongoing/When/200x/2003/07/30/OnSearchTOC).
 ///
 /// # Example usage
 ///
-/// With an analyzer and a query parser whose default field is `content`
+/// Use `StandardAnalyzer` for both the fields and the query. The default
+/// query field is `content`.
 ///
-/// ```text
+/// ```rust
+/// use rlucene::core::analysis::standard::standard_analyzer::StandardAnalyzer;
+/// use rlucene::memory::index::memory::memory_index::MemoryIndex;
+/// use rlucene::queryparser::classic::query_parser::QueryParser;
+///
+/// let analyzer = StandardAnalyzer::new();
 /// let mut index = MemoryIndex::new()?;
 /// index.add_field("content", "Readings about Salmons and other select Alaska fishing Manuals", &analyzer)?;
 /// index.add_field("author", "Tales of James", &analyzer)?;
+/// let parser = QueryParser::new("content", analyzer);
 /// let score = index.search(parser.parse("+author:james +salmon~ +fish* manual~")?)?;
 /// if score > 0.0 {
 ///     println!("it's a match");
@@ -179,39 +194,33 @@ use std::{
 ///     println!("no match found");
 /// }
 /// println!("indexData={}", index.to_string_debug()?);
+/// # Ok::<(), rlucene::core::util::error::lucene_error::LuceneError>(())
 /// ```
 ///
-/// # Example XQuery usage
+/// # Matching XML documents
 ///
-/// The Java example finds books by James about salmon fishing manuals,
-/// ordered by relevance.
-///
-/// ```xquery
-/// declare namespace lucene = "java:nux.xom.pool.FullTextUtil";
-/// declare variable $query := "+salmon~ +fish* manual~";
-///
-/// for $book in /books/book[author="James" and lucene:match(abstract, $query) > 0.0]
-/// let $score := lucene:match($book/abstract, $query)
-/// order by $score descending
-/// return $book
-/// ```
+/// To combine structured XML filtering with full-text search, first select
+/// the books matching `/books/book[author="James"]`. Index the text of each
+/// book's abstract separately, search for `+salmon~ +fish* manual~`, and
+/// order the books with positive scores by decreasing relevance. The same
+/// procedure works with any query.
 ///
 /// # Thread safety
 ///
-/// Finish adding fields and call [`freeze`](Self::freeze) before querying
-/// the index concurrently.
+/// While building the index, serialize additions and queries. Finish adding
+/// fields and call [`freeze`](Self::freeze) before querying the index
+/// concurrently.
 ///
 /// # Performance notes
 ///
 /// The single-document data structures plug directly into the Lucene search
-/// framework. Directory overhead is particularly noticeable for small and
-/// medium-sized texts. Indexing a field with N tokens takes O(N) time in the
-/// best case and O(N log N) in the worst case.
+/// framework. Directory overhead in both time and space is particularly
+/// noticeable for small and medium-sized texts. Indexing a field with N tokens
+/// takes O(N) time in the best case and O(N log N) in the worst case.
 ///
-/// Lucene's original Java measurements covered texts from 10 characters to
-/// 10 MB and reported a 10–100× speedup over a RAM-resident directory. A
-/// MacBook Pro running the JDK 1.5.0_06 server VM handled about 500,000 simple
-/// term queries per second. These historical figures describe the Java version.
+/// Performance depends on the text size and query workload. To locate
+/// bottlenecks, sample CPU usage and inspect the call stacks associated
+/// with the most frequent samples.
 pub struct MemoryIndex {
   data: Arc<MemoryData>,
   frozen: bool,
@@ -250,7 +259,8 @@ impl<A: AllocatorI32> SlicedIntBlockPool<A> {
     true
   }
 
-  /// Creates a new int slice and returns its offset within the current block.
+  /// Creates an integer slice of the given size and returns its offset within
+  /// the current block. Add the block offset for use with a [`SliceReader`].
   fn new_slice(&mut self, size: i32) -> Result<i32> {
     let pool = &mut self.pool;
     if pool.int_upto > INT_BLOCK_SIZE - size {
@@ -300,8 +310,9 @@ impl<A: AllocatorI32> SlicedIntBlockPool<A> {
   }
 }
 
-/// Writes multiple integer slices into a pool. The writer and reader borrow the pool
-/// per operation so they can be interleaved without retaining conflicting borrows.
+/// Internal writer for multiple integer slices in a block pool. The writer
+/// and [`SliceReader`] borrow the pool per operation so they can be interleaved
+/// without retaining conflicting borrows.
 pub(crate) struct SliceWriter {
   offset: i32,
 }
@@ -311,6 +322,7 @@ impl SliceWriter {
     Self { offset: 0 }
   }
 
+  /// Resumes writing a slice at its saved offset.
   pub(crate) fn reset(&mut self, slice_offset: i32) {
     self.offset = slice_offset;
   }
@@ -353,7 +365,7 @@ impl SliceWriter {
   }
 }
 
-/// Reads integer slices written by a [`SliceWriter`].
+/// Internal reader for integer slices written by a [`SliceWriter`].
 pub(crate) struct SliceReader {
   upto: i32,
   buffer_upto: usize,
@@ -364,6 +376,7 @@ pub(crate) struct SliceReader {
 }
 
 impl SliceReader {
+  /// Creates a reader. Supply the pool on each call to [`Self::read_int`].
   pub(crate) fn new() -> Self {
     Self {
       upto: 0,
@@ -385,7 +398,7 @@ impl SliceReader {
     self.upto = start_offset & INT_BLOCK_MASK;
 
     let first_size = LEVEL_SIZE_ARRAY[0];
-    // The exclusive end of the last possible slice can wrap a Java int.
+    // The exclusive end of the last possible slice can wrap an i32.
     if start_offset.wrapping_add(first_size) >= end_offset {
       // There is only this one slice to read.
       self.limit = end_offset & INT_BLOCK_MASK;
@@ -401,7 +414,8 @@ impl SliceReader {
     self.upto + self.buffer_offset == self.end
   }
 
-  /// Reads the next int from the current slice.
+  /// Reads and returns the next integer from the current slice.
+  /// Check [`Self::end_of_slice`] before reading.
   pub(crate) fn read_int<A>(&mut self, sliced_int_block_pool: &SlicedIntBlockPool<A>) -> i32 {
     debug_assert!(!self.end_of_slice());
     debug_assert!(self.upto <= self.limit);
@@ -435,6 +449,7 @@ impl SliceReader {
 }
 
 struct MemoryData {
+  /// Maps each field name to the corresponding entry in `infos`.
   // TreeMap<String, Info> uses String.compareTo (UTF-16 code unit order).
   // Only the sort key is encoded. FieldInfo retains the original name.
   fields: BTreeMap<Vec<u16>, usize>,
@@ -454,8 +469,9 @@ impl MemoryIndex {
     Self::with_offsets(false)
   }
 
-  /// Constructs an empty index that can store the start and end character offsets
-  /// of each term for highlighting. Payloads are disabled.
+  /// Constructs an empty index. Set `store_offsets` to record the start and end
+  /// character offsets of each token so the Lucene highlighter can highlight
+  /// matches. To store payloads as well, use [`Self::with_options`].
   pub fn with_offsets(store_offsets: bool) -> Result<Self> {
     Self::with_options(store_offsets, false)
   }
@@ -466,8 +482,10 @@ impl MemoryIndex {
     Self::with_max_reused_bytes(store_offsets, store_payloads, 0)
   }
 
-  /// Limits the bytes retained in the byte and integer pools after [`reset`](Self::reset).
-  /// The limit does not apply to payload storage.
+  /// Advanced constructor with the same `store_offsets` and `store_payloads`
+  /// options as [`Self::with_options`]. After [`reset`](Self::reset), the byte
+  /// and integer pools retain at most `max_reused_bytes` bytes in total.
+  /// Payload storage is independent of this limit.
   pub fn with_max_reused_bytes(
     store_offsets: bool,
     store_payloads: bool,
@@ -534,9 +552,10 @@ impl MemoryData {
 }
 
 impl MemoryIndex {
-  /// Tokenizes the field text and adds the resulting terms to the index.
-  /// Equivalent to adding an indexed, tokenized, unstored field with term
-  /// vectors containing positions and, optionally, offsets.
+  /// Tokenizes `text` with `analyzer` and indexes the resulting terms under
+  /// `field_name`. This is equivalent to adding an indexed, tokenized,
+  /// unstored, non-keyword field with term vectors containing positions
+  /// and, optionally, offsets.
   pub fn add_field<A: Analyzer>(
     &mut self,
     field_name: &str,
@@ -560,7 +579,8 @@ impl MemoryIndex {
     )
   }
 
-  /// Index every field in the supplied document, in iteration order.
+  /// Builds and returns an index by adding each field of `document` in
+  /// iteration order using the supplied `analyzer`.
   pub fn from_document<F: IndexableField, A: Analyzer, D: IntoIterator<Item = F>>(
     document: D,
     analyzer: &A,
@@ -568,8 +588,8 @@ impl MemoryIndex {
     Self::from_document_with_options(document, analyzer, false, false, 0)
   }
 
-  /// Builds an index from the document using the given analyzer. The two flags
-  /// control whether term offsets and payloads are stored at each position.
+  /// Builds an index from `document` using `analyzer`. At each position,
+  /// `store_offsets` enables term offsets and `store_payloads` enables payloads.
   pub fn from_document_with_offsets_and_payloads<
     F: IndexableField,
     A: Analyzer,
@@ -583,8 +603,10 @@ impl MemoryIndex {
     Self::from_document_with_options(document, analyzer, store_offsets, store_payloads, 0)
   }
 
-  /// Builds an index from the document using the given analyzer, offsets and payloads
-  /// settings. The internal pools retain at most `max_reused_bytes` after reset.
+  /// Builds an index from `document` using `analyzer`. Set `store_offsets`
+  /// and `store_payloads` to record term offsets and payloads, respectively.
+  /// After [`Self::reset`], the internal byte and integer pools retain at most
+  /// `max_reused_bytes` bytes in total.
   pub fn from_document_with_options<F: IndexableField, A: Analyzer, D: IntoIterator<Item = F>>(
     document: D,
     analyzer: &A,
@@ -667,8 +689,8 @@ enum DocValuesValue<'a> {
 }
 
 impl MemoryIndex {
-  /// Adds the field using the supplied analyzer. Also stores doc values when
-  /// the field type specifies a doc values type.
+  /// Adds the [`IndexableField`] using `analyzer` for term analysis. Also stores
+  /// doc values when [`IndexableFieldType::doc_values_type`] specifies a type.
   pub fn add_indexable_field<F: IndexableField, A: Analyzer>(
     &mut self,
     mut field: F,
@@ -732,7 +754,8 @@ impl MemoryIndex {
     Ok(())
   }
 
-  /// Equivalent to passing a null analyzer to Lucene's addField.
+  /// Adds a field that needs no text analysis, such as a field supplying
+  /// its own token stream. Returns an error if the field requests analysis.
   pub fn add_indexable_field_without_analyzer<F: IndexableField>(
     &mut self,
     field: F,
@@ -740,9 +763,10 @@ impl MemoryIndex {
     self.add_indexable_field(field, &NoAnalyzer::default())
   }
 
-  /// Indexes and closes the stream. The field is tokenized, indexed and unstored,
-  /// with term vectors. For untokenized keywords use [`keyword_token_stream`](Self::keyword_token_stream)
-  /// or a keyword tokenizer.
+  /// Indexes terms from `stream` under `name`, then closes the stream. This
+  /// is equivalent to adding a tokenized, indexed, unstored field with term
+  /// vectors. To add untokenized keywords, use [`Self::keyword_token_stream`],
+  /// Lucene's `KeywordTokenizer` or a similar utility.
   pub fn add_field_stream<S: TokenStream>(&mut self, name: &str, stream: &mut S) -> Result<()> {
     self.add_field_stream_with_position_gap(name, stream, 0)
   }
@@ -759,8 +783,11 @@ impl MemoryIndex {
     self.add_field_stream_with_gaps(name, stream, position_increment_gap, 1)
   }
 
-  /// Indexes the stream and closes it even on failure. The position and offset
-  /// gaps apply between successive values of the same field.
+  /// Indexes terms from `stream` under `name` as in [`Self::add_field_stream`],
+  /// including support for untokenized keywords. For successive values of the
+  /// same field, add `position_increment_gap` to the position and `offset_gap`
+  /// to the offset. Once field setup succeeds, the stream is closed even if
+  /// token processing fails.
   pub fn add_field_stream_with_gaps<S: TokenStream>(
     &mut self,
     name: &str,
@@ -830,8 +857,7 @@ impl MemoryIndex {
       }
       info.field_info_mut()?.set_doc_values_type(dv)?;
     }
-    // As in Java, adding another value leaves the field's preparation and
-    // any cached norm intact.
+    // Adding another value leaves the field's preparation and cached norm intact.
     Ok((id, data))
   }
 
@@ -944,8 +970,8 @@ impl MemoryIndex {
     let fi = &info.field_info;
     let existing_doc_values_type = *fi.get_doc_values_type();
     if existing_doc_values_type == DocValuesType::None {
-      // First time we add doc values for this field. Lucene 10.1 uses
-      // hasPayloads for both flags in this fallback constructor.
+      // When adding the first doc values, this fallback uses has_payloads()
+      // for both the omit-norms and payload flags.
       info.field_info = Arc::new(FieldInfo::new(
         &fi.name,
         fi.number,
@@ -1148,6 +1174,7 @@ impl TokenStreamVisitor for StoreTerms<'_> {
       let term = att
         .get_bytes_ref()?
         .ok_or_else(|| LuceneError::illegal_argument("missing term attribute"))?;
+      // For debugging, trace each token here with eprintln!("token='{term:?}'").
       let ord = terms.add(term, &mut data.byte_block_pool)?;
       let slice = &mut terms.hash.bytes_start_array;
       let ord = if ord < 0 {
@@ -1189,6 +1216,8 @@ pub type MemoryIndexSearcher =
   IndexSearcher<IndexReaderContextType<MemoryIndexReader>, MemorySimilarity>;
 impl MemoryIndex {
   /// Sets the similarity used for field norms and by subsequently created searchers.
+  /// Supply a custom [`Similarity::compute_norm`] implementation to change
+  /// how norms are calculated.
   pub fn set_similarity<S: Similarity + ?Sized>(&mut self, similarity: Arc<S>) -> Result<()> {
     if self.frozen {
       return Err(LuceneError::illegal_argument(
@@ -1225,6 +1254,7 @@ impl MemoryIndex {
   /// to start a new document while existing readers continue to use the old one.
   pub fn create_searcher(&self) -> Result<MemoryIndexSearcher> {
     let reader = MemoryIndexReader::new(self.data.clone())?;
+    // The searcher retains the reader through its context, keeping it open.
     let mut searcher = IndexSearcher::new_with_executor(
       reader.get_context()?,
       None,
@@ -1246,8 +1276,9 @@ impl MemoryIndex {
     Ok(())
   }
 
-  /// Returns the relevance score for this query. Higher scores indicate a
-  /// better match. A score of zero indicates no match.
+  /// Matches an arbitrary Lucene query against this index and returns its
+  /// relevance score. A miss returns `0.0`. Higher scores indicate better
+  /// matches. The collector does not normalize scores to `[0.0, 1.0]`.
   pub fn search<Q: IntoQuery>(&self, query: Q) -> Result<f32> {
     self
       .create_searcher()?
@@ -1407,6 +1438,7 @@ enum SortedIds {
 
 struct SortedBytesRefHash<B> {
   hash: BytesRefHash<B>,
+  /// Term IDs in ascending order of term text, computed on demand.
   sorted_ids: Option<SortedIds>,
 }
 
@@ -1421,7 +1453,7 @@ impl<B: BytesStartArray> SortedBytesRefHash<B> {
   fn add<BS: ByteSource>(&mut self, bytes: &BytesRef<BS>, pool: &mut ByteBlockPool) -> Result<i32> {
     let sorted_ids = &mut self.sorted_ids;
     self.hash.add_with_rehash(bytes, pool, |ids| {
-      // Java's sorted view keeps the original array when the hash grows.
+      // Preserve the original sorted view when the hash grows.
       if matches!(sorted_ids, Some(SortedIds::Current)) {
         *sorted_ids = Some(SortedIds::BeforeRehash(ids));
       }
@@ -1471,6 +1503,7 @@ struct Info {
   field_info: Arc<FieldInfo>,
   norm: RwLock<Option<i64>>,
   /// Maps each term to its positions. The hash owns the parallel slice array.
+  // Despite its name, this is a hash, distinct from the Terms reader trait.
   terms: RwLock<SortedBytesRefHash<SliceByteStartArray>>,
   /// Number of tokens added to this field.
   num_tokens: i32,
@@ -1547,10 +1580,12 @@ impl Info {
     Ok(())
   }
 
-  /// Sorts hashed terms in ascending order and reuses the result. Many queries
-  /// need no sorted view at all, so defer this work until the first request.
-  /// Even when a sorted view is needed, hashing followed by sorting and binary
-  /// search saves time and space compared with keeping the terms in a tree.
+  /// Sorts hashed terms in ascending order, reusing the hash's storage. Many
+  /// queries need no sorted view at all, so defer this work until the first
+  /// request. Even when a sorted view is needed, hashing followed by sorting
+  /// and binary search saves time and space compared with maintaining an
+  /// ordered map. Such a map would simplify the implementation. More
+  /// sophisticated alternatives include tries (prefix trees).
   fn sort_terms(&self, pool: &ByteBlockPool) -> Result<()> {
     SortedBytesRefHash::sort(&self.terms, pool)
   }
@@ -1632,8 +1667,10 @@ impl Info {
   }
 }
 
-// The anonymous doc values classes share the same one-document iterator.
-// The type parameter holds the value captured by each Java implementation.
+// Supporting types for the single-document index.
+
+// The doc values implementations share the same one-document iterator.
+// Each implementation stores the field's value in T.
 pub struct MemoryDocValuesIterator<T> {
   doc: i32,
   ord: usize,
@@ -1821,6 +1858,7 @@ impl MemoryIndexReader {
       infos.push(info.field_info.clone());
     }
     Ok(Self {
+      // Keep the shared reader machinery to a minimum.
       base: IndexReaderBase::new(),
       fields: MemoryFields::new(data),
       field_infos: Arc::new(FieldInfos::new(infos)?),
@@ -2379,6 +2417,7 @@ impl PostingsEnum for MemoryPostingsEnum {
     let pool = &self.data.sliced_int_block_pool;
     let pos = self.slice_reader.read_int(pool);
     if self.data.store_offsets {
+      // The position has already been read. The next two integers are offsets.
       self.start_offset = self.slice_reader.read_int(pool);
       self.end_offset = self.slice_reader.read_int(pool);
     }
@@ -2394,6 +2433,8 @@ impl PostingsEnum for MemoryPostingsEnum {
     Ok(self.end_offset)
   }
   fn get_payload(&self) -> Result<Option<BytesRefValueEnum<'_>>> {
+    // Payload storage exists only when enabled. Read directly from it
+    // without a separate payload builder for each postings iterator.
     if self.payload_index < 0 {
       return Ok(None);
     }
@@ -2744,8 +2785,7 @@ impl KnnVectorValues for MemoryFloatVectorValues {
 impl FloatVectorValues for MemoryFloatVectorValues {
   type VectorValue<'a> = FloatVectorValue<'a>;
   fn vector_value(&self, ord: usize) -> Result<Self::VectorValue<'_>> {
-    // Java returns null for other ordinals. The Rust trait requires a
-    // vector on success, so report an invalid ordinal through Result.
+    // A single-document index has at most one vector, with ordinal zero.
     if ord != 0 {
       return Err(LuceneError::illegal_argument(
         "vector ordinal out of bounds",
@@ -2832,8 +2872,7 @@ impl KnnVectorValues for MemoryByteVectorValues {
 impl ByteVectorValues for MemoryByteVectorValues {
   type VectorValue<'a> = ByteVectorValue<'a>;
   fn vector_value(&self, ord: usize) -> Result<Self::VectorValue<'_>> {
-    // Java returns null for other ordinals. The Rust trait requires a
-    // vector on success, so report an invalid ordinal through Result.
+    // A single-document index has at most one vector, with ordinal zero.
     if ord != 0 {
       return Err(LuceneError::illegal_argument(
         "vector ordinal out of bounds",

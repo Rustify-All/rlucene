@@ -148,7 +148,7 @@ fn test_missing_field_returns_no_results() -> Result<()> {
 fn test_two_fields_two_formats() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
-  // we don't use RandomIndexWriter because it might add more values than we expect !!!!1
+  // Use IndexWriter directly so the test controls every value sent to the recording formats.
   let mut config = new_index_writer_config(&mut random)?;
   let format1 = WriteRecordingKnnVectorsFormat::new(TestUtil::get_default_knn_vectors_format()?);
   let format2 = WriteRecordingKnnVectorsFormat::new(TestUtil::get_default_knn_vectors_format()?);

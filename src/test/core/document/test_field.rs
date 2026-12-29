@@ -70,6 +70,7 @@ use crate::test_framework::core::analysis::canned_token_stream::CannedTokenStrea
 use crate::test_framework::core::analysis::token;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use std::vec;
+// Check basic field construction and which setters each field accepts.
 #[allow(dead_code)] // for quick search
 struct TestField;
 
@@ -94,6 +95,7 @@ fn test_double_point() -> Result<()> {
       .map_err(LuceneError::kind),
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
+  // A one-dimensional double point accepts a single f64.
   field.set_double_value(6.0)?;
   assert!(matches!(
     (try_set_int_value(&mut field))
@@ -174,6 +176,7 @@ fn test_double_point_2d() -> Result<()> {
       .map_err(LuceneError::kind),
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
+  // Both coordinates must be supplied when updating a two-dimensional double point.
   field.set_double_values([6.0, 7.0])?;
   assert!(matches!(
     (try_set_int_value(&mut field))
@@ -258,6 +261,7 @@ fn test_double_doc_values_field() -> Result<()> {
       .map_err(LuceneError::kind),
     Err(LuceneErrorKind::NotImplemented(_))
   ));
+  // The double doc values field accepts an f64.
   field.set_double_value(6.0)?;
   assert!(matches!(
     (try_set_int_value(&mut field))
@@ -346,6 +350,7 @@ fn test_float_doc_values_field() -> Result<()> {
       .map_err(LuceneError::kind),
     Err(LuceneErrorKind::NotImplemented(_))
   ));
+  // The float doc values field accepts an f32.
   field.set_float_value(6.0)?;
   assert!(matches!(
     (try_set_long_value(&mut field))
@@ -422,6 +427,7 @@ fn test_float_point() -> Result<()> {
       .map_err(LuceneError::kind),
     Err(LuceneErrorKind::NotImplemented(_))
   ));
+  // A one-dimensional float point accepts a single f32.
   field.set_float_value(6.0)?;
   assert!(matches!(
     (try_set_long_value(&mut field))
@@ -505,6 +511,7 @@ fn test_float_point_2d() -> Result<()> {
       .map_err(LuceneError::kind),
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
+  // Both coordinates must be supplied when updating a two-dimensional float point.
   field.set_float_values([6.0, 7.0])?;
   assert!(matches!(
     (try_set_long_value(&mut field))
@@ -583,6 +590,7 @@ fn test_int_point() -> Result<()> {
       .map_err(LuceneError::kind),
     Err(LuceneErrorKind::NotImplemented(_))
   ));
+  // A one-dimensional integer point accepts a single i32.
   field.set_int_value(6)?;
   assert!(matches!(
     (try_set_float_value(&mut field))
@@ -666,6 +674,7 @@ fn test_int_point_2d() -> Result<()> {
       .map_err(LuceneError::kind),
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
+  // Both coordinates must be supplied when updating a two-dimensional integer point.
   field.set_int_values([6, 7])?;
   assert!(matches!(
     (try_set_float_value(&mut field))
@@ -1208,6 +1217,7 @@ fn test_numeric_doc_values_field() -> Result<()> {
       .map_err(LuceneError::kind),
     Err(LuceneErrorKind::NotImplemented(_))
   ));
+  // The numeric doc values field accepts an i64.
   field.set_long_value(6)?;
   assert!(matches!(
     (try_set_reader_value(&mut field))
@@ -1281,6 +1291,7 @@ fn test_long_point() -> Result<()> {
       .map_err(LuceneError::kind),
     Err(LuceneErrorKind::NotImplemented(_))
   ));
+  // A one-dimensional long point accepts a single i64.
   field.set_long_value(6)?;
   assert!(matches!(
     (try_set_reader_value(&mut field))
@@ -1365,6 +1376,7 @@ fn test_long_point_2d() -> Result<()> {
       .map_err(LuceneError::kind),
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
+  // Both coordinates must be supplied when updating a two-dimensional long point.
   field.set_long_values([6, 7])?;
   assert!(matches!(
     (try_set_reader_value(&mut field))
@@ -2497,6 +2509,7 @@ where
 }
 #[test]
 fn test_disabled_field() -> Result<()> {
+  // A default field type neither indexes nor stores the value.
   let ft = FieldType::new();
   let result = Field::from_string("foo", "", ft);
   assert!(matches!(

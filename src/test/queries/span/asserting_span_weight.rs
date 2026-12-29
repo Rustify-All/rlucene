@@ -65,6 +65,8 @@ macro_rules! dispatch_span_weight {
 }
 
 impl<SIM: Similarity> AssertingSpanWeight<SIM> {
+  /// Wraps the span weight `inner` with assertions for `searcher`.
+  /// Propagates I/O errors from constructing the weight.
   pub(crate) fn new<IRC>(
     searcher: &IndexSearcher<IRC, SIM>,
     inner: SpanQueryWeight<SIM>,

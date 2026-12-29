@@ -16,6 +16,9 @@
  */
 use crate::core::util::SharedCounter;
 
+/// Tracks memory shared by the term hashing stages during indexing.
+/// Per-field consumers hash analyzer tokens and maintain separate byte
+/// streams for each term, for example for postings and term vectors.
 pub struct TermsHash {
   pub(crate) bytes_used: SharedCounter,
 }

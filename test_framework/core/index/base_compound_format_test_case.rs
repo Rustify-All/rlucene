@@ -59,9 +59,13 @@ use crate::test_framework::core::util::test_util::TestUtil;
 
 pub struct BaseCompoundFormatTestCaseDefaults;
 
+/// Shared tests focused on the compound file format. They aim to catch format
+/// defects in isolation. If a format passes here but fails elsewhere because of
+/// its compound file implementation, extend this suite to cover that case.
 pub trait BaseCompoundFormatTestCase:
   BaseIndexFileFormatTestCase<Defaults = BaseCompoundFormatTestCaseDefaults>
 {
+  // Check that an empty compound file exposes no entries.
   fn test_empty<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -161,7 +165,7 @@ pub trait BaseCompoundFormatTestCase:
     }
     Ok(())
   }
-  // test that a second call to close() behaves according to Closeable
+  // Closing the same compound reader twice must succeed.
   fn test_double_close<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -265,10 +269,10 @@ pub trait BaseCompoundFormatTestCase:
     R: Rng + ?Sized,
   {
     let dir = new_directory_shared(random)?;
-    // riw should sometimes create docvalues fields, etc
+    // Use a randomized writer and intermittent commits to exercise different segment layouts.
     let riw = RandomIndexWriter::new(random, dir.clone())?;
 
-    // these fields should sometimes get term vectors, etc
+    // Reuse the ID and body fields, varying the identifier and Unicode text on each document.
     let mut doc = Document::new();
     doc.add(StringField::from_string("id", "", Store::No)?);
     doc.add(TextField::from_string("body", "", Store::No)?);
@@ -467,8 +471,9 @@ pub trait BaseCompoundFormatTestCase:
     R: Rng + ?Sized,
   {
     let dir = new_directory_shared(random)?;
+    // Set up the test segment.
     let segment = "_123";
-    let chunk = 1024; // internal buffer size used by the stream
+    let chunk = 1024; // Exercise file sizes just below, at and above a 1 KiB boundary.
     let mut si = new_segment_info(random, dir.clone(), "_123")?;
     let seg_id = si.get_id();
     create_random_file(
@@ -569,6 +574,7 @@ pub trait BaseCompoundFormatTestCase:
     Ok(())
   }
 
+  // Opening many subfiles should require only one underlying file descriptor.
   fn test_many_sub_files<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -635,11 +641,13 @@ pub trait BaseCompoundFormatTestCase:
     let dir = new_directory_shared(random)?;
     let cr = create_large_cfs(random, dir.clone())?;
 
+    // Check the original input and its clone against the same standalone file.
     let mut expected = dir.open_input("_123.f11", &new_io_context(random)?)?;
     let mut one = cr.open_input("_123.f11", &new_io_context(random)?)?;
     let mut two = one.try_clone()?;
 
     assert_same_streams("basic clone one", &mut expected, &mut one)?;
+    // Rewind the reference input before checking the clone.
     expected.seek(0)?;
     assert_same_streams("basic clone two", &mut expected, &mut two)?;
     Ok(())
@@ -807,6 +815,7 @@ pub trait BaseCompoundFormatTestCase:
     let dir = new_directory_shared(random)?;
     let cr = create_large_cfs(random, dir.clone())?;
 
+    // Try opening an entry that does not exist.
     let result = cr.open_input("bogus", &new_io_context(random)?);
     assert!(matches!(
       result.as_ref().map_err(LuceneError::kind),
@@ -824,12 +833,14 @@ pub trait BaseCompoundFormatTestCase:
     is.seek(IndexInput::length(&is)? - 10)?;
     let mut b = [0u8; 100];
     DataInput::read_bytes(&mut is, b.as_mut_slice(), 0, 10)?;
+    // Read a single byte beyond the end.
     let result = DataInput::read_byte(&mut is);
     assert!(matches!(
       result.as_ref().map_err(LuceneError::kind),
       Err(LuceneErrorKind::Eof(_))
     ));
     is.seek(IndexInput::length(&is)? - 10)?;
+    // Try a block read that crosses the end of the entry.
     let result = DataInput::read_bytes(&mut is, &mut b, 0, 50);
     assert!(matches!(
       result.as_ref().map_err(LuceneError::kind),
@@ -843,6 +854,7 @@ pub trait BaseCompoundFormatTestCase:
     Ok(())
   }
 
+  // The resource name should identify the enclosing compound file (LUCENE-6311).
   fn test_resource_name_inside_compound_file<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1147,6 +1159,7 @@ where
   }
 }
 
+/// Creates synthetic segment metadata for the test.
 pub(crate) fn new_segment_info<D, R>(
   random: &mut R,
   dir: Arc<D>,

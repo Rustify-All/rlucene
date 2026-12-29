@@ -71,6 +71,8 @@ impl BaseExplanationTestCase for TestComplexExplanationsOfNonMatches {
     self.base.initialize()
   }
 
+  /// Checks explanations only for documents that do not match.
+  /// See `CheckHits::check_no_match_explanations`.
   fn q_test<R, Q>(
     &self,
     _random: &mut R,

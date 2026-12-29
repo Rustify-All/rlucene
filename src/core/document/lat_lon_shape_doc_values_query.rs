@@ -73,6 +73,7 @@ impl BaseShapeDocValuesQuery for LatLonShapeDocValuesQuery {
     LatLonShapeDocValues::from_binary_value(binary_value)
   }
 
+  /// Estimates the cost of testing one document against the query.
   fn match_cost(&self) -> f32 {
     // Multiply number of terms (averaged at 100) by worst number of comparisons (estimated 60).
     // TODO: revisit?

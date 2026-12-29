@@ -96,7 +96,7 @@ impl DocValuesFieldUpdatesBase for BinaryDocValuesFieldUpdates {
     // once without shrinking the allocation, instead of copying per iterator.
     values.bytes.truncate(values.length);
     // Publish the finished byte buffer with the ranges. Iterators retain this
-    // owner and keep independent offsets and lengths, as Java BytesRef.clone does.
+    // owner and keep independent offsets and lengths.
     self.ranges_iter = Some(Arc::new((self.offsets.take(), self.lengths.take(), values)));
   }
 

@@ -76,7 +76,7 @@ fn test_max() -> Result<()> {
 
   let reader = writer.get_reader(&mut random)?;
   writer.close(&mut random)?;
-  // slow wrapper does not support random access ordinals (there is no need for that!)
+  // Use the reader's own sorted-set values. Max advances through the ordinals to the last one.
   let searcher = new_searcher_with_wrap(&mut random, reader, false)?;
 
   let sort = Sort::with_fields(vec![SortedSetSortField::with_selector(
@@ -86,6 +86,7 @@ fn test_max() -> Result<()> {
   let top_docs = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
 
   assert_eq!(top_docs.total_hits().value(), 2);
+  // The selected maximum baz precedes foo in ascending order.
   let doc0 = searcher
     .stored_fields()?
     .document(top_docs.score_docs()[0].doc())?;
@@ -139,7 +140,7 @@ fn test_max_reverse() -> Result<()> {
 
   let reader = writer.get_reader(&mut random)?;
   writer.close(&mut random)?;
-  // slow wrapper does not support random access ordinals (there is no need for that!)
+  // Use the same unwrapped reader setup for the reverse sort by maximum ordinal.
   let searcher = new_searcher_with_wrap(&mut random, reader, false)?;
 
   let sort = Sort::with_fields(vec![SortedSetSortField::with_selector("value", true, Max)?])?;
@@ -148,6 +149,7 @@ fn test_max_reverse() -> Result<()> {
 
   assert_eq!(top_docs.total_hits().value(), 2);
 
+  // Reversing the order puts foo before baz.
   let doc0 = searcher
     .stored_fields()?
     .document(top_docs.score_docs()[0].doc())?;
@@ -223,6 +225,7 @@ fn test_max_missing_first() -> Result<()> {
 
   assert_eq!(top_docs.total_hits().value(), 3);
 
+  // The missing document comes first, then the maxima baz and foo.
   let doc0 = searcher
     .stored_fields()?
     .document(top_docs.score_docs()[0].doc())?;
@@ -302,6 +305,7 @@ fn test_max_missing_last() -> Result<()> {
   let top_docs = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(top_docs.total_hits().value(), 3);
 
+  // Sort the maxima baz and foo first, leaving the missing document last.
   let d0 = searcher
     .stored_fields()?
     .document(top_docs.score_docs()[0].doc())?;
@@ -367,6 +371,7 @@ fn test_max_singleton() -> Result<()> {
   let top_docs = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(top_docs.total_hits().value(), 2);
 
+  // On singletons the maximum is the only value, so bar precedes baz.
   let d0 = searcher
     .stored_fields()?
     .document(top_docs.score_docs()[0].doc())?;
@@ -429,6 +434,7 @@ fn test_middle_min() -> Result<()> {
   let top_docs = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(top_docs.total_hits().value(), 2);
 
+  // The lower middle of [a, b, c, d] is b, which precedes the singleton c.
   let d0 = searcher
     .stored_fields()?
     .document(top_docs.score_docs()[0].doc())?;
@@ -491,6 +497,7 @@ fn test_middle_min_reverse() -> Result<()> {
   let top_docs = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(top_docs.total_hits().value(), 2);
 
+  // Reverse order puts c ahead of the lower middle value b.
   let d0 = searcher
     .stored_fields()?
     .document(top_docs.score_docs()[0].doc())?;
@@ -563,6 +570,7 @@ fn test_middle_min_missing_first() -> Result<()> {
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(td.total_hits().value(), 3);
 
+  // Put the missing document before the lower middle values b and c.
   let d0 = searcher
     .stored_fields()?
     .document(td.score_docs()[0].doc())?;
@@ -709,6 +717,7 @@ fn test_middle_min_singleton() -> Result<()> {
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(td.total_hits().value(), 2);
 
+  // With a single value per document, the lower middle selector orders bar before baz.
   let d0 = searcher
     .stored_fields()?
     .document(td.score_docs()[0].doc())?;
@@ -771,6 +780,7 @@ fn test_middle_max() -> Result<()> {
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(td.total_hits().value(), 2);
 
+  // The singleton b precedes c, the upper middle of [a, b, c, d].
   let d0 = searcher
     .stored_fields()?
     .document(td.score_docs()[0].doc())?;
@@ -831,6 +841,7 @@ fn test_middle_max_reverse() -> Result<()> {
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(td.total_hits().value(), 2);
 
+  // In reverse order the upper middle value c precedes b.
   assert_eq!(
     searcher
       .stored_fields()?
@@ -912,6 +923,7 @@ fn test_middle_max_missing_first() -> Result<()> {
 
   assert_eq!(td.total_hits().value(), 3);
 
+  // The missing document comes before the selected values b and c.
   let d0 = searcher
     .stored_fields()?
     .document(td.score_docs()[0].doc())?;
@@ -989,6 +1001,7 @@ fn test_middle_max_missing_last() -> Result<()> {
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(td.total_hits().value(), 3);
 
+  // The upper middle values b and c precede the missing document.
   let d0 = searcher
     .stored_fields()?
     .document(td.score_docs()[0].doc())?;
@@ -1054,6 +1067,7 @@ fn test_middle_max_singleton() -> Result<()> {
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(td.total_hits().value(), 2);
 
+  // The upper middle of a singleton is its only value, so bar precedes baz.
   let d0 = searcher
     .stored_fields()?
     .document(td.score_docs()[0].doc())?;

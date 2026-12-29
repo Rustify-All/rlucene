@@ -63,6 +63,8 @@ where
     &mut self.base
   }
 
+  // Leave find_merges_readers at its default. Importing supplied codec readers still builds a
+  // new segment without merging existing index segments.
   fn find_merges<MC>(
     &self,
     _merge_trigger: MergeTrigger,

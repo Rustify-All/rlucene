@@ -23,7 +23,10 @@ pub trait OffsetAttribute: Attribute {
   const ATTRIBUTE_NAME: &'static str = NAME;
 
   /// Returns this token's starting offset, the position of the first
-  /// character in the source text.
+  /// character of this token in the source text.
+  ///
+  /// [`Self::end_offset`] minus `start_offset()` may differ from the term
+  /// length if a stemmer or another filter has changed the text.
   ///
   /// See also: [`Self::set_offset`]
   fn start_offset(&self) -> i32;
@@ -39,7 +42,7 @@ pub trait OffsetAttribute: Attribute {
   fn set_offset(&mut self, start_offset: i32, end_offset: i32) -> Result<()>;
 
   /// Returns this token's ending offset, one greater than the position of the
-  /// last character in the source text.
+  /// last character of this token in the source text.
   ///
   /// The length of the token in the source text is `end_offset() -
   /// start_offset()`.

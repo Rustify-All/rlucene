@@ -96,6 +96,7 @@ impl AssertingScorer {
   }
 
   fn iterating(&mut self) -> Result<bool> {
+    // A caching wrapper can obscure the iterator state. First rule out the two sentinel doc IDs.
     match (self).scoring_doc_id()? {
       -1 | NO_MORE_DOCS => Ok(false),
       _ => Ok(self.state.borrow().state == IteratorState::Iterating),
@@ -150,6 +151,8 @@ impl Scorable for AssertingScorer {
   }
 
   fn get_children(&mut self) -> Result<Vec<ChildScorable<Self::Child<'_>>>> {
+    // TODO: Expose the wrapped scorer as a child so collectors walking the scorer tree can see
+    // it.
     todo!()
   }
 

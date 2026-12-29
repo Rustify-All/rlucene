@@ -196,6 +196,7 @@ impl BaseMergePolicyTestCase for TestTieredMergePolicy {
         &biggest_segments[biggest_segments.len() - target_search_concurrency + 1..];
     }
 
+    // Reserve a whole segment for each of the largest target_search_concurrency - 1 segments.
     for size in biggest_segments {
       bytes_left -= size.size_in_bytes;
       allowed_seg_count += 1.0;
@@ -208,6 +209,7 @@ impl BaseMergePolicyTestCase for TestTieredMergePolicy {
       }
     }
 
+    // The budget assumes segments at least half the maximum size no longer need merging.
     let merge_factor = std::cmp::min(
       tmp.get_segments_per_tier() as i32,
       tmp.get_max_merge_at_once(),
@@ -229,12 +231,16 @@ impl BaseMergePolicyTestCase for TestTieredMergePolicy {
       );
     }
 
+    // Allow a full tier in addition to the segments too large to merge.
     allowed_seg_count = CoreHelper::max_f64(
       allowed_seg_count,
       too_big_count as f64 + tmp.get_segments_per_tier(),
     );
+    // Preserve enough segments for the target search concurrency.
     allowed_seg_count = CoreHelper::max_f64(allowed_seg_count, target_search_concurrency as f64);
 
+    // Exceeding the budget is acceptable if every candidate is unbalanced or would exceed the
+    // document limit. Check pairs as a practical approximation to trying every combination.
     let max_docs_per_segment = tmp.get_max_allowed_docs(infos.total_max_doc()?, total_del_count);
     let mut has_legal_merges = false;
 
@@ -432,9 +438,13 @@ fn test_partial_merge() -> Result<()> {
 
     let max125_pct = (max_segment_size * 1024.0 * 1024.0 * 1.25) as i64;
 
+    // Only a target of one guarantees the exact final count.
     if target_count == 1 {
       assert_eq!(target_count as usize, w.get_segment_count(),);
     } else {
+      // A target of nine from ten segments may require just one pair to merge. A target of two may
+      // leave five segments because of the size limit. Check the 25% size allowance instead of
+      // imposing a bound on every remaining pair.
       let infos = w.clone_segment_infos()?;
 
       for i in 0..infos.size() {
@@ -520,6 +530,7 @@ fn test_force_merge_deletes_max_seg_size() -> Result<()> {
   dir.close()?;
   Ok(())
 }
+// Check the size limits on forced merges and on merges that expunge deletes (LUCENE-7976).
 #[test]
 fn test_forced_merges_respect_seg_size() -> Result<()> {
   let mut random = random();
@@ -529,7 +540,11 @@ fn test_forced_merges_respect_seg_size() -> Result<()> {
   let mut conf = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   let mut tmp = TieredMergePolicy::new();
 
+  // A flush of 100 documents typically takes about 3.3 KB. Choose a limit close enough to
+  // discourage ordinary merges on commit.
   let mb_size = 0.004;
+  // The measured bytes can differ from the estimates used to select merges. Use a generous bound to
+  // catch large overshoots.
   let max_seg_bytes = (1024.0 * 1024.0) as i64;
   tmp.set_max_merged_segment_mb(mb_size)?;
   conf.set_max_buffered_docs(100);
@@ -562,13 +577,17 @@ fn test_forced_merges_respect_seg_size() -> Result<()> {
 
   w.commit()?;
 
+  // Large segments with no deletes should require little or no work.
   let mut seg_names_before = get_segment_names(&w)?;
   w.force_merge_deletes()?;
+  // Check that expunging deletes left the segment names unchanged.
   check_segments_in_expectations(&w, &seg_names_before, false)?;
   w.force_merge(i32::MAX)?;
   check_segments_in_expectations(&w, &seg_names_before, true)?;
   check_segment_size_not_exceeded(&w.clone_segment_infos()?, max_seg_bytes)?;
 
+  // Cross the delete threshold on each segment. Expunging should reclaim all deletes without
+  // creating an oversized segment.
   let pct = TestUtil::next_int(&mut random, 0, 4) + 12;
   let mut remaining_docs = num_docs - delete_pct_docs_from_each_seg(&w, pct, true)?;
   w.force_merge_deletes()?;
@@ -576,23 +595,28 @@ fn test_forced_merges_respect_seg_size() -> Result<()> {
   check_segment_size_not_exceeded(&w.clone_segment_infos()?, max_seg_bytes)?;
   assert!(!w.has_deletions()?);
 
+  // Keep every segment below 10% deletions on this pass.
   seg_names_before = get_segment_names(&w)?;
   let pct = TestUtil::next_int(&mut random, 0, 3) + 3;
   let deleted_this_pass = delete_pct_docs_from_each_seg(&w, pct, false)?;
   w.force_merge_deletes()?;
   remaining_docs -= deleted_this_pass;
+  // No segment should have been rewritten.
   check_segments_in_expectations(&w, &seg_names_before, false)?;
   assert_eq!(remaining_docs, w.get_doc_stats()?.num_docs);
   assert!(w.get_doc_stats()?.num_docs < w.get_doc_stats()?.max_doc);
 
+  // Even a forced merge should respect the size limit when the count is unrestricted.
   w.force_merge(i32::MAX)?;
   check_segment_size_not_exceeded(&w.clone_segment_infos()?, max_seg_bytes)?;
 
+  // An explicit target of one should leave exactly the surviving documents in a single segment.
   w.force_merge(1)?;
   assert_eq!(1, w.get_segment_count());
   assert_eq!(w.get_doc_stats()?.num_docs, w.get_doc_stats()?.max_doc);
   assert_eq!(remaining_docs, w.get_doc_stats()?.num_docs);
 
+  // Deleting at most 5% should leave that single segment unchanged.
   seg_names_before = get_segment_names(&w)?;
   let pct = TestUtil::next_int(&mut random, 0, 4) + 1;
   remaining_docs -= delete_pct_docs_from_each_seg(&w, pct, false)?;
@@ -601,8 +625,10 @@ fn test_forced_merges_respect_seg_size() -> Result<()> {
   assert_eq!(1, w.get_segment_count());
   assert!(w.get_doc_stats()?.num_docs < w.get_doc_stats()?.max_doc);
 
+  // Reclaim the deletes before sampling IDs from the segment again.
   w.force_merge(1)?;
 
+  // Cross the threshold to trigger a singleton merge.
   let pct = TestUtil::next_int(&mut random, 0, 4) + 20;
   remaining_docs -= delete_pct_docs_from_each_seg(&w, pct, true)?;
   w.force_merge_deletes()?;
@@ -610,8 +636,11 @@ fn test_forced_merges_respect_seg_size() -> Result<()> {
   assert_eq!(1, w.get_segment_count());
   assert_eq!(w.get_doc_stats()?.num_docs, w.get_doc_stats()?.max_doc);
 
+  // Check that the one remaining segment is still large.
   assert!(w.get_doc_stats()?.num_docs > 1_000);
 
+  // Put the large segment under deletion pressure, then add a small batch. The large segment should
+  // be rewritten on its own.
   let pct = (w.get_doc_stats()?.num_docs * 60) / 100;
   let deleted_this_pass = delete_pct_docs_from_each_seg(&w, pct, true)?;
   remaining_docs -= deleted_this_pass;
@@ -635,6 +664,7 @@ fn test_forced_merges_respect_seg_size() -> Result<()> {
     w.add_document(doc)?;
   }
 
+  // Commit to trigger merge selection.
   w.commit()?;
 
   let infos = w.clone_segment_infos()?;
@@ -653,6 +683,7 @@ fn test_forced_merges_respect_seg_size() -> Result<()> {
   Ok(())
 }
 
+/// Computes the segment count after applying all merges to the initial set of segments.
 fn post_merges_segment_count<D, CR>(
   starting_segment_count: i32,
   spec: &MergeSpecification<D, CR>,
@@ -663,14 +694,17 @@ where
 {
   let mut count = starting_segment_count;
 
+  // Subtract all inputs consumed by the selected merges.
   for merge in &spec.merges {
     count -= merge.stat.segments.len() as i32;
   }
 
+  // Count one replacement segment per merge.
   count += spec.merges.len() as i32;
 
   count
 }
+// Bound the estimated output size of every merge in the specification.
 fn assert_max_merged_size<D, CR>(
   specification: &MergeSpecification<D, CR>,
   max_merged_segment_size_mb: f64,
@@ -682,15 +716,20 @@ where
   D: Directory,
   CR: CodecReader,
 {
+  // If the size and count constraints conflict, the requested segment count takes precedence. Allow
+  // the average size needed to reach it.
   let max_mb_per_segment = index_total_size_in_mb / (max_merged_segment_count as f64);
 
   for merge in &specification.merges {
+    // Estimate output size by summing the inputs.
     let mut merge_total_size_in_bytes = 0i64;
     for segment_id in merge.stat.segments.iter() {
       let segment = infos.index_of(segment_id).unwrap();
       merge_total_size_in_bytes += segment.size_in_bytes()?;
     }
 
+    // Allow 50% slack here, compared with the policy's own 25% allowance.
+    // TODO: Reduce the test allowance to 25% when possible.
     let limit_bytes =
       (1024.0 * 1024.0 * CoreHelper::max_f64(max_mb_per_segment, max_merged_segment_size_mb) * 1.5)
         as i64;
@@ -707,6 +746,7 @@ where
   Ok(())
 }
 
+// Force-merging should combine only the segments needed to meet the requested count (LUCENE-8688).
 #[test]
 fn test_forced_merges_use_least_number_of_merges() -> Result<()> {
   let mut random = random();
@@ -724,6 +764,7 @@ fn test_forced_merges_use_least_number_of_merges() -> Result<()> {
     );
   }
 
+  // Simulate 30 segments of 1 MB each.
   let mut infos = SegmentInfos::new(LATEST.major)?;
   let segment_count = 30;
   for j in 0..segment_count {
@@ -771,11 +812,14 @@ fn test_forced_merges_use_least_number_of_merges() -> Result<()> {
     &infos,
   )?;
 
+  // Check the exact result for this layout even though the API only promises an upper bound.
+  // TODO: Should this assertion check only the upper bound, as the later assertion does?
   assert_eq!(
     max_segment_count_after_force_merge,
     post_merges_segment_count(infos.size() as i32, &specification)
   );
 
+  // Repeat with many smaller segments of 0.1 MB each.
   infos = SegmentInfos::new(LATEST.major)?;
   let many_segments_count = at_least(&mut random, 100);
   if cfg!(feature = "test_log_verbose") {
@@ -827,6 +871,7 @@ fn test_forced_merges_use_least_number_of_merges() -> Result<()> {
 
   Ok(())
 }
+// In-flight merges should block the final merge but allow intermediate merges to proceed.
 #[test]
 fn test_forced_merge_with_pending() -> Result<()> {
   let mut random = random();
@@ -863,6 +908,7 @@ fn test_forced_merge_with_pending() -> Result<()> {
     &merge_context,
   )?;
 
+  // The excess fits in a single final merge, so it must wait.
   assert!(specification.is_none());
 
   Ok(())
@@ -929,6 +975,7 @@ where
     return Ok(());
   }
 
+  // A tiny segment can merge with one just below the size limit.
   if seg_names_after.len() != seg_names_before.len() - 1 {
     panic!(
       "forceMerge didn't merge a small and large segment into one segment as expected: {:?} After list: {:?}",
@@ -936,6 +983,7 @@ where
     );
   }
 
+  // In that case exactly two input names disappear and one output name appears.
   let before_set: HashSet<_> = seg_names_before.iter().collect();
   let after_set: HashSet<_> = seg_names_after.iter().collect();
 
@@ -964,6 +1012,7 @@ where
   Ok(names)
 }
 
+// Delete a sample of documents from each segment.
 fn delete_pct_docs_from_each_seg<D>(
   w: &Arc<IndexWriter<D>>,
   pct: i32,
@@ -985,6 +1034,8 @@ where
   Ok(to_delete.len() as i32)
 }
 
+// Sample IDs from a segment with no prior deletes. Rounding determines which side of the threshold
+// small segments fall on.
 fn get_rand_terms<LR>(ctx: &LeafReaderContext<LR>, pct: i32, round_up: bool) -> Result<Vec<Term>>
 where
   LR: LeafReader,
@@ -996,9 +1047,11 @@ where
 
   let mut ret = Vec::with_capacity(100);
 
+  // Use the actual count since the last segment may be much smaller than the others.
   let num_docs = ctx.reader().num_docs()? as f64;
   let tmp = (num_docs * (pct as f64)) / 100.0;
 
+  // Skip tiny segments where even one deletion could reach the target.
   if tmp <= 1.0 {
     return Ok(ret);
   }
@@ -1015,6 +1068,7 @@ where
   let mut iter = terms.iterator()?;
   let mut counter = 0i32;
 
+  // Cap the sample at the truncated count unless the caller wants to cross the threshold.
   let mut lim = (num_docs * (pct as f64) / 100.0) as i32;
   if round_up {
     lim += 1;
@@ -1127,8 +1181,10 @@ fn test_setters() -> Result<()> {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
 
+  // TODO: Extend the setter checks to other non-floating-point settings.
   Ok(())
 }
+// Check for unbalanced merge selection (LUCENE-5668).
 #[test]
 fn test_unbalanced_merge_selection() -> Result<()> {
   let mut random = random();
@@ -1136,6 +1192,7 @@ fn test_unbalanced_merge_selection() -> Result<()> {
 
   let analyzer = MockAnalyzer::new(&mut random);
   let mut iwc = IndexWriterConfig::with_analyzer(analyzer)?;
+  // Use a fixed codec for stable segment sizes.
   iwc.set_codec(TestUtil::get_default_codec());
 
   let mut policy = iwc.get_merge_policy_mut();
@@ -1154,6 +1211,7 @@ fn test_unbalanced_merge_selection() -> Result<()> {
 
   for _ in 0..15000 * random_multiplier() {
     let mut doc = Document::new();
+    // Incompressible IDs make the size of a merge roughly proportional to its input count.
     let mut id_bytes = vec![0u8; 128];
     random.fill(&mut id_bytes[..]);
     doc.add(StoredField::from_binary("id", id_bytes)?);
@@ -1162,6 +1220,7 @@ fn test_unbalanced_merge_selection() -> Result<()> {
 
   let r = (directory_reader::open_from_writer(&w)?).get_context()?;
 
+  // Check that merges combined segments with equal document counts.
   for ctx in r.leaves()? {
     let num_docs = ctx.reader().num_docs()?;
     assert!(
@@ -1181,11 +1240,13 @@ fn test_many_max_size_segments() -> Result<()> {
   let fake_directory = Arc::new(FakeDirectory::new());
 
   let mut policy = TieredMergePolicy::new();
+  // Set a 1 GB ceiling.
   policy.set_max_merged_segment_mb(1024.0)?;
 
   let mut infos = SegmentInfos::new(LATEST.major)?;
   let mut i = 0;
 
+  // Start with segments already at the size limit.
   for _ in 0..30 {
     infos.add(make_segment_commit_info(
       &mut random,
@@ -1199,6 +1260,7 @@ fn test_many_max_size_segments() -> Result<()> {
     i += 1;
   }
 
+  // Add eight 102 MB flushes.
   for _ in 0..8 {
     infos.add(make_segment_commit_info(
       &mut random,
@@ -1212,6 +1274,7 @@ fn test_many_max_size_segments() -> Result<()> {
     i += 1;
   }
 
+  // Eight segments on the smaller tier fit the budget without merging.
   let merge_spec = policy.find_merges(
     MergeTrigger::SegmentFlush,
     &infos,
@@ -1220,6 +1283,7 @@ fn test_many_max_size_segments() -> Result<()> {
   )?;
   assert!(merge_spec.is_none());
 
+  // Add five more flushes of the same size.
   for _ in 0..5 {
     infos.add(make_segment_commit_info(
       &mut random,
@@ -1233,6 +1297,7 @@ fn test_many_max_size_segments() -> Result<()> {
     i += 1;
   }
 
+  // Thirteen segments now occupy that tier, so ten should merge in a single operation.
   let merge_spec = policy.find_merges(
     MergeTrigger::SegmentFlush,
     &infos,
@@ -1249,6 +1314,7 @@ fn test_many_max_size_segments() -> Result<()> {
 
   Ok(())
 }
+/// Checks that exceeding the deletion limit makes even a single segment eligible for merging.
 #[test]
 fn test_merge_purely_to_reclaim_deletes() -> Result<()> {
   let mut random = random();
@@ -1258,6 +1324,7 @@ fn test_merge_purely_to_reclaim_deletes() -> Result<()> {
   let merge_policy = case.merge_policy::<FakeDirectory, _>(&mut random);
   let mut infos = SegmentInfos::new(LATEST.major)?;
 
+  // Start with a single 1 GB segment and no deletes.
   infos.add(make_segment_commit_info(
     &mut random,
     fake_directory.clone(),
@@ -1268,6 +1335,7 @@ fn test_merge_purely_to_reclaim_deletes() -> Result<()> {
     SOURCE_MERGE,
   )?)?;
 
+  // The full-size segment is ineligible for merging.
   let merge_spec = merge_policy.find_merges(
     MergeTrigger::Explicit,
     &infos,
@@ -1276,6 +1344,7 @@ fn test_merge_purely_to_reclaim_deletes() -> Result<()> {
   )?;
   assert!(merge_spec.is_none());
 
+  // Removing 15% still leaves it ineligible.
   infos = apply_deletes(infos, (0.15_f64 * 1_000_000_f64) as i32)?;
   let merge_spec = merge_policy.find_merges(
     MergeTrigger::Explicit,
@@ -1285,6 +1354,7 @@ fn test_merge_purely_to_reclaim_deletes() -> Result<()> {
   )?;
   assert!(merge_spec.is_none());
 
+  // Cross the deletion threshold to make it eligible.
   infos = apply_deletes(
     infos,
     (((merge_policy.get_deletes_pct_allowed() - 15.0 + 1.0) / 100.0) * 1_000_000.0) as i32,
@@ -1307,6 +1377,7 @@ fn test_merge_size_is_less_than_floor_size() -> Result<()> {
   let merge_context = MockMergeContext::new(|s: &SegmentCommitInfo<_>| Ok(s.get_del_count()));
 
   let mut infos = SegmentInfos::new(LATEST.major)?;
+  // Build a tier of fifty 1 MB segments.
   for i in 0..50 {
     infos.add(make_segment_commit_info(
       &mut random,
@@ -1323,6 +1394,7 @@ fn test_merge_size_is_less_than_floor_size() -> Result<()> {
   merge_policy.set_max_merge_at_once(30)?;
   merge_policy.set_floor_segment_mb(0.1)?;
 
+  // Above the floor, expect four merges of ten segments each.
   let mut merge_spec =
     merge_policy.find_merges(MergeTrigger::FullFlush, &infos, None, &merge_context)?;
   assert!(merge_spec.is_some());
@@ -1336,6 +1408,7 @@ fn test_merge_size_is_less_than_floor_size() -> Result<()> {
     );
   }
 
+  // Below the new floor, each merge needs fifteen segments to reach it. Expect three such merges.
   merge_policy.set_floor_segment_mb(15.0)?;
   let mut merge_spec =
     merge_policy.find_merges(MergeTrigger::FullFlush, &infos, None, &merge_context)?;
@@ -1347,6 +1420,8 @@ fn test_merge_size_is_less_than_floor_size() -> Result<()> {
     assert_eq!(15, one_merge.stat.segments.len());
   }
 
+  // Reaching the floor would exceed the per-merge limit, so split the fifty segments into groups of
+  // thirty and twenty.
   merge_policy.set_floor_segment_mb(60.0)?;
   let mut merge_spec =
     merge_policy.find_merges(MergeTrigger::FullFlush, &infos, None, &merge_context)?;

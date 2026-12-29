@@ -45,7 +45,7 @@ impl ByteBuffersIndexOutputOnClose for NoopByteBuffersIndexOutputOnClose {
   }
 }
 
-/// An [`IndexOutput`] writing to a [`ByteBuffersDataOutput`]
+/// An [`IndexOutput`] writing to a [`ByteBuffersDataOutput`].
 pub struct ByteBuffersIndexOutput<C = NoopByteBuffersIndexOutputOnClose>
 where
   C: ByteBuffersIndexOutputOnClose,
@@ -195,6 +195,7 @@ where
   C: ByteBuffersIndexOutputOnClose,
 {
   fn close(&mut self) -> Result<()> {
+    // Exclusive access prevents concurrent writes while handing off the delegate.
     if !self.closed {
       self.closed = true;
       let delegate = std::mem::take(&mut self.delegate);
@@ -220,6 +221,9 @@ where
     Ok(self.delegate()?.size())
   }
 
+  /// Computes the checksum of the current buffer contents when their length changes.
+  /// This lets specialized writes go directly to the delegate, without maintaining a
+  /// separate checksum on every write. Exclusive access keeps the bytes stable.
   fn get_checksum(&mut self) -> Result<u64> {
     let delegate_size = self.delegate()?.size();
     if self.last_checksum_position != delegate_size {

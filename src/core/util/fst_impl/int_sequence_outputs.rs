@@ -45,11 +45,15 @@ impl Outputs for IntSequenceOutputs {
     };
     let left = &a.ints[a.offset..a.offset + a.length];
     let right = &b.ints[b.offset..b.offset + b.length];
+    // An exact match keeps the first output. A difference at position zero leaves no
+    // common output.
     let n = match CoreHelper::miss_match_i32(left, right) {
       -1 => return output1.clone(),
       0 => return None,
       n => n as usize,
     };
+    // Reuse the shorter output when it is a prefix of the other. Otherwise keep only their
+    // shared range.
     if n == a.length {
       output1.clone()
     } else if n == b.length {
@@ -60,6 +64,7 @@ impl Outputs for IntSequenceOutputs {
   }
 
   fn subtract(&self, output: &Option<Self::V>, inc: &Option<Self::V>) -> Option<Self::V> {
+    // Subtracting the empty prefix leaves the entire output.
     let Some(inc) = inc else {
       return output.clone();
     };
@@ -67,6 +72,7 @@ impl Outputs for IntSequenceOutputs {
       debug_assert_eq!(inc.length, 0);
       return None;
     };
+    // Removing the whole prefix leaves the canonical empty output.
     if inc.length == value.length {
       return None;
     }
@@ -86,6 +92,8 @@ impl Outputs for IntSequenceOutputs {
       debug_assert_eq!(inc.length, 0);
       return;
     };
+    // Drop the output if the prefix consumes it. Otherwise narrow the existing view in
+    // place.
     if inc.length == value.length {
       *output = None;
       return;

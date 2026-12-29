@@ -38,28 +38,43 @@ use std::sync::Arc;
 
 /// A rectangular solid with a fixed Y coordinate and limits along X and Z.
 /// The part of the planet inside the rectangle lies on the Y plane.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct XdYZSolid {
   base: BasePlanetObject,
+  /// Minimum X coordinate.
   min_x: f64,
+  /// Maximum X coordinate.
   max_x: f64,
+  /// Fixed Y coordinate.
   y: f64,
+  /// Minimum Z coordinate.
   min_z: f64,
+  /// Maximum Z coordinate.
   max_z: f64,
 
+  /// Minimum X plane.
   min_x_plane: SidedPlane,
+  /// Maximum X plane.
   max_x_plane: SidedPlane,
+  /// Fixed Y plane.
   y_plane: Plane,
+  /// Minimum Z plane.
   min_z_plane: SidedPlane,
+  /// Maximum Z plane.
   max_z_plane: SidedPlane,
-  // The Y plane's notable points are the prefix of the edge points.
-  // The optional single-plane sample belongs only to the edge points.
+  /// The Y plane's notable points are the prefix of the edge points.
+  /// The optional single-plane sample belongs only to the edge points.
   edge_points: Vec<GeoPoint>,
+  /// Number of points shared by the Y plane and a bounding plane.
   notable_y_points_len: usize,
 }
 
 impl XdYZSolid {
   /// Clips the Y plane to the X and Z limits and samples each boundary.
+  ///
+  /// The coordinates on `planet_model` are `min_x`, `max_x`, `y`, `min_z`, `max_z`.
   ///
   /// # Errors
   ///
@@ -75,6 +90,7 @@ impl XdYZSolid {
   ) -> Result<Self> {
     let base = BasePlanetObject::new(planet_model);
     let planet_model = base.get_planet_model();
+    // Check that each non-degenerate interval has a distinguishable extent.
     if max_x - min_x < Vector::MINIMUM_RESOLUTION {
       return Err(LuceneError::illegal_argument(
         "X values in wrong order or identical",
@@ -98,7 +114,7 @@ impl XdYZSolid {
 
     // We need a sample for each of up to two disconnected parts on opposite
     // sides of the planet. Check all four pairs of adjacent planes, since
-    // any pair can produce two intersections.
+    // any pair can produce two intersections. This usually takes four square roots.
     let min_x_y = min_x_plane
       .find_intersections(
         planet_model,
@@ -151,6 +167,7 @@ impl XdYZSolid {
       && min_x_y_max_z
       && max_x_y_min_z
       && max_x_y_max_z
+      // Intersect the fixed plane with a perpendicular plane through the origin.
       // Sample the Y plane using the vertical plane through the Y axis.
       && let Some(int_point) = y_plane.get_sample_intersection_point(planet_model, &Y_VERTICAL_PLANE)?
     {
@@ -174,7 +191,8 @@ impl XdYZSolid {
     })
   }
 
-  /// Reads the defining coordinates in X, Y, Z order and reconstructs the solid.
+  /// Reads the defining coordinates from `input` in X, Y, Z order and reconstructs
+  /// the solid on `planet_model`.
   pub fn read<R: Read + ?Sized>(planet_model: Arc<PlanetModel>, input: &mut R) -> Result<Self> {
     Self::new(
       planet_model,
@@ -229,8 +247,10 @@ impl Membership for XdYZSolid {
 impl GeoArea for XdYZSolid {
   /// Tests both sets of boundary samples before looking for a crossing of the Y plane.
   fn get_relationship<S: GeoShape>(&self, path: &S) -> Result<i32> {
+    // eprintln!("{self} relationship with shape {:p}", path);
     let inside_rectangle = base_xyz_solid::is_shape_inside_area(self, path)?;
     if inside_rectangle == SOME_INSIDE {
+      // eprintln!("Some shape points inside the solid");
       return Ok(OVERLAPS);
     }
 
@@ -241,6 +261,7 @@ impl GeoArea for XdYZSolid {
     }
 
     if inside_rectangle == ALL_INSIDE && inside_shape == ALL_INSIDE {
+      // eprintln!("All samples inside each other");
       return Ok(OVERLAPS);
     }
 
@@ -255,17 +276,21 @@ impl GeoArea for XdYZSolid {
         &self.max_z_plane,
       ],
     )? {
+      // eprintln!("Edges intersect");
       return Ok(OVERLAPS);
     }
 
     if inside_rectangle == ALL_INSIDE {
+      // eprintln!("All shape samples inside the solid");
       return Ok(WITHIN);
     }
 
     if inside_shape == ALL_INSIDE {
+      // eprintln!("Shape contains all solid samples");
       return Ok(CONTAINS);
     }
 
+    // eprintln!("Disjoint");
     Ok(DISJOINT)
   }
 }

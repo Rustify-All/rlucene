@@ -23,6 +23,9 @@ use crate::core::codecs::lucene90::block_tree::segment_terms_enum_frame::Segment
 use crate::core::index::BytesRef;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
+/// Internal statistics for one field in the block tree terms dictionary.
+/// `FieldReader::get_stats_object` collects these statistics and
+/// `get_stats` formats them for diagnostics.
 pub struct Stats {
   /// Byte size of the index.
   pub index_num_bytes: i64,

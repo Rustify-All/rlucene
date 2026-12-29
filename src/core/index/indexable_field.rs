@@ -43,6 +43,7 @@ pub trait IndexableField: Display {
   type FieldType<'a>: IndexableFieldType
   where
     Self: 'a;
+  /// Describes how this field is indexed, stored and represented in doc values.
   fn field_type(&self) -> Self::FieldType<'_>;
   /// Creates the TokenStream used for indexing this field. If appropriate,
   /// implementations should use the given Analyzer to create the

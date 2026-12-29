@@ -126,6 +126,7 @@ where
   crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
 {
   for _ in 0..iter {
+    // Use at least two clauses so the query cannot collapse to a single term.
     let n_clauses = random.random_range(2..=max_clauses);
     let mut bq = Builder::new();
     let mut result: Option<FixedBitSet> = None;
@@ -160,6 +161,7 @@ where
   let mut n_matches = 0usize;
 
   for _ in 0..iter {
+    // Use at least two clauses at both the outer and inner levels.
     let o_clauses = random.random_range(2..=max_outer_clauses);
     let mut oq = Builder::new();
     let mut result: Option<FixedBitSet> = None;
@@ -189,6 +191,7 @@ where
 #[test]
 fn test_conjunctions() -> Result<()> {
   let mut random = random();
+  // Exercise many small sets to expose errors at iteration boundaries.
   let dir = new_directory_shared(&mut random)?;
   let analyzer = MockAnalyzer::new(&mut random);
   let iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
@@ -304,6 +307,7 @@ impl LeafCollector for CountingHitCollector {
 
   fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, _scorer: &mut SC) -> Result<()> {
     self.count += 1;
+    // Consume every global doc ID so the optimizer cannot discard the collection work.
     self.sum += doc as usize + self.doc_base;
     Ok(())
   }

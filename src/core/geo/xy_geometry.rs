@@ -27,9 +27,11 @@ use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 use crate::impl_from_for_enum;
 
+/// A geometry in a Cartesian coordinate system.
 pub trait XYGeometry: Geometry {}
 
 pub type XYGeometryType<T> = Component2DEnum2<T, ComponentTree<T>>;
+/// Combines a nonempty slice of Cartesian geometries into a 2D component.
 pub fn create<T>(xy_geometries: &[T]) -> Result<XYGeometryType<T::Component2D>>
 where
   T: XYGeometry,

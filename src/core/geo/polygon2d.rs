@@ -114,6 +114,8 @@ impl Polygon2D {
     )
   }
   fn number_of_corners(&self, min_x: f64, max_x: f64, min_y: f64, max_y: f64) -> i32 {
+    // Distinguish no corners, all four corners and partial containment. The exact count in the
+    // last case does not matter.
     let mut contains_count = 0;
     if self.contains(min_x, min_y) {
       contains_count += 1;
@@ -153,6 +155,8 @@ impl Component2D for Polygon2D {
     self.max_y
   }
 
+  /// Tests whether this polygon contains the point. See the
+  /// [PNPOLY algorithm](https://www.ecse.rpi.edu/~wrf/Research/Short_Notes/pnpoly.html).
   fn contains(&self, x: f64, y: f64) -> bool {
     if contains_point(x, y, self.min_x, self.max_x, self.min_y, self.max_y)
       && self.tree.contains(x, y)
@@ -177,6 +181,7 @@ impl Component2D for Polygon2D {
       return Ok(Relation::CellCrossesQuery);
     }
 
+    // A box inside a hole is outside the polygon. A box crossing a hole needs further checks.
     if let Some(holes) = &self.holes {
       let hole_relation = holes.relate(min_x, max_x, min_y, max_y)?;
       if hole_relation == Relation::CellCrossesQuery {
@@ -401,10 +406,13 @@ impl Component2D for Polygon2D {
       return Ok(WithinRelation::Disjoint);
     }
 
+    // A triangle vertex in the query polygon rules out containment of that polygon.
     if self.contains(a_x, a_y) || self.contains(b_x, b_y) || self.contains(c_x, c_y) {
       return Ok(WithinRelation::NotWithin);
     }
 
+    // Crossings of boundary edges disprove containment. Crossings of internal diagonals only
+    // establish a candidate, so keep checking the other edges.
     let mut relation = WithinRelation::Disjoint;
 
     if self
@@ -440,10 +448,13 @@ impl Component2D for Polygon2D {
       }
     }
 
+    // A diagonal crossing survived all boundary checks.
     if relation == WithinRelation::Candidate {
       return Ok(WithinRelation::Candidate);
     }
 
+    // With no crossings, use one vertex of the polygon to test whether it lies in this
+    // triangle.
     if point_in_triangle(
       min_x,
       max_x,

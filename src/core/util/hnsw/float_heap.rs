@@ -83,6 +83,8 @@ impl FloatHeap {
     if self.size == 0 {
       return Err(LuceneError::illegal_state("The heap is empty"));
     }
+    // Save the minimum before replacing the root with the last value and moving it down
+    // the heap.
     let result = self.heap[1];
     self.heap[1] = self.heap[self.size];
     self.size -= 1;

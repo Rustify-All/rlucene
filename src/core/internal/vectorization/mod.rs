@@ -14,6 +14,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! SIMD vectorization support for internal Lucene use only.
+//!
+//! See [`vectorization_provider::VectorizationProvider`].
+
 pub mod default_vector_util_support;
 pub mod default_vectorization_provider;
 pub mod posting_decoding_util;

@@ -28,6 +28,9 @@ use crate::core::util::bits::Bits;
 use crate::core::util::error::lucene_error::Result;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
+/// Marker for readers that transform or extend an underlying codec reader.
+/// A wrapper that preserves content can forward the reader and core cache
+/// helpers. See [`CodecReaderImpl`] for the wrapper holding the input.
 #[allow(dead_code)]
 pub struct FilterCodecReader;
 
@@ -174,6 +177,7 @@ impl<CR> CodecReaderImpl<CR>
 where
   CR: CodecReader,
 {
+  /// Takes ownership of the codec reader to wrap.
   pub(crate) fn new(reader: CR) -> Self {
     Self {
       reader,
@@ -196,6 +200,7 @@ where
     }
   }
 
+  /// Borrows the underlying codec reader.
   pub fn get_delegate(&self) -> &CR {
     &self.reader
   }
@@ -279,6 +284,8 @@ where
   fn get_reader_cache_helper(&self) -> Result<Option<Self::ReaderCacheHelper>> {
     match &self.hook {
       FilterCodecReaderHook::Default => self.reader.get_reader_cache_helper(),
+      // A different live-docs mask changes visible results, so the wrapped reader's cache key
+      // cannot be shared.
       FilterCodecReaderHook::LiveDocs { .. } => Ok(None),
     }
   }

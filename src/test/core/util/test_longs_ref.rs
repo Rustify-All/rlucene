@@ -48,6 +48,7 @@ fn test_from_longs() {
 #[test]
 fn test_invalid_deep_copy() -> Result<()> {
   let mut from = LongsRef::from_slice(vec![1, 2], 0, 2);
+  // Moving the offset without reducing the length puts the end past the backing slice.
   from.offset += 1;
   let result = LongsRef::deep_copy_of(&from);
   assert!(matches!(

@@ -396,12 +396,14 @@ impl TestMatchesIterator {
   }
 
   fn test_synonym_query(&self) -> Result<()> {
-    // TODO IMPORTANT SynonymQuery未实现
+    // TODO: Check the positions and offsets of w1 and w2 as synonyms
+    // and verify that the resulting match is a leaf.
     Ok(())
   }
 
   fn test_synonym_query_no_positions(&self) -> Result<()> {
-    // TODO IMPORTANT SynonymQuery未实现
+    // TODO: Without positions, w1 and w2 as synonyms should match documents
+    // 0 through 3 but skip document 4, with or without frequencies.
     Ok(())
   }
 
@@ -567,6 +569,8 @@ impl TestMatchesIterator {
     let mut query = BooleanQueryBuilder::new();
     query.add(TermQuery::new(term.clone()), Occur::Must)?;
     query.add(point_query.clone(), Occur::Must)?;
+    // The point query has no text offsets. In the conjunction only w1 contributes
+    // positions, including both occurrences in document 3.
     self.check_matches(point_query.into(), FIELD_WITH_OFFSETS, &[])?;
     self.check_matches(
       query.build().into(),

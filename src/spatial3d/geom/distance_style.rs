@@ -25,6 +25,8 @@ use crate::spatial3d::geom::normal_squared_distance::NormalSquaredDistance;
 use crate::spatial3d::geom::plane::Plane;
 use crate::spatial3d::geom::planet_model::PlanetModel;
 
+// Built-in distance styles.
+
 /// Angular separation in radians, measured at the planet's center.
 pub const ARC: ArcDistance = ArcDistance::INSTANCE;
 
@@ -48,6 +50,8 @@ pub const NORMAL_SQUARED: NormalSquaredDistance = NormalSquaredDistance::INSTANC
 /// the total back to the style's units.
 ///
 /// Of the built-in styles, only [`ARC`] maps distances back to points and angular bounds.
+///
+/// This API is experimental.
 pub trait DistanceStyle {
   /// Measures the distance from `point1` to `point2`.
   ///
@@ -60,7 +64,8 @@ pub trait DistanceStyle {
   /// Measures the distance from `point1` to the position `(x2, y2, z2)`.
   fn compute_distance_xyz(&self, point1: &GeoPoint, x2: f64, y2: f64, z2: f64) -> f64;
 
-  /// Measures the distance from `plane` to `point`, subject to every constraint in `bounds`.
+  /// Measures the distance from `plane` to `point` on `planet_model`,
+  /// subject to every constraint in `bounds`.
   ///
   /// Pass [`Plane::NO_BOUNDS`] for an unrestricted plane. The default passes the
   /// point's coordinates to [`Self::compute_plane_distance_xyz`].
@@ -88,7 +93,9 @@ pub trait DistanceStyle {
     bounds: &[&M],
   ) -> Result<f64>;
 
-  /// Converts one measured distance to the units used by [`Self::aggregate_distances`].
+  /// Converts a measured `distance` to the units used by [`Self::aggregate_distances`].
+  /// Convert each measurement before aggregation and use [`Self::from_aggregation_form`]
+  /// on the final sum.
   /// The default leaves it unchanged. Squared styles take its square root.
   fn to_aggregation_form(&self, distance: f64) -> f64 {
     distance
@@ -106,7 +113,8 @@ pub trait DistanceStyle {
     rval
   }
 
-  /// Converts the result of [`Self::aggregate_distances`] back to this style's units.
+  /// Converts `aggregate_distance`, the sum returned by [`Self::aggregate_distances`],
+  /// back to this style's units.
   /// The default returns the total unchanged. Squared styles square the total.
   #[allow(clippy::wrong_self_convention)]
   fn from_aggregation_form(&self, aggregate_distance: f64) -> f64 {

@@ -71,6 +71,7 @@ where
 {
   let dir = new_directory_shared(random)?;
 
+  // Exercise the rewrite with an empty field name too.
   let field_name = if random.random_bool(0.5) { "field" } else { "" };
 
   let analyzer = MockAnalyzer::with_automaton(random, mock_tokenizer::KEYWORD.clone(), false);
@@ -123,6 +124,7 @@ where
   Ok((field_name, searcher))
 }
 
+/// Checks that the number of hits agrees with a search of the inverted index.
 fn assert_same<IRC, SIM>(
   searcher: &IndexSearcher<IRC, SIM>,
   field_name: &str,
@@ -169,6 +171,7 @@ where
 }
 
 #[test]
+/// Compares the rewrite methods on random regular expressions.
 fn test_regexps() -> Result<()> {
   let mut random = random();
   let context = set_up(&mut random)?;

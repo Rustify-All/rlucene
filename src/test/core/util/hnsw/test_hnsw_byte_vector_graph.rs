@@ -91,6 +91,8 @@ impl HnswGraphTestCase<Vec<u8>> for TestHnswByteVectorGraph {
   where
     R: Rng + ?Sized,
   {
+    // Generate vectors directly in the signed byte domain so no float conversion is
+    // needed.
     let v = create_random_byte_vectors(size, dimension, random);
     let seed = random.random();
     TestsKnnVectorValues::A(MockByteVectorValues::from_values(v, seed))

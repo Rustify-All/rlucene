@@ -18,16 +18,20 @@ use crate::core::analysis::token_stream::default_attribute;
 use crate::core::analysis::util::char_tokenizer::{CharTokenizer, CharTokenizerBase};
 use crate::core::util::attribute_source::Attributes;
 use crate::core::util::error::lucene_error::Result;
-/// A tokenizer that divides text at whitespace characters as defined by
-/// Java's `Character.isWhitespace`.
-/// Note: That definition explicitly excludes the non-breaking space.
-/// Adjacent sequences of non-whitespace characters form tokens.
+
+/// Splits text at whitespace. Each contiguous run of other characters forms
+/// a token. The separator set matches Lucene's `Character.isWhitespace` rule.
+/// It includes the control characters U+001C through U+001F and excludes
+/// U+0085, non-breaking space (U+00A0), figure space (U+2007) and narrow
+/// non-breaking space (U+202F). These differences matter when comparing
+/// the result with `char::is_whitespace` or Unicode whitespace tokenization.
 pub struct WhitespaceTokenizer;
 impl WhitespaceTokenizer {
+  /// Constructs a new [`WhitespaceTokenizer`].
   pub fn new() -> Result<CharTokenizer<WhitespaceTokenizer>> {
     CharTokenizer::new(WhitespaceTokenizer)
   }
-  /// Construct a new WhitespaceTokenizer using a given [`Attributes`]
+  /// Constructs a [`WhitespaceTokenizer`] using `att` as the tokenizer's [`Attributes`].
   pub fn with_att(att: Attributes) -> Result<CharTokenizer<WhitespaceTokenizer>> {
     CharTokenizer::with_att(att, WhitespaceTokenizer)
   }
@@ -36,7 +40,8 @@ impl WhitespaceTokenizer {
   /// # Arguments
   ///
   /// * `max_token_len` — maximum token length the tokenizer will emit.
-  ///   Must be greater than 0 and less than [`MAX_TOKEN_LENGTH_LIMIT`](crate::core::analysis::standard::standard_tokenizer::MAX_TOKEN_LENGTH_LIMIT) (1024 * 1024).
+  ///   Must be positive and at most [`MAX_TOKEN_LENGTH_LIMIT`](crate::core::analysis::standard::standard_tokenizer::MAX_TOKEN_LENGTH_LIMIT)
+  ///   (`1024 * 1024`).
   ///
   /// # Errors
   ///
@@ -44,12 +49,14 @@ impl WhitespaceTokenizer {
   pub fn with_max_token_len(max_token_len: usize) -> Result<CharTokenizer<WhitespaceTokenizer>> {
     CharTokenizer::with_max_token_len(default_attribute()?, max_token_len, WhitespaceTokenizer)
   }
-  /// Constructs a new [`WhitespaceTokenizer`] using a given [`Attributes`].
+  /// Constructs a [`WhitespaceTokenizer`] with custom attributes and a maximum token length.
   ///
   /// # Arguments
   ///
+  /// * `att` — the [`Attributes`] to use for this tokenizer.
   /// * `max_token_len` — maximum token length the tokenizer will emit.
-  ///   Must be greater than 0 and less than [`MAX_TOKEN_LENGTH_LIMIT`](crate::core::analysis::standard::standard_tokenizer::MAX_TOKEN_LENGTH_LIMIT) (1024 * 1024).
+  ///   Must be positive and at most [`MAX_TOKEN_LENGTH_LIMIT`](crate::core::analysis::standard::standard_tokenizer::MAX_TOKEN_LENGTH_LIMIT)
+  ///   (`1024 * 1024`).
   ///
   /// # Errors
   ///
@@ -62,6 +69,7 @@ impl WhitespaceTokenizer {
   }
 }
 impl CharTokenizerBase for WhitespaceTokenizer {
+  /// Collects characters outside the tokenizer's whitespace set.
   fn is_token_char(&self, c: &char) -> bool {
     !matches!(
       *c,

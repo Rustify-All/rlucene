@@ -345,6 +345,8 @@ where
         let map = self.disi_inputs.lock();
         map.get(&field.number).cloned()
       } {
+        // Give each iterator its own position while sharing the underlying input during
+        // interleaved merge reads.
         return Ok(SliceEnum::Shared(IndexInputImpl::new(existing)));
       }
 
@@ -478,6 +480,7 @@ macro_rules! impl_norms_producer {
                 dense_norms_iterator,
               ))
             },
+            // Metadata validation in read_fields already rejected unsupported norm widths.
             _ => Err(LuceneError::unreachable("invalid bytes_per_norm")),
           };
         }
@@ -556,6 +559,7 @@ macro_rules! impl_norms_producer {
               sparse_norms_iterator,
             ))
           },
+          // Sparse values use the same widths validated by read_fields.
           _ => Err(LuceneError::unreachable("invalid bytes_per_norm")),
         }
       }

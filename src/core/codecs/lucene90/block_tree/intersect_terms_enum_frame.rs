@@ -32,6 +32,8 @@ use crate::core::util::automation::transition::Transition;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::sync::Arc;
 
+// TODO: Consider sharing block decoding with SegmentTermsEnumFrame while keeping the automaton
+// state here.
 pub(crate) struct IntersectTermsEnumFrame<S> {
   pub(crate) ord: usize,
   pub(crate) fp: usize,
@@ -367,6 +369,8 @@ where
   }
   /// Decodes next entry; returns true if it's a sub-block.
   pub(crate) fn next(&mut self) -> Result<bool> {
+    // TODO: Consider scanning straight to a requested label to avoid decoding each intervening
+    // entry.
     if self.is_leaf_block {
       self.next_leaf()?;
       Ok(false)
@@ -402,9 +406,11 @@ where
     self.start_byte_pos = self.suffixes_reader.get_position();
     self.suffixes_reader.skip_bytes(self.suffix as i64)?;
     if (code & 1) == 0 {
+      // Only a term advances the ordinal used to decode postings metadata.
       self.term_state.as_mut().term_block_ord += 1;
       Ok(false)
     } else {
+      // Recover the absolute child file pointer from its backward delta.
       let delta = self.suffix_lengths_reader.read_vlong()?;
       self.last_sub_fp = (self.fp as i64 - delta) as usize;
       Ok(true)
@@ -431,7 +437,11 @@ where
     let limit = frame.get_term_block_ord()?;
     let mut absolute = frame.meta_data_upto == 0;
     debug_assert!(limit > 0);
+    // TODO: Support direct access to a term ordinal. Bulk decoding document frequencies could
+    // skip many intervening entries at once.
     while frame.meta_data_upto < limit {
+      // TODO: Decode term statistics separately so frequency requests can avoid decoding
+      // postings metadata.
       let term_state = frame.term_state.as_mut();
 
       if frame.stats_singleton_run_length > 0 {

@@ -27,6 +27,7 @@ use crate::core::search::weight::Weight;
 use crate::core::util::error::lucene_error::Result;
 use std::fmt::{Display, Formatter};
 
+/// Counts every hit without using the weight's fast count.
 pub struct DummyTotalHitCountCollector {
   total_hits: i32,
 }
@@ -44,6 +45,7 @@ impl DummyTotalHitCountCollector {
   pub fn get_total_hits(&self) -> i32 {
     self.total_hits
   }
+  /// Creates a manager for collectors that count hits individually.
   pub fn create_manager() -> CollectorManagerImpl {
     CollectorManagerImpl
   }

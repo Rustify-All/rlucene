@@ -23,6 +23,7 @@ use parking_lot::{Mutex, ReentrantMutex};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicI32, Ordering};
 
+/// Internal queue that publishes completed flushes in ticket order.
 pub(crate) struct DocumentsWriterFlushQueue<D>
 where
   D: Directory,
@@ -71,6 +72,7 @@ where
         success = true;
         Ok(Some(id))
       } else {
+        // No frozen updates means no ticket. The unsuccessful path undoes the count increment.
         Ok(None)
       }
     }));
@@ -138,6 +140,8 @@ where
             let ticket = value.get(id).ok_or_else(|| {
               LuceneError::illegal_state("id in inner.queue but not in inner.value")
             })?;
+            // Inspect and take the head under the queue lock so its readiness cannot change
+            // between those operations.
             if ticket.can_publish() {
               let (id, head) = value.remove_entry(id).ok_or_else(|| {
                 LuceneError::illegal_state("flush ticket is missing from the value map")
@@ -158,12 +162,14 @@ where
          */
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| consumer(head)));
         {
+          // Retire the published ticket even if the consumer failed or panicked.
           let mut inner = self.inner.lock();
           let polled = inner
             .queue
             .pop_front()
             .ok_or_else(|| LuceneError::illegal_state("published flush queue is empty"))?;
           self.dec_tickets();
+          // The purge lock excludes other consumers, so the head must still have the same ID.
           debug_assert!(polled == id);
         }
         unwrap_caught_result!(result)?;

@@ -17,15 +17,14 @@
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::CoreHelper;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
-/// Maintains the maximum score and its corresponding document id concurrently
+// A mask of 2^10 - 1 permits a bitwise remainder check.
 pub(crate) static DEFAULT_INTERVAL: AtomicUsize = AtomicUsize::new(0x3ff);
+/// Maintains the maximum score and corresponding document ID concurrently.
 pub struct MaxScoreAccumulator {
-  // we use 2^10-1 to check the remainder with a bitwise operation
-
-  // scores are always positive
+  // The high bits hold a nonnegative score and the low bits hold the document ID.
   acc: AtomicI64,
 
-  // non-final and visible for tests
+  // Tests can adjust the polling interval.
   pub(crate) mod_interval: usize,
 }
 
@@ -43,7 +42,7 @@ impl MaxScoreAccumulator {
     let score2 = f32::from_bits((v2 >> 32) as u32);
     match CoreHelper::compare_f32(score1, score2) {
       std::cmp::Ordering::Equal => {
-        // tie-break on the minimum doc base
+        // Break score ties in favor of the smaller document ID.
         if (v1 as i32) < (v2 as i32) { v1 } else { v2 }
       },
       std::cmp::Ordering::Greater => v1,

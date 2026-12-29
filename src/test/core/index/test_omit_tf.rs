@@ -72,9 +72,8 @@ static NORMAL_TYPE: LazyLock<FieldType> = LazyLock::new(|| {
   FieldType::from_ref(&*crate::core::document::text_field::TYPE_NOT_STORED)
     .expect("failed to create NORMAL_TYPE")
 });
-// Make sure first adding docs that do not omitTermFreqAndPositions for
-// field X, then adding docs that do omitTermFreqAndPositions for that same
-// field,
+// After merging buffered documents, each field should retain its own index options.
+// The first field records positions and frequencies, while the second records only documents.
 #[test]
 fn test_mixed_ram() -> Result<()> {
   let mut random = random();
@@ -90,7 +89,7 @@ fn test_mixed_ram() -> Result<()> {
   let mut d = Document::new();
   let mut field_to_type = HashMap::new();
 
-  // this field will have Tf
+  // Index term frequencies and positions for f1.
   let f1 = new_field(
     &mut random,
     "f1",
@@ -100,7 +99,7 @@ fn test_mixed_ram() -> Result<()> {
   )?;
   d.add(f1);
 
-  // this field will NOT have Tf
+  // Store only document IDs for f2.
   let f2 = new_field(
     &mut random,
     "f2",
@@ -156,7 +155,7 @@ fn assert_no_prx(dir: &DirEnum) -> Result<()> {
   Ok(())
 }
 
-// Verifies no *.prx exists when all fields omit term freq:
+// Omitting frequencies and positions on all fields should leave no .prx or .pos file.
 #[test]
 fn test_no_prx_file() -> Result<()> {
   let mut random = random();
@@ -193,6 +192,7 @@ fn test_no_prx_file() -> Result<()> {
   writer.close()?;
   Ok(())
 }
+// Compare scores for matching text with and without term frequencies.
 #[test]
 fn test_basic() -> Result<()> {
   let mut random = random();
@@ -243,8 +243,10 @@ fn test_basic() -> Result<()> {
   }
 
   writer.force_merge(1)?;
+  // Flush the merged segment before searching.
   writer.close()?;
 
+  // Verify the indexed fields with a similarity that exposes frequency differences.
   let reader = directory_reader::open(dir.clone())?;
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
@@ -262,6 +264,8 @@ fn test_basic() -> Result<()> {
   let q3 = TermQuery::new(c.clone());
   let q4 = TermQuery::new(d);
 
+  // A phrase query needs positions. Check the error returned by the searcher for the docs-only
+  // field.
   let pq = PhraseQuery::from_bytes_no_slop(a.field(), vec![a.bytes().clone(), c.bytes().clone()])?;
   let error = match searcher.search(pq, 10) {
     Ok(_) => panic!("phrase queries require term positions"),
@@ -290,6 +294,8 @@ fn test_basic() -> Result<()> {
 
   Ok(())
 }
+/// With frequencies omitted, total term frequency equals document frequency,
+/// and the corresponding sums must also agree.
 #[test]
 fn test_stats() -> Result<()> {
   let mut random = random();

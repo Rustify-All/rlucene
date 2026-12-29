@@ -32,8 +32,8 @@ use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
-/// A wrapping merge policy that wraps the [`OneMerge`](crate::core::index::merge_policy::OneMerge) objects returned by the
-/// wrapped merge policy.
+/// Applies a wrapper to each [`OneMerge`](crate::core::index::merge_policy::OneMerge)
+/// returned by the underlying merge policy.
 ///
 /// # Experimental
 ///
@@ -62,6 +62,7 @@ impl<D> OneMergeWrappingMergePolicy<D>
 where
   D: Directory,
 {
+  /// Wraps `in_` and applies `wrap_one_merge` to each merge it selects.
   pub fn new<T, W>(in_: T, wrap_one_merge: W) -> Self
   where
     T: Into<MergePolicyEnum<D>>,

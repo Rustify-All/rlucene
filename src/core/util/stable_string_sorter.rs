@@ -265,6 +265,7 @@ where
     delegate: sorter,
     k,
   };
+  // TODO: Compare this stable merge fallback with TimSort on partially ordered input.
   MergeSorter {
     delegate,
     pivot_index: 0,

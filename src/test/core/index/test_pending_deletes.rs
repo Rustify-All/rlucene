@@ -112,10 +112,12 @@ pub(crate) trait TestPendingDeletesBase {
     assert_eq!(deletes.num_pending_deletes(), 1);
 
     assert!(!live_docs.get(doc_to_delete as usize)?);
+    // A repeated deletion should have no effect.
     assert!(!deletes.delete(doc_to_delete, &commit_info)?);
 
     assert!(live_docs.get(8)?);
     assert!(deletes.delete(8, &commit_info)?);
+    // The previously obtained live-docs snapshot should remain unchanged.
     assert!(live_docs.get(8)?);
     assert_eq!(deletes.num_pending_deletes(), 2);
 
@@ -123,6 +125,7 @@ pub(crate) trait TestPendingDeletesBase {
     assert!(deletes.delete(9, &commit_info)?);
     assert!(live_docs.get(9)?);
 
+    // A fresh view must reflect the deletions.
     live_docs = deletes.get_live_docs().unwrap();
     assert!(!live_docs.get(8)?);
     assert!(!live_docs.get(9)?);

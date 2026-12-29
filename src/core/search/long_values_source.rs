@@ -428,7 +428,7 @@ impl SortFiledBase for LongValuesSortField {
       },
       LongValuesSourceEnum::Double(LongDoubleValuesSource { inner })
       | LongValuesSourceEnum::SortableDouble(SortableLongDoubleValuesSource { inner }) => {
-        // Both conversions rewrite to Java Lucene 10.1's `toLongValuesSource`.
+        // Both conversions use to_long_values_source after rewriting.
         match inner.rewrite(searcher)? {
           RewrittenDoubleValuesSource::NoCacheConstant(source) => {
             Self::new(source.to_long_values_source().into(), reverse)?

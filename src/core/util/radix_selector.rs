@@ -26,9 +26,13 @@ const HISTOGRAM_SIZE: usize = 257;
 // Bounds the cached prefix to 96 bytes without a separate allocation.
 const MAX_COMMON_PREFIX_LENGTH: usize = 24;
 
+/// Selects a key by its most significant bytes. Like an MSB radix sort, it
+/// partitions keys by byte, but recurses only into the partition containing
+/// the desired position.
 pub struct RadixSelector<T> {
   max_length: usize,
   common_prefix: SmallVec<i32, MAX_COMMON_PREFIX_LENGTH>,
+  // Selection descends into a single bucket, so all recursion levels can reuse one histogram.
   histogram: [usize; HISTOGRAM_SIZE],
   pub(crate) sub_selector: T,
 }
@@ -42,9 +46,11 @@ where
   // worse when there are long common prefixes (probably because of cache
   // locality)
   const LEVEL_THRESHOLD: usize = 8;
-  // buckets below this size will be sorted with introselect
+  // Use the fallback selector for buckets of this size or smaller.
   const LENGTH_THRESHOLD: usize = 100;
 
+  /// Creates a selector for keys of at most `max_length` bytes. Use `usize::MAX`
+  /// if the maximum length is unknown.
   pub fn new(max_length: usize, sub_selector: T) -> Self {
     RadixSelector {
       max_length,
@@ -85,9 +91,8 @@ where
     let common_prefix_length =
       self.compute_common_prefix_length_and_build_histogram(from, to, d)?;
     if common_prefix_length > 0 {
-      // if there are no more chars to compare or if all entries fell into
-      // the first bucket (which means strings are shorter
-      // than d) then we are done otherwise recurse
+      // Skip the common prefix. Stop at the length limit or when all keys have ended at byte
+      // position d (bucket zero).
       if d + common_prefix_length < self.max_length && self.histogram[0] < to - from {
         self.radix_select(from, to, k, d + common_prefix_length, l)?;
       }
@@ -183,6 +188,8 @@ where
         if b != common_prefix[j] {
           common_prefix_length = j;
           if common_prefix_length == 0 {
+            // No common prefix remains. Count the preceding equal first bytes and the
+            // mismatching byte before scanning the remaining keys.
             let idx: usize = (common_prefix[0] + 1).try_convert()?;
             self.histogram[idx] = i - from;
             let idx1: usize = (b + 1).try_convert()?;

@@ -51,6 +51,8 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 
 /// A segment of a parallel spanning at least half a turn within the angular tolerance.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct GeoWideDegenerateHorizontalLine {
   base: BasePlanetObject,
@@ -72,6 +74,7 @@ pub struct GeoWideDegenerateHorizontalLine {
 
 impl GeoWideDegenerateHorizontalLine {
   /// Builds the wide segment at `latitude` from `left_lon` east to `right_lon` in radians.
+  /// Latitudes must lie in `[-π/2, π/2]` and longitudes in `[-π, π]`.
   ///
   /// # Errors
   ///
@@ -276,6 +279,8 @@ impl GeoShape for GeoWideDegenerateHorizontalLine {
     notable_points: &[P],
     bounds: &[&M],
   ) -> Result<bool> {
+    // Crossing out of one longitude hemisphere enters the other. The parallel
+    // needs only their union as a bound.
     p.intersects(
       &self.base.planet_model,
       &self.plane,
@@ -290,6 +295,7 @@ impl GeoShape for GeoWideDegenerateHorizontalLine {
 impl GeoAreaShape for GeoWideDegenerateHorizontalLine {
   /// Tests the boundary of `geo_shape` for a crossing. Containment alone need not give a crossing.
   fn intersects_shape<S: GeoShape>(&self, geo_shape: &S) -> Result<bool> {
+    // As for a plane crossing, either longitude hemisphere suffices.
     geo_shape.intersects(&self.plane, &self.plane_points, &[&self.either_bound])
   }
 }

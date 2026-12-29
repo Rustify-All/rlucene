@@ -32,6 +32,8 @@ pub(crate) fn down_heap_by<T>(
     let left = position * 2;
     let right = left + 1;
     let (parents, children) = heap.split_at_mut(left);
+    // Promote the smaller child if it precedes the parent. Swapping keeps the displaced
+    // node available for the next comparison.
     let (child_position, child) = if right <= size {
       let (left_slot, right_slots) = children.split_at_mut(1);
       let right_child = right_slots[0].as_mut().ok_or_else(missing_node)?;
@@ -71,6 +73,7 @@ where
       max_size.saturating_sub(*size)
     )));
   }
+  // Only increase the size after the new slot has been checked and filled.
   heap[index] = Some(element);
   *size = index;
   up_heap_by(heap, index, compare)?;
@@ -83,6 +86,7 @@ where
 {
   let mut i = orig_pos;
   let mut j = i >> 1;
+  // Move the inserted value up, shifting each larger parent down one level.
   while j > 0 && compare(heap_value(heap, i)?, heap_value(heap, j)?)? {
     heap.swap(i, j);
     i = j;
@@ -97,21 +101,13 @@ fn heap_value<T>(heap: &[Option<T>], index: usize) -> Result<&T> {
     .ok_or_else(|| LuceneError::illegal_state("priority queue element should exist"))
 }
 
-/// A priority queue maintains a partial ordering of its elements such that the
-/// least element can always be found in constant time. `put()` and `pop()`
-/// operations require `O(log(size))` time, but the `remove()` operation is
-/// implemented with a linear cost.
+/// A bounded priority queue that exposes the least element in constant time.
+/// [`Self::add`] and [`Self::pop`] take `O(log(size))` time, and [`Self::remove`]
+/// takes linear time. Iteration order is unspecified.
 ///
-/// # Note
-/// This struct pre-allocates an array of length `max_size + 1` and pre-fills it
-/// with elements if instantiated via the
-/// [`PriorityQueue::with_sentinel_object`]
-/// initialization method.
+/// The heap preallocates `max_size + 1` slots (at least two) and leaves index
+/// zero unused. [`Self::with_sentinel_object`] can fill it with sentinel values.
 ///
-/// # Note
-/// Iteration order is not specified.
-///
-/// # Note
 /// This is an internal API.
 pub struct PriorityQueue<T, C> {
   size: usize,
@@ -165,40 +161,27 @@ impl<T, C> PriorityQueue<T, C> {
   pub fn get_compare(&self) -> &C {
     &self.compare
   }
-  /// Creates a priority queue that is pre-filled with sentinel objects, so
-  /// that the code which uses that queue can always assume it's full and
-  /// only change the top without attempting to insert any new object.
+  /// Creates a queue that can be prefilled with sentinel values. Each sentinel
+  /// must compare less than any real entry according to [`Compare::less_than`].
+  /// This lets callers maintain a full queue by updating the least entry in place.
   ///
-  /// # Description
-  /// Those sentinel values should always compare worse than any non-sentinel
-  /// value (i.e., [`Compare::less_than`] should always favor
-  /// the non-sentinel values).
+  /// The supplier's first result determines whether the queue starts empty
+  /// (`None`, as in [`Self::new`]) or full (`Some`). For a positive capacity,
+  /// prefilling calls the supplier `max_size` times. Supply an independent value
+  /// each time. Returning `None` after the first `Some` causes an error.
   ///
-  /// By default, the supplier returns `None`, which means the queue will not
-  /// be filled with sentinel values. Otherwise, the value returned will
-  /// be used to pre-populate the queue.
-  ///
-  /// # Usage
-  /// If this method is extended to return a `Some` value, the following
-  /// usage pattern is recommended:
+  /// For example, with a positive capacity and ascending numeric order, replace
+  /// the least score after checking that the new score is better.
   ///
   /// ```text
-  /// let mut pq: MyQueue<MyObject> = MyQueue::new(num_hits);
-  /// // Save the 'top' element, which is guaranteed to not be None.
-  /// let mut pq_top = pq.top();
-  /// // Now, in order to add a new element that is 'better' than the top (after
-  /// // you've verified it is better), it is as simple as:
-  /// pq_top.change();
-  /// pq_top = pq.update_top();
+  /// let mut pq = PriorityQueue::with_sentinel_object(num_hits, || Some(i32::MIN), compare)?;
+  /// if let Some(top) = pq.top_mut() {
+  ///     if score > *top {
+  ///         *top = score;
+  ///         pq.update_top()?;
+  ///     }
+  /// }
   /// ```
-  ///
-  /// # Note
-  /// The given supplier will be called `max_size` times, relying on a new
-  /// object to be returned and will not check if it's `None` again.
-  /// Therefore, you should ensure any call to this method creates a new
-  /// instance and behaves consistently, e.g., it cannot return `None` if it
-  /// previously returned a present value, and all returned instances
-  /// must be comparable using [`Compare::less_than`].
   pub fn with_sentinel_object<F>(
     max_size: usize,
     sentinel_object_supplier: F,
@@ -224,6 +207,8 @@ impl<T, C> PriorityQueue<T, C> {
       max_size + 1
     };
     let mut heap: Vec<Option<T>> = (0..heap_size).map(|_| None).collect();
+    // A first sentinel requests a prefilled heap. Obtain a separate value for every
+    // remaining slot.
     if let Some(sentinel) = sentinel_object_supplier() {
       heap[1] = Some(sentinel);
       #[allow(clippy::needless_range_loop)]
@@ -247,7 +232,7 @@ impl<T, C> PriorityQueue<T, C> {
     })
   }
 
-  // construct
+  /// Creates an empty queue with a fixed capacity and the given ordering.
   pub fn new(max_size: usize, compare: C) -> Result<PriorityQueue<T, C>>
   where
     C: Compare<T>,
@@ -257,11 +242,10 @@ impl<T, C> PriorityQueue<T, C> {
 
   /// Returns the least element of the PriorityQueue in constant time.
   pub fn top_mut(&mut self) -> Option<&mut T> {
-    // We don't need to check size here: if `max_size` is zero,
-    // then heap is length 2 array with both entries None.
-    // If size is 0 then heap[1] is already None.
+    // Slot 1 exists even at zero capacity, so indexing needs no size check.
     self.heap[1].as_mut()
   }
+  /// Borrows the least element in constant time.
   pub fn top(&self) -> Option<&T> {
     self.heap[1].as_ref()
   }
@@ -277,6 +261,7 @@ impl<T, C> PriorityQueue<T, C> {
   /// Removes all entries from the PriorityQueue.
   pub fn clear(&mut self) {
     let heap = &mut self.heap[..=self.size];
+    // Drop the occupied entries while retaining the backing storage.
     for entry in &mut heap[1..] {
       *entry = None;
     }
@@ -300,9 +285,8 @@ where
   /// elements are known in advance, as it builds the queue faster.
   ///
   /// # Errors
-  /// If one tries to add more objects than the `max_size` passed in the
-  /// initialization method, an
-  /// [`ArrayIndexOutOfBoundsError`](crate::core::util::error::ArrayIndexOutOfBoundsError) is returned.
+  /// Returns an array index out of bounds error if the elements would exceed
+  /// the remaining capacity.
   pub fn add_all<I>(&mut self, elements: I) -> Result<()>
   where
     I: IntoIterator<Item = T>,
@@ -337,13 +321,8 @@ where
     Ok(())
   }
 
-  /// Adds an object to a priority queue in `O(log(size))` time. If more
-  /// objects are added than the `max_size` initialized, an
-  /// [`ArrayIndexOutOfBoundsError`](crate::core::util::error::ArrayIndexOutOfBoundsError)
-  /// is returned.
-  ///
-  /// # Returns
-  /// The new 'top' element in the queue.
+  /// Adds an element in `O(log(size))` time and returns a reference to the new
+  /// minimum. Returns an array index out of bounds error if the queue is full.
   pub fn add(&mut self, element: T) -> Result<&T> {
     add_by(
       &mut self.heap,
@@ -365,13 +344,10 @@ where
     self.add(element)
   }
 
-  /// Adds an object to a priority queue in `O(log(size))` time. It returns
-  /// the object (if any) that was dropped off the heap because it was
-  /// full. This can be the given parameter (if it is smaller than the
-  /// full heap's minimum and couldn't be added), or another object that was
-  /// previously the smallest value in the heap and now has been replaced
-  /// by a larger one, or `None` if the queue wasn't yet full with `max_size`
-  /// elements.
+  /// Adds an element in `O(log(size))` time and returns `None` if there was space.
+  /// In a full queue, a strictly larger element displaces the minimum and the
+  /// previous minimum is returned. Otherwise the input itself is returned,
+  /// including when it compares equal to the minimum or capacity is zero.
   pub fn insert_with_overflow(&mut self, element: T) -> Result<Option<T>> {
     if self.size < self.max_size {
       self.add(element)?;
@@ -405,6 +381,8 @@ where
   }
   pub(crate) fn pop_unchecked(&mut self) -> Result<T> {
     debug_assert!(self.size > 0, "pop_unchecked called on empty queue");
+    // Move the last entry to the root, take the old minimum out of its slot, then restore
+    // heap order.
     self.heap.swap(1, self.size);
     let result = self.heap[self.size]
       .take()
@@ -414,24 +392,17 @@ where
     Ok(result)
   }
 
-  /// Should be called when the object at the top changes values. It's still
-  /// `O(log(n))` in the worst case, but it's at least twice as fast to:
+  /// Restores heap order after changing the minimum through [`Self::top_mut`]
+  /// and returns a mutable reference to the new minimum. This takes
+  /// `O(log(size))` time in the worst case. Updating in place requires only one
+  /// downward adjustment, saving the work of a separate pop and insertion.
   ///
   /// ```text
-  /// pq.top().change();
-  /// pq.update_top();
+  /// if let Some(top) = pq.top_mut() {
+  ///     *top = replacement;
+  ///     let new_min = pq.update_top()?;
+  /// }
   /// ```
-  ///
-  /// instead of:
-  ///
-  /// ```text
-  /// let mut o = pq.pop();
-  /// o.change();
-  /// pq.push(o);
-  /// ```
-  ///
-  /// # Returns
-  /// The new 'top' element.
   pub fn update_top(&mut self) -> Result<&mut T> {
     self.down_heap(1)?;
     self.heap_value_mut(1)
@@ -455,7 +426,7 @@ where
     })
   }
 
-  /// This method returns the internal heap array as `Vec<Object>`.
+  /// Borrows the entire one-based heap as a slice of optional entries.
   ///
   /// # Note
   /// This is an internal API.
@@ -534,8 +505,8 @@ pub trait Compare<T> {
   /// must define this method.
   ///
   /// # Arguments
-  /// * `a` - The first object to compare.
-  /// * `b` - The second object to compare.
+  /// * `a` - The first value to compare.
+  /// * `b` - The second value to compare.
   ///
   /// # Returns
   /// `true` if parameter `a` is less than parameter `b`.

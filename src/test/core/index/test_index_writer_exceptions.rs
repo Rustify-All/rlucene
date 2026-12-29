@@ -106,6 +106,7 @@ use std::thread;
 #[allow(dead_code)] // for quick search
 struct TestIndexWriterExceptions;
 
+// Field types shared by the document-copy test iterator.
 static CUSTOM_1: LazyLock<FieldType> = LazyLock::new(|| {
   let mut field_type =
     FieldType::from_ref(&*TEXT_NOT_STORED).expect("copying TextField type should succeed");
@@ -840,6 +841,7 @@ where
   }
 }
 
+// TODO: Share this document-writing helper with the index writer tests.
 fn add_doc<D>(writer: &DefaultIndexWriter<D>) -> Result<()>
 where
   D: Directory + 'static,
@@ -1055,6 +1057,7 @@ where
     _dir: &MockDirectoryWrapper<D>,
     context: &FailureContext,
   ) -> Result<()> {
+    // Stop injecting failures after the first merge error.
     if self.random.lock().random_range(0..10) != 0 || self.did_fail.load(Ordering::SeqCst) {
       return Ok(());
     }
@@ -1319,6 +1322,7 @@ fn test_exception_documents_writer_init() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-1208.
 #[test]
 fn test_exception_just_before_flush() -> Result<()> {
   let mut random = random();
@@ -1359,6 +1363,7 @@ fn test_exception_just_before_flush() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-1210.
 #[test]
 fn test_exception_on_merge_init() -> Result<()> {
   let mut random = random();
@@ -1410,6 +1415,7 @@ fn test_exception_on_merge_init() -> Result<()> {
   })();
   match sync_result {
     Ok(()) => {},
+    // A merge failure can put the writer into a tragic state before synchronization.
     Err(error) if error.is_illegal_state_error() => {},
     Err(error) => return Err(error),
   }
@@ -1419,6 +1425,7 @@ fn test_exception_on_merge_init() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-1072.
 #[test]
 fn test_exception_from_token_stream() -> Result<()> {
   let mut random = random();
@@ -1477,6 +1484,7 @@ fn test_exception_from_token_stream() -> Result<()> {
   Ok(())
 }
 
+// A fatal failure while writing documents must close the writer.
 #[test]
 fn test_documents_writer_abort() -> Result<()> {
   let mut random = random();
@@ -1520,6 +1528,8 @@ fn test_documents_writer_exceptions() -> Result<()> {
     let mut config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
     let mut merge_policy =
       crate::test_framework::core::util::lucene_test_case::new_log_merge_policy(&mut random)?;
+    // Keep the merge factor high enough that an unexpected merge cannot expunge the deleted
+    // document.
     match &mut merge_policy {
       crate::core::index::merge_policy::MergePolicyEnum::LogDoc(policy) => {
         policy.set_merge_factor(policy.get_merge_factor().max(5))?;
@@ -1692,6 +1702,8 @@ fn test_documents_writer_exception_threads() -> Result<()> {
     let mut config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
     config.set_max_buffered_docs(i32::MAX);
     config.set_ram_buffer_size_mb(-1.0); // we don't want to flush automatically
+    // Avoid merges that depend on how indexing threads are assigned. Retain even fully deleted
+    // segments because a flush containing only the failed document still contributes to doc_freq.
     config.set_merge_policy(
       crate::test_framework::core::index::merge_policy::KeepFullyDeletedSegmentsMergePolicy::new(
         NoMergePolicy::default(),
@@ -1810,10 +1822,12 @@ fn test_documents_writer_exception_threads() -> Result<()> {
   Ok(())
 }
 
+// LUCENE-1044 exercises a sync failure during commit.
 #[test]
 fn test_exception_during_sync() -> Result<()> {
   let mut random = random();
   let dir = new_mock_directory_shared(&mut random)?;
+  // Inject an I/O failure only while the mock directory synchronizes files.
   let failure = FailOnlyInSync::default();
   dir.as_mock().fail_on(Box::new(failure.clone()));
 
@@ -1835,6 +1849,7 @@ fn test_exception_during_sync() -> Result<()> {
   for i in 0..23 {
     add_doc(&writer)?;
     if (i - 1) % 2 == 0 {
+      // Commit can fail when the injected sync failure fires.
       let _ = writer.commit();
     }
   }
@@ -1858,10 +1873,11 @@ fn test_exception_during_sync() -> Result<()> {
 fn test_exceptions_during_commit() -> Result<()> {
   let failures = [
     // LUCENE-1214
-    FailOnlyInCommit::new(false, true, FailOnlyInCommit::PREPARE_STAGE), // fail during global field map is written
-    FailOnlyInCommit::new(true, false, FailOnlyInCommit::PREPARE_STAGE), // fail during sync metadata
-    FailOnlyInCommit::new(true, true, FailOnlyInCommit::PREPARE_STAGE), // fail after global field map is written
-    FailOnlyInCommit::new(false, true, FailOnlyInCommit::FINISH_STAGE), // fail while running finishCommit
+    FailOnlyInCommit::new(false, true, FailOnlyInCommit::PREPARE_STAGE), // Allow field-map errors.
+    FailOnlyInCommit::new(true, false, FailOnlyInCommit::PREPARE_STAGE), // Allow sync errors.
+    // Exclude field-map writes and metadata sync to reach a later step of prepare_commit.
+    FailOnlyInCommit::new(true, true, FailOnlyInCommit::PREPARE_STAGE), // Other prepare errors.
+    FailOnlyInCommit::new(false, true, FailOnlyInCommit::FINISH_STAGE), // Fail in finish_commit.
   ];
 
   let mut random = random();
@@ -1925,6 +1941,7 @@ fn test_force_merge_exceptions() -> Result<()> {
     config.set_merge_scheduler(merge_scheduler);
     let writer = IndexWriter::new(directory.clone(), config)?;
     dir.set_random_io_exception_rate(0.5);
+    // The injected I/O failure can surface directly or leave the writer in a tragic state.
     match writer.force_merge(1) {
       Ok(()) => {},
       Err(error) if error.is_illegal_state_error() || error.is_io_error() => {},
@@ -1933,6 +1950,7 @@ fn test_force_merge_exceptions() -> Result<()> {
     dir.set_random_io_exception_rate(0.0);
     match writer.close() {
       Ok(()) => {},
+      // Closing a writer affected by a failed merge may report an illegal state.
       Err(error) if error.is_illegal_state_error() => {},
       Err(error) => return Err(error),
     }
@@ -1942,6 +1960,7 @@ fn test_force_merge_exceptions() -> Result<()> {
   Ok(())
 }
 
+// Regression test for LUCENE-1429.
 #[test]
 fn test_out_of_memory_error_causes_close_to_fail() -> Result<()> {
   let mut random = random();
@@ -1961,11 +1980,13 @@ fn test_out_of_memory_error_causes_close_to_fail() -> Result<()> {
     "close must propagate the fake OOME panic"
   );
 
+  // A second close used to report an illegal state after the simulated allocation failure.
   writer.close()?;
   dir.as_ref().close()?;
   Ok(())
 }
 
+/// A simulated out-of-memory failure must prevent the writer from committing further changes.
 #[test]
 fn test_out_of_memory_error_rollback() -> Result<()> {
   let mut random = random();
@@ -1987,6 +2008,7 @@ fn test_out_of_memory_error_rollback() -> Result<()> {
     "commit must propagate the fake OOME panic"
   );
 
+  // The first close may report the original argument error.
   if let Err(error) = writer.close() {
     assert!(matches!(error.kind(), LuceneErrorKind::IllegalArgument(_)));
   }
@@ -1995,12 +2017,14 @@ fn test_out_of_memory_error_rollback() -> Result<()> {
     .add_document(Document::new())
     .expect_err("a writer that rolled back after a tragic error must be closed");
   assert!(matches!(error.kind(), LuceneErrorKind::AlreadyClosed(_)));
+  // The failed close must roll back the new index.
   assert!(!directory_reader::index_exists(dir.as_ref())?);
 
   dir.as_ref().close()?;
   Ok(())
 }
 
+// Check that rollback completes even when an error is injected (LUCENE-1347).
 #[test]
 fn test_rollback_exception_hang() -> Result<()> {
   let mut random = random();
@@ -2028,6 +2052,7 @@ fn test_rollback_exception_hang() -> Result<()> {
   Ok(())
 }
 
+// LUCENE-1044 simulates a checksum failure in the latest segments file.
 #[test]
 fn test_segments_checksum_error() -> Result<()> {
   let mut random = random();
@@ -2072,6 +2097,7 @@ fn test_segments_checksum_error() -> Result<()> {
   Ok(())
 }
 
+// Truncating the latest segments file by one byte must make opening the index fail.
 #[test]
 fn test_simulated_corrupt_index1() -> Result<()> {
   let mut random = random();
@@ -2117,6 +2143,7 @@ fn test_simulated_corrupt_index1() -> Result<()> {
   Ok(())
 }
 
+// Remove an index file and verify that opening the index reports an error.
 #[test]
 #[allow(clippy::never_loop)]
 fn test_simulated_corrupt_index2() -> Result<()> {
@@ -2131,6 +2158,7 @@ fn test_simulated_corrupt_index2() -> Result<()> {
       &mut random,
       true,
     )?;
+  // Force a compound file so there is a predictable file to remove.
   merge_policy.get_base_mut().set_no_cfs_ratio(1.0)?;
   merge_policy
     .get_base_mut()
@@ -2234,6 +2262,7 @@ fn test_term_vector_exceptions() -> Result<()> {
           Store::Yes,
           &mut field_types,
         )?;
+        // The randomly chosen field type determines whether this document stores term vectors.
         let stores_term_vectors = field.field_type().store_term_vectors();
         doc.add(field);
         match writer.add_document(doc) {
@@ -2457,36 +2486,42 @@ fn test_update_docs_non_aborting_exception() -> Result<()> {
   Ok(())
 }
 
+// Rejecting a null string must leave the segment usable.
 #[test]
 #[ignore = "Java-only: Rust stored string fields cannot contain null"]
 fn test_null_stored_field() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// Rejecting a null string on field reuse must leave the segment usable.
 #[test]
 #[ignore = "Java-only: Rust stored string setters cannot accept null"]
 fn test_null_stored_field_reuse() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// Rejecting a null byte array must leave the segment usable.
 #[test]
 #[ignore = "Java-only: Rust stored byte fields cannot contain null arrays"]
 fn test_null_stored_bytes_field() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// Rejecting a null byte array on field reuse must leave the segment usable.
 #[test]
 #[ignore = "Java-only: Rust stored byte-field setters cannot accept null arrays"]
 fn test_null_stored_bytes_field_reuse() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// Rejecting a null BytesRef must leave the segment usable.
 #[test]
 #[ignore = "Java-only: Rust stored BytesRef fields cannot contain null"]
 fn test_null_stored_bytes_ref_field() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// Rejecting a null BytesRef on field reuse must leave the segment usable.
 #[test]
 #[ignore = "Java-only: Rust stored BytesRef setters cannot accept null"]
 fn test_null_stored_bytes_ref_field_reuse() -> Result<()> {
@@ -2549,6 +2584,8 @@ fn test_exception_on_ctor() -> Result<()> {
   Ok(())
 }
 
+// LUCENE-4870 checks that exhausting file descriptors is not mistaken for a missing file and does
+// not cause data loss.
 #[test]
 fn test_too_many_file_exception() -> Result<()> {
   let mut random = random();
@@ -2565,6 +2602,7 @@ fn test_too_many_file_exception() -> Result<()> {
   let writer = IndexWriter::new(dir.clone(), config)?;
   let mut doc = Document::new();
   doc.add(StringField::from_string("foo", "bar", Store::No)?);
+  // Seed the index with a document that must survive every failure.
   writer.add_document(doc)?;
   writer.commit()?;
   let reader = directory_reader::open(dir.clone())?;
@@ -2573,12 +2611,14 @@ fn test_too_many_file_exception() -> Result<()> {
   writer.close()?;
 
   // Open and close the index a few times
+  // Randomly fail file opens as the writer is repeatedly reopened.
   for i in 0..10 {
     failure.do_fail.store(true, Ordering::SeqCst);
     let analyzer = MockAnalyzer::new(&mut random);
     let config = IndexWriterConfig::with_analyzer(analyzer)?;
     let writer = match IndexWriter::new(dir.clone(), config) {
       Ok(writer) => writer,
+      // Failing to open a writer is expected while file handles are exhausted.
       Err(_) => continue,
     };
     failure.do_fail.store(false, Ordering::SeqCst);
@@ -2597,7 +2637,7 @@ fn test_too_many_file_exception() -> Result<()> {
   Ok(())
 }
 
-// kind of slow, but omits positions, so just CPU
+// Omit positions to limit the postings data while processing the large token count.
 #[cfg(feature = "nightly")]
 #[test]
 #[ignore = "nightly"]
@@ -2643,6 +2683,7 @@ fn test_exception_during_rollback() -> Result<()> {
   config.set_info_stream(InfoStreamEnum::Custom(Box::new(EvilRollbackInfoStream {
     message_to_fail_on,
   })));
+  // TODO: Share the randomized writer's test-point setup.
   let writer = IndexWriter::with_hooks(
     dir.clone(),
     config,
@@ -2733,6 +2774,7 @@ fn test_random_exception_during_rollback() -> Result<()> {
   Ok(())
 }
 
+// TODO: Investigate merge settings that make this test unusually slow.
 #[cfg(feature = "nightly")]
 #[test]
 #[ignore = "nightly"]
@@ -2768,6 +2810,8 @@ fn test_merge_exception_is_tragic() -> Result<()> {
     doc.add(StringField::from_string("field", "string", Store::No)?);
     match writer.add_document(doc) {
       Ok(_) => {},
+      // A background merge can close the writer before the next add, or a synchronous merge can
+      // report the I/O error directly.
       Err(error) if error.is_illegal_state_error() || error.is_io_error() => break,
       Err(error) => return Err(error),
     }
@@ -2775,6 +2819,7 @@ fn test_merge_exception_is_tragic() -> Result<()> {
       // Flush new segment:
       match directory_reader::open_from_writer(&writer) {
         Ok(reader) => reader.close()?,
+        // A tragic merge failure can also prevent a merge during refresh.
         Err(error) if error.is_illegal_state_error() || error.is_io_error() => break,
         Err(error) => return Err(error),
       }
@@ -2786,9 +2831,8 @@ fn test_merge_exception_is_tragic() -> Result<()> {
   assert!(did_fail.load(Ordering::SeqCst));
 
   if let Some(scheduler) = concurrent_merge_scheduler {
-    // Sneaky: CMS's merge thread will be concurrently rolling back IW due
-    // to the tragedy, with this main thread, so we have to wait here
-    // to ensure the rollback has finished, else MDW still sees open files:
+    // A merge thread may still be rolling back the writer. Wait for it to release the files before
+    // the mock directory checks for open handles.
     scheduler.sync()?;
   }
   dir.as_ref().close()?;

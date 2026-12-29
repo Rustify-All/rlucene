@@ -161,6 +161,8 @@ where
       None => return Err(LuceneError::illegal_state("Point writer is already closed")),
       Some(ref mut out) => {
         out.write_bytes_range(packed_value, 0, packed_value.len())?;
+        // Store the document ID with the high byte first so lexicographic byte comparisons
+        // break ties in document order.
         out.write_int(i32::to_be(doc_id))?;
       },
     }

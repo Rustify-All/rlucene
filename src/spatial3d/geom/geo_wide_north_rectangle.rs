@@ -54,6 +54,8 @@ use std::sync::Arc;
 /// A rectangle bounded by a lower parallel and two meridians that meet at the north pole.
 /// The longitude span covers at least half the planet, within angular resolution.
 /// A point between the latitude limits need only lie on the accepted side of one meridian.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct GeoWideNorthRectangle {
   /// Planet on which the boundary planes and corner points are defined.

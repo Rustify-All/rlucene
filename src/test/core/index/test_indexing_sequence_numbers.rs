@@ -112,6 +112,7 @@ fn test_stress_update_same_id() -> Result<()> {
     let seq_nos = Arc::new(Mutex::new(vec![0_i64; num_threads]));
     let id = Term::from_text("id", "id");
 
+    // Race several updates to the same document.
     thread::scope(|scope| -> Result<()> {
       let mut handles = Vec::new();
       for thread_id in 0..num_threads {
@@ -142,6 +143,7 @@ fn test_stress_update_same_id() -> Result<()> {
     })?;
 
     let seq_nos = seq_nos.lock().unwrap();
+    // Find the last update by sequence number and compare it with the indexed document.
     let mut max_thread = 0;
     let mut all_seq_nos = HashSet::new();
     for i in 0..num_threads {
@@ -150,6 +152,7 @@ fn test_stress_update_same_id() -> Result<()> {
         max_thread = i;
       }
     }
+    // Every operation should have a distinct sequence number.
     assert_eq!(num_threads, all_seq_nos.len());
 
     let r = w.get_reader(&mut random)?;
@@ -184,6 +187,7 @@ fn test_stress_concurrent_commit() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let mut iwc = new_index_writer_config(&mut random)?;
   iwc.set_index_deletion_policy(NoDeletionPolicy);
+  // Use a plain writer to keep unrecorded random commits out of the history.
   let w = IndexWriter::new(dir.clone(), iwc)?;
 
   let num_threads = TestUtil::next_usize(&mut random, 2, 10);
@@ -194,6 +198,8 @@ fn test_stress_concurrent_commit() -> Result<()> {
   let commit_lock = Arc::new(Mutex::new(()));
   let commits = Arc::new(Mutex::new(Vec::new()));
 
+  // Record commit sequence numbers while threads update the same IDs. Reopen each commit later to
+  // reconstruct the updates it should contain.
   thread::scope(|scope| -> Result<()> {
     let mut handles = Vec::new();
     for (thread_id, ops) in thread_ops.iter().enumerate() {
@@ -265,6 +271,7 @@ fn test_stress_concurrent_commit() -> Result<()> {
   let mut seq_nos = vec![0_i64; id_count];
 
   for (i, commit) in commits.iter().enumerate() {
+    // Include every operation up to and including the commit's sequence number.
     let commit_seq_no = commit.seq_no;
     expected_thread_ids.fill(-1);
     seq_nos.fill(0);
@@ -317,6 +324,7 @@ fn test_stress_concurrent_doc_values_updates_commit() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let mut iwc = new_index_writer_config(&mut random)?;
   iwc.set_index_deletion_policy(NoDeletionPolicy);
+  // Use a plain writer to keep unrecorded random commits out of the history.
   let w = IndexWriter::new(dir.clone(), iwc)?;
 
   let num_threads = TestUtil::next_usize(&mut random, 2, 10);
@@ -327,6 +335,7 @@ fn test_stress_concurrent_doc_values_updates_commit() -> Result<()> {
   let commit_lock = Arc::new(Mutex::new(()));
   let commits = Arc::new(Mutex::new(Vec::new()));
 
+  // Give every ID an initial document.
   for id in 0..id_count {
     let mut op = Operation {
       id,
@@ -340,6 +349,8 @@ fn test_stress_concurrent_doc_values_updates_commit() -> Result<()> {
     thread_ops[0].lock().unwrap().push(op);
   }
 
+  // Record commit sequence numbers while threads update the same IDs. Reopen each commit later to
+  // reconstruct the updates it should contain.
   thread::scope(|scope| -> Result<()> {
     let mut handles = Vec::new();
     for (thread_id, ops) in thread_ops.iter().enumerate() {
@@ -398,6 +409,7 @@ fn test_stress_concurrent_doc_values_updates_commit() -> Result<()> {
   let mut seq_nos = vec![0_i64; id_count];
 
   for (i, commit) in commits.iter().enumerate() {
+    // Include every operation up to and including the commit's sequence number.
     let commit_seq_no = commit.seq_no;
     expected_thread_ids.fill(-1);
     seq_nos.fill(0);
@@ -421,6 +433,7 @@ fn test_stress_concurrent_doc_values_updates_commit() -> Result<()> {
     let mut doc_values = MultiDocValues::get_numeric_values(doc_values_reader, "thread")?
       .ok_or_else(|| LuceneError::illegal_state("missing thread doc values"))?;
     for (id, expected_thread_id) in expected_thread_ids.iter().enumerate() {
+      // Every ID was present before the concurrent updates began.
       assert_ne!(-1, *expected_thread_id);
       let hits = s.search(TermQuery::new(Term::from_text("id", id.to_string())), 1)?;
       assert_eq!(1, hits.total_hits.value());
@@ -448,6 +461,7 @@ fn test_stress_concurrent_add_and_delete_and_commit() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let mut iwc = new_index_writer_config(&mut random)?;
   iwc.set_index_deletion_policy(NoDeletionPolicy);
+  // Use a plain writer to keep unrecorded random commits out of the history.
   let w = IndexWriter::new(dir.clone(), iwc)?;
 
   let num_threads = TestUtil::next_usize(&mut random, 2, 5);
@@ -458,6 +472,7 @@ fn test_stress_concurrent_add_and_delete_and_commit() -> Result<()> {
   let commit_lock = Arc::new(Mutex::new(()));
   let commits = Arc::new(Mutex::new(Vec::new()));
 
+  // Race updates to shared IDs with random commits.
   thread::scope(|scope| -> Result<()> {
     let mut handles = Vec::new();
     for (thread_id, ops) in thread_ops.iter().enumerate() {
@@ -530,11 +545,14 @@ fn test_stress_concurrent_add_and_delete_and_commit() -> Result<()> {
   let commits = std::mem::take(&mut *commits.lock().unwrap());
   assert_eq!(commits.len(), index_commits.len());
 
+  // Compute the expected live document count for each ID.
   let mut expected_counts = vec![0; id_count];
   let mut last_del_seq_nos = vec![-1_i64; id_count];
 
   for (i, commit) in commits.iter().enumerate() {
+    // Include every operation up to and including the commit's sequence number.
     let commit_seq_no = commit.seq_no;
+    // Start with the last deletion of each ID at or before this commit.
     last_del_seq_nos.fill(-1);
 
     for ops in &thread_ops {
@@ -543,11 +561,13 @@ fn test_stress_concurrent_add_and_delete_and_commit() -> Result<()> {
         if op.what == 1 && op.seq_no <= commit_seq_no && op.seq_no > last_del_seq_nos[op.id] {
           last_del_seq_nos[op.id] = op.seq_no;
         }
+        // Sequence numbers must increase within a thread.
         assert!(op.seq_no > last_seq_no);
         last_seq_no = op.seq_no;
       }
     }
 
+    // Count only additions after that deletion and through the commit boundary.
     expected_counts.fill(0);
     for ops in &thread_ops {
       for op in ops.lock().unwrap().iter() {

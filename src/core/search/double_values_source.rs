@@ -77,7 +77,7 @@ use std::sync::Arc;
 
 /// Base trait for producing [`DoubleValues`].
 ///
-/// To obtain a [`DoubleValues`] object for a leaf reader, clients should call
+/// To obtain [`DoubleValues`] for a leaf reader, call
 /// [`DoubleValuesSource::rewrite`] against the top-level searcher, and then
 /// call [`DoubleValuesSource::get_values`] on the resulting
 /// [`DoubleValuesSource`].
@@ -137,19 +137,19 @@ pub trait DoubleValuesSource: Clone + Display {
     }
   }
 
-  /// Return a [`DoubleValuesSource`] specialized for the given
-  /// [`IndexSearcher`].
-  ///
-  /// Implementations should assume that this will only be called once.
-  /// IndexReader-independent implementations can just return themselves.
-  ///
-  /// Queries that use [`DoubleValuesSource`] objects should call `rewrite`
-  /// during [`QueryBase::create_weight`] rather than during [`QueryBase::rewrite`] to
-  /// avoid IndexReader reference leakage.
-  ///
-  /// For the same reason, implementations that cache references to the
-  /// [`IndexSearcher`] should return a new object from this method.
+  /// The source specialized for a particular [`IndexSearcher`].
   type Rewritten: DoubleValuesSource;
+
+  /// Rewrites this source for the given [`IndexSearcher`].
+  ///
+  /// Implementations can expect one call per weight. Sources independent
+  /// of the index reader can return a copy of themselves.
+  ///
+  /// Queries should call this during [`QueryBase::create_weight`]. Calling it
+  /// during [`QueryBase::rewrite`] can keep an index reader alive with the query.
+  ///
+  /// For the same reason, sources that retain the searcher should put that
+  /// state in a new value returned by this method.
   fn rewrite<IRC: IndexReaderContext, SIM>(
     &self,
     reader: &IndexSearcher<IRC, SIM>,
@@ -1050,7 +1050,7 @@ impl Display for ConstantValuesSource {
         .map_or(1, |(_, fraction)| fraction.len());
       return write!(f, "constant({value:.precision$})");
     }
-    // Java uses scientific notation outside this range and keeps at least one fractional digit.
+    // Outside this range, use scientific notation with at least one fractional digit.
     let scientific = format!("{value:E}");
     let precision = scientific
       .split_once('E')
@@ -1339,7 +1339,7 @@ pub struct DoubleValuesHolder<D> {
 impl<D: DoubleValues> DoubleValues for DoubleValuesHolder<D> {
   #[inline]
   fn double_value(&mut self, scores: Option<&mut dyn DoubleValues>) -> Result<f64> {
-    // Java's asNumericDocValues uses Double.doubleToLongBits, which canonicalizes NaNs.
+    // Canonicalize NaNs when converting through the numeric doc values representation.
     let value = self.values.double_value(scores)?;
     Ok(f64::from_bits(BitUtil::double_to_long_bits(value) as u64))
   }
@@ -1647,6 +1647,7 @@ impl<S: Scorer> DoubleValues for TwoPhaseQueryDoubleValues<S> {
     if current != doc {
       return Ok(false);
     }
+    // Reuse the two-phase decision until the approximation advances.
     if let Some(matched) = self.two_phase_match {
       return Ok(matched);
     }

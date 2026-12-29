@@ -31,7 +31,7 @@ use std::collections::HashSet;
 use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
 
-/// Implementation of [`BytesTermAttribute`].
+/// Internal implementation of [`BytesTermAttribute`].
 pub struct BytesTermAttributeImpl {
   bytes: Option<BytesRef<Vec<u8>>>,
   #[cfg(test)]
@@ -51,6 +51,7 @@ impl CheckClearAttributesAttribute for BytesTermAttributeImpl {
   }
 }
 impl BytesTermAttributeImpl {
+  /// Initializes the attribute without any term bytes.
   pub fn new() -> Self {
     // TODO is there a better way to do this?
     #[cfg(any(test, debug_assertions))]
@@ -58,6 +59,8 @@ impl BytesTermAttributeImpl {
     #[cfg(any(test, debug_assertions))]
     {
       attribute.insert(<Self as BytesTermAttribute>::ATTRIBUTE_NAME.to_string());
+      // Register the required byte-conversion trait explicitly even though
+      // it is a supertrait of BytesTermAttribute.
       attribute.insert(<Self as TermToBytesRefAttribute>::ATTRIBUTE_NAME.to_string());
     }
     Self {

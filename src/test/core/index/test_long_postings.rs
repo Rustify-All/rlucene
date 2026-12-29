@@ -49,6 +49,7 @@ use std::collections::HashMap;
 #[allow(dead_code)] // for quick search
 struct TestLongPostings;
 
+// Generate a realistic Unicode string that the mock analyzer leaves untouched.
 fn get_random_term<R>(random: &mut R, other: Option<&str>) -> Result<String>
 where
   R: Rng + ?Sized,
@@ -73,6 +74,7 @@ where
         if count == 0 {
           if let Some(term_bytes) = term_bytes {
             if term_bytes.utf8_to_string()? != s {
+              // Mark the change but keep reading until the stream is exhausted.
               changed = true;
             }
           } else {
@@ -86,6 +88,7 @@ where
       ts.close()?;
       unchanged_single_token = !changed && count == 1;
     }
+    // Accept only an unchanged, single-token result.
     if unchanged_single_token {
       return Ok(s);
     }
@@ -95,6 +98,7 @@ where
 #[test]
 fn test_long_postings() -> Result<()> {
   let mut random = random();
+  // Derive the directory suffix from the test's random stream.
   let dir_suffix = random.random::<i64>();
   let dir = new_fs_directory(
     &mut random,
@@ -161,6 +165,7 @@ fn test_long_postings() -> Result<()> {
     while doc_id < NO_MORE_DOCS {
       let what = random.random_range(0..3);
       if what == 0 {
+        // Check sequential advancement.
         let mut expected = doc_id + 1;
         loop {
           if expected == num_docs {
@@ -187,12 +192,14 @@ fn test_long_postings() -> Result<()> {
             if random.random_bool(0.5) {
               let _ = postings.get_payload()?;
               if random.random_bool(0.5) {
+                // Read the same payload again.
                 let _ = postings.get_payload()?;
               }
             }
           }
         }
       } else {
+        // Advance directly to a target document.
         let target_doc_id = if doc_id == -1 {
           random.random_range(0..=num_docs)
         } else {
@@ -225,6 +232,7 @@ fn test_long_postings() -> Result<()> {
             if random.random_bool(0.5) {
               let _ = postings.get_payload()?;
               if random.random_bool(0.5) {
+                // Read the same payload again.
                 let _ = postings.get_payload()?;
               }
             }
@@ -238,6 +246,7 @@ fn test_long_postings() -> Result<()> {
   Ok(())
 }
 
+// Exercise long postings without checking positions.
 #[test]
 fn test_long_postings_no_positions() -> Result<()> {
   do_test_long_postings_no_positions(IndexOptions::Docs)?;
@@ -247,6 +256,7 @@ fn test_long_postings_no_positions() -> Result<()> {
 
 fn do_test_long_postings_no_positions(options: IndexOptions) -> Result<()> {
   let mut random = random();
+  // Derive the directory suffix from the test's random stream.
   let dir_suffix = random.random::<i64>();
   let dir = new_fs_directory(
     &mut random,
@@ -327,6 +337,7 @@ fn do_test_long_postings_no_positions(options: IndexOptions) -> Result<()> {
     while doc_id < NO_MORE_DOCS {
       let what = random.random_range(0..3);
       if what == 0 {
+        // Check sequential advancement.
         let mut expected = doc_id + 1;
         loop {
           if expected == num_docs {
@@ -350,6 +361,7 @@ fn do_test_long_postings_no_positions(options: IndexOptions) -> Result<()> {
           assert!((1..=4).contains(&freq));
         }
       } else {
+        // Advance directly to a target document.
         let target_doc_id = if doc_id == -1 {
           random.random_range(0..=num_docs)
         } else {

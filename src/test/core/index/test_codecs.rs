@@ -77,6 +77,9 @@ use std::thread;
 #[allow(dead_code)] // for quick search
 struct TestCodecs;
 
+// TODO: Run across fields and codecs, with enough postings for multiple skip levels. Vary payloads,
+// payload lengths and frequency options. Include empty fields and deletions. Exercise seeks and
+// skips to the current entry, missing entries, and past the end for both terms and documents.
 static SEGMENT: &str = "0";
 static FIELD_NAMES: [&str; 4] = ["one", "two", "three", "four"];
 const NUM_TEST_THREADS: usize = 3;
@@ -250,6 +253,7 @@ where
     let mut terms_enum = terms.iterator()?;
 
     let mut upto = 0usize;
+    // Compare a sequential traversal with the sorted reference terms.
     while let Some(term) = terms_enum.next()? {
       let expected = BytesRef::<Vec<u8>>::from_string(&field.terms[upto].text2);
       assert_eq!(expected.as_byte_slice(), term.as_bytes());
@@ -257,6 +261,7 @@ where
     }
     assert_eq!(upto, field.terms.len());
 
+    // Seek to a randomly chosen term.
     let mut term = &field.terms[random.random_range(0..field.terms.len())];
     let mut status = terms_enum.seek_ceil(&BytesRef::<Vec<u8>>::from_string(&term.text2))?;
     assert_eq!(SeekStatus::Found, status);
@@ -281,8 +286,10 @@ where
       )?;
     }
 
+    // Try a random ordinal as well.
     let idx = random.random_range(0..field.terms.len());
     term = &field.terms[idx];
+    // Skip these checks if ordinal seeks are unsupported.
     if terms_enum.seek_exact_with_ord(idx as i64).is_ok() {
       assert_eq!(SeekStatus::Found, status);
       assert_eq!(
@@ -311,12 +318,14 @@ where
       }
     }
 
+    // Try seeks to terms outside the generated vocabulary.
     for _ in 0..100 {
       let text2 = TestUtil::random_unicode_string(random) + ".";
       status = terms_enum.seek_ceil(&BytesRef::<Vec<u8>>::from_string(&text2))?;
       assert!(status == SeekStatus::NotFound || status == SeekStatus::End);
     }
 
+    // Seek to each term in reverse order.
     for i in (0..field.terms.len()).rev() {
       assert_eq!(
         SeekStatus::Found,
@@ -328,6 +337,7 @@ where
       assert_eq!(field.terms[i].docs.len() as i32, terms_enum.doc_freq()?);
     }
 
+    // Repeat the reverse traversal by ordinal when supported.
     for i in (0..field.terms.len()).rev() {
       if terms_enum.seek_exact_with_ord(i as i64).is_ok() {
         assert_eq!(field.terms[i].docs.len() as i32, terms_enum.doc_freq()?);
@@ -339,16 +349,20 @@ where
     }
 
     // status = terms_enum.seek_ceil(&BytesRef::from_string(""))?;
+    // The reverse traversal should leave the iterator on the first term.
     assert_eq!(
       BytesRef::<Vec<u8>>::from_string(&field.terms[0].text2).as_byte_slice(),
       terms_enum.term()?.as_bytes()
     );
 
+    // Seek to the empty lower bound to start the postings checks.
     terms_enum.seek_ceil(&BytesRef::<Vec<u8>>::from_string(""))?;
+    // Check document iteration for each term.
     upto = 0;
     loop {
       term = &field.terms[upto];
       if random.random_range(0..3) == 1 {
+        // TODO: Randomize the requested features together with the corresponding postings checks.
         let mut postings = if !field.omit_tf {
           terms_enum.postings_with_flags(None, ALL as i32)?
         } else {
@@ -357,6 +371,7 @@ where
         let mut upto2 = -1i32;
         let mut ended = false;
         while upto2 < term.docs.len() as i32 - 1 {
+          // Sometimes skip ahead.
           let left = term.docs.len() as i32 - upto2;
           let doc;
           if random.random_range(0..3) == 1 && left >= 1 {
@@ -368,10 +383,12 @@ where
             } else {
               doc = postings.advance(1 + term.docs[upto2 as usize])?;
               if doc == NO_MORE_DOCS {
+                // The skip passed the final document.
                 assert_eq!(upto2, term.docs.len() as i32 - 1);
                 ended = true;
                 break;
               } else {
+                // The skip reached a later document.
                 assert!(upto2 < term.docs.len() as i32 - 1);
                 if doc >= term.docs[1 + upto2 as usize] {
                   upto2 += 1;
@@ -449,6 +466,7 @@ where
   for position in positions {
     let pos = pos_enum.next_position()?;
     assert_eq!(position.pos, pos);
+    // Check the payload bytes when present.
     if let Some(payload) = &position.payload {
       let other_payload = pos_enum
         .get_payload()?
@@ -482,6 +500,7 @@ impl FieldData {
     let field_info = if let Some(field_info) = field_infos.field_info(name) {
       field_info
     } else {
+      // TODO: Also test frequencies without positions.
       let index_options = if omit_tf {
         IndexOptions::Docs
       } else {
@@ -556,6 +575,7 @@ fn make_random_terms<R: Rng + ?Sized>(
   let mut terms_seen = HashSet::new();
 
   for _ in 0..num_terms {
+    // Generate unique term text.
     let text2 = loop {
       let text2 = TestUtil::random_unicode_string(random);
       if !terms_seen.contains(&text2) && !text2.ends_with('.') {
@@ -706,6 +726,7 @@ struct DataFields {
 
 impl DataFields {
   fn new(mut fields: Vec<Arc<FieldData>>) -> Self {
+    // Sort once before exposing the fields to the codec.
     fields.sort_by(|left, right| left.field_info.name.cmp(&right.field_info.name));
     let field_names = fields
       .iter()
@@ -732,6 +753,7 @@ impl Fields for DataFields {
 
   fn terms(&self, field: &str) -> Result<Option<Self::Terms>> {
     Ok(
+      // A linear lookup suffices for the reference data.
       self
         .fields
         .iter()
@@ -870,6 +892,7 @@ impl TermsEnum for DataTermsEnum {
   }
 
   fn seek_ceil<BS: ByteSource>(&mut self, text: &BytesRef<BS>) -> Result<SeekStatus> {
+    // Scan terms linearly for the reference seek.
     for (i, term_data) in self.field_data.terms.iter().enumerate() {
       match term_data.text.compare_to(text) {
         std::cmp::Ordering::Equal => {
@@ -974,6 +997,7 @@ impl DocIdSetIterator for DataPostingsEnum {
   }
 
   fn advance(&mut self, target: i32) -> Result<i32> {
+    // Implement advance by iterating one document at a time.
     let mut doc = self.next_doc()?;
     while doc != NO_MORE_DOCS && doc < target {
       doc = self.next_doc()?;

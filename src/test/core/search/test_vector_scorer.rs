@@ -73,6 +73,7 @@ fn test_find_all() -> Result<()> {
   assert_eq!(3, num_docs);
   Ok(())
 }
+/// Creates a directory and adds each supplied vector as a kNN field.
 fn get_index_store<R>(
   random: &mut R,
   encoding: VectorEncoding,
@@ -109,6 +110,7 @@ where
     writer.add_document(random, doc)?;
   }
 
+  // Include documents with no vector for the scorer to skip.
   for _ in 0..5 {
     let mut doc = Document::new();
     doc.add(StringField::from_string("other", "value", Store::No)?);

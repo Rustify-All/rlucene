@@ -51,7 +51,7 @@ impl<V, F: FnMut(&mut V, i32) -> Result<bool>> ValueSourceMatcher<V> for F {
 /// If this is expensive, consider wrapping the values in an implementation
 /// that caches the current value.
 ///
-/// See also `FunctionQuery`.
+/// See also [`FunctionQuery`](super::function_query::FunctionQuery).
 ///
 /// This API is experimental.
 pub struct ValueSourceScorer<V, M> {
@@ -81,7 +81,7 @@ impl<V: FunctionValues, M: ValueSourceMatcher<V>> ValueSourceScorer<V, M> {
     })
   }
 
-  // Java's protected FunctionValues values is owned by the two-phase iterator.
+  // Borrow the function values owned by the two-phase iterator.
   pub(crate) fn values_mut(&mut self) -> &mut V {
     &mut self.two_phase_iterator().values
   }
@@ -214,8 +214,8 @@ impl<V, M> ApproximationBitSetAccess for ValueSourceScorer<V, M> {
   }
 }
 
-// Keep the values and predicate with the approximation. This replaces the
-// reference to the enclosing scorer in Java's anonymous TwoPhaseIterator.
+// Keep the values and predicate with the approximation so the iterator
+// can check matches without borrowing its enclosing scorer.
 struct TwoPhaseIteratorImpl<V, M> {
   values: V,
   approximation: AllDISI,

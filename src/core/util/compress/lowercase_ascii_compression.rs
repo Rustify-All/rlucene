@@ -79,6 +79,8 @@ impl LowercaseAsciiCompression {
     let input = &input[..len];
 
     // 2. Move to 6-bit space
+    // This length covers only the packed six-bit values. The exception count, deltas and
+    // original bytes follow separately.
     let compressed_len = len - (len >> 2);
     debug_assert!(compressed_len < len);
     for i in 0..len {
@@ -86,7 +88,8 @@ impl LowercaseAsciiCompression {
       tmp[i] = ((b & 0x1F) | ((b & 0x40) >> 1)) as u8;
     }
 
-    // 3. Pack exception bits into tmp[0..compressed_len]
+    // 3. Pack four six-bit values into three bytes. Distribute each tail value over the
+    // spare high bits of three earlier bytes.
     let saved = len >> 2;
     {
       let (packed, tail) = tmp[..len].split_at_mut(compressed_len);
@@ -148,6 +151,8 @@ impl LowercaseAsciiCompression {
         }
       }
 
+      // Keep this check active in release builds. The mismatch caught in LUCENE-10551
+      // would otherwise go undetected.
       if num_exceptions != num_exceptions2 {
         return Err(LuceneError::illegal_state(format!(
           "{} <> {} {}",

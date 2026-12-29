@@ -62,6 +62,7 @@ fn test_grow() -> Result<()> {
   }
   assert_eq!(1_048_576, t.length());
 
+  // Repeat with a growable string as the append source.
   let mut t = CharTermAttributeImpl::new().unwrap();
   let mut buf = String::from("ab");
   for _ in 0..20 {
@@ -73,6 +74,7 @@ fn test_grow() -> Result<()> {
   }
   assert_eq!(1_048_576, t.length());
 
+  // Grow the term slowly, one character at a time.
   let mut t = CharTermAttributeImpl::new().unwrap();
   let mut buf = String::from("a");
   for _ in 0..20_000 {
@@ -259,6 +261,8 @@ fn test_appendable_interface_with_longsequences() -> Result<()> {
   t.set_empty().append_range(Some(buf), 1, 14)?;
   assert_eq!("4567890123456", t.to_string());
 
+  // Exercise the string-slice path with a longer sequence borrowed from
+  // an owned string.
   let long_test_string = String::from("012345678901234567890123456789");
   t.append_str(Some(&long_test_string))?;
   assert_eq!("4567890123456012345678901234567890123456789", t.to_string());
@@ -353,3 +357,13 @@ where
 
   copy
 }
+
+// The original disabled append experiment measured the cost of runtime
+// type checks to choose the length threshold for the generic character loop.
+// It built strings of lengths 1 through 32 by appending successive digits modulo
+// ten. Each length contributed six inputs: a character term attribute, a string,
+// a string builder, a synchronized string buffer, a wrapped character array
+// and a custom sequence forwarding character access, length, slicing and display.
+// The timed loop cleared the term and appended a random one of the 192 sequences
+// 100,000,000 times, then reported elapsed wall time in seconds. Rust dispatches
+// the different input kinds through separate append methods.

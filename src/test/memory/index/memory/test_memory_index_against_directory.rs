@@ -158,9 +158,9 @@ fn assert_against_directory(
     }
     s
   };
-  // Add up to 250 terms to field "foo" per multiplier.
+  // For foo, draw the term count from 0..250 * random_multiplier().
   let foo = make_text();
-  // Add up to 250 terms to field "term" per multiplier.
+  // Draw an independent count from the same range for the field named "term".
   let term = make_text();
   let dir = DirEnum::for_test(ByteBuffersDirectory::new());
   let analyzer = Arc::new(random_analyzer(rng));
@@ -297,7 +297,9 @@ fn assert_all_queries(
   reader.close()
 }
 
-/// Picks an analyzer at random for the generated terms.
+/// Picks an analyzer at random for the generated terms. The choices are
+/// simple analysis with or without English stop words, a tokenizer with
+/// the custom filter below, and case-sensitive whitespace analysis.
 fn random_analyzer(rng: &mut rand::rngs::StdRng) -> AnalyzerEnum {
   match rng.random_range(0..4) {
     0 => MockAnalyzer::with_automaton(rng, SIMPLE.clone(), true).into(),
@@ -369,7 +371,7 @@ impl<T: TokenStream<Attrs = Attributes>> Closeable for CrazyTokenFilter<T> {
 
 impl<T: TokenStream<Attrs = Attributes>> TokenFilter for CrazyTokenFilter<T> {}
 
-// Terms that occur frequently in the queries, mixed with random words.
+/// Terms that occur frequently in the queries, indexed alongside random words.
 const TEST_TERMS: [&str; 23] = [
   "term",
   "Term",
@@ -395,11 +397,14 @@ const TEST_TERMS: [&str; 23] = [
   "copyright",
   "Copyright",
 ];
-/// Picks a common query term half the time and a random Unicode string otherwise.
+/// Picks a random entry from [`TEST_TERMS`] half the time and a random
+/// Unicode string otherwise.
 fn random_term(rng: &mut rand::rngs::StdRng) -> String {
   if rng.random::<bool>() {
+    // Return a random test term.
     TEST_TERMS[rng.random_range(0..TEST_TERMS.len())].to_owned()
   } else {
+    // Return a random Unicode term.
     TestUtil::random_unicode_string(rng)
   }
 }
@@ -494,7 +499,7 @@ fn test_null_pointer_exception() -> Result<()> {
   let analyzer = MockAnalyzer::new(&mut rng);
   let mut stream = analyzer.token_stream_from_text("field", "hello there".into())?;
   mi.add_field_stream("field", &mut *stream)?;
-  // This used to throw a NullPointerException.
+  // A wrapped regular expression with no matching terms must return a zero score.
   assert!(mi.search(wrapped)?.abs() <= 0.00001);
   TestUtil::check_reader(mi.create_searcher()?.get_index_reader())
 }
@@ -796,6 +801,7 @@ fn test_duell_mem_index() -> Result<()> {
       let ft = field.field_type();
       if *ft.index_options() != IndexOptions::None {
         let value = field.string_value()?.unwrap();
+        // Randomly add the same field twice.
         let copies = if rng.random_range(0..3) == 0 { 2 } else { 1 };
         for _ in 0..copies {
           let name = field.name().to_owned();

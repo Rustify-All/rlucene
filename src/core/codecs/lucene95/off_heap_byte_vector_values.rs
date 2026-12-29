@@ -49,6 +49,8 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::sync::Arc;
 
+/// Reads byte vectors from the index input for both sequential iteration
+/// and random access by ordinal.
 struct OffHeapByteVectorValues<I, F> {
   pub(crate) dimension: usize,
   pub(crate) size: usize,
@@ -183,6 +185,8 @@ where
   type VectorScorer = DummyVectorScorer;
 }
 
+/// Dense byte vectors read directly from the index input. Every document
+/// has a vector, so vector ordinals coincide with document IDs.
 pub struct DenseOffHeapVectorValues<I, F> {
   base: OffHeapByteVectorValues<I, F>,
 }
@@ -405,6 +409,7 @@ where
 {
   base: OffHeapByteVectorValues<I::IndexInput, F>,
   ord_to_doc: Box<DirectMonotonicReader<I::RandomAccessSlice>>,
+  // Keep the input so a copy can construct its own sparse document iterator.
   data_in: I,
   configuration: Arc<OrdToDocDISIReaderConfiguration>,
   disi: Cell<Option<DocIndexIteratorImpl<I>>>,

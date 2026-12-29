@@ -97,6 +97,8 @@ fn test_long_sort_optimization() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
 
   let mut config = IndexWriterConfig::new()?;
+  // Use the default codec. A random points format with very large leaves
+  // might leave too few BKD leaves to exercise skipping at this index size.
   config.set_codec(TestUtil::get_default_codec());
   let writer = IndexWriter::new(dir.clone(), config)?;
 
@@ -107,6 +109,7 @@ fn test_long_sort_optimization() -> Result<()> {
     doc.add(NumericDocValuesField::new("my_field", i as i64));
     doc.add(LongPoint::new("my_field", [i as i64])?);
     writer.add_document(doc)?;
+    // Flush after document 7,000 to exercise skipping across two segments.
     if i == 7000 {
       writer.flush()?;
     }
@@ -114,6 +117,7 @@ fn test_long_sort_optimization() -> Result<()> {
 
   let reader = directory_reader::open_from_writer(&writer)?;
   writer.close()?;
+  // Search on one thread so the number of collected hits is deterministic.
   let searcher = new_searcher_with_threads(&mut random, reader, true, true, false)?;
   let sort_field = SortField::new(Some("my_field"), SortFieldType::Long)?;
   let sort = Arc::new(Sort::with_fields(vec![sort_field])?);
@@ -216,8 +220,8 @@ fn test_long_sort_optimization() -> Result<()> {
 
   Ok(())
 }
-/// test that even if a field is not indexed with points, optimized sort still works as expected,
-/// although no optimization will be run
+/// A sort on a field without points must return the expected results even
+/// though it cannot skip documents using the point index.
 #[test]
 fn test_long_sort_optimization_on_field_not_indexed_with_points() -> Result<()> {
   let mut random = random();
@@ -270,6 +274,8 @@ fn test_sort_optimization_with_missing_values() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
 
   let mut config = IndexWriterConfig::new()?;
+  // Use the default codec. A random points format with very large leaves
+  // might leave too few BKD leaves to exercise skipping at this index size.
   config.set_codec(TestUtil::get_default_codec());
   let writer = IndexWriter::new(dir.clone(), config)?;
 
@@ -282,6 +288,7 @@ fn test_sort_optimization_with_missing_values() -> Result<()> {
       doc.add(LongPoint::new("my_field", [i as i64])?);
     }
     writer.add_document(doc)?;
+    // Start a second segment after the first 7,001 documents.
     if i == 7000 {
       writer.flush()?;
     }
@@ -289,6 +296,7 @@ fn test_sort_optimization_with_missing_values() -> Result<()> {
 
   let reader = directory_reader::open_from_writer(&writer)?;
   writer.close()?;
+  // Search on one thread so the number of collected hits is deterministic.
   let searcher = new_searcher_with_threads(
     &mut random,
     reader,
@@ -300,6 +308,8 @@ fn test_sort_optimization_with_missing_values() -> Result<()> {
   let total_hits_threshold = 3;
 
   {
+    // Zero is competitive. Once the queue fills with zeros, a single
+    // sort key allows pruning values greater than or equal to the cutoff.
     let mut sort_field = SortField::new(Some("my_field"), SortFieldType::Long)?;
     sort_field.set_missing_value(0i64)?;
     let sort = Sort::with_fields(vec![sort_field])?;
@@ -311,6 +321,8 @@ fn test_sort_optimization_with_missing_values() -> Result<()> {
   }
 
   {
+    // Both sort fields are absent, so every document ties at the competitive
+    // missing value. Check that the two-key sort collects all documents.
     let mut sf1 = SortField::new(Some("my_field1"), SortFieldType::Long)?;
     let mut sf2 = SortField::new(Some("my_field2"), SortFieldType::Long)?;
     sf1.set_missing_value(0i64)?;
@@ -324,6 +336,8 @@ fn test_sort_optimization_with_missing_values() -> Result<()> {
   }
 
   {
+    // A missing value of 100 cannot compete with the three smallest
+    // indexed values, so the comparator can skip documents.
     let mut sort_field = SortField::new(Some("my_field"), SortFieldType::Long)?;
     sort_field.set_missing_value(100i64)?;
     let sort = Sort::with_fields(vec![sort_field])?;
@@ -335,6 +349,8 @@ fn test_sort_optimization_with_missing_values() -> Result<()> {
   }
 
   {
+    // In ascending order only missing values tied with the cursor can
+    // follow it. Later document IDs qualify and skipping must still occur.
     let after_value = i64::MAX;
     let after = FieldDoc::with_fields(
       10 + random.random_range(0..1000),
@@ -353,6 +369,8 @@ fn test_sort_optimization_with_missing_values() -> Result<()> {
   }
 
   {
+    // In descending order missing values again tie with the cursor and
+    // remain competitive. Verify that some documents are skipped.
     let after_value = i64::MAX;
     let after = FieldDoc::with_fields(
       10 + random.random_range(0..1000),
@@ -371,6 +389,8 @@ fn test_sort_optimization_with_missing_values() -> Result<()> {
   }
 
   {
+    // In ascending order the missing value 2 precedes the cursor at 3.
+    // The next page should contain only indexed values.
     let after_value: i64 = 3;
     let after = FieldDoc::with_fields(3, f32::NAN, vec![after_value.into()]);
     let mut sort_field = SortField::new(Some("my_field"), SortFieldType::Long)?;
@@ -394,6 +414,9 @@ fn test_sort_optimization_with_missing_values() -> Result<()> {
       Relation::GreaterThanOrEqualTo
     );
 
+    // Skip all but the first 512-point BKD leaf of the first segment,
+    // and the entire second segment. Subtract one from the skipped count
+    // because document 0 has no indexed point.
     let expected_skipped = (7001 - 512 - 1) + (num_docs - 7001);
     assert_non_competitive_hits_are_skipped(
       top_docs.total_hits().value,
@@ -409,6 +432,8 @@ fn test_numeric_doc_values_optimization_with_missing_values() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
 
   let mut config = IndexWriterConfig::new()?;
+  // Use the default codec. A random points format with very large leaves
+  // might leave too few BKD leaves to exercise skipping at this index size.
   config.set_codec(TestUtil::get_default_codec());
   let writer = IndexWriter::new(dir.clone(), config)?;
 
@@ -417,6 +442,7 @@ fn test_numeric_doc_values_optimization_with_missing_values() -> Result<()> {
 
   for i in 0..num_docs {
     let mut doc = Document::new();
+    // Leave the field missing through the midpoint of the index.
     if i > miss_values_num_docs {
       doc.add(NumericDocValuesField::new("my_field", i as i64));
       doc.add(LongPoint::new("my_field", [i as i64])?);
@@ -426,6 +452,7 @@ fn test_numeric_doc_values_optimization_with_missing_values() -> Result<()> {
 
   let reader = directory_reader::open_from_writer(&writer)?;
   writer.close()?;
+  // Search on one thread so the number of collected hits is deterministic.
   let searcher = new_searcher_with_threads(
     &mut random,
     reader,
@@ -440,6 +467,8 @@ fn test_numeric_doc_values_optimization_with_missing_values() -> Result<()> {
   let top_docs2;
 
   {
+    // In descending order the missing value zero is noncompetitive.
+    // Numeric doc values can skip documents that have no value.
     let mut sort_field = SortField::with_reverse(Some("my_field"), SortFieldType::Long, true)?;
     sort_field.set_missing_value(0i64)?;
     let sort = Sort::with_fields(vec![sort_field])?;
@@ -451,6 +480,8 @@ fn test_numeric_doc_values_optimization_with_missing_values() -> Result<()> {
   }
 
   {
+    // Disable point-based skipping for a reference sort with the same
+    // missing value and direction.
     let mut sort_field = SortField::with_reverse(Some("my_field"), SortFieldType::Long, true)?;
     sort_field.set_missing_value(0i64)?;
     sort_field.set_optimize_sort_with_points(false);
@@ -460,6 +491,8 @@ fn test_numeric_doc_values_optimization_with_missing_values() -> Result<()> {
     top_docs2 =
       searcher.search_with_collector_manager(MatchAllDocsQuery::new(), &collector_manager)?;
 
+    // Both searches must return the same document IDs and sort keys,
+    // even though the optimized search collects fewer documents.
     assert_eq!(top_docs1.score_docs().len(), top_docs2.score_docs().len());
     assert_eq!(top_docs1.score_docs().len(), num_hits);
 
@@ -476,6 +509,8 @@ fn test_numeric_doc_values_optimization_with_missing_values() -> Result<()> {
   }
 
   {
+    // With two comparators, the numeric doc values optimization cannot
+    // discard documents just because their missing value is zero.
     let mut sf1 = SortField::with_reverse(Some("my_field"), SortFieldType::Long, true)?;
     let mut sf2 = SortField::with_reverse(Some("other"), SortFieldType::Long, true)?;
     sf1.set_missing_value(0i64)?;
@@ -495,6 +530,8 @@ fn test_sort_optimization_equal_values() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let mut config = IndexWriterConfig::new()?;
+  // Use the default codec. A random points format with very large leaves
+  // might leave too few BKD leaves to exercise skipping at this index size.
   config.set_codec(TestUtil::get_default_codec());
   let writer = IndexWriter::new(dir.clone(), config)?;
 
@@ -506,13 +543,17 @@ fn test_sort_optimization_equal_values() -> Result<()> {
 
   for i in 1..=num_docs {
     let mut doc = Document::new();
+    // All documents tie on the primary key.
     doc.add(NumericDocValuesField::new("my_field1", 100));
     doc.add(IntPoint::new("my_field1", [100])?);
+    // The secondary key orders them by decreasing document ID.
     doc.add(NumericDocValuesField::new(
       "my_field2",
       (num_docs - i) as i64,
     ));
     writer.add_document(doc)?;
+    // Sometimes split the index into two segments. With just one, the
+    // number of collected hits is predictable.
     if i == 7000 && random.random_bool(0.5) {
       writer.flush()?;
     }
@@ -521,6 +562,7 @@ fn test_sort_optimization_equal_values() -> Result<()> {
   let reader = directory_reader::open_from_writer(&writer)?;
   writer.close()?;
 
+  // Search on one thread so the number of collected hits is deterministic.
   let searcher = new_searcher_with_threads(
     &mut random,
     reader,
@@ -532,6 +574,8 @@ fn test_sort_optimization_equal_values() -> Result<()> {
   let total_hits_threshold = 3;
 
   {
+    // With one sort field, later equal values cannot improve a full queue.
+    // Prune values greater than or equal to its bottom value.
     let sort_field = SortField::new(Some("my_field1"), SortFieldType::Int)?;
     let sort = Sort::with_fields(vec![sort_field])?;
     let collector_manager = TopFieldCollectorManager::new(sort, num_hits, total_hits_threshold)?;
@@ -546,6 +590,7 @@ fn test_sort_optimization_equal_values() -> Result<()> {
       assert_eq!(*fields[0].as_i32().unwrap(), 100);
     }
 
+    // A single segment exceeds the hit threshold on the first extra hit.
     if searcher.reader_context.leaves()?.len() == 1 {
       assert_eq!(top_docs.total_hits().value, num_hits + 1);
     }
@@ -554,6 +599,8 @@ fn test_sort_optimization_equal_values() -> Result<()> {
   }
 
   {
+    // The same pruning rule applies on later pages. Document IDs break
+    // the ties with the previous page's last hit.
     let after_value = 100_i32;
     let after_doc_id = 10 + random.random_range(0..1000);
     let sort_field = SortField::new(Some("my_field1"), SortFieldType::Int)?;
@@ -576,6 +623,8 @@ fn test_sort_optimization_equal_values() -> Result<()> {
   }
 
   {
+    // A secondary key can improve a tie. Only strictly worse primary
+    // values may be skipped, so this case must collect every document.
     let sf1 = SortField::new(Some("my_field1"), SortFieldType::Int)?;
     let sf2 = SortField::new(Some("my_field2"), SortFieldType::Int)?;
     let sort = Sort::with_fields(vec![sf1, sf2])?;
@@ -588,6 +637,7 @@ fn test_sort_optimization_equal_values() -> Result<()> {
     for i in 0..num_hits {
       let fd = &top_docs.score_docs()[i];
       let fields = fd.fields()?;
+      // The first key is constant and the second orders hits from zero.
       assert_eq!(*fields[0].as_i32().unwrap(), 100);
       assert_eq!(*fields[1].as_i32().unwrap(), i as i32);
     }
@@ -616,6 +666,7 @@ fn test_float_sort_optimization() -> Result<()> {
   let reader = directory_reader::open_from_writer(&writer)?;
   writer.close()?;
 
+  // Search on one thread so the number of collected hits is deterministic.
   let searcher = new_searcher_with_threads(
     &mut random,
     reader,
@@ -623,6 +674,7 @@ fn test_float_sort_optimization() -> Result<()> {
     random_bool(0.5),
     false,
   )?;
+  // Check ascending order and skipping for a single float field.
   let sort_field = SortField::new(Some("my_field"), SortFieldType::Float)?;
   let sort = Sort::with_fields(vec![sort_field])?;
   let num_hits = 3;
@@ -654,6 +706,8 @@ fn test_float_sort_optimization() -> Result<()> {
 }
 
 #[test]
+/// Sorting first by document ID, then by other fields, must preserve all
+/// matching documents across multiple indexes.
 fn test_doc_sort_optimization_multiple_indices() -> Result<()> {
   let mut random = random();
   let num_indices = 3;
@@ -664,6 +718,8 @@ fn test_doc_sort_optimization_multiple_indices() -> Result<()> {
   for i in 0..num_indices {
     let dir = new_directory_shared(&mut random)?;
     let mut config = IndexWriterConfig::new()?;
+    // Use the default codec. A random points format with very large leaves
+    // might leave too few BKD leaves to exercise skipping at this index size.
     config.set_codec(TestUtil::get_default_codec());
     let writer = IndexWriter::new(dir.clone(), config)?;
     for doc_id in 0..num_docs_in_index {
@@ -697,6 +753,7 @@ fn test_doc_sort_optimization_multiple_indices() -> Result<()> {
     #[allow(clippy::needless_range_loop)]
     for i in 0..num_indices {
       let reader = directory_reader::open(dirs[i].clone())?;
+      // Search on one thread so the number of collected hits is deterministic.
       let searcher = new_searcher_with_threads(
         &mut random,
         reader,
@@ -760,6 +817,7 @@ fn test_doc_sort_optimization_with_after() -> Result<()> {
 
   let reader = directory_reader::open_from_writer(&writer)?;
   writer.close()?;
+  // Search on one thread so the number of collected hits is deterministic.
   let searcher = new_searcher_with_threads(
     &mut random,
     reader,
@@ -774,6 +832,7 @@ fn test_doc_sort_optimization_with_after() -> Result<()> {
   for &after_index in &search_afters {
     let search_after = after_index as i32;
     {
+      // Ascending document order can skip noncompetitive hits after the cursor.
       let sort = Sort::with_fields(vec![SortField::get_field_doc()?])?;
       let after = FieldDoc::with_fields(
         search_after,
@@ -856,6 +915,7 @@ fn test_doc_sort_optimization_with_after() -> Result<()> {
       for (i, sd) in top_docs.score_docs().iter().enumerate() {
         assert_eq!(search_after - 1 - i as i32, sd.doc());
       }
+      // Descending document order requires collecting all matches.
       assert_eq!(num_docs, top_docs.total_hits().value);
     }
   }
@@ -947,6 +1007,7 @@ fn test_doc_sort_optimization() -> Result<()> {
 
   let reader = directory_reader::open_from_writer(&writer)?;
   writer.close()?;
+  // Search on one thread so the number of collected hits is deterministic.
   let searcher = new_searcher_with_threads(
     &mut random,
     reader,
@@ -1110,6 +1171,7 @@ fn test_point_validation() -> Result<()> {
       .is_err()
   );
 
+  // Without point-based optimization, a long sort can read the int field.
   long_sort_on_int_field.set_optimize_sort_with_indexed_data(false);
   searcher.search_with_sort(
     MatchAllDocsQuery::new(),
@@ -1128,6 +1190,7 @@ fn test_point_validation() -> Result<()> {
       .is_err()
   );
 
+  // The converse also works when the int sort ignores long points.
   int_sort_on_long_field.set_optimize_sort_with_indexed_data(false);
   searcher.search_with_sort(
     MatchAllDocsQuery::new(),
@@ -1146,6 +1209,7 @@ fn test_point_validation() -> Result<()> {
       .is_err()
   );
 
+  // Disabling the optimization also avoids treating a range as one point.
   int_sort_on_int_range_field.set_optimize_sort_with_indexed_data(false);
   searcher.search_with_sort(
     MatchAllDocsQuery::new(),
@@ -1346,6 +1410,7 @@ fn test_random_long() -> Result<()> {
   Ok(())
 }
 #[test]
+/// Compare sorted numeric results with and without indexed-data skipping.
 fn test_sort_optimization_on_sorted_numeric_field() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
@@ -1363,6 +1428,7 @@ fn test_sort_optimization_on_sorted_numeric_field() -> Result<()> {
 
   let reader = directory_reader::open_from_writer(&writer)?;
   writer.close()?;
+  // Search on one thread so the number of collected hits is deterministic.
   let searcher = new_searcher_with_threads(&mut random, reader, true, true, false)?;
 
   let selector_type = if random.random_bool(0.5) {
@@ -1372,6 +1438,7 @@ fn test_sort_optimization_on_sorted_numeric_field() -> Result<()> {
   };
   let reverse = random.random_bool(0.5);
 
+  // Use the same selector and direction with skipping disabled and enabled.
   let mut sort_field = new_sort_field("my_field", reverse, selector_type)?;
   sort_field.base.set_optimize_sort_with_indexed_data(false);
   let sort = Arc::new(Sort::with_fields(vec![sort_field])?);
@@ -1411,6 +1478,7 @@ fn test_sort_optimization_on_sorted_numeric_field() -> Result<()> {
     };
     let score_docs2 = top_docs2.score_docs();
 
+    // Each page must agree in size, sort values, and document IDs.
     assert_eq!(expected_hits, score_docs.len());
     assert_eq!(score_docs.len(), score_docs2.len());
 
@@ -1440,6 +1508,8 @@ fn test_sort_optimization_on_sorted_numeric_field() -> Result<()> {
   }
 
   assert_eq!(visited_hits, num_docs);
+  // The reference sort collects every document on every page. The
+  // optimized sort should collect no more hits than that.
   assert_eq!(expected_collected_hits, collected_hits);
   assert!(collected_hits >= collected_hits2);
 
@@ -1467,6 +1537,7 @@ fn test_string_sort_optimization() -> Result<()> {
     let value = BytesRef::from(random.random_range(0..1000).to_string());
     doc.add(KeywordField::from_bytes_ref("my_field", value, Store::No)?);
     writer.add_document(doc)?;
+    // Flush periodically to test multiple segments.
     if i % 2000 == 0 {
       writer.flush()?;
     }
@@ -1489,9 +1560,11 @@ fn test_string_sort_optimization_with_missing_values() -> Result<()> {
   let writer = IndexWriter::new(dir.clone(), iwc)?;
   let num_docs = at_least(&mut random, 10_000);
 
+  // Start with a segment in which the sort field is entirely absent.
   writer.add_document(Document::new())?;
 
   for i in 0..(num_docs - 2) {
+    // Split the remaining documents across segments with partially missing values.
     if i % 2000 == 0 {
       writer.flush()?;
     }
@@ -1503,6 +1576,7 @@ fn test_string_sort_optimization_with_missing_values() -> Result<()> {
     writer.add_document(doc)?;
   }
 
+  // End with another segment that has no values for this field.
   writer.flush()?;
   writer.add_document(Document::new())?;
 
@@ -1521,6 +1595,7 @@ where
   let num_hits = 5;
 
   {
+    // Ascending order with missing strings last.
     let mut sort_field =
       KeywordField::new_sort_field("my_field", false, SortedSetSelectorType::Min)?;
     sort_field.set_missing_value(StringLast)?;
@@ -1530,6 +1605,7 @@ where
   }
 
   {
+    // Descending order reverses StringFirst, placing missing strings last.
     let mut sort_field =
       KeywordField::new_sort_field("my_field", true, SortedSetSelectorType::Min)?;
     sort_field.set_missing_value(StringFirst)?;
@@ -1539,6 +1615,7 @@ where
   }
 
   {
+    // Ascending order with missing strings first.
     let mut sort_field =
       KeywordField::new_sort_field("my_field", false, SortedSetSelectorType::Min)?;
     sort_field.set_missing_value(StringFirst)?;
@@ -1547,6 +1624,7 @@ where
   }
 
   {
+    // Descending order reverses StringLast, placing missing strings first.
     let mut sort_field =
       KeywordField::new_sort_field("my_field", true, SortedSetSelectorType::Min)?;
     sort_field.set_missing_value(StringLast)?;
@@ -1555,6 +1633,7 @@ where
   }
 
   {
+    // Page forward in ascending order with missing strings last.
     let mut sort_field =
       KeywordField::new_sort_field("my_field", false, SortedSetSelectorType::Min)?;
     sort_field.set_missing_value(StringLast)?;
@@ -1570,6 +1649,7 @@ where
   }
 
   {
+    // Page forward in descending order with missing strings last.
     let mut sort_field =
       KeywordField::new_sort_field("my_field", true, SortedSetSelectorType::Min)?;
     sort_field.set_missing_value(StringFirst)?;
@@ -1585,6 +1665,7 @@ where
   }
 
   {
+    // Repeat ascending pagination with missing strings first.
     let mut sort_field =
       KeywordField::new_sort_field("my_field", false, SortedSetSelectorType::Min)?;
     sort_field.set_missing_value(StringFirst)?;
@@ -1600,6 +1681,7 @@ where
   }
 
   {
+    // Repeat descending pagination with missing strings first.
     let mut sort_field =
       KeywordField::new_sort_field("my_field", true, SortedSetSelectorType::Min)?;
     sort_field.set_missing_value(StringLast)?;
@@ -1615,6 +1697,7 @@ where
   }
 
   {
+    // A secondary score sort still permits skipping by the primary string field.
     let mut sort_field =
       KeywordField::new_sort_field("my_field", false, SortedSetSelectorType::Min)?;
     sort_field.set_missing_value(StringLast)?;
@@ -1624,6 +1707,8 @@ where
   }
 
   {
+    // With score first, the string comparator is secondary and all hits
+    // must be collected.
     let mut sort_field =
       KeywordField::new_sort_field("my_field", false, SortedSetSelectorType::Min)?;
     sort_field.set_missing_value(StringLast)?;
@@ -1713,6 +1798,8 @@ where
     ($manager:expr) => {{
       let manager = ErasedLeafCollectorManager($manager);
       let top_docs = searcher.search_with_collector_manager(query.clone(), &manager)?;
+      // Hide indexed data and search on a single thread for a deterministic
+      // reference count without the string sort optimization.
       let unoptimized_reader = SortTestDirectoryReader::new(reader, IndexVisibility::Hidden)?;
       let unoptimized_searcher =
         new_searcher_with_threads(random, unoptimized_reader, true, true, false)?;

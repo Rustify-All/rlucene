@@ -40,7 +40,11 @@ pub trait ChecksumIndexInput: IndexInput {
   /// Skips over `num_bytes` bytes.
   /// The behavior of this method is equivalent to reading the same number of
   /// bytes into a buffer and discarding its content.
+  /// Only forward skips are supported.
   fn skip_by_reading(&mut self, num_bytes: usize) -> Result<()> {
+    // A skip must read every byte to update the checksum. Keep this buffer local
+    // so that simultaneous skips on different inputs cannot overwrite each
+    // other's bytes and corrupt the checksum (LUCENE-5583).
     let mut skip_buffer = [0u8; SKIP_BUFFER_SIZE];
     let mut skipped = 0;
     while skipped < num_bytes {

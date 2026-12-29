@@ -29,16 +29,10 @@ use crate::core::util::longs_ref::LongsRef;
 pub struct DocIdsWriter {
   scratch_longs: LongsRef,
   scratch_continuous_words: Vec<i64>,
-  /// IntsRef to be used to iterate over the scratch buffer. A single
-  /// instance owns the scratch buffer; only its length is reset for each visit.
-  ///
-  /// The main reason for existing is to be able to call the
-  /// [`IntersectVisitor::visit_with_ints_ref`]
-  /// method rather than the
-  /// [`IntersectVisitor::visit`]
-  /// method. This seems to make a difference in performance, probably due to
-  /// fewer virtual calls then happening (once per read call rather than
-  /// once per doc).
+  /// The [`IntsRef`] owns a reusable scratch buffer. Reset its length for each visit.
+  /// Batching IDs with [`IntersectVisitor::visit_with_ints_ref`] can be faster than
+  /// calling [`IntersectVisitor::visit`] for each document because the visitor is
+  /// called only once per read.
   scratch_ints_ref: IntsRef<Vec<i32>>,
   max_points_in_leaf: usize,
 }
@@ -61,6 +55,7 @@ impl DocIdsWriter {
     Self {
       scratch_longs: LongsRef::new(),
       scratch_continuous_words: Vec::new(),
+      // The scratch view must start at zero regardless of any default offset.
       scratch_ints_ref: IntsRef::from_slice(Vec::new(), 0, 0),
       max_points_in_leaf,
     }
@@ -115,10 +110,8 @@ impl DocIdsWriter {
         return Ok(());
       } else if min2max <= ((count) << 4) {
         debug_assert!(min2max > count, "min2max: {min2max}, count: {count}");
-        // Only trigger bitset optimization when max - min + 1 <= 16 *
-        // count in order to avoid expanding too much
-        // storage. A field with lower cardinality will
-        // have higher probability to trigger this optimization.
+        // Use a bit set only when the ID span is at most 16 times the count to limit storage. A
+        // low-cardinality field can put many documents with nearby IDs in the same block.
         out.write_byte(DocIdsWriter::BITSET_IDS as u8)?;
         Self::write_ids_as_bit_set(doc_ids, start, count, out)?;
         return Ok(());

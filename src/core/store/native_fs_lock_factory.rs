@@ -36,45 +36,23 @@ use crate::core::util::close::{CloseableRef, CloseableWrite};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::io_utils::IOUtils;
 
-/// Implements [`lock_factory`](crate::core::store::lock_factory) using native OS file
-/// locks.
+/// Implements [`LockFactory`] using native OS file locks.
 ///
-/// # Note
-/// - This `lock_factory` relies on `std::fs` and native OS file locking APIs.
-///   Any issues with these APIs may cause locking to fail. For example, in
-///   certain NFS environments, native file locks might fail (allowing locks to
-///   be acquired twice incorrectly), whereas
-///   [`simple_fs_lock_factory`](crate::core::store::simple_fs_lock_factory) works
-///   correctly in those environments.
-/// - For NFS-based access to an index, it is recommended to try
-///   [`simple_fs_lock_factory`](crate::core::store::simple_fs_lock_factory) first and
-///   handle its limitation: a lock file may remain if the process exits
-///   abnormally.
+/// On some NFS setups the underlying locking API can let two writers acquire
+/// the same lock. For an NFS index, first try
+/// [`SimpleFSLockFactory`](crate::core::store::simple_fs_lock_factory::SimpleFSLockFactory)
+/// and be prepared to deal with stale files after an abnormal exit.
 ///
-/// # Advantages
-/// The primary advantage of `native_fs_lock_factory` is that locks (but not the
-/// lock files themselves) will be properly released by the operating system if
-/// the process exits abnormally.
+/// Native locks are released by the operating system even if the process exits
+/// abnormally. This factory leaves the underlying files in place, so their
+/// presence alone does not indicate a locked index.
 ///
-/// # Lock File Behavior
-/// Unlike [`simple_fs_lock_factory`](crate::core::store::simple_fs_lock_factory),
-/// leftover lock files in the filesystem are acceptable because the OS will
-/// release the locks even if the files remain. This implementation will not
-/// actively remove these lock files, so they might be visible, but this does
-/// not mean the index is locked.
+/// Stop all writers before changing lock implementations to avoid index
+/// corruption. Change every process that accesses the index and clear leftover
+/// lock files before restarting. Different implementations cannot coordinate.
 ///
-/// # Implementation Change Warning
-/// Special care is required when changing the locking implementation:
-/// - Ensure no writer is currently writing to the index before making changes,
-///   as this could corrupt the index.
-/// - Apply the `lock_factory` change across all instances using the index.
-/// - Clean up leftover lock files before starting the new configuration.
-///
-/// Different locking implementations are not compatible and cannot work
-/// together.
-///
-/// # See Also
-/// - [`lock_factory`](crate::core::store::lock_factory)
+/// To test locking in a particular environment, use
+/// [`VerifyingLockFactory`](crate::core::store::verifying_lock_factory::VerifyingLockFactory).
 pub struct NativeFSLockFactory {
   lock_held: &'static Mutex<HashSet<String>>,
 }
@@ -86,7 +64,7 @@ impl Default for NativeFSLockFactory {
 }
 
 impl NativeFSLockFactory {
-  /// Creates a new instance.
+  /// Uses the process-wide set of held lock paths.
   pub fn new() -> Self {
     Self {
       lock_held: get_lock_held(),
@@ -109,14 +87,14 @@ impl Display for NativeFSLockFactory {
 
 impl FSLockFactory for NativeFSLockFactory {
   fn obtain_fs_lock(&self, dir: &Path, lock_name: &str) -> Result<Self::Lock> {
+    // Ensure the lock directory exists before trying to create the file.
     fs::create_dir_all(dir)
       .map_err(|e| LuceneError::io_with_path(dir.to_string_lossy().into_owned(), e))?;
 
     let lock_file = dir.join(lock_name);
 
-    // we must create the file to have a truly canonical path.
-    // if it's already created, we don't care. if it cant be created, it
-    // will fail below.
+    // Resolving a canonical path requires an existing file. Creation may fail
+    // harmlessly if another process already created it.
     let creation_exception = OpenOptions::new()
       .write(true)
       .create_new(true)
@@ -124,15 +102,17 @@ impl FSLockFactory for NativeFSLockFactory {
       .map_err(LuceneError::io)
       .and_then(CloseableWrite::close)
       .err();
+    // Resolution fails if the lock file still does not exist.
     let real_path = lock_file.canonicalize().map_err(|e| {
       let mut error = LuceneError::io_with_path(lock_file.to_string_lossy().into_owned(), e);
+      // Preserve an earlier creation error, which may explain the missing file.
       if let Some(creation_exception) = creation_exception {
         error.add_suppressed(creation_exception);
       }
       error
     })?;
     let real_path_str = real_path.to_string_lossy();
-    // Best-effort snapshot of the path before opening the channel, as in Java.
+    // Snapshot the metadata before opening the file to help detect replacement.
     let metadata =
       fs::metadata(&real_path).map_err(|e| LuceneError::io_with_path(real_path_str.as_ref(), e))?;
 
@@ -162,6 +142,7 @@ impl FSLockFactory for NativeFSLockFactory {
         }
       })
     }));
+    // On failure or panic, close the file before freeing the path for reuse.
     match result {
       Ok(Ok(())) => Ok(NativeFSLock {
         file: RwLock::new(file),
@@ -268,6 +249,8 @@ impl CloseableRef for NativeFSLock {
   fn close(&self) -> Result<()> {
     let _guard = self.close_lock.lock();
     if !self.closed.load(Ordering::SeqCst) {
+      // Release the native lock first, then close the file. No pathname check
+      // is needed since this never removes another writer's lock file.
       let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
         let file = self.file.write().take();
         if let Some(file) = file {
@@ -314,6 +297,7 @@ impl Lock for NativeFSLock {
       )));
     }
 
+    // A valid lock must still be registered in this process.
     let lock_held = LOCK_HELD.get_or_init(|| Mutex::new(HashSet::new()));
     let lock_held = lock_held.lock();
     if !lock_held.contains(self.path.to_string_lossy().as_ref()) {
@@ -324,6 +308,7 @@ impl Lock for NativeFSLock {
     }
     drop(lock_held);
 
+    // The native lock may already have been invalidated.
     if !self.lock_valid.load(Ordering::SeqCst) {
       return Err(LuceneError::already_closed(format!(
         "File lock invalidated by an external force: {:?}",
@@ -331,6 +316,7 @@ impl Lock for NativeFSLock {
       )));
     }
 
+    // Validate the open file handle and verify that the file is still empty.
     let metadata = self
       .file
       .read()
@@ -348,11 +334,13 @@ impl Lock for NativeFSLock {
       )));
     }
 
+    // A missing path or changed creation time can mean someone replaced the
+    // lock file. The lock on the original file would no longer protect the path.
     let metadata = fs::metadata(&self.path)
       .map_err(|e| LuceneError::io_with_path(self.path.to_string_lossy(), e))?;
     #[cfg(target_os = "macos")]
     let (creation_time, expected_creation_time) = {
-      // The JDK 23 Unix provider exposes macOS birth times in whole seconds.
+      // Compare macOS creation times at whole-second precision.
       use std::os::macos::fs::MetadataExt;
       (metadata.st_birthtime(), self.metadata.st_birthtime())
     };

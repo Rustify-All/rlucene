@@ -74,6 +74,7 @@ impl Line {
       ));
     }
 
+    // Accumulate the line's bounding box while validating its coordinates.
     let mut min_lat = lats[0];
     let mut min_lon = lons[0];
     let mut max_lat = lats[0];

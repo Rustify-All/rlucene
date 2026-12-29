@@ -43,6 +43,7 @@ impl Scorable for AssertingScorable<'_> {
 
   fn score(&mut self) -> Result<f32> {
     let score = self.in_.score()?;
+    // This comparison also rejects NaN.
     assert!(score >= 0.0, "score={}", score);
     Ok(score)
   }
@@ -52,6 +53,7 @@ impl Scorable for AssertingScorable<'_> {
   }
 
   fn cost(&self) -> Result<i64> {
+    // Forward the iterator cost so numeric sort optimizations can still use it.
     self.in_.cost()
   }
 }

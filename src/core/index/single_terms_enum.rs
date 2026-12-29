@@ -29,6 +29,8 @@ pub struct SingleTermsEnum {
   single_ref: BytesRef<Vec<u8>>,
 }
 impl SingleTermsEnum {
+  /// Filters `te` to the single term `term_text`. The first advance seeks to
+  /// that term and yields it only if it exists.
   pub fn new<T>(te: T, term_text: BytesRef<Vec<u8>>) -> FilteredTermsEnum<T, SingleTermsEnum>
   where
     T: TermsEnum,

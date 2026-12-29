@@ -25,6 +25,8 @@ use crate::spatial3d::geom::geo_shape::GeoShape;
 ///
 /// The shared [relationship test](get_relationship) checks edge samples
 /// in both directions before looking for crossings.
+///
+/// This is an internal implementation detail of Geo3D.
 pub trait GeoBaseAreaShape: GeoBaseMembershipShape + GeoAreaShape {}
 
 /// All edge samples are inside the other shape.

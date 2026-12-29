@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Binary I/O for all index data.
 
 pub mod base_directory;
 pub mod buffered_checksum;

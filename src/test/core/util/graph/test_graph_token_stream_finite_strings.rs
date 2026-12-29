@@ -34,6 +34,7 @@ fn assert_token_stream<S>(
 where
   S: TokenStream<Attrs = Attributes>,
 {
+  // Require a token stream and one expected position increment per term.
   let mut stream = stream.expect("expected a token stream")?;
   assert_eq!(terms.len(), increments.len());
 
@@ -614,7 +615,7 @@ fn test_multiple_side_paths() -> Result<()> {
 #[test]
 fn test_side_path_with_gap() -> Result<()> {
   // 0    1               2  3  4             5
-  // king alfred:3/alfred [] [] great/awesome ruled
+  // king alfred:4/alfred [] [] great/awesome ruled
   let mut cts = CannedTokenStream::new(vec![
     token("king", 1, 1)?,
     token("alfred", 1, 4)?,

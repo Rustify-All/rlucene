@@ -24,7 +24,7 @@ use crate::test_framework::core::util::lucene_test_case::random;
 use crate::test_framework::f64_equals;
 use rand::RngExt;
 
-/// Test case for the Polygon Tessellator class.
+/// Tests polygon triangulation by `Tessellator`.
 #[allow(dead_code)] // for quick search
 struct TestTessellator;
 
@@ -1031,7 +1031,7 @@ fn test_complex_polygon_55() -> Result<()> {
       area_triangles(&tessellation)?,
       0.0
     ));
-    // don't check edges as it takes several minutes
+    // Skip the costly per-edge checks on this large polygon and compare areas only.
   }
   Ok(())
 }
@@ -1047,7 +1047,7 @@ fn test_complex_polygon_56() -> Result<()> {
       area_triangles(&tessellation)?,
       0.0
     ));
-    // don't check edges as it takes several minutes
+    // Skip the costly per-edge checks on this large polygon and compare areas only.
   }
   Ok(())
 }
@@ -1224,7 +1224,8 @@ fn is_edge_from_polygon(p: &Polygon, a_lon: f64, a_lat: f64, b_lon: f64, b_lat: 
       return true;
     }
     if p.get_poly_lon(i) != p.get_poly_lon(i + 1) || p.get_poly_lat(i) != p.get_poly_lat(i + 1) {
-      // Check for co-planar points
+      // Follow consecutive collinear vertices so a triangle edge can span more than one polygon
+      // segment.
       let length = p.get_poly_lats().len();
       let offset = i + 2;
       let mut j = 0;

@@ -21,13 +21,11 @@ use crate::core::store::flush_info::FlushInfo;
 use crate::core::store::merge_info::MergeInfo;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// A default context for normal reads/writes. Use
-/// `with_read_advice` to specify
-/// another [`ReadAdvice`].
+/// Default context for normal reads and writes. Use [`IOContext::with_read_advice`]
+/// to choose a different access pattern.
 ///
-/// # Note
-/// It will use [`ReadAdvice::Random`] by default, unless set by the system
-/// environment variable `apache.lucene.store.defaultReadAdvice`.
+/// The default is [`ReadAdvice::Random`] unless the environment variable
+/// `apache.lucene.store.defaultReadAdvice` selects another pattern.
 pub static IO_CONTEXT_DEFAULT: LazyLock<Result<IOContext>> =
   LazyLock::new(|| IOContext::with_read_advice(ReadAdvice::default_read_advice()?));
 /// A default context for reads with [`ReadAdvice::Sequential`].
@@ -41,17 +39,10 @@ pub static IO_CONTEXT_READ_ONCE: LazyLock<IOContext> = LazyLock::new(|| {
     "a default context with fixed sequential read advice is valid",
   )
 });
-/// [`IOContext`] holds additional details on the merge/search context. An
-/// [`IOContext`] object can never be passed as a `None` parameter to either
-/// [`Directory::open_input`](crate::core::store::directory::Directory::open_input) or
-/// [`Directory::create_output`](crate::core::store::directory::Directory::create_output).
-///
-///
-/// # Arguments
-/// * `context` - An object of an enumerator [`Context`] type.
-/// * `merge_info` - Must be provided when `context == MERGE`.
-/// * `flush_info` - Must be provided when `context == FLUSH`.
-/// * `read_advice` - Advice regarding the read access pattern.
+/// Describes the operation and read access pattern for a directory request.
+/// Both [`Directory::open_input`](crate::core::store::directory::Directory::open_input)
+/// and [`Directory::create_output`](crate::core::store::directory::Directory::create_output)
+/// require a reference to a context.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct IOContext {
   context: Context,
@@ -61,6 +52,13 @@ pub struct IOContext {
 }
 
 impl IOContext {
+  /// Creates a context for the operation in `context` with the specified `read_advice`.
+  ///
+  /// # Errors
+  ///
+  /// Returns `IllegalArgument` if either value is missing. [`Context::Merge`]
+  /// requires `merge_info` and [`Context::Flush`] requires `flush_info`.
+  /// Both operations require [`ReadAdvice::Sequential`].
   pub fn new(
     context: Option<Context>,
     read_advice: Option<ReadAdvice>,
@@ -112,11 +110,12 @@ impl IOContext {
     &self.flush_info
   }
 
+  /// Creates a default context for reading or writing with the given access pattern.
   pub fn with_read_advice(read_advice: ReadAdvice) -> Result<IOContext> {
     Self::new(Some(Context::Default), Some(read_advice), None, None)
   }
 
-  ///  Creates an [`IOContext`] for flushing.
+  /// Creates a sequential context for flushing a segment.
   pub fn with_flush(flush_info: FlushInfo) -> Result<IOContext> {
     Self::new(
       Some(Context::Flush),
@@ -125,7 +124,7 @@ impl IOContext {
       Some(flush_info),
     )
   }
-  ///  Creates an [`IOContext`] for merging.
+  /// Creates a merge context. Merges read their input segments sequentially.
   pub fn with_merge(merge_info: MergeInfo) -> Result<IOContext> {
     Self::new(
       Some(Context::Merge),
@@ -135,6 +134,9 @@ impl IOContext {
     )
   }
 
+  /// Applies `read_advice` to a default context so that search inputs can use
+  /// any access pattern. Clones other contexts unchanged to preserve sequential
+  /// reads during merges and flushes.
   pub fn with_read_advice_self(&self, read_advice: ReadAdvice) -> Result<IOContext> {
     if matches!(self.context, Context::Default) {
       // TODO: maybe should statically define all types of context
@@ -143,17 +145,19 @@ impl IOContext {
       Ok(self.clone())
     }
   }
+  /// Creates a default context for a single sequential read on the opening thread.
   pub fn read_once_io_context() -> Result<IOContext> {
     Self::with_read_advice(ReadAdvice::Sequential)
   }
 }
 
+/// The operation for which a directory is being used.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Context {
-  /// Context for reads and writes that are associated with a merge.  */
+  /// Reads and writes associated with a merge.
   Merge,
-  /// Context for writes that are associated with a segment flush.  */
+  /// Writes associated with flushing a segment.
   Flush,
-  /// Default context can be used for reading or writing.  */
+  /// General-purpose reads or writes.
   Default,
 }

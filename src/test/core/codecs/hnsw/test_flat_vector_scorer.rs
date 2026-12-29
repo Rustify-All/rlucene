@@ -112,6 +112,8 @@ fn test_multiple_byte_scorers() -> Result<()> {
 
     let scorer_against_ord0 = supplier.scorer(0)?;
     let first_score = scorer_against_ord0.score(1)?;
+    // Creating a scorer for another ordinal must leave the original byte scorer’s query
+    // intact.
     let _scorer_against_ord2 = supplier.scorer(2)?;
     let score_again = scorer_against_ord0.score(1)?;
 
@@ -161,6 +163,7 @@ fn test_multiple_float_scorers() -> Result<()> {
     let scorer_against_ord0 = supplier.scorer(0)?;
     assert!(scorer_against_ord0.buffered_float_vectors().is_none());
     let first_score = scorer_against_ord0.score(1)?;
+    // Recheck the first float scorer after creating a second one from the same supplier.
     let _scorer_against_ord2 = supplier.scorer(2)?;
     let score_again = scorer_against_ord0.score(1)?;
 

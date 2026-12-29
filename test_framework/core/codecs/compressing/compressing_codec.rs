@@ -135,11 +135,11 @@ impl CompressingCodec {
   where
     R: Rng + ?Sized,
   {
-    // e.g. defaults use 2^14 for FAST and ~ 2^16 for HIGH
+    // Vary the target chunk size from 8 KiB to 128 KiB.
     let chunk_size = TestUtil::next_int(random, 1 << 13, 1 << 17);
-    // e.g. defaults use 128 for FAST and 512 for HIGH
+    // Allow between 64 and 1,024 documents per chunk.
     let chunk_docs = TestUtil::next_int(random, 1 << 6, 1 << 10);
-    // e.g. defaults use 1024 for both cases
+    // A shift of 10 gives 1,024 entries per block. Exercise shifts on either side of it.
     let block_shift = TestUtil::next_int(random, 8, 12);
     Self::random_instance_with_parameters(random, chunk_size, chunk_docs, false, block_shift)
   }

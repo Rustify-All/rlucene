@@ -34,6 +34,7 @@ use crate::core::util::number::Number;
 pub mod stored_field_type {
   use crate::core::document::field_type::FieldType;
   use std::sync::LazyLock;
+  /// Frozen field type for values that are stored without being indexed.
   pub static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
     let mut ft = FieldType::new();
     expect_invariant!(

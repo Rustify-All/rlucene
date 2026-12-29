@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Support for testing HNSW graphs.
+
 pub mod hnsw_graph_test_case;
 pub mod mock_byte_vector_values;
 pub mod mock_vector_values;

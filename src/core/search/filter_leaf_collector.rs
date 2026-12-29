@@ -14,5 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// A leaf collector wrapper forwards collection to the wrapped LeafCollector.
 #[allow(dead_code)]
 pub struct FilterLeafCollector;

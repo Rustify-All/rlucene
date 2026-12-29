@@ -66,7 +66,7 @@ fn pt<R: Rng + ?Sized>(
   )
 }
 
-// Simple payload term queries.
+// Simple payload scoring tests over individual span terms.
 
 #[test]
 fn test_pt1() -> Result<()> {

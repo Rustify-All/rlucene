@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! A test codec that randomly returns I/O errors.
+
 pub mod cranky_codec;
 pub mod cranky_compound_format;
 pub mod cranky_doc_values_format;

@@ -91,6 +91,7 @@ impl TaskExecutor {
     if count > 1
       && let Some(executor) = &self.executor
     {
+      // The caller and workers claim the next unstarted task from the same counter.
       let task_id = AtomicUsize::new(0);
       executor.in_place_scope(|scope| {
         // Fork execution of count - 1 tasks to execute at least one task on the current thread to
@@ -117,6 +118,7 @@ impl TaskExecutor {
             break;
           }
           tasks[id].run(&tasks);
+          // Avoid another atomic increment if we just ran the last task.
           if id >= count - 1 {
             break;
           }
@@ -204,6 +206,7 @@ where
 
   fn cancel(&self) {
     let mut state = self.state.lock();
+    // Cancel only unclaimed tasks so we still wait for running tasks and retain their errors.
     if state.callable.is_some() && state.outcome.is_none() {
       state.outcome = Some(TaskOutcome::Cancelled);
     }
@@ -227,6 +230,7 @@ fn collect_results<F, T>(tasks: smallvec::SmallVec<Task<F, T>, 1>) -> Result<Vec
         },
         None => first_failure = Some(failure),
       },
+      // Cancellation contributes no result. Return the failure that caused it.
       TaskOutcome::Cancelled => {},
     }
   }

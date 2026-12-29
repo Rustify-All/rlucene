@@ -200,6 +200,7 @@ where
     Ok(Some(self.do_open_from_commit(commit)?))
   }
 
+  /// Returns the segment metadata associated with this reader for internal use.
   pub(crate) fn get_segment_infos(&self) -> &SegmentInfos<D> {
     &self.segment_infos
   }
@@ -321,8 +322,8 @@ where
         .get(commit_info.info.name.as_ref())
         .map(|old_reader_index| &old_readers[*old_reader_index]);
 
-      // Make a best effort to detect when the app illegally "rm -rf" their
-      // index while a reader was open, and then called openIfChanged:
+      // A matching name with a different segment ID can reveal that the index was
+      // deleted and rebuilt while the old reader was open.
       if let Some(old_reader) = old_reader
         && commit_info.info.get_id() != old_reader.get_segment_info().info.get_id()
       {
@@ -332,6 +333,8 @@ where
         )));
       }
 
+      // Reuse a segment only when the old reader can still read its files. A change in
+      // compound-file layout requires a fresh reader.
       let new_reader = match old_reader {
         None => Arc::new(SegmentReader::new(
           commit_info,
@@ -412,6 +415,8 @@ where
             } else {
               (None, None)
             };
+            // Reopen against the commit's live docs, even if the old reader came from an NRT
+            // snapshot.
             Arc::new(SegmentReader::new_from_reader(
               commit_info,
               old_reader,
@@ -423,6 +428,8 @@ where
           }
         },
       };
+      // Keep each acquired reference in the cleanup list until the new directory reader takes
+      // ownership.
       new_readers[i] = Some(new_reader);
     }
 
@@ -436,6 +443,8 @@ where
       .collect::<Result<Vec<_>>>()?;
     let reader =
       StandardDirectoryReader::new(directory, readers, None, infos, leaf_sorter, false, false)?;
+    // Release the temporary handles only after the directory reader was constructed
+    // successfully.
     new_readers.clear();
     Ok::<_, LuceneError>(reader)
   }));
@@ -447,6 +456,7 @@ fn dec_ref_while_handling_exception<D>(readers: &[Option<DefaultLeafReader<D>>])
 where
   D: Directory,
 {
+  // Suppress cleanup failures so the original open error survives.
   for reader in readers.iter().flatten() {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| reader.dec_ref()));
   }
@@ -613,6 +623,7 @@ where
     IC: IndexCommit<Directory = Arc<D>>,
   {
     self.ensure_open()?;
+    // Ask the writer for a fresh near-real-time view if it supplied the original reader.
     if self.writer.is_some() {
       self.do_open_from_writer(commit)
     } else {
@@ -653,6 +664,7 @@ where
         writer.nrt_is_current(self.segment_infos.get_version())
       },
       _ => {
+        // Read the entire latest commit to validate it before comparing versions.
         let latest = SegmentInfos::read_latest_commit(self.directory().directory.clone())?;
         let version = self.segment_infos.get_version();
         Ok(latest.get_version() == version)
@@ -670,6 +682,7 @@ where
   type Directory = D;
 
   fn directory(&self) -> &DirectoryReaderBase<Self::Directory> {
+    // A reopened reader may need this directory even after its original reader has closed.
     &self.directory_reader_base
   }
 }
@@ -906,7 +919,8 @@ impl<D> ReaderCommit<D> {
     let generation = infos.get_generation();
     let segment_count = infos.size();
 
-    // NOTE: we intentionally do not incRef this! Else we'd need to make IndexCommit Closeable.
+    // Snapshot the commit metadata without retaining the reader, so the commit
+    // owns no reader reference that a caller would need to release.
     Ok(Self {
       segments_file_name,
       files: files.into_boxed_slice(),

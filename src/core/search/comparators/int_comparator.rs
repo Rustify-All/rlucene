@@ -112,6 +112,7 @@ impl FieldComparator for IntComparator {
   }
 }
 
+/// Compares `i32` values for one leaf and skips noncompetitive documents.
 pub struct IntLeafComparator<LR, D = NumericLeafComparatorDocValues<LR>>
 where
   LR: LeafReader,

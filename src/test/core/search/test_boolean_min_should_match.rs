@@ -40,6 +40,8 @@ use rand::{Rng, RngExt};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+/// Tests the minimum number of optional clauses required by a Boolean query.
+/// `Should` is optional, `Must` is required, and `MustNot` is prohibited.
 #[allow(dead_code)] // for quick search
 pub struct TestBooleanMinShouldMatch;
 static CONTEXT: LazyLock<DefaultIndexSearchCR> = LazyLock::new(|| {
@@ -114,6 +116,7 @@ where
   crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
 {
   let q = q.into();
+  // Check both the ordinary top-hits path and a collector that counts every hit.
   let h = s.search(q.clone(), 1000)?.score_docs;
   if expected != h.len() {
     print_hits(&h, s)?;
@@ -142,6 +145,7 @@ fn test_all_optional() -> Result<()> {
       Occur::Should,
     )?;
   }
+  // At least two of four optional clauses must match.
   q.set_minimum_number_should_match(2);
   verify_nr_hits(&mut random, s, q.build(), 2)?;
 
@@ -152,12 +156,14 @@ fn test_one_req_and_some_optional() -> Result<()> {
   let mut random = random();
   let s = &*CONTEXT;
 
+  // The one required clause matches every document.
   let mut q = Builder::new();
   q.add(TermQuery::new(Term::from_text("all", "all")), Occur::Must)?;
   q.add(TermQuery::new(Term::from_text("data", "5")), Occur::Should)?;
   q.add(TermQuery::new(Term::from_text("data", "4")), Occur::Should)?;
   q.add(TermQuery::new(Term::from_text("data", "3")), Occur::Should)?;
 
+  // Two of three optional clauses must match.
   q.set_minimum_number_should_match(2);
 
   verify_nr_hits(&mut random, s, q.build(), 5)?;
@@ -169,6 +175,7 @@ fn test_some_req_and_some_optional() -> Result<()> {
   let mut random = random();
   let s = &*CONTEXT;
 
+  // Require both the common field and the term 6.
   let mut q = Builder::new();
   q.add(TermQuery::new(Term::from_text("all", "all")), Occur::Must)?;
   q.add(TermQuery::new(Term::from_text("data", "6")), Occur::Must)?;
@@ -176,6 +183,7 @@ fn test_some_req_and_some_optional() -> Result<()> {
   q.add(TermQuery::new(Term::from_text("data", "4")), Occur::Should)?;
   q.add(TermQuery::new(Term::from_text("data", "3")), Occur::Should)?;
 
+  // Two of three optional clauses must match.
   q.set_minimum_number_should_match(2);
 
   verify_nr_hits(&mut random, s, q.build(), 5)?;
@@ -188,12 +196,14 @@ fn test_one_prohib_and_some_optional() -> Result<()> {
   let mut random = random();
   let s = &*CONTEXT;
 
+  // Exclude documents containing 3 even when enough optional clauses match.
   let mut q = Builder::new();
   q.add(TermQuery::new(Term::from_text("data", "1")), Occur::Should)?;
   q.add(TermQuery::new(Term::from_text("data", "2")), Occur::Should)?;
   q.add(TermQuery::new(Term::from_text("data", "3")), Occur::MustNot)?;
   q.add(TermQuery::new(Term::from_text("data", "4")), Occur::Should)?;
 
+  // Two of three optional clauses must match.
   q.set_minimum_number_should_match(2);
 
   verify_nr_hits(&mut random, s, q.build(), 1)?;
@@ -206,6 +216,7 @@ fn test_some_prohib_and_some_optional() -> Result<()> {
   let mut random = random();
   let s = &*CONTEXT;
 
+  // Prohibit both 3 and C, keeping the three optional clauses unchanged.
   let mut q = Builder::new();
   q.add(TermQuery::new(Term::from_text("data", "1")), Occur::Should)?;
   q.add(TermQuery::new(Term::from_text("data", "2")), Occur::Should)?;
@@ -213,6 +224,7 @@ fn test_some_prohib_and_some_optional() -> Result<()> {
   q.add(TermQuery::new(Term::from_text("data", "4")), Occur::Should)?;
   q.add(TermQuery::new(Term::from_text("data", "C")), Occur::MustNot)?;
 
+  // Two of three optional clauses must match.
   q.set_minimum_number_should_match(2);
 
   verify_nr_hits(&mut random, s, q.build(), 1)?;
@@ -225,6 +237,7 @@ fn test_one_req_one_prohib_and_some_optional() -> Result<()> {
   let mut random = random();
   let s = &*CONTEXT;
 
+  // Require 6 and prohibit 3.
   let mut q = Builder::new();
   q.add(TermQuery::new(Term::from_text("data", "6")), Occur::Must)?;
   q.add(TermQuery::new(Term::from_text("data", "5")), Occur::Should)?;
@@ -233,6 +246,7 @@ fn test_one_req_one_prohib_and_some_optional() -> Result<()> {
   q.add(TermQuery::new(Term::from_text("data", "2")), Occur::Should)?;
   q.add(TermQuery::new(Term::from_text("data", "1")), Occur::Should)?;
 
+  // Three of four optional clauses must match.
   q.set_minimum_number_should_match(3);
 
   verify_nr_hits(&mut random, s, q.build(), 1)?;
@@ -245,6 +259,7 @@ fn test_some_req_one_prohib_and_some_optional() -> Result<()> {
   let mut random = random();
   let s = &*CONTEXT;
 
+  // Require the common field and 6, and prohibit 3.
   let mut q = Builder::new();
   q.add(TermQuery::new(Term::from_text("all", "all")), Occur::Must)?;
   q.add(TermQuery::new(Term::from_text("data", "6")), Occur::Must)?;
@@ -254,6 +269,7 @@ fn test_some_req_one_prohib_and_some_optional() -> Result<()> {
   q.add(TermQuery::new(Term::from_text("data", "2")), Occur::Should)?;
   q.add(TermQuery::new(Term::from_text("data", "1")), Occur::Should)?;
 
+  // Three of four optional clauses must match.
   q.set_minimum_number_should_match(3);
 
   verify_nr_hits(&mut random, s, q.build(), 1)?;
@@ -266,6 +282,7 @@ fn test_one_req_some_prohib_and_some_optional() -> Result<()> {
   let mut random = random();
   let s = &*CONTEXT;
 
+  // Require 6 and prohibit both 3 and C.
   let mut q = Builder::new();
   q.add(TermQuery::new(Term::from_text("data", "6")), Occur::Must)?;
   q.add(TermQuery::new(Term::from_text("data", "5")), Occur::Should)?;
@@ -275,6 +292,7 @@ fn test_one_req_some_prohib_and_some_optional() -> Result<()> {
   q.add(TermQuery::new(Term::from_text("data", "1")), Occur::Should)?;
   q.add(TermQuery::new(Term::from_text("data", "C")), Occur::MustNot)?;
 
+  // Three of four optional clauses must match.
   q.set_minimum_number_should_match(3);
 
   verify_nr_hits(&mut random, s, q.build(), 1)?;
@@ -286,6 +304,7 @@ fn test_some_req_some_prohib_and_some_optional() -> Result<()> {
   let mut random = random();
   let s = &*CONTEXT;
 
+  // Combine two required clauses with two prohibitions.
   let mut q = Builder::new();
   q.add(TermQuery::new(Term::from_text("all", "all")), Occur::Must)?;
   q.add(TermQuery::new(Term::from_text("data", "6")), Occur::Must)?;
@@ -296,6 +315,7 @@ fn test_some_req_some_prohib_and_some_optional() -> Result<()> {
   q.add(TermQuery::new(Term::from_text("data", "1")), Occur::Should)?;
   q.add(TermQuery::new(Term::from_text("data", "C")), Occur::MustNot)?;
 
+  // Three of four optional clauses must match.
   q.set_minimum_number_should_match(3);
 
   verify_nr_hits(&mut random, s, q.build(), 1)?;
@@ -308,6 +328,7 @@ fn test_min_higher_then_num_optional() -> Result<()> {
   let mut random = random();
   let s = &*CONTEXT;
 
+  // Include two required and two prohibited clauses alongside the optional ones.
   let mut q = Builder::new();
   q.add(TermQuery::new(Term::from_text("all", "all")), Occur::Must)?;
   q.add(TermQuery::new(Term::from_text("data", "6")), Occur::Must)?;
@@ -318,6 +339,7 @@ fn test_min_higher_then_num_optional() -> Result<()> {
   q.add(TermQuery::new(Term::from_text("data", "1")), Occur::Should)?;
   q.add(TermQuery::new(Term::from_text("data", "C")), Occur::MustNot)?;
 
+  // Requiring 90 matches among four optional clauses is impossible.
   q.set_minimum_number_should_match(90);
 
   verify_nr_hits(&mut random, s, q.build(), 0)?;
@@ -330,12 +352,14 @@ fn test_min_equal_to_num_optional() -> Result<()> {
   let mut random = random();
   let s = &*CONTEXT;
 
+  // Require 6 and 3. The common field now counts as one of two optional matches.
   let mut q = Builder::new();
   q.add(TermQuery::new(Term::from_text("all", "all")), Occur::Should)?;
   q.add(TermQuery::new(Term::from_text("data", "6")), Occur::Must)?;
   q.add(TermQuery::new(Term::from_text("data", "3")), Occur::Must)?;
   q.add(TermQuery::new(Term::from_text("data", "2")), Occur::Should)?;
 
+  // Both optional clauses must match.
   q.set_minimum_number_should_match(2);
 
   verify_nr_hits(&mut random, s, q.build(), 1)?;
@@ -348,11 +372,13 @@ fn test_one_optional_equal_to_min() -> Result<()> {
   let mut random = random();
   let s = &*CONTEXT;
 
+  // Require the common field and 2. Only 3 is optional.
   let mut q = Builder::new();
   q.add(TermQuery::new(Term::from_text("all", "all")), Occur::Must)?;
   q.add(TermQuery::new(Term::from_text("data", "3")), Occur::Should)?;
   q.add(TermQuery::new(Term::from_text("data", "2")), Occur::Must)?;
 
+  // The only optional clause must match.
   q.set_minimum_number_should_match(1);
 
   verify_nr_hits(&mut random, s, q.build(), 1)?;
@@ -369,6 +395,7 @@ fn test_no_optional_but_min() -> Result<()> {
   q.add(TermQuery::new(Term::from_text("all", "all")), Occur::Must)?;
   q.add(TermQuery::new(Term::from_text("data", "2")), Occur::Must)?;
 
+  // Require one optional match even though both clauses are required.
   q.set_minimum_number_should_match(1);
 
   verify_nr_hits(&mut random, s, q.build(), 0)?;
@@ -381,9 +408,11 @@ fn test_no_optional_but_min_2() -> Result<()> {
   let mut random = random();
   let s = &*CONTEXT;
 
+  // The only clause is required, so there are no optional clauses available.
   let mut q = Builder::new();
   q.add(TermQuery::new(Term::from_text("all", "all")), Occur::Must)?;
 
+  // Require one optional match even though there are no optional clauses.
   q.set_minimum_number_should_match(1);
 
   verify_nr_hits(&mut random, s, q.build(), 0)?;
@@ -402,13 +431,16 @@ fn test_random_queries() -> Result<()> {
   ];
   let max_lev = 4;
 
+  // Choose a random minimum for each constrained query.
   let min_nr_cb = CallbackImpl::new(field, &vals);
 
+  // Run more iterations to sample more combinations and nesting depths.
   let num = at_least(&mut random, 20);
   for i in 0..num {
     let lev = random.random_range(0..max_lev);
     let seed: u64 = random.random();
 
+    // Reuse the seed to generate identical trees before adding the constraint.
     let mut q1_random = random_from_seed(seed);
     let q1 = rand_bool_query(
       &mut q1_random,
@@ -429,11 +461,14 @@ fn test_random_queries() -> Result<()> {
       None::<&CallbackImpl>,
     )?;
 
+    // Apply the minimum only at the root. Constraining a nested query
+    // can change the scores of documents that still match.
     min_nr_cb.post_create(&mut random, &mut q2)?;
 
     let q1 = q1.build();
     let q2 = q2.build();
 
+    // Compare the unnormalized scores returned by score-sorted TopDocs.
     let top1 = s.search(q1.clone(), 100)?;
     let top2 = s.search(q2.clone(), 100)?;
     if i < 100 {
@@ -444,6 +479,8 @@ fn test_random_queries() -> Result<()> {
   }
   Ok(())
 }
+// The constrained query must select a subset of the unconstrained hits
+// and preserve the scores of retained documents, up to rounding.
 fn assert_subset_of_same_scores(
   query: &BooleanQuery,
   top1: TopDocs<ScoreDoc>,
@@ -458,11 +495,14 @@ fn assert_subset_of_same_scores(
     let score = hit.score;
     let mut found = false;
 
+    // Find the same document among the unconstrained hits before comparing scores.
     for other in &top1.score_docs[..top1.total_hits().value()] {
       if other.doc == id {
         found = true;
         let other_score = other.score;
 
+        // With a required or filtering clause, requiring every optional
+        // clause can change the scorer from ReqOptSumScorer to ConjunctionScorer.
         // BooleanQuery sums scores into doubles where possible, but rewriting duplicate clauses
         // into a boosted clause and ReqOptSumScorer both introduce intermediate float rounding.
         // Allow losing one ulp of accuracy per scoring clause, as in Lucene's #14715 fix.
@@ -576,6 +616,7 @@ impl Callback for CallbackImpl<'_> {
 
     q.set_minimum_number_should_match(random.random_range(0..=(opt + 1)));
 
+    // Also add a random prohibition in half the trials.
     if random.random_bool(0.5) {
       let random_term = Term::from_text(
         self.field,

@@ -53,10 +53,8 @@ impl TimedThread {
   }
 }
 
-/*
-  Run one indexer and 2 searchers against single index as
-  stress test.
-*/
+// Stress one index with two indexing workers and two workers that repeatedly open readers and
+// create searchers.
 fn run_stress_test(directory: Arc<DirEnum>, merge_scheduler: MergeSchedulerEnum) -> Result<()> {
   let mut random = new_random();
   let analyzer = MockAnalyzer::new(&mut random);
@@ -82,6 +80,7 @@ fn run_stress_test(directory: Arc<DirEnum>, merge_scheduler: MergeSchedulerEnum)
   let thread_results = thread::scope(|scope| {
     let mut handles = Vec::new();
 
+    // Two indexing workers repeatedly add ten documents and delete five.
     for thread_id in 0..2 {
       let modifier = &modifier;
       let all_threads = &threads;
@@ -139,6 +138,7 @@ fn run_stress_test(directory: Arc<DirEnum>, merge_scheduler: MergeSchedulerEnum)
       }));
     }
 
+    // Two more workers continually reopen searchers.
     for thread_id in 2..4 {
       let directory = &directory;
       let all_threads = &threads;

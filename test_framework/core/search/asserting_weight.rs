@@ -204,6 +204,8 @@ where
   {
     assert!(!self.get_called);
 
+    // Exercise both the delegate's bulk scorer and the ordinary scorer
+    // so the latter also runs under an asserting wrapper.
     let mut random = random_from_seed(self.random_seed);
     if usually(&mut random) {
       self.get_called = true;
@@ -224,6 +226,7 @@ where
           }),
       )
     } else {
+      // Leave get_called unset. The default implementation calls get itself.
       let scorer = self.default_bulk_scorer(context, searcher)?;
       assert!(self.get_called);
       Ok(Some(AssertingBulkScorer::wrap(

@@ -58,7 +58,7 @@ fn test_defaults() -> Result<()> {
     MergeSchedulerEnum::Concurrent(_)
   ));
   assert_eq!(&OpenMode::CreateOrAppend, conf.get_open_mode());
-  // we don't need to assert this, it should be unspecified
+  // Leave the default similarity unspecified here. Check the configured buffering defaults.
   assert_eq!(DEFAULT_RAM_BUFFER_SIZE_MB, conf.get_ram_buffer_size_mb());
   assert_eq!(DEFAULT_MAX_BUFFERED_DOCS, conf.get_max_buffered_docs());
   assert_eq!(DEFAULT_READER_POOLING, conf.get_reader_pooling());

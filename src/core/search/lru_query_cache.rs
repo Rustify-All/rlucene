@@ -117,7 +117,10 @@ pub struct LRUQueryCache {
   leaves_to_cache: CachePredicate,
 }
 pub struct Inner {
+  // Canonicalize equal queries to one shared identity and maintain recency order in the same map.
   unique_queries: Mutex<LinkedHashMap<Arc<Query>, Arc<Query>>>,
+  // A leaf can cache only identities present in unique_queries. Update both under the outer write
+  // lock.
   cache: HashMap<CacheKey, LeafCache>,
 }
 
@@ -622,6 +625,7 @@ impl LRUQueryCache {
           HASHTABLE_RAM_BYTES_PER_ENTRY,
           std::sync::atomic::Ordering::SeqCst,
         );
+        // Register the cleanup callback once when the first entry for this core is created.
         let cache = Arc::downgrade(self);
         cache_helper.add_closed_listener(Arc::new(move |core_key: &CacheKey| {
           if let Some(cache) = cache.upgrade() {
@@ -638,6 +642,7 @@ impl LRUQueryCache {
   }
   pub(crate) fn evict_if_necessary(&self, guard: &mut RwLockWriteGuard<Inner>) -> Result<()> {
     loop {
+      // Evict from the recency map and all affected leaf caches under the same write guard.
       if !self.requires_eviction(guard) {
         break;
       }
@@ -721,6 +726,7 @@ impl LRUQueryCache {
   pub fn clear(&self) {
     let mut inner = self.inner.write();
     inner.cache.clear();
+    // Clearing the linked map also resets the recency order.
     inner.unique_queries.get_mut().clear();
     self.on_clear(&inner);
   }
@@ -851,6 +857,7 @@ impl LRUQueryCache {
     Ok(())
   }
 
+  // Expose cached queries in least-to-most-recently-used order for tests.
   #[cfg(test)]
   pub(crate) fn cached_queries(&self) -> Vec<Arc<Query>> {
     let inner = self.inner.read();
@@ -885,6 +892,7 @@ where
   }
 }
 
+// The parent cache's lock protects the per-leaf map and its accounting.
 pub(crate) struct LeafCache {
   key: CacheKey,
   cache: HashMap<Identity, Arc<CacheAndCountEnum>>,
@@ -929,6 +937,7 @@ impl LeafCache {
       };
       let ram_bytes_used = Self::ram_bytes_used_for_cache_entry(cached.as_ref())?;
       self.cache.insert(key, cached);
+      // Charge the entry only if it was actually inserted.
       self.on_doc_id_set_cache(ram_bytes_used, parent);
     }
     Ok(())
@@ -967,6 +976,7 @@ pub struct CachingWrapperWeight<
   query: Arc<Query>,
   base: ConstantScoreWeight,
   policy: Arc<QueryCachingPolicyEnum>,
+  // Multiple threads can request scorers for one weight. Notify the usage policy just once.
   used: AtomicBool,
   lru_cache: Arc<LRUQueryCache>,
 }
@@ -997,6 +1007,7 @@ where
   SIM: Similarity,
   IRC: IndexReaderContext + 'static,
 {
+  /// Checks whether this segment is eligible for caching independently of the query.
   fn should_cache(&self, context: &LeafReaderContext<IRCLeafReader<IRC>>) -> Result<bool> {
     let top_context = ReaderUtil::get_top_level_context(context);
     let max_doc = top_context.max_doc;
@@ -1011,11 +1022,8 @@ where
     // The worst-case (dense) is a bit set which needs one bit per document
     let worst_case_ram_usage = (max_doc as i64) / 8;
     let total_ram_available = self.lru_cache.max_ram_bytes_used;
-    // Imagine the worst-case that a cache entry is large than the size of
-    // the cache: not only will this entry be trashed immediately but it
-    // will also evict all current entries from the cache. For this reason
-    // we only cache on an IndexReader if we have available room for
-    // 5 different filters on this reader to avoid excessive trashing
+    // An oversized entry could evict the whole cache and then be evicted itself.
+    // Require room for five dense filters on this reader to limit this churn.
     worst_case_ram_usage * 5 < total_ram_available
   }
 }
@@ -1084,6 +1092,7 @@ where
       self.policy.on_use(self.query.as_ref());
     }
 
+    // Reject ineligible leaves before acquiring the cache lock.
     if !self.in_.is_cacheable(context)? {
       return self.in_.scorer_supplier(context, searcher);
     }
@@ -1092,10 +1101,12 @@ where
       return self.in_.scorer_supplier(context, searcher);
     }
     let reader = context.reader();
+    // Without a core cache helper we cannot remove the entry when the reader closes.
     let Some(cache_helper) = reader.get_core_cache_helper()? else {
       return self.in_.scorer_supplier(context, searcher);
     };
     let cached = {
+      // Prefer an uncached scorer to waiting for a busy cache.
       let Some(inner_read) = self.lru_cache.inner.try_read() else {
         return self.in_.scorer_supplier(context, searcher);
       };
@@ -1157,6 +1168,7 @@ where
   {
     let reader = context.reader();
 
+    // A core-level cached count does not account for deletions seen by this reader.
     if reader.has_deletions()? {
       return self.in_.count(context, searcher);
     }
@@ -1170,6 +1182,7 @@ where
       self.policy.on_use(self.query.as_ref());
     }
 
+    // Check eligibility and obtain the core key before probing the cache for a count.
     if !self.in_.is_cacheable(context)? {
       return self.in_.count(context, searcher);
     }
@@ -1182,6 +1195,7 @@ where
       return self.in_.count(context, searcher);
     };
 
+    // Fall back to uncached counting if a cache update holds the lock.
     let Some(inner_read) = self.lru_cache.inner.try_read() else {
       return self.in_.count(context, searcher);
     };
@@ -1195,9 +1209,11 @@ where
     drop(inner_read);
 
     if let Some(count) = count {
+      // The cache hit already supplies the document count.
       return count.try_convert();
     }
 
+    // On a miss, the wrapped weight may still have a cheap way to count.
     self.in_.count(context, searcher)
   }
 
@@ -1269,6 +1285,7 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
+    // Skip population when materializing this clause would cost too much relative to the lead.
     if (self.cost as f32 / self.skip_cache_factor) > lead_cost as f32 {
       let scorer = self.supplier.get(lead_cost, context, searcher)?;
       return Ok(scorer);
@@ -1278,6 +1295,7 @@ where
       None => return Err(LuceneError::illegal_state("BulkScorer should not be None")),
     };
     let cached = cache_impl(&mut bulk_scorer, self.max_doc.try_convert()?)?;
+    // Even an empty cached result supplies an iterator for the scorer.
     let disi = cached.iterator()?;
     self
       .lru_query_cache

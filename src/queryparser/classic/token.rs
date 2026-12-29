@@ -14,14 +14,21 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Tokens of the classic query grammar, including line and column positions.
+
 use std::fmt::{self, Display, Formatter};
 
 /// A token read from a classic query.
 ///
-/// Columns are absolute UTF-16 offsets, as in Java Lucene's classic token manager.
+/// Columns are absolute UTF-16 offsets. The token borrows its text from the
+/// input and carries no separate semantic value. The lexer skips whitespace.
+///
+/// [`QueryParserInput`](super::query_parser::QueryParserInput) stores the
+/// tokens in a deque. The parser uses indices to follow the sequence,
+/// reading new tokens as needed during lookahead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Token<'a> {
-  /// The token kind from the classic query parser constants.
+  /// Integer assigned by JavaCC in the [parser constants](super::query_parser_constants).
   pub kind: i32,
   /// The line containing the start of the token.
   pub begin_line: usize,
@@ -37,6 +44,7 @@ pub struct Token<'a> {
 
 impl<'a> Token<'a> {
   /// Constructs a token with the supplied kind and image.
+  /// Use an empty string when the token has no image.
   pub fn new(kind: i32, image: &'a str) -> Self {
     Self {
       kind,
@@ -48,12 +56,16 @@ impl<'a> Token<'a> {
     }
   }
 
-  /// Creates a token for the specified kind.
+  /// Creates a token for the specified kind and image.
+  ///
+  /// The classic parser uses one representation for all token kinds and
+  /// selects the appropriate grammar rule using [`Self::kind`].
   pub fn new_token(kind: i32, image: &'a str) -> Self {
     Self::new(kind, image)
   }
 }
 
+/// Displays the image of the token.
 impl Display for Token<'_> {
   fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
     f.write_str(self.image)

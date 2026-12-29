@@ -69,10 +69,9 @@ pub enum FieldValues<T, P> {
 /// deleted from an index. Clients should not rely on a document having the same
 /// number between sessions.
 ///
-/// NOTE: [`IndexReader`] instances are completely thread safe, meaning multiple
-/// threads can call any of their methods concurrently. If your application
-/// requires external synchronization, do not synchronize on the reader instance;
-/// use your own non-Lucene objects instead.
+/// Multiple threads can call shared methods concurrently when the concrete
+/// reader is `Sync`. If operations need additional coordination, use a
+/// separate application lock and keep it independent of reader internals.
 pub trait LeafReader: IndexReader<ContextKind = LeafReaderContextKind> + Sized {
   type CacheHelper: CacheHelper;
 

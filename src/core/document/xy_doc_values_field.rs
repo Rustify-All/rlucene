@@ -62,7 +62,7 @@ pub(crate) static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
 /// Sorting by distance is efficient. Multiple values for the same field in one document is
 /// allowed.
 ///
-/// This field defines static factory methods for common operations:
+/// The following associated functions cover common operations.
 ///
 /// - `new_slow_box_query` for matching points within a bounding box.
 /// - `new_slow_distance_query` for matching points within a specified
@@ -125,6 +125,7 @@ impl XYDocValuesField {
 
   /// Checks field information and returns an error if it is definitely not an [`XYDocValuesField`].
   pub(crate) fn check_compatible(field_info: &FieldInfo) -> Result<()> {
+    // A stored-only field of this name can have no DocValues type yet.
     if *field_info.get_doc_values_type() != DocValuesType::None
       && field_info.get_doc_values_type() != TYPE.doc_values_type()
     {

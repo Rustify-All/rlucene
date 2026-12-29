@@ -23,7 +23,7 @@ use crate::core::util::fst_impl::fst_reader::FstReader;
 use crate::core::util::fst_impl::outputs::{Outputs, OutputsBound};
 use crate::core::util::fst_impl::util::Util;
 
-/// Can next() and advance() through the terms in an FST
+/// Enumerates terms in an FST and seeks to an exact term, its floor or its ceiling.
 pub struct FSTEnum<O, F>
 where
   O: Outputs,
@@ -31,6 +31,7 @@ where
 {
   pub fst: FST<O, F>,
   pub(crate) arcs: Vec<Arc<O::V>>,
+  // Each entry accumulates output along the path from the root to this depth.
   pub(crate) output: Vec<Option<O::V>>,
 
   pub(crate) fst_reader: F::FstBytesReader,
@@ -42,6 +43,7 @@ where
   O: Outputs,
   F: FstReader,
 {
+  /// Initializes the enumeration stack at the root of `fst`.
   pub(crate) fn new(fst: FST<O, F>) -> Result<Self> {
     let fst_reader = fst.get_bytes_reader()?;
     let mut arcs = Vec::with_capacity(10);
@@ -92,7 +94,6 @@ where
   where
     FB: FSTEnumBase<O, F>,
   {
-    // let fst = self.fst.borrow_mut();
     if self.upto == 0 {
       self.upto = 1;
       self.grow_slots();
@@ -109,12 +110,14 @@ where
     self.upto = 1;
 
     {
-      // Borrow fst mutably once for the entire loop.
+      // The saved arcs of the common prefix are still valid.
       while self.upto < current_limit && self.upto <= self.target_length + 1 {
         let cmp = sub.get_current_label(self)? - sub.get_target_label(self, target)?;
         if cmp < 0 {
+          // The target is ahead. Continue scanning from the current arc.
           break;
         } else if cmp > 0 {
+          // The target is behind. Restart at the first outgoing arc of this node.
           let (left, right) = self.arcs.split_at_mut(self.upto);
           let arc_prev = &left[self.upto - 1];
           let arc = &mut right[0];
@@ -129,6 +132,7 @@ where
 
     Ok(())
   }
+  /// Advances to the next accepted term, unwinding exhausted branches first.
   pub(crate) fn do_next<FB>(&mut self, sub: &mut FB) -> Result<()>
   where
     FB: FSTEnumBase<O, F>,
@@ -143,6 +147,7 @@ where
         .fst
         .read_first_target_arc(arc0, arc1, &mut self.fst_reader)?;
     } else {
+      // Pop the path until an arc has a successor or the entire FST is exhausted.
       while self.arcs[self.upto].is_last() {
         self.upto -= 1;
         if self.upto == 0 {
@@ -161,6 +166,10 @@ where
   where
     FB: FSTEnumBase<O, F>,
   {
+    // TODO: Returning an explicit match, miss or end status from ceiling and floor seeks
+    // could avoid a separate equality check by callers.
+    // Reuse the current path up to the shared prefix. A caller intersecting
+    // with its own automaton may already know this prefix length.
     self.rewind_prefix(sub, target)?;
     let mut upto = self.upto;
 
@@ -171,6 +180,7 @@ where
       let arc = &mut self.arcs[upto];
 
       if arc.bytes_per_arc() != 0 && arc.label() != END_LABEL {
+        // Fixed-width arcs admit indexed access. The node flags select the layout.
         let node_flags = arc.node_flags();
         let fst_reader = match &mut fst_reader {
           Some(reader) => reader,
@@ -212,6 +222,7 @@ where
           None => break,
         }
       } else {
+        // Variable-width arcs and the synthetic end label require a linear scan.
         let result = self.do_seek_ceil_list(upto, target_label, sub)?;
         match result {
           Some(index) => {
@@ -239,17 +250,20 @@ where
     let target_index = target_label - arc.first_label();
 
     if target_index >= arc.num_arcs() {
+      // No label in this node reaches the target. Advance at the last fork.
       self.rollback_to_last_fork_then_push(sub)?;
       return Ok(None);
     }
 
     if target_index < 0 {
+      // All labels are greater. Complete the smallest suffix from the first arc.
       self.fst.read_arc_by_continuous(arc, reader, 0)?;
       debug_assert!(arc.label() > target_label);
       self.push_first(sub)?;
       Ok(None)
     } else {
       {
+        // A continuous label range gives the exact arc offset directly.
         self.fst.read_arc_by_continuous(arc, reader, target_index)?;
         debug_assert_eq!(arc.label(), target_label);
 
@@ -283,6 +297,7 @@ where
     FB: FSTEnumBase<O, F>,
   {
     let arc = &mut self.arcs[arc_index];
+    // The label selects a presence bit. Count earlier set bits to locate the arc.
     let mut target_index = target_label - arc.first_label();
 
     if target_index >= arc.num_arcs() {
@@ -294,6 +309,8 @@ where
       target_index = -1;
     } else if BitTable::is_bit_set(target_index, arc, reader)? {
       {
+        // The presence bit confirms an exact match. Read this arc and continue with the next
+        // label.
         self
           .fst
           .read_arc_by_direct_addressing(arc, reader, target_index)?;
@@ -318,6 +335,7 @@ where
       return Ok(Some(self.upto));
     }
 
+    // A missing label rounds up to the next present arc.
     let ceil_index = BitTable::next_bit_set(target_index, arc, reader)?;
     debug_assert_ne!(ceil_index, -1);
 
@@ -339,9 +357,11 @@ where
     FB: FSTEnumBase<O, F>,
   {
     let arc = &mut self.arcs[arc_index];
+    // Packed fixed-width arcs are sorted by label and support binary search.
     let mut idx = Util::binary_search(&self.fst, arc, target_label)?;
 
     if idx >= 0 {
+      // An exact label match lets the search continue at the next depth.
       self.fst.read_arc_by_index(arc, reader, idx)?;
       debug_assert_eq!(arc.arc_idx(), idx);
       debug_assert_eq!(arc.label(), target_label);
@@ -366,14 +386,14 @@ where
 
     idx = -1 - idx;
     if idx == arc.num_arcs() {
+      // The insertion point is past the last arc. Restore that arc before backtracking.
       self.fst.read_arc_by_index(arc, reader, idx - 1)?;
       debug_assert!(arc.is_last());
 
       if self.upto == 0 {
         return Ok(None);
       }
-      // Dead end (target is after the last arc);
-      // rollback to last fork then push
+      // Backtrack to the nearest parent with another arc, then follow its smallest completion.
       if self.upto == 0 {
         return Err(LuceneError::illegal_state("upto should be greater than 0"));
       }
@@ -414,6 +434,7 @@ where
         return Ok(None);
       }
 
+      // This label matches. Descend one level to compare the next label.
       sub.set_current_label(arc.label(), self)?;
       self.incr(sub)?;
       debug_assert!(self.upto > arc_index);
@@ -428,6 +449,8 @@ where
       self.push_first(sub)?;
       Ok(None)
     } else if arc.is_last() {
+      // The target is beyond the last arc. Backtrack to the nearest fork
+      // with a larger outgoing label, then take the smallest completion.
       if self.upto == 0 {
         return Err(LuceneError::illegal_state("upto should be greater than 0"));
       }
@@ -443,14 +466,19 @@ where
       }
       Ok(None)
     } else {
+      // Still below the target. Scan the next arc in this list.
       self.fst.read_next_arc(arc, &mut self.fst_reader)?;
       Ok(Some(upto))
     }
   }
+  /// Seeks to the largest term less than or equal to `target`.
   pub(crate) fn do_seek_floor<FB>(&mut self, sub: &mut FB, target: &FB::V) -> Result<()>
   where
     FB: FSTEnumBase<O, F>,
   {
+    // As in ceiling and exact seeks, an intersecting caller may already know the shared
+    // prefix length.
+    // Resume at the end of the common prefix and match only the new suffix.
     self.rewind_prefix(sub, target)?;
     let mut upto = self.upto;
 
@@ -461,6 +489,7 @@ where
       let arc = &mut self.arcs[upto];
 
       if arc.bytes_per_arc() != 0 && arc.label() != END_LABEL {
+        // Dispatch by the array layout of this fixed-width node.
         let node_flags = arc.node_flags();
         let fst_reader = match &mut fst_reader {
           Some(reader) => reader,
@@ -538,16 +567,19 @@ where
     let target_index = target_label - arc.first_label();
 
     if target_index < 0 {
+      // The target precedes the first arc. Find an earlier branch.
       let result = self.backtrack_to_floor_arc(arc_index, target_label, reader, sub, target)?;
       debug_assert!(result.is_none());
       Ok(None)
     } else if target_index >= arc.num_arcs() {
+      // The target follows the last arc. Take its largest completion.
       self.fst.read_last_arc_by_continuous(arc, reader)?;
       debug_assert!(arc.label() < target_label);
       debug_assert!(arc.is_last());
       self.push_last(sub)?;
       Ok(None)
     } else {
+      // Every label in a continuous range has an arc.
       self.fst.read_arc_by_continuous(arc, reader, target_index)?;
       debug_assert_eq!(arc.label(), target_label);
 
@@ -581,19 +613,23 @@ where
   {
     let upto = arc_index;
     let arc = &mut self.arcs[upto];
+    // Use the label offset in the presence table to address this node.
     let target_index = target_label - arc.first_label();
 
     if target_index < 0 {
+      // No outgoing arc here can supply the floor. Try the preceding fork.
       let result = self.backtrack_to_floor_arc(upto, target_label, reader, sub, target)?;
       debug_assert!(result.is_none());
       Ok(None)
     } else if target_index >= arc.num_arcs() {
+      // The target lies past the label range. Follow the final arc.
       self.fst.read_last_arc_by_direct_addressing(arc, reader)?;
       debug_assert!(arc.label() < target_label);
       debug_assert!(arc.is_last());
       self.push_last(sub)?;
       Ok(None)
     } else {
+      // A set bit marks an exact match. Otherwise search backward for the floor.
       if BitTable::is_bit_set(target_index, arc, reader)? {
         self
           .fst
@@ -689,8 +725,10 @@ where
         )
       };
 
+      // Backtrack until the first arc is strictly below the target label.
       if label < target_label {
         if !is_last {
+          // Find the last eligible arc before the target at this depth.
           if bytes_per_arc != 0 && label != END_LABEL {
             if node_flags == ARCS_FOR_BINARY_SEARCH {
               self.find_next_floor_arc_binary_search(upto, target_label, reader)?;
@@ -784,6 +822,7 @@ where
         // Beyond last arc. Take last arc.
         self.fst.read_last_arc_by_continuous(arc, reader)?;
       } else {
+        // Choose the predecessor even if the target label itself exists.
         self
           .fst
           .read_arc_by_continuous(arc, reader, target_index - 1)?;
@@ -829,9 +868,11 @@ where
   {
     let upto = arc_index;
     let arc = &mut self.arcs[upto];
+    // Use binary search over the packed fixed-width arc array.
     let idx = Util::binary_search(&self.fst, arc, target_label)?;
 
     if idx >= 0 {
+      // Continue matching the suffix after an exact label match.
       self.fst.read_arc_by_index(arc, reader, idx)?;
       debug_assert_eq!(arc.arc_idx(), idx);
       debug_assert_eq!(
@@ -858,10 +899,13 @@ where
         .read_first_target_arc(arc, next_arc, &mut self.fst_reader)?;
       Ok(Some(self.upto))
     } else if idx == -1 {
+      // Insertion point zero places the target before the first arc.
       let result = self.backtrack_to_floor_arc(upto, target_label, reader, sub, target)?;
       debug_assert!(result.is_none());
       Ok(None)
     } else {
+      // The negative result encodes -(insertion_point + 1). The floor
+      // is the arc immediately before that insertion point.
       let floor_idx = -2 - idx;
       self.fst.read_arc_by_index(arc, reader, floor_idx)?;
       debug_assert!(arc.is_last() || self.fst.read_next_arc_label(arc, reader)? > target_label);
@@ -894,6 +938,7 @@ where
         return Ok(None);
       }
 
+      // An exact label match lets the floor search continue with the next input label.
       sub.set_current_label(arc.label(), self)?;
       self.incr(sub)?;
       let (left, right) = self.arcs.split_at_mut(self.upto);
@@ -904,6 +949,8 @@ where
         .read_first_target_arc(arc, next_arc, &mut self.fst_reader)?;
       Ok(Some(self.upto))
     } else if arc.label() > target_label {
+      // Variable-width arcs have no backward link. Rescan from the start
+      // to locate the predecessor. A ceiling seek only needs the next arc.
       let mut upto = upto;
       loop {
         let (left, right) = self.arcs.split_at_mut(upto);
@@ -939,6 +986,7 @@ where
         self.push_last(sub)?;
         Ok(None)
       } else {
+        // The next arc is still at or below the target.
         self.fst.read_next_arc(arc, &mut self.fst_reader)?;
         Ok(Some(upto))
       }
@@ -947,10 +995,12 @@ where
       Ok(None)
     }
   }
+  /// Seeks to `target` and returns whether the exact term exists.
   pub(crate) fn do_seek_exact<FB>(&mut self, sub: &mut FB, target: &FB::V) -> Result<bool>
   where
     FB: FSTEnumBase<O, F>,
   {
+    // Start at the first label after the current and target terms diverge.
     self.rewind_prefix(sub, target)?;
     let mut upto = self.upto - 1;
     let mut target_label = sub.get_target_label(self, target)?;
@@ -980,9 +1030,11 @@ where
       );
 
       if target_label == END_LABEL {
+        // The entire term matched, including its end label.
         return Ok(true);
       }
 
+      // Save the matched label and descend to its successor arcs.
       sub.set_current_label(target_label, self)?;
       upto = self.upto;
       self.incr(sub)?;
@@ -1018,8 +1070,8 @@ where
       self.arcs.push(Arc::with_outputs(None, None));
     }
   }
-  // Appends current arc, and then recurses from its target,
-  // appending first arc all the way to the final node
+  // Append the current arc, then follow first arcs until the end label completes the
+  // lexicographically smallest suffix.
   fn push_first<FB>(&mut self, sub: &mut FB) -> Result<()>
   where
     FB: FSTEnumBase<O, F>,
@@ -1053,6 +1105,7 @@ where
         }
       }
 
+      // The synthetic end label completes the lexicographically first term.
       if label == END_LABEL {
         break;
       }
@@ -1069,8 +1122,8 @@ where
     }
     Ok(())
   }
-  // Recurses from current arc, appending last arc all the
-  // way to the first final node
+  // Append the current arc and follow last arcs to the end label of the lexicographically largest
+  // completion.
   fn push_last<FB>(&mut self, sub: &mut FB) -> Result<()>
   where
     FB: FSTEnumBase<O, F>,
@@ -1105,6 +1158,7 @@ where
         }
       }
 
+      // Stop at the end label of the lexicographically last completion.
       if label == END_LABEL {
         break;
       }

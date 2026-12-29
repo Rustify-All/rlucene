@@ -45,7 +45,9 @@ struct TestGeoBBox;
 #[allow(dead_code)]
 const DEGREES_TO_RADIANS: f64 = PI / 180.0;
 
-/// Check a polygon against a latitude line and a rectangle. Pending GeoPolygonFactory.makeGeoPolygon.
+/// Check a polygon against a latitude line and a rectangle.
+/// This test still requires a general polygon builder.
+/// To inspect both shapes, use `println!("Shape = {shape} Rect = {bbox}")`.
 #[test]
 fn test_bbox_degenerate() {}
 
@@ -332,6 +334,9 @@ fn test_bbox_bounds() -> Result<()> {
   assert!(b.check_no_longitude_bound());
   assert!(!b.check_no_top_latitude_bound());
   assert!(!b.check_no_bottom_latitude_bound());
+  // No longitude limit is recorded. Keep the original longitude checks disabled.
+  // assert!(f64_equals(1.0, b.get_left_longitude().unwrap(), 0.000001));
+  // assert!(f64_equals(-1.0, b.get_right_longitude().unwrap(), 0.000001));
   assert!(f64_equals(
     -PI * 0.25,
     b.get_min_latitude().expect("minimum latitude"),
@@ -382,6 +387,8 @@ fn test_bbox_bounds() -> Result<()> {
   assert!(b.check_no_longitude_bound());
   assert!(b.check_no_top_latitude_bound());
   assert!(b.check_no_bottom_latitude_bound());
+  // assert!(f64_equals(-1.0, b.get_left_longitude().unwrap(), 0.000001));
+  // assert!(f64_equals(1.0, b.get_right_longitude().unwrap(), 0.000001));
   assert!(f64_equals(
     0.0,
     xyzb.get_minimum_x().expect("minimum X"),
@@ -422,6 +429,8 @@ fn test_bbox_bounds() -> Result<()> {
   assert!(b.check_no_longitude_bound());
   assert!(b.check_no_top_latitude_bound());
   assert!(b.check_no_bottom_latitude_bound());
+  // assert!(f64_equals(1.0, b.get_left_longitude().unwrap(), 0.000001));
+  // assert!(f64_equals(-1.0, b.get_right_longitude().unwrap(), 0.000001));
   assert!(f64_equals(
     -1.0,
     xyzb.get_minimum_x().expect("minimum X"),
@@ -462,6 +471,8 @@ fn test_bbox_bounds() -> Result<()> {
   assert!(b.check_no_longitude_bound());
   assert!(!b.check_no_top_latitude_bound());
   assert!(!b.check_no_bottom_latitude_bound());
+  // assert!(f64_equals(-PI + 0.1, b.get_left_longitude().unwrap(), 0.000001));
+  // assert!(f64_equals(PI - 0.1, b.get_right_longitude().unwrap(), 0.000001));
   assert!(f64_equals(
     -PI * 0.25,
     b.get_min_latitude().expect("minimum latitude"),
@@ -514,6 +525,8 @@ fn test_bbox_bounds() -> Result<()> {
   assert!(b.check_no_longitude_bound());
   assert!(b.check_no_top_latitude_bound());
   assert!(b.check_no_bottom_latitude_bound());
+  // assert!(f64_equals(-PI + 0.1, b.get_left_longitude().unwrap(), 0.000001));
+  // assert!(f64_equals(PI - 0.1, b.get_right_longitude().unwrap(), 0.000001));
 
   c = GeoBBoxFactory::make_geo_bbox(
     Arc::clone(&SPHERE),
@@ -528,6 +541,8 @@ fn test_bbox_bounds() -> Result<()> {
   assert!(b.check_no_longitude_bound());
   assert!(b.check_no_top_latitude_bound());
   assert!(b.check_no_bottom_latitude_bound());
+  // assert!(f64_equals(PI - 0.1, b.get_left_longitude().unwrap(), 0.000001));
+  // assert!(f64_equals(-PI + 0.1, b.get_right_longitude().unwrap(), 0.000001));
 
   // Check latitude zone
   c = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), 1.0, -1.0, -PI, PI)?;
@@ -548,7 +563,7 @@ fn test_bbox_bounds() -> Result<()> {
     0.000001
   ));
 
-  // Now, combine a few things to test the bounds object
+  // Now, combine a few things to test the bounds accumulator
 
   let mut c1 = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), PI * 0.5, -PI * 0.5, -PI, 0.0)?;
   let mut c2 = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), PI * 0.5, -PI * 0.5, 0.0, PI)?;
@@ -569,6 +584,8 @@ fn test_bbox_bounds() -> Result<()> {
   assert!(b.check_no_longitude_bound());
   assert!(b.check_no_top_latitude_bound());
   assert!(b.check_no_bottom_latitude_bound());
+  // assert!(f64_equals(-PI, b.get_left_longitude().unwrap(), 0.000001));
+  // assert!(f64_equals(PI * 0.5, b.get_right_longitude().unwrap(), 0.000001));
 
   c1 = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), PI * 0.5, -PI * 0.5, -PI * 0.5, 0.0)?;
   c2 = GeoBBoxFactory::make_geo_bbox(Arc::clone(&SPHERE), PI * 0.5, -PI * 0.5, 0.0, PI)?;
@@ -579,6 +596,8 @@ fn test_bbox_bounds() -> Result<()> {
   assert!(b.check_no_longitude_bound());
   assert!(b.check_no_top_latitude_bound());
   assert!(b.check_no_bottom_latitude_bound());
+  // assert!(f64_equals(-PI * 0.5, b.get_left_longitude().unwrap(), 0.000001));
+  // assert!(f64_equals(PI, b.get_right_longitude().unwrap(), 0.000001));
   Ok(())
 }
 
@@ -615,6 +634,9 @@ fn test_failure_case_1() -> Result<()> {
 /// Compare membership near the prime meridian.
 #[test]
 fn test_failure_case_2() -> Result<()> {
+  // let point = GeoPoint::from_xyz(
+  //   -0.7375647084975573, -2.3309121299774915E-10, 0.6746626163258577,
+  // );
   let point = GeoPoint::from_xyz(
     -0.737564708579924,
     -9.032562595264542E-17,
@@ -639,6 +661,10 @@ fn test_failure_case_2() -> Result<()> {
     bounds.get_maximum_z().expect("maximum Z"),
   )?;
 
+  // let y_range = bounds.get_minimum_y().unwrap()..=bounds.get_maximum_y().unwrap();
+  // println!("Within Y bounds? {}", y_range.contains(&point.y));
+  // println!("Shape = {bbox}, within? {}", bbox.is_within_vector(&point)?);
+  // println!("XYZBounds = {bounds}, within? {}, solid={solid}", solid.is_within_vector(&point)?);
   assert!(bbox.is_within_vector(&point)? == solid.is_within_vector(&point)?);
   Ok(())
 }

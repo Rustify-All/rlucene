@@ -189,6 +189,7 @@ where
     B: ByteVectorValues + TryClone + Send,
     B::ByteVectorValues: Send,
   {
+    // Raw byte vectors use the delegate's scorer supplier without scalar quantization.
     self
       .non_quantized_delegate
       .get_byte_scorer_supplier(similarity_function, vector_values)
@@ -208,6 +209,7 @@ where
     FV: FloatVectorValues + TryClone + Send,
     FV::FloatVectorValues: Send,
   {
+    // During indexing and flush, unquantized float vectors still need a scorer supplier.
     self
       .non_quantized_delegate
       .get_float_scorer_supplier(similarity_function, vector_values)
@@ -496,6 +498,7 @@ where
     // Release the view before the independent correction lookup and retain its error priority.
     let vector_offset = self.values.get_score_correction_constant(vector_ordinal)?;
     let dot_product = dot_product?;
+    // The quantizer uses nonnegative components, so the raw dot product cannot be negative.
     debug_assert!(dot_product >= 0);
     let adjusted_distance =
       dot_product as f32 * self.const_multiplier + self.offset_correction + vector_offset;
@@ -557,6 +560,8 @@ where
   fn score(&self, vector_ordinal: usize) -> Result<f32> {
     let compressed_vector_len = self.values.get_vector_byte_length();
     stack_or_heap_buffer!(compressed_vector, u8, compressed_vector_len, 128, 0);
+    // Each packed vector is followed by its score correction. Include that extra value in the
+    // stride.
     self
       .values
       .seek(vector_ordinal * (self.values.get_vector_byte_length() + BitUtil::FLOAT_BYTES))?;
@@ -565,6 +570,7 @@ where
       .read_bytes(compressed_vector, 0, compressed_vector_len)?;
     let vector_offset = self.values.get_score_correction_constant(vector_ordinal)?;
     let dot_product = VECTOR_UTIL.int4_dot_product_packed(&self.target_bytes, compressed_vector)?;
+    // The packed components are unsigned four-bit values.
     debug_assert!(dot_product >= 0);
     let adjusted_distance =
       dot_product as f32 * self.const_multiplier + self.offset_correction + vector_offset;
@@ -632,6 +638,7 @@ where
     // Release the view before the independent correction lookup and retain its error priority.
     let vector_offset = self.values.get_score_correction_constant(vector_ordinal)?;
     let dot_product = dot_product?;
+    // Quantized components are nonnegative before applying the score correction.
     debug_assert!(dot_product >= 0);
     let adjusted_distance =
       dot_product as f32 * self.const_multiplier + self.offset_correction + vector_offset;

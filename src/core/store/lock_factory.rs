@@ -29,31 +29,25 @@ use crate::core::store::simple_fs_lock_factory::SimpleFSLockFactory;
 use crate::core::store::single_instance_lock_factory::SingleInstanceLockFactory;
 use crate::core::util::error::lucene_error::Result;
 
-/// Base trait for locking implementations. [`Directory`](crate::core::store::directory::Directory) uses instances of this
-/// trait to implement locking.
+/// Provides locking for a [`Directory`](crate::core::store::directory::Directory).
+/// Filesystem directories use [`NativeFSLockFactory`] by default.
 ///
-/// # Default Implementation
-/// Lucene uses [`NativeFSLockFactory`] by
-/// default for [`FSDirectory`](crate::core::store::fs_directory::FSDirectory)-based index directories.
+/// Before changing the locking implementation, stop all writers to avoid index
+/// corruption. Switch every process accessing the index to the same implementation
+/// and remove leftover lock files before starting the new configuration. Different
+/// locking implementations cannot coordinate with one another.
 ///
-/// # Note
-/// Special care needs to be taken if you change the locking implementation:
-/// First, ensure that no writer is actively writing to the index, as doing so
-/// could corrupt the index. Be sure to change the [`LockFactory`] on all Lucene
-/// instances and clean up any leftover lock files before starting with the new
-/// configuration. Different implementations cannot work together.
+/// To test locking in a particular environment, wrap this factory in
+/// [`VerifyingLockFactory`](crate::core::store::verifying_lock_factory::VerifyingLockFactory)
+/// and connect the competing processes to the same verification server.
 pub trait LockFactory: Display + Send + Sync {
   type Lock: Lock;
-  /// Returns a new got [`Lock`] instance identified by `lock_name`.
-  ///
-  /// # Arguments
-  /// * `lock_name` - The name of the lock to be created.
+  /// Acquires the lock named `lock_name` in `dir`.
   ///
   /// # Errors
-  /// - Returns a [`LockObtainFailedError`](crate::core::util::error::LockObtainFailedError) (optional specific error) if
-  ///   the lock could not be obtained because it is currently held elsewhere.
-  /// - Returns an `std::io::Error` if any I/O error occurs attempting to gain
-  ///   the lock.
+  ///
+  /// May return `LockObtainFailed` if another writer holds the lock.
+  /// Propagates I/O errors encountered while acquiring it.
   fn obtain_lock(&self, dir: &Path, lock_name: &str) -> Result<Self::Lock>;
 }
 

@@ -290,6 +290,8 @@ fn wrap_with_dummy_scorer<D>(
 where
   D: DocIdSetIterator,
 {
+  // The final weight supplies the score. Use a plain iterator here to avoid a redundant
+  // competitive-score wrapper.
   ConstantScoreScorer::from_plain_disi(1.0f32, disi)
 }
 

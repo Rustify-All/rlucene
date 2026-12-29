@@ -30,6 +30,7 @@ use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::analysis::base_token_stream_test_case::CheckClearAttributesAttribute;
 use std::collections::HashSet;
 
+/// Allows tests to supply offsets rejected by the default offset attribute.
 #[derive(PartialEq, Eq, Hash, Clone)]
 pub struct PermissiveOffsetAttributeImpl {
   start: i32,
@@ -50,6 +51,7 @@ impl OffsetAttribute for PermissiveOffsetAttributeImpl {
   }
 
   fn set_offset(&mut self, start_offset: i32, end_offset: i32) -> Result<()> {
+    // Deliberately skip validation.
     self.start = start_offset;
     self.end = end_offset;
     Ok(())
@@ -73,6 +75,7 @@ impl AttributeImpl for PermissiveOffsetAttributeImpl {
   }
 }
 
+/// Token attributes for randomized term vector tests with independent offsets and payloads.
 #[derive(Clone)]
 pub struct RandomTokenStreamAttr {
   packed: PackedTokenAttribute,

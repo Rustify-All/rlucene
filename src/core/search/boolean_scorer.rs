@@ -277,6 +277,7 @@ where
                 // return tail_top back
                 self.tail.update_top_with_new_top(tail_top)?;
               } else {
+                // Advance the cheaper tail scorer and exchange the two queue heads.
                 let v = tail_top.scorer.advance(min)?;
                 tail_top.doc = v;
                 let _ = self.head.update_top_with_new_top(tail_top)?;
@@ -350,6 +351,7 @@ where
       )?;
     }
 
+    // Restore the lead scorers to the head queue and return any overflow to the tail.
     for v in leads.drain(..) {
       let evicted = self.head.insert_with_overflow(v)?;
       if let Some(e) = evicted {
@@ -415,9 +417,11 @@ where
     min: i32,
     max: i32,
   ) -> Result<&DisiWrapper<S>> {
+    // Align the next candidate to the start of its scoring window.
     let window_base = top_doc & !(MASK as i32);
     let window_min = std::cmp::max(min, window_base);
     let window_max = std::cmp::min(max, window_base + SIZE as i32);
+    // Gather all head scorers positioned in this window.
     let mut leads = std::mem::take(&mut self.leads);
     let head_top = self
       .head
@@ -588,6 +592,7 @@ where
   }
 
   fn count<SC: Scorable + ?Sized>(&mut self, scorer: &mut SC) -> Result<i32> {
+    // Counting bits cannot distinguish documents that matched too few clauses.
     if self.scorer.min_should_match > 1 {
       return self.default_count(scorer);
     }

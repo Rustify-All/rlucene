@@ -37,6 +37,8 @@ impl<T> BitSetIterator<T>
 where
   T: BitSet,
 {
+  /// Iterates the set bits in `bits`. Returns an error if the estimated
+  /// iteration cost is negative.
   pub fn new(bits: T, cost: i64) -> Result<Self> {
     if cost < 0 {
       return Err(LuceneError::illegal_argument(format!(

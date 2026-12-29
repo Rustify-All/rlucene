@@ -37,7 +37,8 @@ use crate::queries::span::spans::Spans;
 use std::fmt::{Debug, Formatter};
 use std::hash::{Hash, Hasher};
 
-/// Checks whether a match lies between a start and an end position.
+/// Checks whether spans from [`Self::get_match`] lie between the specified
+/// start and end positions.
 ///
 /// [SpanFirstQuery](super::span_first_query::SpanFirstQuery) is optimized for
 /// the case where the start position is zero.

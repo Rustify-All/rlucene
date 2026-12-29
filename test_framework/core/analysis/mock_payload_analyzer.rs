@@ -26,8 +26,9 @@ use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::analysis::mock_tokenizer::MockTokenizer;
 use crate::test_framework::core::util::lucene_test_case::random;
 
-/// Wraps a whitespace tokenizer with a filter that sets the first token, and odd tokens to posinc=1,
-/// and all others to 0, encoding the position as pos: XXX in the payload.
+/// Wraps a whitespace tokenizer with a filter that encodes the current position
+/// as `pos: XXX` in each payload. The first token and tokens at odd zero-based
+/// indices have a position increment of one. All other increments are zero.
 pub struct MockPayloadAnalyzer {
   stored_value: AnalyzerStoredValue,
 }
@@ -69,6 +70,7 @@ impl From<MockPayloadAnalyzer> for AnalyzerEnum {
   }
 }
 
+/// Stores the position in the payload before applying the token's increment.
 struct MockPayloadFilter<TS>
 where
   TS: TokenStream,

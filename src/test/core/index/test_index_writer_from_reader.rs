@@ -36,6 +36,7 @@ use std::collections::{HashMap, HashSet};
 #[allow(dead_code)] // for quick search
 struct TestIndexWriterFromReader;
 
+// Open a near-real-time reader immediately after committing.
 #[test]
 fn test_right_after_commit() -> Result<()> {
   let mut random = random();
@@ -67,6 +68,7 @@ fn test_right_after_commit() -> Result<()> {
   Ok(())
 }
 
+// Start a writer from a directory reader opened on a commit.
 #[test]
 fn test_from_non_nrt_reader() -> Result<()> {
   let mut random = random();
@@ -99,6 +101,7 @@ fn test_from_non_nrt_reader() -> Result<()> {
   Ok(())
 }
 
+// Open a reader on a fresh writer before the first commit.
 #[test]
 fn test_with_no_first_commit() -> Result<()> {
   let mut random = random();
@@ -131,6 +134,7 @@ fn test_with_no_first_commit() -> Result<()> {
   dir.close()
 }
 
+// Open a near-real-time reader after adding a document beyond the last commit.
 #[test]
 fn test_after_commit_then_index() -> Result<()> {
   let mut random = random();
@@ -162,6 +166,7 @@ fn test_after_commit_then_index() -> Result<()> {
   Ok(())
 }
 
+// Keep a reader from just after the commit as the rollback point.
 #[test]
 fn test_nrt_rollback() -> Result<()> {
   let mut random = random();
@@ -173,6 +178,7 @@ fn test_nrt_rollback() -> Result<()> {
   let r = directory_reader::open_from_writer(&w)?;
   assert_eq!(1, r.max_doc()?);
 
+  // Add another document after capturing the reader.
   w.add_document(Document::new())?;
   assert_eq!(2, w.get_doc_stats()?.max_doc);
   w.close()?;
@@ -204,6 +210,8 @@ fn test_random() -> Result<()> {
 
   let mut w = IndexWriter::new(dir.clone(), new_index_writer_config(&mut random)?)?;
 
+  // Rollback through a near-real-time reader requires the commit preceding the reader to still
+  // exist.
   w.commit()?;
 
   let mut r = directory_reader::open_from_writer(&w)?;
@@ -222,6 +230,7 @@ fn test_random() -> Result<()> {
 
     match x {
       0 => {
+        // Add a document and update the reference set.
         let mut doc = Document::new();
         doc.add(new_string_field(
           &mut random,
@@ -235,6 +244,7 @@ fn test_random() -> Result<()> {
         writer_num_docs += 1;
       },
       1 => {
+        // Delete documents from the live set.
         if !live_ids.is_empty() {
           let id = random.random_range(0..op);
           w.delete_documents_with_terms(vec![Term::from_text("id", id.to_string())])?;
@@ -244,6 +254,7 @@ fn test_random() -> Result<()> {
         }
       },
       2 => {
+        // Refresh the reader and its snapshot of the live IDs together.
         if let Some(r2) = directory_reader::open_if_changed(&r)? {
           r.close()?;
           r = r2;
@@ -271,6 +282,7 @@ fn test_random() -> Result<()> {
               IndexCommitWrapper::new(Some(commit), Some(&r))?,
             )?;
           } else {
+            // Return the writer to the last near-real-time reader's view.
             w.rollback()?;
             let commit = r.get_index_commit()?;
             w = IndexWriter::with_index_commit(
@@ -305,6 +317,7 @@ fn test_consistent_field_numbers() -> Result<()> {
   let w = IndexWriter::new(dir.clone(), new_index_writer_config(&mut random)?)?;
   let mut field_types = HashMap::<String, FieldType>::new();
 
+  // Start with an empty commit.
   w.commit()?;
 
   let mut doc = Document::new();
@@ -483,12 +496,14 @@ fn test_after_rollback() -> Result<()> {
   Ok(())
 }
 
+// Open a near-real-time reader after adding a document beyond the last commit.
 #[test]
 fn test_after_commit_then_index_keep_commits() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let mut iwc = new_index_writer_config(&mut random)?;
 
+  // Retain every commit point.
   iwc.set_index_deletion_policy(NoDeletionPolicy);
 
   let w = IndexWriter::new(dir.clone(), iwc)?;
@@ -505,6 +520,7 @@ fn test_after_commit_then_index_keep_commits() -> Result<()> {
   r2.close()?;
   w.close()?;
 
+  // A later commit has not made this reader stale because its own commit is still retained.
   let commit = r.get_index_commit()?;
   let w2 = IndexWriter::with_index_commit(
     dir.clone(),

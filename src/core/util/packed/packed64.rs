@@ -55,7 +55,7 @@ pub struct Packed64 {
 }
 impl Packed64 {
   pub const BLOCK_SIZE: i32 = 64; // 32 = int, 64 = long
-  pub const BLOCK_BITS: i32 = 6; // The #bits representing BLOCK_SIZE
+  pub const BLOCK_BITS: i32 = 6; // Shift from a bit offset to a 64-bit word index.
   pub const MOD_MASK: i32 = Self::BLOCK_SIZE - 1; // x % BLOCK_SIZE
 
   /// Creates an array with the internal structures adjusted for the given
@@ -115,6 +115,7 @@ impl Reader for Packed64 {
     let end_bits =
       (major_bit_pos & Self::MOD_MASK as u64) as i64 + self.bpv_minus_block_size as i64;
 
+    // A nonpositive end offset means the value fits entirely in the first word.
     if end_bits <= 0 {
       // let value = self.blocks[element_pos] >> -end_bits;
       // let value1= (self.blocks[element_pos] >> -end_bits) as i64;
@@ -124,6 +125,7 @@ impl Reader for Packed64 {
       // value1, value2, value3);
       return ((self.blocks[element_pos] >> -end_bits) & self.mask_right) as i64;
     }
+    // Combine the low bits of this word with the high bits of the next.
     (((self.blocks[element_pos] << end_bits)
       | (self.blocks[element_pos + 1] >> (Self::BLOCK_SIZE as i64 - end_bits)))
       & self.mask_right) as i64
@@ -200,6 +202,8 @@ impl Reader for Packed64 {
 
 impl Accountable for Packed64 {
   fn ram_bytes_used(&self) -> Result<i64> {
+    // Count only the packed words. The length and bit-width fields and the handle to the
+    // blocks are stored inline.
     Ok(size_of_slice(&self.blocks))
   }
 }
@@ -336,7 +340,8 @@ impl Mutable for Packed64 {
     let n_aligned_values = (64 / Packed64::gcd(64, self.bits_per_value)) as usize;
     let span = to_index - from_index;
 
-    // If the span is too small, fall back to naive filling
+    // Fill short spans one value at a time. Allow up to one group for alignment so at least two
+    // complete groups remain to amortize building the packed pattern.
     if span <= (3 * n_aligned_values) {
       self.default_fill(from_index, to_index, val)?;
       return Ok(());

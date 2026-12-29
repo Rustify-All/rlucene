@@ -46,8 +46,7 @@ fn before() -> NoReadInputStreamDataInput<Cursor<&'static [u8]>> {
 fn test_skip_bytes() -> Result<()> {
   let mut random = random();
 
-  // not using the wrapped (NoReadInputStreamDataInput) here since we want to actually read and
-  // verify
+  // Use a regular input so the byte at each skip destination can be verified.
   let mut input = InputStreamDataInput::new(Cursor::new(RANDOM_DATA.as_slice()));
   let max_skip_to = RANDOM_DATA.len() - 1;
   // skip chunks of bytes until exhausted
@@ -67,7 +66,7 @@ fn test_no_read_when_skipping() -> Result<()> {
   let mut random = random();
   let mut input = before();
   let max_skip_to = RANDOM_DATA.len() - 1;
-  // skip chunks of bytes until exhausted
+  // Skip to the last byte without reading at any intermediate position.
   let mut curr = 0;
   while curr < max_skip_to {
     let step = random.random_range(0..=max_skip_to - curr);
@@ -96,7 +95,7 @@ fn test_skip_off_end() -> Result<()> {
   input.close()
 }
 
-/// Panics on byte reads to ensure `skip_bytes` does not invoke `read`.
+/// Returns an error on byte reads so a skip cannot fall back to the wrapper's read methods.
 struct NoReadInputStreamDataInput<R> {
   input: InputStreamDataInput<R>,
 }

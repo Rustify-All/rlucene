@@ -118,6 +118,7 @@ impl FieldComparator for LongComparator {
     self.base.set_single_sort();
   }
 }
+/// Compares `i64` values for one leaf and skips noncompetitive documents.
 pub struct LongLeafComparator<LR, D = NumericLeafComparatorDocValues<LR>>
 where
   LR: LeafReader,

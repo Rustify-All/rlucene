@@ -129,8 +129,7 @@ fn test_set_position() -> Result<()> {
   hits = searcher.search(q, 1000)?.score_docs;
   assert_eq!(1, hits.len());
 
-  // phrase query should fail for non existing searched term
-  // even if there exist another searched terms in the same searched position.
+  // PhraseQuery requires both terms at this position, so the missing "9" prevents a match.
   builder = PhraseQueryBuilder::new();
   builder.add(Term::from_text("field", "3"), 0)?;
   builder.add(Term::from_text("field", "9"), 0)?;
@@ -138,8 +137,7 @@ fn test_set_position() -> Result<()> {
   hits = searcher.search(q, 1000)?.score_docs;
   assert_eq!(0, hits.len());
 
-  // multi-phrase query should succed for non existing searched term
-  // because there exist another searched terms in the same searched position.
+  // MultiPhraseQuery accepts either term at this position, so "3" suffices even though "9" is absent.
   let mut mqb = MultiPhraseQuery::builder();
   mqb.add_terms_with_position(
     &[Term::from_text("field", "3"), Term::from_text("field", "9")],
@@ -193,6 +191,7 @@ struct PositionIncrementTokenizer {
 }
 
 impl PositionIncrementTokenizer {
+  // TODO: Replace this fixed token and increment sequence with a canned token stream.
   const TOKENS: [&'static str; 5] = ["1", "2", "3", "4", "5"];
   const INCREMENTS: [i32; 5] = [1, 2, 1, 0, 1];
 

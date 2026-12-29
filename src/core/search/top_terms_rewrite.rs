@@ -37,6 +37,8 @@ use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// Internal rewrite strategy that keeps only the top terms in a priority
+/// queue. It is public so span queries can also use it.
 pub trait TopTermsRewrite: TermCollectingRewrite {
   /// return the maximum priority queue size
   fn get_size(&self) -> usize;
@@ -76,6 +78,7 @@ pub trait TopTermsRewrite: TermCollectingRewrite {
       let bytes = Arc::unwrap_or_clone(bytes);
       let term = Term::new(query.get_field(), bytes);
 
+      // Allow negative boosts while ranking terms, but clamp them to zero when building clauses.
       self.add_clause_with_states(
         &mut builder,
         term,
@@ -123,6 +126,7 @@ impl Compare<ScoreTermQueueEntry> for ScoreTermCmp {
 }
 
 pub(crate) struct TermCollectorImpl {
+  // Only needed to check term order within each segment.
   #[cfg(debug_assertions)]
   last_term: Option<BytesRefBuilder<Vec<u8>>>,
   st_queue: PriorityQueue<ScoreTermQueueEntry, ScoreTermCmp>,
@@ -196,6 +200,7 @@ impl TermCollectorImpl {
     };
 
     #[cfg(debug_assertions)]
+    // Each segment must supply terms in strictly increasing byte order.
     debug_assert!(self.compare_to_last_term(Some(bytes))?);
 
     if self.st_queue.size() == self.max_size {
@@ -221,6 +226,7 @@ impl TermCollectorImpl {
     }
 
     let state = terms_enum.current_term_state()?;
+    // A term already in the queue only needs this segment's state and statistics.
     if let Some(t) = self.st_queue.compare.visited_terms.get_mut(bytes) {
       debug_assert!(t.boost == boost);
       t.term_state.register_with_stats(
@@ -230,6 +236,7 @@ impl TermCollectorImpl {
         terms_enum.current_total_term_freq()?,
       );
     } else {
+      // Allocate term state lazily, reusing a previous eviction when available.
       let mut st = if let Some(mut st) = self.reusable_term.take() {
         top_reader_context.rebind_term_states(&mut st.term_state)?;
         st
@@ -244,6 +251,7 @@ impl TermCollectorImpl {
         terms_enum.current_doc_freq()?,
         terms_enum.current_total_term_freq()?,
       );
+      // Keep an owned key because advancing the terms enum can reuse its byte buffer.
       let owned = Arc::new(bytes.clone());
       self
         .st_queue
@@ -254,6 +262,7 @@ impl TermCollectorImpl {
         .st_queue
         .add_with_growth((owned, boost), self.max_size + 1)?;
 
+      // Inserting a competitive term into a full queue displaces the weakest entry.
       if self.st_queue.size() > self.max_size {
         let dropped = self
           .st_queue
@@ -261,12 +270,14 @@ impl TermCollectorImpl {
           .ok_or_else(|| LuceneError::illegal_state("PriorityQueue is empty"))?;
         self.reusable_term = self.st_queue.compare.visited_terms.remove(&dropped.0);
         if let Some(st) = &mut self.reusable_term {
+          // Clear the evicted term's statistics and segment states before reuse.
           st.term_state.clear();
         }
       }
 
       debug_assert!(self.st_queue.size() <= self.max_size);
 
+      // Give fuzzy enumeration the weakest retained boost and its tie-break term so it can prune.
       if self.st_queue.size() == self.max_size {
         let (key, threshold_boost) = self
           .st_queue

@@ -29,6 +29,8 @@ pub struct Explanation {
 }
 
 impl Explanation {
+  /// Creates an explanation with its match status, value, description and
+  /// the subordinate explanations that contributed to the result.
   fn new<N, S>(matched: bool, value: N, description: S, details: Vec<Explanation>) -> Self
   where
     N: Into<Number>,
@@ -84,6 +86,8 @@ impl Explanation {
 
     Ok(())
   }
+  /// Explains a match without child explanations. `value` is the contribution
+  /// to the document score and `description` explains how it was computed.
   pub fn match_no_details<N, S>(value: N, description: S) -> Explanation
   where
     N: Into<Number>,
@@ -107,6 +111,7 @@ impl Explanation {
     let details = details.into_iter().collect::<Vec<Explanation>>();
     Explanation::new(true, value, description, details)
   }
+  /// Explains why the document did not match, with no child explanations.
   pub fn no_match_no_details<S>(description: S) -> Explanation
   where
     S: Into<Cow<'static, str>>,

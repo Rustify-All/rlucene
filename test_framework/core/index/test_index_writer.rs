@@ -57,6 +57,7 @@ pub static STORED_TEXT_TYPE: LazyLock<FieldType> = LazyLock::new(|| {
 #[allow(dead_code)]
 struct TestIndexWriter;
 
+/// Blocks the merge until the test starts closing the writer.
 #[derive(Clone)]
 pub struct CloseWhileMergeIsRunningConcurrentMergeScheduler {
   merge_started: CountDownLatch,
@@ -143,6 +144,9 @@ where
   }
 }
 
+/// Opening and closing a writer should leave the directory listing unchanged.
+/// A directory wrapper that tracks failed deletions can detect leaks that
+/// this comparison misses.
 pub(crate) fn assert_no_unreferenced_files<D>(
   dir: Arc<D>,
   message: &str,
@@ -525,6 +529,7 @@ where
   }
 }
 
+/// Treat every document as live so this merge retains soft-deleted documents.
 fn soft_updates_all_live_docs<D>(reader: DefaultLeafReader<D>) -> Result<DefaultLeafReader<D>>
 where
   D: Directory,
@@ -556,6 +561,7 @@ where
   }
 }
 
+/// Rejects a second completion notification for the same merge.
 pub(crate) struct MergeFinishedOnceOneMerge {
   only_finish_once: AtomicBool,
 }
@@ -659,6 +665,7 @@ where
   }
 }
 
+/// Lets a test abort the completed merge just before commit.
 pub(crate) struct AbortOnMergeCompleteOneMerge {
   abort_merge_before_commit: Arc<AtomicBool>,
 }

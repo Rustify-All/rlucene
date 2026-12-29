@@ -103,9 +103,11 @@ fn test_2b_docs() -> Result<()> {
         }
         let mut new_target = target + random.random_range(0..max_skip_size) + 1;
         if new_target >= limit {
+          // Stop once the previous skip has already reached the end.
           if target + 1 >= limit {
             break;
           }
+          // Aim the final skip at the end.
           new_target = limit - 1;
         }
         target = new_target;

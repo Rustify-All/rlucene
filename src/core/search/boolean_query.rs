@@ -45,7 +45,10 @@ use std::sync::Arc;
 pub struct BooleanQuery {
   id: Identity,
   minimum_number_should_match: i32,
+  // Preserve caller order for display and iteration.
   pub(crate) clauses: Vec<BooleanClause>,
+  // Keep the per-occurrence indices private. Equality and hashing must count repeated SHOULD and
+  // MUST clauses but ignore duplicate FILTER and MUST_NOT clauses.
   clause_sets: [SmallVec<usize, 4>; 4],
 }
 
@@ -92,12 +95,14 @@ impl BooleanQuery {
     self.minimum_number_should_match
   }
 
-  /// Return a slice of the clauses of this [`BooleanQuery`].
+  /// Borrows all clauses in their original order. Iterate with
+  /// `for clause in query.clauses() { /* ... */ }`.
   pub fn clauses(&self) -> &[BooleanClause] {
     &self.clauses
   }
 
-  /// Return the collection of queries for the given [`Occur`].
+  /// Returns indices into [`Self::clauses`] for the given [`Occur`].
+  /// Equal filters and prohibited clauses share a single index.
   pub fn get_clauses_idx(&self, occur: Occur) -> &[usize] {
     &self.clause_sets[occur as usize]
   }
@@ -141,6 +146,7 @@ impl BooleanQuery {
       };
       let occur = clause.occur;
       if occur == Occur::Should && !keep_should {
+        // A purely optional clause cannot affect membership when scores are discarded.
         changes.push((index, None));
         continue;
       }
@@ -153,6 +159,7 @@ impl BooleanQuery {
       if occur == Occur::Must
         || (!std::ptr::eq(query, replacement) && query.identity() != replacement.identity())
       {
+        // Without scores a required clause only needs to filter documents.
         let occur = if occur == Occur::Must {
           Occur::Filter
         } else {
@@ -297,6 +304,9 @@ impl Hash for BooleanQuery {
 }
 
 impl PartialEq for BooleanQuery {
+  /// Equality requires identical minimum match counts and the same clauses
+  /// for each occurrence, in any order. Duplicate `Should` and `Must` clauses
+  /// count separately. Duplicates of `Filter` and `MustNot` clauses are ignored.
   #[cfg_attr(test, allow(clippy::mutable_key_type))]
   fn eq(&self, other: &Self) -> bool {
     if self.minimum_number_should_match != other.minimum_number_should_match
@@ -337,6 +347,7 @@ impl QueryBase for BooleanQuery {
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
+  /// Formats a human-readable Boolean query relative to `field`.
   fn to_string(&self, field: &str) -> Result<String> {
     let mut buffer = String::new();
     let need_parens = self.minimum_number_should_match > 0;
@@ -348,6 +359,7 @@ impl QueryBase for BooleanQuery {
     for (i, clause) in self.clauses.iter().enumerate() {
       write!(buffer, "{}", clause.occur)?;
       let is_boolean = matches!(&clause.query, Query::Boolean(_));
+      // Parenthesize nested Boolean queries to preserve grouping.
       if is_boolean {
         buffer.push('(');
         buffer.push_str(&clause.query.to_string(field)?);
@@ -400,6 +412,7 @@ impl QueryBase for BooleanQuery {
         MatchNoDocsQuery::with_reason("empty BooleanQuery").into(),
       ));
     }
+    // Prohibited clauses alone have no positive set of documents to restrict.
     let must_not_len = self.get_clauses_idx(Occur::MustNot).len();
     if self.clauses.len() == must_not_len {
       return Ok(Some(Query::MatchNoDocs(MatchNoDocsQuery::with_reason(
@@ -465,6 +478,8 @@ impl QueryBase for BooleanQuery {
           actually_rewritten = true;
           if matches!(replacement, Query::MatchNoDocs(_)) {
             match occur {
+              // A clause that never matches can neither contribute an optional hit nor exclude
+              // one.
               Occur::Should | Occur::MustNot => {
                 changes.push((index, None));
                 continue;
@@ -754,7 +769,7 @@ impl QueryBase for BooleanQuery {
                   builder.add_clause(v)?;
                 },
                 Occur::Must | Occur::Should => {
-                  // ignore
+                  // The match-all MUST is implicit. Restore SHOULD clauses after applying the boost.
                 },
               }
             }
@@ -991,6 +1006,7 @@ impl Default for Builder {
 }
 
 impl Builder {
+  /// Starts with no clauses and no explicit minimum for optional matches.
   pub fn new() -> Builder {
     Builder {
       minimum_number_should_match: 0,
@@ -1025,9 +1041,8 @@ impl Builder {
     // `IndexSearcher::rewrite` but do this check to short circuit in case
     // a single query exceeds `get_max_clause_count()`.
     //
-    // NOTE: this is not just an early check for optimization -- it's
-    // necessary to prevent run-away rewriting of bad queries from
-    // creating BooleanQuery objects that might eat up all the heap.
+    // Check before adding a clause so runaway query rewrites cannot
+    // exhaust memory by building excessively large Boolean queries.
     if self.clauses.len() >= get_max_clause_count() {
       return Err(LuceneError::too_many_clauses(""));
     }

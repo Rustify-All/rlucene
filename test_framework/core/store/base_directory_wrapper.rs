@@ -31,10 +31,10 @@ use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Calls check index on close.
-///
-/// Implements [`Directory`] by forwarding common operations to the wrapped
-/// directory.
+/// Forwards common `Directory` operations to the wrapped directory. By default,
+/// the first `close` checks an existing index for corruption before closing the delegate.
+// Keep normal directory operations free of extra locking and random delays.
+// The RNG here is used only for the optional integrity check.
 pub struct BaseDirectoryWrapper<D> {
   pub(crate) in_: D,
   check_index_on_close: AtomicBool,
@@ -71,7 +71,7 @@ where
     self.is_open.load(Ordering::SeqCst)
   }
 
-  /// Set whether or not checkindex should be run on close.
+  /// Controls whether to check the index on close.
   pub fn set_check_index_on_close(&self, value: bool) {
     self.check_index_on_close.store(value, Ordering::Relaxed);
   }
@@ -82,7 +82,7 @@ where
 
   #[allow(unused)]
   pub fn set_cross_check_term_vectors_on_close(&mut self, value: bool) {
-    // If true, we are enabling slow checks.
+    // Cross-checking term vectors enables the slower integrity checks.
     if value {
       self.level_for_check_on_close = check_index::Level::MIN_LEVEL_FOR_SLOW_CHECKS;
     } else {

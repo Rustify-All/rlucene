@@ -52,9 +52,8 @@ where
     // weight, ie. the larger the weight, the closer an item is to
     // the start of the array.
     let expected_slot = weight.leading_zeros();
-    // If the slot is already taken, we look for the next one that is free.
-    // The above bitwise operation is equivalent to looping over slots until
-    // finding one that is free.
+    // Invert the occupancy mask and count trailing zeros from the expected slot.
+    // This finds the next free slot without scanning entries one by one.
     let free_slots = !self.used_slots;
     let offset = free_slots.wrapping_shr(expected_slot).trailing_zeros();
     let destination_slot = (expected_slot + offset) as usize;
@@ -91,11 +90,8 @@ where
         }
       }
     }
-    // Then look at indexes 64.. which are densely populated.
-    // Poll in descending order so that if the number of indexing threads
-    // decreases, we keep using the same entry over and over again.
-    // Resizing operations are also less costly on lists when items are
-    // closer to the end of the list.
+    // Scan the dense tail backwards so fewer indexing threads tend to reuse the
+    // same entry. Removing near the end also shifts fewer elements in the vector.
     for i in (Self::SPARSE_SLOTS..self.slots.len()).rev() {
       if let Some(ref entry) = self.slots[i]
         && predicate(entry)

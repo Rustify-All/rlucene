@@ -14,4 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Experimental types for working with indexes.
+
 pub mod merge_on_flush_merge_policy;

@@ -17,15 +17,19 @@
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::scorer::Scorer;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+/// Internal scorer state used by the disjunction priority queue.
 #[derive(Default)]
 pub struct DisiWrapper<S> {
+  // The scorer exposes its own approximation and reports whether a second phase is needed.
   pub(crate) scorer: S,
+  // Index of the next wrapper on the same document, as linked by top_list.
   pub(crate) next: Option<usize>,
+  // Current document ID used for queue ordering.
   pub(crate) doc: i32,
   pub(crate) cost: i64,
-  // the match cost for two-phase iterators, 0 otherwise
+  // Cost of verifying a two-phase match, supplied by the scorer.
   pub(crate) match_cost: f32,
-  // for MaxScoreBulkScorer
+  // WAND uses this scaled bound to sum score contributions without rounding down.
   pub(crate) scaled_max_score: i64,
   // for MaxScoreBulkScorer
   pub(crate) max_window_score: f32,

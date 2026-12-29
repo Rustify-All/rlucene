@@ -42,6 +42,8 @@ fn test_long_conversion_and_ordering() -> Result<()> {
   let mut current = BytesRef::from_bytes(vec![0u8; BitUtil::LONG_BYTES]);
   for value in -100_000..100_000 {
     NumericUtils::long_to_sortable_bytes(value, current.bytes.as_mut_slice(), current.offset);
+    // Compare the encoded value with the saved byte buffer, which stays zero-filled in
+    // this test.
     if let Some(ref prev) = previous {
       assert!(
         *prev < current,
@@ -50,6 +52,7 @@ fn test_long_conversion_and_ordering() -> Result<()> {
     } else {
       previous = Some(BytesRef::from_bytes(vec![0u8; BitUtil::LONG_BYTES]));
     }
+    // Decoding the sortable bytes must recover the original signed value.
     let decoded_value =
       NumericUtils::sortable_bytes_to_long(current.bytes.as_slice(), current.offset);
     assert_eq!(
@@ -70,6 +73,7 @@ fn test_int_conversion_and_ordering() -> Result<()> {
   for value in -100_000..100_000 {
     NumericUtils::int_to_sortable_bytes(value, current.bytes.as_mut_slice(), 0);
 
+    // Unsigned byte order must agree with increasing signed integer order.
     if let Some(ref prev) = previous {
       assert!(
         *prev < current,
@@ -77,6 +81,7 @@ fn test_int_conversion_and_ordering() -> Result<()> {
       );
     }
 
+    // Verify that each value also survives the reverse conversion.
     let decoded_value =
       NumericUtils::sortable_bytes_to_int(current.bytes.as_slice(), current.offset);
     assert_eq!(
@@ -84,6 +89,7 @@ fn test_int_conversion_and_ordering() -> Result<()> {
       "Forward and backward conversion failed for value: {}",
       value
     );
+    // Save these bytes before reusing the output buffer in the next iteration.
     if let Some(previous) = &mut previous {
       previous.copy_from_slice(&current.bytes);
     } else {
@@ -98,7 +104,7 @@ fn test_int_conversion_and_ordering() -> Result<()> {
 #[test]
 fn test_big_int_conversion_and_ordering() -> Result<()> {
   let mut random = random();
-  // Generate a random size between 3 and 16
+  // This signed range needs at least three bytes. Vary the width up to sixteen.
   let size = TestUtil::next_usize(&mut random, 3, 16);
   let mut previous: Option<BytesRef<Vec<u8>>> = None;
   let mut current = BytesRef::from_bytes(vec![0u8; size]);
@@ -106,12 +112,14 @@ fn test_big_int_conversion_and_ordering() -> Result<()> {
   for value in -100_000..100_000 {
     let big_int = BigInt::from_i64(value).unwrap();
     NumericUtils::big_int_to_sortable_bytes(&big_int, size, current.bytes.as_mut_slice(), 0)?;
+    // Compare the fixed-width encodings in increasing numeric order.
     if let Some(ref prev) = previous {
       assert!(
         *prev < current,
         "Current value's encoded bytes are not larger than previous"
       );
     }
+    // Decode at the same width to check the round trip.
     let decoded =
       NumericUtils::sortable_bytes_to_big_int(current.bytes.as_slice(), current.offset, size)?;
     assert_eq!(
@@ -119,6 +127,7 @@ fn test_big_int_conversion_and_ordering() -> Result<()> {
       "Forward and backward conversion failed for value: {}",
       big_int
     );
+    // Retain the current encoding for the next ordering check.
     if let Some(previous) = &mut previous {
       previous.copy_from_slice(&current.bytes);
     } else {
@@ -171,6 +180,7 @@ fn test_long_special_values() -> Result<()> {
     );
   }
 
+  // Check that the sortable byte encodings of the i64 values are strictly increasing.
   for i in 1..encoded.len() {
     assert_eq!(
       encoded[i - 1].cmp(&encoded[i]),
@@ -213,6 +223,7 @@ fn test_int_special_values() -> Result<()> {
     .map(|_| BytesRef::from_bytes(vec![0u8; BitUtil::INT_BYTES]))
     .collect();
 
+  // Round-trip every i32 value through its sortable byte encoding.
   for (i, &value) in values.iter().enumerate() {
     let offset = encoded[i].offset;
     NumericUtils::int_to_sortable_bytes(value, encoded[i].bytes.as_mut_slice(), offset);
@@ -223,6 +234,7 @@ fn test_int_special_values() -> Result<()> {
       value
     );
   }
+  // Check that adjacent i32 encodings sort in ascending byte order.
   for i in 1..encoded.len() {
     assert_eq!(
       encoded[i - 1].cmp(&encoded[i]),
@@ -265,6 +277,7 @@ fn test_big_int_special_values() -> Result<()> {
     .iter()
     .map(|_| BytesRef::from_bytes(vec![0u8; BitUtil::INT_BYTES]))
     .collect();
+  // Encode each BigInt in four sortable bytes and verify the reverse conversion.
   for (i, value) in values.iter().enumerate() {
     let offset = encoded[i].offset;
     NumericUtils::big_int_to_sortable_bytes(
@@ -284,6 +297,7 @@ fn test_big_int_special_values() -> Result<()> {
       value
     );
   }
+  // The four-byte encodings must preserve the ascending BigInt order.
   for i in 1..encoded.len() {
     assert!(
       encoded[i - 1] < encoded[i],
@@ -706,6 +720,7 @@ fn test_big_ints_round_trip() -> Result<()> {
   for _ in 0..10_000 {
     let value = TestUtil::next_big_integer(&mut random, 16);
     let length = value.to_signed_bytes_be().len();
+    // Sometimes encode into more bytes than the minimum to exercise sign extension.
     let max_length = TestUtil::next_usize(&mut random, length, length + 3);
     let mut encoded = vec![0u8; max_length];
     NumericUtils::big_int_to_sortable_bytes(&value, max_length, &mut encoded, 0)?;

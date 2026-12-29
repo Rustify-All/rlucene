@@ -33,6 +33,8 @@ struct TestNRTReaderCleanup;
 
 #[test]
 fn test_closing_nrt_reader_does_not_corrupt_your_index() -> Result<()> {
+  // This scenario deletes and replaces files while readers still hold them open, which Windows
+  // prevents.
   if cfg!(windows) {
     return Ok(());
   }
@@ -62,10 +64,12 @@ fn test_closing_nrt_reader_does_not_corrupt_your_index() -> Result<()> {
   w.commit(&mut random)?;
   w.add_document(&mut random, &mut doc)?;
 
+  // Obtaining a new reader also starts a merge.
   let r = w.get_reader(&mut random)?;
   w.close(&mut random)?;
   drop(w);
 
+  // Remove the existing files before creating another writer.
   for name in dir.list_all()? {
     dir.delete_file(&name)?;
   }

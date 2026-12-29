@@ -88,6 +88,8 @@ where
     }
   }
 
+  // Account for the writer here so callers need not check whether it has
+  // been initialized. An absent writer contributes zero bytes.
   fn ram_bytes_used(&self) -> Result<i64> {
     match self {
       Self::Default { writer } => writer.as_ref().map_or(Ok(0), Accountable::ram_bytes_used),
@@ -194,6 +196,8 @@ impl StoredFieldsConsumerDefaults {
   where
     D: Directory + Clone,
   {
+    // TODO: Could we create the writer up front? Every document calls
+    // start_document, but the constructor would need access to the segment info.
     if writer.is_none() {
       *writer = Some(codec.stored_fields_format().fields_writer(
         directory.clone(),

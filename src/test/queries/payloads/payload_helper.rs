@@ -163,8 +163,12 @@ impl<TS: TokenStream<Attrs = Attributes>> Closeable for PayloadFilter<TS> {
 impl<TS: TokenStream<Attrs = Attributes>> TokenFilter for PayloadFilter<TS> {}
 
 impl PayloadHelper {
-  /// Sets up a RAM-resident directory and indexes English number names using PayloadAnalyzer.
-  /// The returned searcher uses the supplied similarity.
+  /// Creates a RAM-resident directory and adds `num_docs` documents using
+  /// `PayloadAnalyzer`. Each document contains the number from
+  /// `English::int_to_english` once in `field`, twice in `multiField`, and
+  /// once in the control field `noPayloadField` without payloads.
+  ///
+  /// Returns the fixture and a searcher using the supplied `similarity`.
   // TODO: randomize
   pub(super) fn set_up<R: Rng + ?Sized, SIM: Similarity>(
     random: &mut R,
@@ -178,7 +182,7 @@ impl PayloadHelper {
 
     // TODO: randomize this
     let writer = IndexWriter::new(directory, IndexWriterConfig::with_analyzer(analyzer)?)?;
-    // The Java fixture leaves `writer.infoStream = System.out` disabled.
+    // Leave writer diagnostics disabled.
     for i in 0..num_docs {
       let mut doc = Document::new();
       let text = English::int_to_english(i);

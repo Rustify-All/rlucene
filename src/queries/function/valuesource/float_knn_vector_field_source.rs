@@ -30,7 +30,7 @@ use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use std::fmt::{self, Display};
 use std::sync::Arc;
 
-/// Reads float vectors from a KNN vector field.
+/// Retrieves [`FunctionValues`] for a KNN vector field with float elements.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct FloatKnnVectorFieldSource {
   field_name: Arc<str>,

@@ -43,6 +43,13 @@ use std::sync::OnceLock;
 static FIELD_TYPES: [OnceLock<FieldType>; MAX_INDEX_DIMENSIONS] =
   [const { OnceLock::new() }; MAX_INDEX_DIMENSIONS];
 
+/// Indexes `i64` points for fast range filtering, including multidimensional
+/// boxes. A document can contain multiple points for the same field. For stored
+/// retrieval, add a separate [`StoredField`](super::stored_field::StoredField).
+///
+/// For one dimension, use [`Self::new_exact_query`], [`Self::new_set_query`] or
+/// [`Self::new_range_query`]. Use [`Self::new_range_query_n`] for multiple
+/// dimensions. See also [`PointValues`](crate::core::index::point_values::PointValues).
 pub struct LongPoint {
   name: Cow<'static, str>,
   field_type: &'static FieldType,
@@ -158,12 +165,19 @@ impl LongPoint {
   pub fn decode_dimension(value: &[u8], offset: usize) -> i64 {
     NumericUtils::sortable_bytes_to_long(value, offset)
   }
+  /// Matches documents whose one-dimensional `field` has exactly this `value`.
+  /// For an exact multidimensional point, pass the same bounds to
+  /// [`Self::new_range_query_n`].
   pub fn new_exact_query<T>(field: T, value: i64) -> Result<PointRangeQuery>
   where
     T: Into<String>,
   {
     Self::new_range_query(field, value, value)
   }
+  /// Matches the inclusive interval `lower_value..=upper_value` in one
+  /// dimension. Use `i64::MIN` or `i64::MAX` for an open end. For an exclusive
+  /// bound, use `checked_add(1)` on the lower or `checked_sub(1)` on the upper
+  /// bound and handle overflow as an empty interval.
   pub fn new_range_query<T>(field: T, lower_value: i64, upper_value: i64) -> Result<PointRangeQuery>
   where
     T: Into<String>,
@@ -185,6 +199,7 @@ impl LongPoint {
     T: Into<String>,
     V: Into<Vec<i64>>,
   {
+    // Sort the owned vector so a borrowed input slice retains its original order.
     let mut sorted_values = values.into();
     sorted_values.sort_unstable();
 
@@ -197,7 +212,8 @@ impl LongPoint {
     )
   }
 
-  ///
+  /// Matches points inside the inclusive box given by corresponding lower
+  /// and upper coordinates. The bounds must have equal dimensionality.
   /// Lower and upper bounds may independently use arrays, vectors, or slices.
   pub fn new_range_query_n<T, L, U>(
     field: T,

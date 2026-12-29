@@ -51,6 +51,7 @@ use std::sync::Mutex;
 #[allow(dead_code)] // for quick search
 struct TestRollingUpdates;
 
+// Repeatedly update a fixed set of IDs to stress deletion handling.
 #[test]
 fn test_rolling_updates() -> Result<()> {
   let mut random = random();
@@ -77,6 +78,7 @@ fn test_rolling_updates() -> Result<()> {
   let num_updates = (size as f64 * (2.0 + 5.0 * random.random::<f64>())).floor() as i32;
   let mut update_count = 0;
 
+  // TODO: Occasionally update the IDs out of order.
   for doc_iter in 0..num_updates {
     let doc = docs.next_doc()?;
     let my_id = id.to_string();
@@ -159,7 +161,8 @@ fn test_rolling_updates() -> Result<()> {
   assert_no_unreferenced_files(dir.clone(), "leftover files after rolling updates")?;
   docs.close();
 
-  // LUCENE-4455:
+  // LUCENE-4455. Check that the latest commit accounts for the total size of the codec files in the
+  // directory.
   let infos = SegmentInfos::read_latest_commit(dir.clone())?;
   let mut total_bytes = 0i64;
   for sipc in infos.iter() {

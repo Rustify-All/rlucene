@@ -14,7 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Three-dimensional geometry and spatial search on ellipsoidal planet models.
+//! Three-dimensional planar geometry for spatial search on ellipsoidal planet models.
+//!
+//! The [`geom`] module supplies the geometry underlying Lucene's spatial fields and queries.
 
-/// Cartesian vectors, points on a planet and their coordinate encodings.
+/// Cartesian vectors, points on a planet, their coordinate encodings and surface shapes.
 pub mod geom;

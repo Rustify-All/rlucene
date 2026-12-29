@@ -171,8 +171,11 @@ fn test_character_classes() -> Result<()> {
   assert_eq!(1, regex_query_nr_hits(&searcher, "\\[foo\\]")?);
   assert_eq!(1, regex_query_nr_hits(&searcher, "\\[\\w{3}\\]")?);
 
+  // Analysis removed whitespace from the indexed terms.
   assert_eq!(0, regex_query_nr_hits(&searcher, "\\s.*")?);
+  // The non-whitespace pattern matches quick.
   assert_eq!(1, regex_query_nr_hits(&searcher, "\\S*ck")?);
+  // Both numeric patterns match 12.3.
   assert_eq!(1, regex_query_nr_hits(&searcher, "[\\d\\.]{3,10}")?);
   assert_eq!(
     1,
@@ -234,6 +237,7 @@ fn test_custom_provider() -> Result<()> {
 struct MyProvider;
 impl AutomatonProvider for MyProvider {
   fn get_automaton(&self, name: &str) -> Result<Option<Automaton>> {
+    // This named automaton accepts either quick or brown.
     if name == "quickBrown" {
       Ok(Some(Operations::union_list(&[
         &Automata::make_string("quick")?,
@@ -257,6 +261,7 @@ fn test_backtracking() -> Result<()> {
 }
 
 #[test]
+/// Exercises the worst case for the common-suffix optimization.
 fn test_slow_common_suffix() -> Result<()> {
   let mut random = random();
   let _searcher = set_up(&mut random)?;

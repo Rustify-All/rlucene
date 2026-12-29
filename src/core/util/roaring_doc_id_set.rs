@@ -91,6 +91,7 @@ impl Accountable for RoaringDocIdSet {
     Ok(size)
   }
 }
+/// Builds a [`RoaringDocIdSet`] one block of document IDs at a time.
 pub struct Builder {
   max_doc: usize,
   sets: Vec<Option<DocIdSetEnum>>,
@@ -133,6 +134,8 @@ impl Builder {
         let sets_length = (self.max_doc + (1 << 16) - 1) >> 16;
         self.sets.resize_with(sets_length, || None);
       }
+      // The high bits changed. Finish the previous block before collecting offsets for
+      // this one.
       self.flush(false)?;
       self.current_block = Some(block);
     }
@@ -168,7 +171,7 @@ impl Builder {
     }
     Ok(())
   }
-  /// Build an instance, consuming this builder.
+  /// Consumes the builder and returns the completed document ID set.
   pub fn build(mut self) -> Result<RoaringDocIdSet> {
     self.flush(true)?;
     Ok(RoaringDocIdSet::new(self.sets, self.cardinality))
@@ -203,6 +206,8 @@ impl Builder {
       if self.dense_buffer.length() == BLOCK_SIZE
         && BLOCK_SIZE - self.current_block_cardinality < MAX_ARRAY_LENGTH
       {
+        // This full-size block is nearly complete. Store only its missing document
+        // offsets.
         let capacity = BLOCK_SIZE - self.current_block_cardinality;
         let mut excluded_docs: Vec<i16> = Vec::with_capacity(capacity);
         self.dense_buffer.flip_range(0, self.dense_buffer.length());
@@ -226,6 +231,8 @@ impl Builder {
           LuceneError::illegal_state("non-empty roaring block has no current block")
         })?] = dense;
       } else {
+        // Keep a bitmap when neither the offsets nor their complement are sparse enough
+        // for a short array.
         let result = std::mem::take(&mut self.dense_buffer);
 
         let medium: Option<DocIdSetEnum> = Some(DocIdSetEnum::Medium(
@@ -245,6 +252,7 @@ impl Builder {
   }
 }
 
+/// Stores local document IDs from zero through `2^16 - 1` as 16-bit values.
 pub struct ShortArrayDocIdSet<D = Arc<Vec<i16>>> {
   doc_ids: D,
 }
@@ -284,6 +292,7 @@ impl DocIdSet for ShortArrayDocIdSet {
 }
 
 pub struct ShortArrayDISI<D = Arc<Vec<i16>>> {
+  // Position of the current document in the sorted array of 16-bit offsets.
   i: Option<usize>,
   doc: i32,
   doc_ids: D,
@@ -337,6 +346,7 @@ impl<D: Borrow<Vec<i16>>> DocIdSetIterator for ShortArrayDISI<D> {
       }
       lo += 1;
     }
+    // Binary-search the remaining offsets for the first document at or above target.
     while lo < hi {
       // Preserve the inclusive-range midpoint with an exclusive upper bound.
       let mid = lo + ((hi - lo - 1) >> 1);

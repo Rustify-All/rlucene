@@ -76,6 +76,8 @@ impl PForUtil {
       return out.write_vint(ints[0]);
     }
 
+    // Keep the largest values plus one more to set the bit width for the non-exceptional
+    // values.
     let top = match &mut self.top {
       Some(top) => top,
       slot => slot.insert(LongHeap::new(Self::MAX_EXCEPTIONS + 1)?),

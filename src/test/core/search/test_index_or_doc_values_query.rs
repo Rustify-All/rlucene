@@ -51,7 +51,7 @@ fn test_use_index_for_selective_queries() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
 
   let mut iwc = new_index_writer_config(&mut random)?;
-  // relies on costs and PointValues.estimateCost so we need the default codec
+  // Use the default codec because scorer selection depends on point count estimates.
   iwc.set_codec(TestUtil::get_default_codec());
 
   let writer = IndexWriter::new(dir.clone(), iwc)?;
@@ -132,7 +132,7 @@ fn test_use_index_for_selective_multi_value_queries() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
 
   let mut iwc = new_index_writer_config(&mut random)?;
-  // relies on costs and PointValues.estimateCost so we need the default codec
+  // Use the default codec for consistent cost estimates on multi-valued points.
   iwc.set_codec(TestUtil::get_default_codec());
   let writer = IndexWriter::new(dir.clone(), iwc)?;
 
@@ -229,14 +229,14 @@ fn test_use_index_for_selective_multi_value_queries() -> Result<()> {
   dir.close()
 }
 
-// Weight#count is delegated to the inner weight
+// Compare the counts delegated to the index weight with the searcher count.
 #[test]
 fn test_query_matches_count() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
 
   let mut iwc = new_index_writer_config(&mut random)?;
-  // relies on costs and PointValues.estimateCost so we need the default codec
+  // Use the same default codec as the cost-sensitive selection tests.
   iwc.set_codec(TestUtil::get_default_codec());
   let writer = IndexWriter::new(dir.clone(), iwc)?;
 

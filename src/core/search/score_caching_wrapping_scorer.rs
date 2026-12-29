@@ -52,6 +52,7 @@ impl ScoreCachingWrappingScorerCache {
   }
 
   fn init(&self) {
+    // The cached score belongs only to the previously collected document.
     self.score_is_cached.set(false);
   }
 }

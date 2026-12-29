@@ -99,6 +99,8 @@ fn test_explanations_including_score() -> Result<()> {
 fn test_sub_explanations() -> Result<()> {
   let query = FunctionScoreQuery::new(MatchAllDocsQuery::new().into(), constant(5.0).into());
   let mut searcher = new_searcher_with_reader(CONTEXT.searcher.get_index_reader().clone())?;
+  // Use a fixed BM25 similarity and check that a boost adds a separate detail to the function
+  // explanation.
   searcher.set_similarity(BM25Similarity::new()?);
 
   let expl = searcher.explain(query.clone(), 0)?;
@@ -115,7 +117,7 @@ fn test_sub_explanations() -> Result<()> {
   assert_eq!("boost", expl.get_details()[0].get_description());
   assert_eq!(Some(2.0), expl.get_details()[0].get_value().to_f64());
 
-  // Repeat with `ClassicSimilarity`, as the Java test does to vary `queryNorm`.
+  // Repeat with ClassicSimilarity to exercise a different scoring model.
   let searcher = new_searcher_with_reader_and_similarity(
     searcher.get_index_reader().clone(),
     search_similarity(classic_similarity::new()),

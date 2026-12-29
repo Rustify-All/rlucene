@@ -15,7 +15,10 @@
  * limitations under the License.
  */
 
-//! Span queries that use payloads.
+//! Queries that find and use payloads.
+//!
+//! [`PayloadScoreQuery`](payload_score_query::PayloadScoreQuery) uses the payloads
+//! at the positions of all terms matched by a span query to boost the score.
 
 pub mod average_payload_function;
 pub mod max_payload_function;

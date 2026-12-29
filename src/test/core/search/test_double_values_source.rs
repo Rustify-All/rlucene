@@ -140,7 +140,7 @@ fn test_sort_missing_explicit() -> Result<()> {
 
   // Sort decreasing, missing last.
   let mut one_field_sort = onefield.get_sort_field(true)?;
-  // The smallest positive subnormal `f64` matches Java's `Double.MIN_VALUE`.
+  // Use the smallest positive subnormal f64.
   one_field_sort.set_missing_value(f64::from_bits(1))?;
 
   let results = SEARCHER.search_with_sort(

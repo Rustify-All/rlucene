@@ -89,6 +89,7 @@ fn test_points_to_string() -> Result<()> {
   Ok(())
 }
 
+/// A frozen field type must reject changes to its attribute map.
 #[test]
 fn test_attribute_map_frozen() -> Result<()> {
   let mut ft = FieldType::new();
@@ -101,6 +102,7 @@ fn test_attribute_map_frozen() -> Result<()> {
   Ok(())
 }
 
+/// Before freezing, setting an existing attribute replaces its value.
 #[test]
 fn test_attribute_map_not_frozen() -> Result<()> {
   let mut ft = FieldType::new();

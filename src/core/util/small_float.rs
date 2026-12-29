@@ -18,6 +18,7 @@ use crate::core::util::TryIntoInt;
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 
+/// Internal encodings for floating-point values using fewer than 32 bits.
 pub struct SmallFloat;
 impl SmallFloat {
   /// Converts an `f32` to an 8-bit floating-point representation.
@@ -71,6 +72,7 @@ impl SmallFloat {
   /// largest value = 7.5161928E9
   /// epsilon = 0.125
   pub fn float_to_byte_3_15(f: f32) -> u8 {
+    // Specialize the generic encoding for three mantissa bits and a zero exponent of 15.
     let bits = f.to_bits() as i32;
     let smallfloat = bits >> (24 - 3);
     if smallfloat <= ((63 - 15) << 3) {
@@ -101,13 +103,14 @@ impl SmallFloat {
     }
     let num_bits = 64 - i.leading_zeros();
     if num_bits < 4 {
+      // Subnormal values fit in the three low bits and need no shift field.
       let v = i.try_convert()?;
       Ok(v)
     } else {
       // normal value
       let shift = num_bits as i32 - 4;
       let mut encoded = (i >> shift).try_convert()?;
-      // only keep the 5 most significant bits
+      // The leading one of the four retained bits is implicit. Store only the other three.
       encoded &= 0x07;
       // encode the shift, adding 1 because 0 is reserved for subnormal
       // values

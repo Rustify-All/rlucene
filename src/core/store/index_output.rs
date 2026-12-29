@@ -25,8 +25,8 @@ use std::fs::File;
 /// A [`DataOutput`] for appending data to a file in a [`Directory`](crate::core::store::directory::Directory).
 ///
 /// # Note
-/// Writes require exclusive mutable access. Use external synchronization if an
-/// output instance must be coordinated across threads.
+/// Writes require exclusive mutable access. Coordinate access if several
+/// threads share an output. Call `close` when writing is complete.
 ///
 /// # See Also
 /// [`Directory`](crate::core::store::directory::Directory)
@@ -42,6 +42,7 @@ pub trait IndexOutput: DataOutput + Display + Closeable + Send + Sync {
   /// useful when using
   /// [`Directory::create_temp_output`](crate::core::store::directory::Directory::create_temp_output).
   fn get_name(&self) -> &str;
+  // TODO: Could the file name serve as the default resource description?
   /// Aligns the current file pointer to multiples of `alignment_bytes` bytes
   /// to improve reads with mmap. This will write between 0 and
   /// `(alignment_bytes - 1)` zero bytes using
@@ -226,6 +227,7 @@ impl Display for IndexOutputEnum {
 }
 
 impl Closeable for IndexOutputEnum {
+  /// Closes the underlying output to further operations.
   fn close(&mut self) -> Result<()> {
     match self {
       Self::Fs(inner) => inner.close(),

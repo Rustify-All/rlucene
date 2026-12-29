@@ -28,7 +28,7 @@ pub(super) type TermVectorReader<TS> = fn(&TS) -> Result<Option<ExtractionReader
 /// Specifies the input stream for classic highlighting. Ordinary token streams
 /// can be passed directly. Use the matching constructor for a bare term-vector
 /// stream or a stream returned by [`TokenSources`](super::token_sources::TokenSources),
-/// so the scorer can access the original term vector as it does in Java.
+/// so the scorer can access the original term vector.
 pub struct HighlighterInput<TS> {
   pub(super) stream: TS,
   pub(super) term_vector_reader: Option<TermVectorReader<TS>>,

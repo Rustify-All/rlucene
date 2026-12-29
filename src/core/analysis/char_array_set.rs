@@ -18,22 +18,34 @@ use crate::core::analysis::char_array_map::{CharArrayMap, empty_map};
 use std::fmt::{Display, Formatter};
 
 /// A set that stores strings as character arrays in a hash table.
+///
+/// Tests character slices directly without first constructing a string.
+/// This specialized set supports clearing for reuse, but offers no removal
+/// of individual elements or table shrinking operation. A clone preserves
+/// the original case sensitivity. A shared borrow provides a read-only view.
+///
+/// [`Self::add_any`] and [`Self::contains_key_any`] use a value's `Display`
+/// representation. The underlying keys are character buffers.
 #[derive(Clone)]
 pub struct CharArraySet {
   map: CharArrayMap<()>,
 }
 impl CharArraySet {
+  /// Creates an empty set. Membership is case-sensitive unless `ignore` is true.
   pub fn new(ignore: bool) -> Self {
     CharArraySet {
       map: CharArrayMap::new(ignore),
     }
   }
+  /// Creates a set from the keys of the supplied map for internal use.
   pub fn from_map(map: CharArrayMap<()>) -> CharArraySet {
     CharArraySet { map }
   }
+  /// Returns an empty character set.
   pub fn empty_set() -> CharArraySet {
     Self::from_map(empty_map())
   }
+  /// Adds the supplied collection of strings using this set's case sensitivity.
   pub fn add_all<I>(&mut self, iter: I)
   where
     I: IntoIterator,
@@ -43,12 +55,15 @@ impl CharArraySet {
       self.add_str(s.as_ref());
     }
   }
+  /// Clears all entries so the set can be reused.
   pub fn clear(&mut self) {
     self.map.clear();
   }
+  /// Returns whether the `len` characters of `key` starting at `off` are in the set.
   pub fn contains_key(&self, key: &[char], off: usize, len: usize) -> bool {
     self.map.contains_key(key, off, len)
   }
+  /// Returns whether the string is in the set.
   pub fn contains_key_str(&self, key: &str) -> bool {
     self.map.contains_key_str(key)
   }
@@ -59,9 +74,12 @@ impl CharArraySet {
     self.map.contains_key_any(key)
   }
 
+  /// Adds a character slice. The set owns its copy and lowercases it when
+  /// ignoring case, so the caller cannot mutate the stored characters.
   pub fn add(&mut self, key: &[char]) -> Option<()> {
     self.map.put(key, ())
   }
+  /// Adds a string to the set.
   pub fn add_str(&mut self, key: &str) -> Option<()> {
     self.map.put_str(key, ())
   }
@@ -93,6 +111,7 @@ impl Display for CharArraySet {
   fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
     write!(f, "[")?;
     let mut first = true;
+    // Iterate the underlying map's keys directly to avoid recursion.
     for key in self.map.original_keys() {
       if !first {
         write!(f, ", ")?;

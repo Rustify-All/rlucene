@@ -26,19 +26,28 @@ use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::parse::Parse;
 use crate::core::util::error::{IllegalArgumentError, IllegalStateError};
 use crate::core::util::strict_string_tokenizer::StrictStringTokenizer;
+
+/// Matches the settings and bugs of Lucene 9.0.0.
+/// Deprecated in Lucene 9.1.0 in favor of [`LATEST`].
 pub static LUCENE_9_0_0: LazyLock<Version> =
   LazyLock::new(|| expect_invariant!(Version::new(9, 0, 0), "Lucene 9.0.0 is a valid version"));
 
+/// Matches the settings and bugs of Lucene 10.0.0.
+/// Deprecated in Lucene 10.1.0 in favor of [`LATEST`].
 pub static LUCENE_10_0_0: LazyLock<Version> =
   LazyLock::new(|| expect_invariant!(Version::new(10, 0, 0), "Lucene 10.0.0 is a valid version"));
 
-/// Match settings and bugs in Lucene's 10.1.0 release.
+/// Matches the settings and bugs of Lucene 10.1.0.
+/// Deprecated in Lucene 10.1.1 in favor of [`LATEST`].
 pub static LUCENE_10_1_0: LazyLock<Version> =
   LazyLock::new(|| expect_invariant!(Version::new(10, 1, 0), "Lucene 10.1.0 is a valid version"));
 
-/// Match settings and bugs in Lucene's 11.0.0 release.
+/// Matches the settings and bugs of Lucene 10.1.1, including its latest fixes.
 pub static LUCENE_10_1_1: LazyLock<Version> =
   LazyLock::new(|| expect_invariant!(Version::new(10, 1, 1), "Lucene 10.1.1 is a valid version"));
+
+// Add version constants above this point. For a new latest version, update
+// LATEST and mark the previous latest version as deprecated.
 
 /// # Warning
 /// If you use this setting, and then upgrade to a newer release of Lucene,
@@ -51,7 +60,11 @@ pub static LUCENE_10_1_1: LazyLock<Version> =
 /// it behaves as expected, as some defaults may have changed and may break
 /// functionality in your application.
 pub static LATEST: LazyLock<Version> = LazyLock::new(|| LUCENE_10_1_1.clone());
+
+/// Backwards compatibility alias. Lucene recommends [`LATEST`] instead.
 pub static LUCENE_CURRENT: LazyLock<Version> = LazyLock::new(|| LATEST.clone());
+
+/// Minimum supported major version of the release that originally created the index.
 pub static MIN_SUPPORTED_MAJOR: LazyLock<i32> = LazyLock::new(|| LATEST.major - 1);
 /// Used by certain types to match version compatibility across releases of
 /// Lucene.
@@ -70,6 +83,8 @@ pub struct Version {
   pub bug_fix: i32,
   /// Prerelease version, currently 0 (alpha), 1 (beta), or 2 (final).
   pub(crate) prerelease: i32,
+  // From most to least significant bits, the layout is
+  // major (8), minor (8), bug fix (8), prerelease (2).
   encoded_value: i32,
 }
 impl Version {
@@ -265,6 +280,7 @@ impl Version {
     Version::new(major, minor, bug_fix)
   }
 
+  // Used only by assertions.
   fn encoded_is_valid(
     major: i32,
     minor: i32,

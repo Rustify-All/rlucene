@@ -74,6 +74,7 @@ impl LatLonDocValuesQuery {
   ) -> Result<Self> {
     if query_relation == QueryRelation::Within {
       for geometry in &geometries {
+        // TODO: Support the within relation for line geometries.
         if matches!(geometry, LatLonGeometryEnum::Line(_)) {
           return Err(LuceneError::illegal_argument(format!(
             "LatLonDocValuesPointQuery does not support {:?} queries with line geometries",
@@ -396,6 +397,7 @@ where
   }
 
   fn match_cost(&self) -> f32 {
+    // TODO: Replace this provisional match cost with an estimate of the geometry checks.
     1000f32
   }
 }
@@ -479,6 +481,7 @@ where
   }
 
   fn match_cost(&self) -> f32 {
+    // TODO: Estimate the cost of testing the document's points against the geometry.
     1000f32
   }
 }
@@ -562,6 +565,7 @@ where
   }
 
   fn match_cost(&self) -> f32 {
+    // TODO: Estimate the cost of testing the document's points against the geometry.
     1000f32
   }
 }
@@ -778,6 +782,7 @@ where
   }
 
   fn match_cost(&self) -> f32 {
+    // TODO: Estimate the cost of testing the document's points against the geometry.
     1000f32
   }
 }

@@ -56,6 +56,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::sync::Arc;
 
+/// Tests fuzzy term matching and ranking with [`FuzzyQuery`].
 #[allow(dead_code)] // for quick search
 struct TestFuzzyQuery;
 #[test]
@@ -114,6 +115,9 @@ fn test_fuzziness() -> Result<()> {
   let mut hits = searcher.search(query, 1000)?.score_docs;
   assert_eq!(3, hits.len());
 
+  // Repeat with progressively longer exact prefixes. Three terms
+  // share the first three characters, two share four, and only one
+  // matches the full term or a prefix length beyond it.
   query = FuzzyQuery::with_max_edits_and_prefix(
     Term::from_text("field", "aaaaa"),
     FuzzyQuery::DEFAULT_MAX_EDITS,
@@ -162,6 +166,7 @@ fn test_fuzziness() -> Result<()> {
   hits = searcher.search(query, 1000)?.score_docs;
   assert_eq!(1, hits.len());
 
+  // Check that the exact match scores above one edit and then two edits.
   query = FuzzyQuery::with_max_edits_and_prefix(
     Term::from_text("field", "bbbbb"),
     FuzzyQuery::DEFAULT_MAX_EDITS,
@@ -182,6 +187,8 @@ fn test_fuzziness() -> Result<()> {
     assert_eq!(order[i], term.as_ref());
   }
 
+  // Limit the rewrite queue to two expansions. Three terms match,
+  // but only the two best terms should contribute hits.
   query = FuzzyQuery::with_options(
     Term::from_text("field", "bbbbb"),
     FuzzyQuery::DEFAULT_MAX_EDITS,
@@ -203,6 +210,7 @@ fn test_fuzziness() -> Result<()> {
     assert_eq!(order[i], term.as_ref());
   }
 
+  // No indexed term is close enough to "xxxxx".
   query = FuzzyQuery::with_max_edits_and_prefix(
     Term::from_text("field", "xxxxx"),
     FuzzyQuery::DEFAULT_MAX_EDITS,
@@ -211,6 +219,7 @@ fn test_fuzziness() -> Result<()> {
   hits = searcher.search(query, 1000)?.score_docs;
   assert_eq!(0, hits.len());
 
+  // "aaccc" is three edits away from "aaaaa", beyond the default limit.
   query = FuzzyQuery::with_max_edits_and_prefix(
     Term::from_text("field", "aaccc"),
     FuzzyQuery::DEFAULT_MAX_EDITS,
@@ -219,6 +228,7 @@ fn test_fuzziness() -> Result<()> {
   hits = searcher.search(query, 1000)?.score_docs;
   assert_eq!(0, hits.len());
 
+  // An exact indexed term and its variants up to two edits away.
   query = FuzzyQuery::with_max_edits_and_prefix(
     Term::from_text("field", "aaaaa"),
     FuzzyQuery::DEFAULT_MAX_EDITS,
@@ -251,6 +261,7 @@ fn test_fuzziness() -> Result<()> {
     .unwrap();
   assert_eq!("aaabb", term.as_ref());
 
+  // The query term is now similar to indexed words but absent itself.
   query = FuzzyQuery::with_max_edits_and_prefix(
     Term::from_text("field", "aaaac"),
     FuzzyQuery::DEFAULT_MAX_EDITS,
@@ -283,6 +294,7 @@ fn test_fuzziness() -> Result<()> {
     .unwrap();
   assert_eq!("aaabb", term.as_ref());
 
+  // Keep increasing the required prefix until no variant of "aaaac" qualifies.
   query = FuzzyQuery::with_max_edits_and_prefix(
     Term::from_text("field", "aaaac"),
     FuzzyQuery::DEFAULT_MAX_EDITS,
@@ -427,6 +439,7 @@ fn test_fuzziness() -> Result<()> {
     .unwrap();
   assert_eq!("ddddd", term.as_ref());
 
+  // "ddddd" still matches "ddddX" with up to four exact prefix characters.
   query = FuzzyQuery::with_max_edits_and_prefix(
     Term::from_text("field", "ddddX"),
     FuzzyQuery::DEFAULT_MAX_EDITS,
@@ -491,6 +504,7 @@ fn test_fuzziness() -> Result<()> {
     .unwrap();
   assert_eq!("ddddd", term.as_ref());
 
+  // The fifth character must now match as well.
   query = FuzzyQuery::with_max_edits_and_prefix(
     Term::from_text("field", "ddddX"),
     FuzzyQuery::DEFAULT_MAX_EDITS,
@@ -499,6 +513,7 @@ fn test_fuzziness() -> Result<()> {
   hits = searcher.search(query, 1000)?.score_docs;
   assert_eq!(0, hits.len());
 
+  // The same spelling cannot match in another field.
   query = FuzzyQuery::with_max_edits_and_prefix(
     Term::from_text("anotherfield", "ddddX"),
     FuzzyQuery::DEFAULT_MAX_EDITS,
@@ -610,6 +625,8 @@ fn test2() -> Result<()> {
 }
 #[test]
 fn test_single_query_exact_match_scores_highest() -> Result<()> {
+  // LUCENE-329: A rare variant's higher inverse document frequency
+  // must not let it outrank the exact match in a single fuzzy query.
   let mut random = random();
   let directory = new_directory_shared(&mut random)?;
   let writer = RandomIndexWriter::new(&mut random, directory.clone())?;
@@ -624,6 +641,7 @@ fn test_single_query_exact_match_scores_highest() -> Result<()> {
   add_doc(&mut random, "smdssasd", &writer, &mut field_to_type)?;
 
   let reader = writer.get_reader(&mut random)?;
+  // Fix the similarity so the test framework cannot randomize scoring.
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       Arc::new(reader),
@@ -660,6 +678,8 @@ fn test_single_query_exact_match_scores_highest() -> Result<()> {
 }
 #[test]
 fn test_multiple_queries_idf_works() -> Result<()> {
+  // A boost-only rewrite could suppress IDF for a single fuzzy query
+  // (LUCENE-329), but IDF matters when combining several fuzzy queries.
   let mut random = random();
   let directory = new_directory_shared(&mut random)?;
   let writer = RandomIndexWriter::new(&mut random, directory.clone())?;
@@ -674,6 +694,7 @@ fn test_multiple_queries_idf_works() -> Result<()> {
   add_doc(&mut random, "michael lydon", &writer, &mut field_to_type)?;
 
   let reader = writer.get_reader(&mut random)?;
+  // Use the same fixed similarity for both fuzzy clauses.
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       Arc::new(reader),
@@ -701,6 +722,7 @@ fn test_multiple_queries_idf_works() -> Result<()> {
     .unwrap()
     .string_value()?
     .unwrap();
+  // The rare surname should carry more weight than the common given name.
   assert!(top_match.as_ref().contains(rare_search_term));
 
   let runner_up_doc = searcher.stored_fields()?.document(hits[1].doc)?;
@@ -719,12 +741,16 @@ fn test_multiple_queries_idf_works() -> Result<()> {
     .unwrap()
     .string_value()?
     .unwrap();
+  // The misspelling of the common name should rank last.
   assert!(worst_match.as_ref().contains("micheal"));
 
   searcher.get_index_reader().close()?;
   directory.close()
 }
 #[test]
+/// The multi-term rewrite reports the boost and term at the bottom of
+/// its priority queue. Fuzzy matching uses this threshold to prune terms,
+/// so ties must still yield the correct competitive terms across readers.
 fn test_tie_breaker() -> Result<()> {
   let mut random = random();
   let directory = new_directory_shared(&mut random)?;
@@ -752,6 +778,8 @@ fn test_tie_breaker() -> Result<()> {
   let searcher = new_searcher_with_reader(mr)?;
   let fq = FuzzyQuery::with_options(Term::from_text("field", "z123456"), 1, 0, 2, false)?;
   let docs = searcher.search(fq, 2)?;
+  // All expansions tie on distance. The two earliest terms, a123456
+  // and b123456, match two and three documents across the two readers.
   assert_eq!(5, docs.total_hits.value());
   searcher.get_index_reader().close()?;
   writer.close(&mut random)?;
@@ -784,6 +812,8 @@ fn test_boost_only_rewrite() -> Result<()> {
   )?;
   let hits = searcher.search(query, 1000)?.score_docs;
   assert_eq!(3, hits.len());
+  // An independent IDF for each expansion could favor the rarer "Lucenne".
+  // Using only the boost keeps both exact matches first.
   assert_eq!(
     "Lucene",
     searcher
@@ -862,8 +892,10 @@ fn test_giga() -> Result<()> {
   let r = w.get_reader(&mut random)?;
   w.close(&mut random)?;
 
+  // With no edits allowed, find "giga" as a token in "Giga byte".
   let q = FuzzyQuery::with_max_edits(Term::from_text("field", "giga"), 0)?;
 
+  // Search for the fuzzy alternatives and inspect the stored terms in rank order.
   let searcher = new_searcher_with_reader(r)?;
   let hits = searcher.search(q, 10)?.score_docs;
   assert_eq!(1, hits.len());
@@ -994,6 +1026,8 @@ where
 fn test_random() -> Result<()> {
   let mut random = random();
   let digits = TestUtil::next_usize(&mut random, 2, 3);
+  // Use a conservative target for distinct terms. There are enough
+  // combinations even among strings of length seven or eight.
   let vocabulary_size = digits << 7;
   let num_terms = std::cmp::min(at_least_usize(&mut random, 100), vocabulary_size);
   let mut terms = HashSet::new();
@@ -1024,6 +1058,8 @@ fn test_random() -> Result<()> {
     let prefix_length = random.random_range(0..query_term.len());
     let query_prefix = &query_term[0..prefix_length];
 
+    // Use similarity to select the expected terms for each edit limit.
+    // The comparison below checks membership only, ignoring hit scores.
     let mut expected: [Vec<TermAndScore<'_>>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     for term in &terms {
       if !term.starts_with(query_prefix) {
@@ -1136,6 +1172,7 @@ impl PartialEq for TermAndScore<'_> {
 
 impl Ord for TermAndScore<'_> {
   fn cmp(&self, other: &Self) -> Ordering {
+    // Higher scores come first. Break ties by increasing term order.
     other
       .score
       .partial_cmp(&self.score)
@@ -1150,11 +1187,16 @@ impl PartialOrd for TermAndScore<'_> {
   }
 }
 
+// Reference distance adapted from LuceneLevenshteinDistance in the
+// suggest module. An adjacent transposition costs one edit instead of two.
 fn get_distance(target: &str, other: &str) -> usize {
+  // Decode both strings once so the inner loop compares code points.
   let target_points = to_ints_ref(target);
   let other_points = to_ints_ref(other);
   let n = target_points.len();
   let m = other_points.len();
+  // Keep the full matrix of prefix costs for this reference calculation.
+  // A rolling buffer of three rows would suffice, including transpositions.
   let mut d = vec![vec![0; m + 1]; n + 1];
 
   if n == 0 || m == 0 {
@@ -1165,6 +1207,7 @@ fn get_distance(target: &str, other: &str) -> usize {
     }
   }
 
+  // Transforming a prefix to or from the empty string costs its length.
   for (i, row) in d.iter_mut().enumerate().take(n + 1) {
     row[0] = i;
   }
@@ -1173,15 +1216,19 @@ fn get_distance(target: &str, other: &str) -> usize {
     d[0][j] = j;
   }
 
+  // Compare prefixes ending at j in the second string with each prefix
+  // ending at i in the first.
   for j in 1..=m {
     let t_j = other_points[j - 1];
 
     for i in 1..=n {
       let cost = if target_points[i - 1] == t_j { 0 } else { 1 };
+      // Minimize the cost of deletion, insertion, and substitution or equality.
       d[i][j] = std::cmp::min(
         std::cmp::min(d[i - 1][j] + 1, d[i][j - 1] + 1),
         d[i - 1][j - 1] + cost,
       );
+      // Also consider swapping adjacent characters.
       if i > 1
         && j > 1
         && target_points[i - 1] == other_points[j - 2]
@@ -1196,6 +1243,7 @@ fn get_distance(target: &str, other: &str) -> usize {
 }
 
 fn to_ints_ref(s: &str) -> Vec<i32> {
+  // The UTF-8 byte length bounds the number of decoded code points.
   let mut ref_ = Vec::with_capacity(s.len());
   for cp in s.chars() {
     ref_.push(cp as i32);

@@ -30,7 +30,7 @@ use crate::core::util::hnsw::neighbor_array::NeighborArray;
 use crate::core::util::ram_usage_estimator::size_of_vec;
 // Level 0 exists for every initialized node. Store it directly in the node row;
 // only the fixed-size upper levels need a separate allocation. This preserves
-// the Java level/node lookup and per-neighbor lock boundaries.
+// the level and node lookup and per-neighbor lock boundaries.
 struct NodeLevels {
   level0: RwLock<NeighborArray<true>>,
   upper: Box<[RwLock<NeighborArray<true>>]>,
@@ -41,9 +41,8 @@ struct NodeLevels {
 /// index.
 pub struct OnHeapHnswGraph {
   entry_node: RwLock<EntryNode>,
-  // the internal graph representation where the first dimension is node id and second dimension
-  // is level
-  // e.g. graph[1][2] is all the neighbours of node 1 at level 2
+  // Each node ID indexes a lazily initialized set of neighbor lists. Level zero has its own slot,
+  // and upper[level - 1] holds the list for each higher level.
   graph: Vec<OnceLock<NodeLevels>>,
   // Upper levels only: index 0 holds the nodes on level 1. Generated when
   // get_nodes_on_level is first called for a non-zero level.
@@ -51,13 +50,12 @@ pub struct OnHeapHnswGraph {
   // Graph size at the last freeze, when `level_to_nodes` was generated.
   last_freeze_size: usize,
   size: AtomicUsize,
-  // Total node memberships across all upper levels.
+  // Count all upper-level neighbor lists so the graph writer can reserve space for their offsets.
   pub(crate) non_zero_level_size: AtomicUsize,
   // Node allocations have fixed capacity after initialization. Account for them once,
   // rather than locking and traversing every neighbor array on each RAM-budget check.
   nodes_ram_bytes: AtomicI64,
-  // total number of NeighborArrays created that is not on level 0, for now it
-  // is only used to account memory usage
+  // Track the highest assigned node ID when the graph can grow.
   max_node_id: Option<AtomicUsize>,
   // neighbour array size at non-zero level
   nsize: usize,
@@ -72,7 +70,7 @@ pub struct OnHeapHnswGraph {
 }
 impl OnHeapHnswGraph {
   const INIT_SIZE: usize = 128;
-  /// Constructs a new instance.
+  /// Constructs an empty graph.
   ///
   /// # Arguments
   ///
@@ -175,6 +173,8 @@ impl OnHeapHnswGraph {
     Ok(neighbors.get_mut())
   }
 
+  /// Borrows the neighbors of `node` at `level` under a read lock. The node
+  /// ordinal identifies the node in the graph.
   pub(crate) fn get_neighbors(
     &self,
     level: usize,
@@ -225,6 +225,8 @@ impl OnHeapHnswGraph {
     }
 
     let mut added = false;
+    // Insert the highest level first. This first insertion allocates all of the node’s
+    // lower neighbor lists too.
     let levels = self.graph[node].get_or_init(|| {
       added = true;
       NodeLevels {
@@ -249,6 +251,8 @@ impl OnHeapHnswGraph {
         .try_update(Ordering::SeqCst, Ordering::SeqCst, |bytes| {
           Some(bytes.saturating_add(node_bytes))
         });
+      // Each distinct node belongs to level zero and contributes exactly once to the graph
+      // size.
       self.size.fetch_add(1, Ordering::SeqCst);
       self.non_zero_level_size.fetch_add(level, Ordering::SeqCst);
     }
@@ -319,6 +323,7 @@ impl OnHeapHnswGraph {
 
     let mut non_null_node = 0;
     for (node, levels) in self.graph.iter().enumerate() {
+      // Initialization from another graph may leave unoccupied slots between node IDs.
       let Some(levels) = levels.get() else {
         continue;
       };
@@ -361,8 +366,8 @@ impl HnswGraph for OnHeapHnswGraph {
   fn max_node_id(&self) -> Option<usize> {
     if self.no_growth {
       debug_assert!(!self.graph.is_empty() && self.graph.len() <= i32::MAX as usize);
-      // we know the eventual graph size and the graph can possibly
-      // being concurrently modified
+      // Concurrent insertions may still be in progress. The fixed capacity bounds every possible
+      // node ID.
       Some(self.graph.len() - 1)
     } else {
       // The graph cannot be concurrently modified (and searched) if
@@ -442,6 +447,8 @@ impl HnswGraph for OnHeapHnswGraph {
       )));
     }
 
+    // Level zero needs only the node count. Build the per-level node lists lazily for
+    // higher levels.
     if level == 0 {
       Ok(NodesIteratorEnum2::A(ArrayNodesIterator::from_size(
         self.size(),
@@ -535,6 +542,8 @@ impl fmt::Display for OnHeapHnswGraph {
 
 impl Accountable for OnHeapHnswGraph {
   fn ram_bytes_used(&self) -> Result<i64> {
+    // Count the slot array and the tracked storage of initialized nodes separately from
+    // the cached upper-level lists.
     let mut size =
       size_of_vec(&self.graph).saturating_add(self.nodes_ram_bytes.load(Ordering::SeqCst));
 

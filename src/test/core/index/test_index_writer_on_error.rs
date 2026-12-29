@@ -90,7 +90,7 @@ impl Analyzer for OnErrorAnalyzer {
       WHITESPACE.clone(),
       false,
     );
-    tokenizer.set_enable_checks(false); // we are going to make it angry
+    tokenizer.set_enable_checks(false); // Injected errors may interrupt the token stream.
     // emit some payloads
     if field_name.contains("payloads") {
       let stream = MockVariableLengthPayloadFilter::new(
@@ -121,7 +121,7 @@ enum Disaster {
   Panic(Box<dyn Any + Send>),
 }
 
-// just one thread, serial merge policy, hopefully debuggable
+// Use a single indexing thread and run merges serially to make injected failures easier to trace.
 fn do_test<F>(random: &mut StdRng, fail_on: F) -> Result<()>
 where
   F: Clone + Send + 'static,
@@ -156,7 +156,7 @@ where
     // just for now, try to keep this test reproducible
     conf.set_merge_scheduler(SerialMergeScheduler::new());
 
-    // test never makes it this far...
+    // Injected failures may stop indexing before the full batch is written.
     let num_docs = at_least(random, 2000);
 
     let writer = IndexWriter::new(new_dir.clone(), conf)?;
@@ -383,6 +383,8 @@ where
 
   if message.contains("Fake") {
     let _ = writeln!(log, "\nTEST: got expected fake exc:{message}");
+    // TODO: Check whether injected fatal failures close the writer on every write path without this
+    // explicit rollback.
     let rollback_result = catch_unwind(AssertUnwindSafe(|| writer.rollback()));
     match rollback_result {
       Ok(Ok(())) => {},
@@ -399,6 +401,7 @@ where
     }
     Ok(())
   } else {
+    // Propagate any unexpected error or panic unchanged.
     match disaster {
       Disaster::Error(error) => Err(error),
       Disaster::Panic(payload) => resume_unwind(payload),

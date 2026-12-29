@@ -37,6 +37,11 @@ use std::hash::{Hash, Hasher};
 /// The source is scanned across all leaves to find its minimum and maximum.
 /// Documents without a value are skipped. The scan does not check live docs, so
 /// deleted documents can still affect the range.
+///
+/// A source that represents missing or deleted values as present zeros
+/// can therefore produce a minimum of `0.0` even if all real values are
+/// positive. In this case, use a mapping function to replace `0.0` with
+/// a value in the real range before scaling.
 #[derive(Clone, Debug)]
 pub struct ScaleFloatFunction {
   source: Box<ValueSourceEnum>,
@@ -78,7 +83,8 @@ impl ScaleFloatFunction {
             continue;
           }
           let val = vals.float_val(i)?;
-          // Exclude positive and negative infinity and NaN from the scale.
+          // An all-ones exponent denotes positive or negative infinity or NaN.
+          // None of these belongs in the range used for scaling.
           if !val.is_finite() {
             continue;
           }
@@ -263,7 +269,7 @@ impl Hash for ScaleFloatFunction {
 
 impl PartialEq for ScaleFloatFunction {
   fn eq(&self, other: &Self) -> bool {
-    // Keep Eq reflexive for NaN and use Java's primitive == for distinct sources.
+    // Keep Eq reflexive for NaN and use floating-point equality for distinct sources.
     std::ptr::eq(self, other)
       || (self.min == other.min && self.max == other.max && self.source == other.source)
   }

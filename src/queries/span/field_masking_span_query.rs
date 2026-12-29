@@ -35,13 +35,24 @@ use std::sync::Arc;
 /// Lets a span query participate in a single-field composite query such as
 /// [`SpanNearQuery`](super::span_near_query::SpanNearQuery) or
 /// [`SpanOrQuery`](super::span_or_query::SpanOrQuery) under a supplied field name.
-/// The wrapped query continues to read spans from its original field.
+/// [`SpanQuery::get_field`] reports the supplied field. The wrapped query
+/// continues to read spans from its original field, allowing clauses on
+/// different fields to participate in the same query.
 ///
-/// In an index with repeated student first and last name fields at aligned
-/// positions, an unordered near query with slop `-1` can match a first name
-/// and a surname at the same position. For example, it can match a teacher
-/// whose student is James Jones while excluding a teacher whose students
-/// are James Smith and Sally Jones.
+/// For example, a denormalized index can store several students in one
+/// teacher document. Repeated first names and surnames occupy corresponding
+/// positions in their respective fields.
+///
+/// ```text
+/// teacherid   position   studentfirstname   studentsurname
+/// 1           0          james              jones
+/// 2           0          james              smith
+/// 2           1          sally              jones
+/// ```
+///
+/// An unordered near query with slop `-1` requires these two single-term
+/// spans to overlap. It finds James Jones under teacher 1 and excludes
+/// teacher 2, where `james` is at position 0 and `jones` is at position 1.
 ///
 /// ```
 /// # use rlucene::core::index::term::Term;
@@ -55,9 +66,9 @@ use std::sync::Arc;
 /// # Ok::<(), rlucene::core::util::error::lucene_error::LuceneError>(())
 /// ```
 ///
-/// A composite query may combine collection statistics from the masked field
-/// with term statistics from the original field. A similarity can reject
-/// incompatible statistics or produce unexpected scores.
+/// A composite query may use the similarity and collection statistics of the
+/// masked field with term statistics from the original field. Incompatible
+/// statistics can cause errors, poor performance, or unexpected scores.
 #[derive(Clone)]
 pub struct FieldMaskingSpanQuery {
   id: Identity,
@@ -111,7 +122,9 @@ impl QueryBase for FieldMaskingSpanQuery {
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    // The child creates the weight using its original field and the same boost.
+    // As with SpanFirstQuery, the wrapper exposes no boost accessors on the
+    // masked query. The child creates its weight with the original field and
+    // the boost supplied by the caller.
     Query::from(self.into_masked_query()).create_weight(searcher, score_mode, boost)
   }
 

@@ -145,6 +145,7 @@ fn test_hotspot_bean() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// Lucene prints these settings for debugging with -Dtests.verbose=true.
 #[test]
 #[ignore = "Java-only: this diagnostic prints JVM object-layout constants"]
 fn test_print_values() -> Result<()> {

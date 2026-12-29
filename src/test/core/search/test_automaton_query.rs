@@ -250,6 +250,7 @@ where
   Ok(())
 }
 #[test]
+/// Checks matching with simple automata.
 fn test_automata() -> Result<()> {
   run_test(|_random, searcher| {
     assert_automaton_hits(0, Automata::make_empty()?, searcher)?;
@@ -312,6 +313,8 @@ fn test_equals() -> Result<()> {
   let _searcher = set_up(&mut random)?;
 
   let a1 = AutomatonQuery::from_automaton(new_term("foobar"), Automata::make_string("foobar")?)?;
+  // Compare a clone with a separately constructed automaton accepting the same language for the
+  // same term.
   let a2 = a1.clone();
   let a3 = AutomatonQuery::from_automaton(
     new_term("foobar"),
@@ -320,6 +323,7 @@ fn test_equals() -> Result<()> {
       &Automata::make_string("bar")?,
     )?,
   )?;
+  // Change the language and the term independently. Either change should break equality.
   let a4 = AutomatonQuery::from_automaton(new_term("foobar"), Automata::make_string("different")?)?;
   let a5 = AutomatonQuery::from_automaton(new_term("blah"), Automata::make_string("foobar")?)?;
 
@@ -340,6 +344,7 @@ fn test_equals() -> Result<()> {
   );
   assert_eq!(a1, a3);
 
+  // Wildcard and regular expression queries remain distinct query variants.
   let w1: Query = WildcardQuery::new(new_term("foobar"))?.into_query();
   let w2: Query = RegexpQuery::new(new_term("foobar"))?.into_query();
 
@@ -352,6 +357,7 @@ fn test_equals() -> Result<()> {
   Ok(())
 }
 #[test]
+/// Checks that a single-term rewrite preserves multi-term query semantics.
 fn test_rewrite_single_term() -> Result<()> {
   run_test(|_random, searcher| {
     let aq = AutomatonQuery::from_automaton(new_term("bogus"), Automata::make_string("piece")?)?;
@@ -385,6 +391,7 @@ fn test_empty_optimization() -> Result<()> {
   run_test(|_random, searcher| {
     let aq = AutomatonQuery::from_automaton(new_term("bogus"), Automata::make_empty()?)?;
 
+    // The empty language should also select an empty terms enum.
     let terms = Rc::new(get_terms(searcher.get_index_reader(), FN)?.unwrap());
     let te = aq.get_terms_enum(terms)?;
     assert!(matches!(te, CompiledAutomatonTE::Empty(_)));

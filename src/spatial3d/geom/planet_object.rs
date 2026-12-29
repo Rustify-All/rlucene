@@ -23,6 +23,8 @@ use std::sync::Arc;
 ///
 /// The model determines the surface on which the shape's points lie and
 /// supplies the coordinate limits used when encoding them.
+///
+/// This API is experimental.
 pub trait PlanetObject: SerializableObject {
   /// Borrows the shared model provided when the shape was created.
   fn get_planet_model(&self) -> &Arc<PlanetModel>;

@@ -139,6 +139,7 @@ where
 
   fn open_input(&self, name: &str, context: &IOContext) -> Result<Self::IndexInput> {
     let inner = self.inner.lock();
+    // An unmapped name may already be a temporary file name. Use it as is.
     let tmp_name = inner
       .file_names
       .get(name)

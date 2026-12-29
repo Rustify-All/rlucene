@@ -212,6 +212,8 @@ fn test_common_prefix_dead_states() -> Result<()> {
   )?;
 
   // reverse twice to create dead states
+  // TODO: Investigate whether reversing a language can avoid introducing unreachable or
+  // unproductive states.
   let with_dead_states = Operations::reverse(&Operations::reverse(&a)?)?;
 
   let result = Operations::get_common_prefix(&with_dead_states);
@@ -612,6 +614,8 @@ fn test_reverse_random2() -> Result<()> {
       let mut random1 = random_from_seed(seed);
       // Find string accepted by original automaton
       let mut s = ras.get_random_accepted_string(&mut random1)?;
+      // Reverse the accepted sequence of code points and verify that the reversed
+      // automaton accepts it.
       s.reverse();
       let len = s.len();
       let ints_ref = IntsRef::from_slice(s, 0, len);
@@ -667,6 +671,8 @@ fn test_builder_random() -> Result<()> {
     let mut random1 = random_from_seed(seed);
     let a = AutomatonTestUtil::random_automaton(&mut random)?;
 
+    // Gather every transition and rebuild in shuffled order to check that the builder is
+    // insensitive to insertion order.
     let mut all_trans = Vec::with_capacity(a.get_num_transitions() as usize);
     let num_states = a.get_num_states();
     for s in 0..num_states {
@@ -843,8 +849,10 @@ fn test_interval_random() -> Result<()> {
       let mut sx = x.to_string();
 
       if sx.len() < digits {
+        // Pad to the requested decimal width.
         sx = format!("{}{}", &prefix[sx.len()..], sx);
       } else if digits == 0 {
+        // Variable-width intervals also permit arbitrary leading zeros.
         let num_zeros = random.random_range(0..10);
         sx = format!("{}{}", "0".repeat(num_zeros), sx);
       }
@@ -936,6 +944,7 @@ fn test_remove_dead_states_empty3() -> Result<()> {
 }
 #[test]
 fn test_concat_empty() -> Result<()> {
+  // Concatenation with the empty language is empty in either order.
   let a = Operations::concatenate(&Automata::make_empty()?, &Automata::make_string("foo")?)?;
   let strings = TestOperations::get_finite_strings(&a)?;
   assert!(strings.is_empty());
@@ -952,6 +961,8 @@ fn test_seems_non_empty_but_is_not1() -> Result<()> {
   let mut a = Automaton::new();
   let init = a.create_state()?;
   let s = a.create_state()?;
+  // An outgoing edge alone is insufficient. Its destination cannot reach an accepting
+  // state.
   a.add_transition_label(init, s, 'a' as i32)?;
   a.finish_state()?;
   assert!(Operations::is_empty(&a)?);
@@ -964,6 +975,7 @@ fn test_seems_non_empty_but_is_not2() -> Result<()> {
   let init = a.create_state()?;
   let s = a.create_state()?;
   a.add_transition_label(init, s, 'a' as i32)?;
+  // The only accepting state is unreachable from the initial state.
   let orphan = a.create_state()?;
   a.set_accept(orphan, true);
   a.finish_state()?;
@@ -1076,6 +1088,7 @@ fn test_random_finite() -> Result<()> {
   for _ in 0..iters {
     match random.random_range(0..15) {
       0 => {
+        // Prepend the same prefix to the automaton and every reference term.
         let string = get_random_string(&mut random);
         let prefix: BytesRef<Vec<u8>> = new_bytes_ref_from_string(&mut random, &string)?;
         let mut new_terms = BTreeSet::new();
@@ -1094,6 +1107,7 @@ fn test_random_finite() -> Result<()> {
         assert_eq!(was_deterministic1, a.is_deterministic());
       },
       1 => {
+        // Append the same suffix to both representations.
         let v = get_random_string(&mut random);
         let suffix = new_bytes_ref_from_string(&mut random, &v)?;
         let mut new_terms = BTreeSet::new();
@@ -1110,12 +1124,14 @@ fn test_random_finite() -> Result<()> {
         )?);
       },
       2 => {
+        // Determinization preserves the set of accepted terms.
         if let Cow::Owned(a2) = Operations::determinize(&a, i32::MAX as usize)? {
           a = Cow::Owned(a2);
         }
         assert!(a.is_deterministic());
       },
       3 => {
+        // Limit minimization to small automata.
         if a.get_num_states() < 100
           && let Cow::Owned(a2) =
             MinimizationOperations::minimize(&a, Operations::DEFAULT_DETERMINIZE_WORK_LIMIT)?
@@ -1125,6 +1141,7 @@ fn test_random_finite() -> Result<()> {
         }
       },
       4 => {
+        // Union the generated terms into both the reference set and the automaton.
         let mut new_terms = BTreeSet::new();
         let num_new = random.random_range(0..5);
         while new_terms.len() < num_new {
@@ -1139,12 +1156,15 @@ fn test_random_finite() -> Result<()> {
         a = Cow::Owned(Operations::union(&a, &a2)?);
       },
       5 => {
+        // Making the language optional adds the empty string and can introduce a dead
+        // state.
         if let Cow::Owned(a2) = Operations::optional(&a)? {
           a = Cow::Owned(a2);
         }
         terms.insert(new_bytes_ref_empty(&mut random)?);
       },
       6 if !terms.is_empty() => {
+        // Subtract a finite subset of the reference terms.
         let v = Operations::remove_dead_states(&a)?;
         let ras = RandomAcceptedStrings::new(&v)?;
         let mut to_remove = BTreeSet::new();
@@ -1181,6 +1201,8 @@ fn test_random_finite() -> Result<()> {
 
         let mut as_ = Vec::with_capacity(prefixes.len());
 
+        // Subtract all strings beginning with any selected ASCII byte. In UTF-8 these
+        // bytes each represent a complete code point.
         for &prefix in &prefixes {
           let mut a2 = Automaton::new();
           let init = a2.create_state()?;
@@ -1226,6 +1248,8 @@ fn test_random_finite() -> Result<()> {
 
         let mut as_ = Vec::with_capacity(prefixes.len());
 
+        // Intersect with an infinite language that accepts exactly the strings beginning
+        // with one of the selected ASCII bytes.
         for &prefix in &prefixes {
           let mut a2 = Automaton::new();
           let init = a2.create_state()?;
@@ -1266,6 +1290,7 @@ fn test_random_finite() -> Result<()> {
       },
 
       9 => {
+        // Reverse the language and reverse each reference term by Unicode scalar value.
         a = Cow::Owned(Operations::reverse(&a)?);
         let mut reversed_terms = BTreeSet::new();
         for t in &terms {
@@ -1282,6 +1307,8 @@ fn test_random_finite() -> Result<()> {
       11 => {
         let min = random.random_range(0..1000);
         let max = min + random.random_range(0..50);
+        // Use a positive decimal width for the interval. Allowing arbitrary leading zeros
+        // would introduce a cycle.
         let digits = max.to_string().len();
 
         if cfg!(feature = "test_log_verbose") {
@@ -1298,6 +1325,7 @@ fn test_random_finite() -> Result<()> {
         for i in min..=max {
           let mut s = i.to_string();
           if s.len() < digits {
+            // Left-pad each reference term to the same width as the interval.
             s = format!("{}{}", &prefix[s.len()..], s);
           }
           terms.insert(new_bytes_ref_from_string(&mut random, &s)?);
@@ -1316,6 +1344,8 @@ fn test_random_finite() -> Result<()> {
         a = Cow::Owned(Operations::union(&a, &Automata::make_empty_string()?)?);
         terms.insert(new_bytes_ref_empty(&mut random)?);
       },
+      // Cap the growth from repeated random concatenations, which multiply the number of
+      // terms.
       14 if terms.len() <= num_terms * 3 => {
         if cfg!(feature = "test_log_verbose") {
           println!("  op=concat finite automaton");
@@ -1404,6 +1434,7 @@ pub fn verify_topo_sort(a: &Automaton) -> Result<Automaton> {
     let new_state = a2.create_state()?;
     let accept = a.is_accept(state);
     a2.set_accept(new_state, accept);
+    // Each reachable state must appear at most once in the topological order.
     assert_eq!(state_map[state as usize], -1);
     state_map[state as usize] = new_state;
   }
@@ -1456,6 +1487,7 @@ where
     Util::to_utf32(&s, &mut ints_ref)?;
     expected.insert(ints_ref.get_owner());
   }
+  // Enumerate the finite language independently for comparison with the reference set.
   let actual = TestOperations::get_finite_strings(a)?;
 
   if expected != actual {
@@ -1987,6 +2019,7 @@ fn test_make_binary_interval_open_max_zero_length_min() -> Result<()> {
     true,
   )?;
 
+  // An inclusive empty lower bound with no upper bound accepts every string.
   assert!(Operations::run_ints_ref(&a, &ints_ref("", &mut random)?));
   assert!(Operations::run_ints_ref(&a, &ints_ref("a", &mut random)?));
   assert!(Operations::run_ints_ref(
@@ -2001,6 +2034,7 @@ fn test_make_binary_interval_open_max_zero_length_min() -> Result<()> {
     true,
   )?;
 
+  // Excluding the empty lower bound still admits every nonempty string.
   assert!(!Operations::run_ints_ref(&a, &ints_ref("", &mut random)?));
   assert!(Operations::run_ints_ref(&a, &ints_ref("a", &mut random)?));
   assert!(Operations::run_ints_ref(
@@ -2136,6 +2170,7 @@ fn test_determinize_too_much_effort() {
     Err(LuceneErrorKind::TooComplexToDeterminize(_))
   ));
 
+  // Repeat the determinization budget check after reversing the automaton.
   let result = (|| {
     let a = RegExp::from_string("(.*a){2000}")?.to_automaton()?;
     let rev = Operations::reverse(&a)?;

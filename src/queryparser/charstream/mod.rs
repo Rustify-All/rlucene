@@ -14,4 +14,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Character stream support for the query lexer.
+//!
+//! [`FastCharStream`](fast_char_stream::FastCharStream) tracks token positions
+//! and exposes the original token text. The lexer must be able to back up
+//! precisely over characters it read during lookahead.
+
 pub(crate) mod fast_char_stream;

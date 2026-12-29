@@ -46,9 +46,11 @@ use crate::test_framework::core::analysis::mock_tokenizer::MockTokenizer;
 use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_index_writer_config_with_analyzer, new_searcher, new_text_field, random,
 };
+/// Tests the query parser with multiple fields.
 #[allow(dead_code)] // for quick search
 struct TestMultiFieldQueryParser;
-/// Checks stopwords through both the instance and static parse methods.
+/// Checks stop words with the parser instance and the associated function
+/// that takes one query string and a list of fields.
 #[test]
 fn test_stopwords_parsing() -> Result<()> {
   assert_stop_query_equals("one", "b:one t:one")?;
@@ -257,6 +259,7 @@ fn test_static_method1() -> Result<()> {
   assert_eq!("(b:one +b:more) (+t:two)", q.to_string("")?);
 
   let queries5 = ["blah"];
+  // Expect an error because the query and field slices differ in length.
   let error = MultiFieldQueryParser::parse(
     &queries5,
     &fields,
@@ -265,7 +268,7 @@ fn test_static_method1() -> Result<()> {
   .expect_err("expected different array lengths to be rejected");
   assert!(matches!(error.kind(), LuceneErrorKind::IllegalArgument(_)));
 
-  // Check stopwords with the static form taking queries and fields.
+  // Check stop words with the associated function taking queries and fields.
   let stop_analyzer: Arc<dyn Analyzer> = Arc::new(QpTestAnalyzer::new());
 
   let queries6 = ["((+stop))", "+((stop))"];
@@ -299,6 +302,7 @@ fn test_static_method2() -> Result<()> {
   assert_eq!("+(b:one b:two) -(t:one t:two)", q.to_string("")?);
 
   let flags2 = [Occur::Must];
+  // Expect an error because the fields and flags differ in length.
   let error = MultiFieldQueryParser::parse_with_flags(
     "blah",
     &fields,
@@ -313,8 +317,10 @@ fn test_static_method2() -> Result<()> {
 #[test]
 fn test_static_method2_old() -> Result<()> {
   let fields = ["b", "t"];
+  // Require a match in the first field and prohibit one in the second.
   let flags = [Occur::Must, Occur::MustNot];
 
+  // Pass the fields, flags and a fresh mock analyzer with the query string.
   let q = MultiFieldQueryParser::parse_with_flags(
     "one",
     &fields,
@@ -332,6 +338,7 @@ fn test_static_method2_old() -> Result<()> {
   assert_eq!("+(b:one b:two) -(t:one t:two)", q.to_string("")?);
 
   let flags2 = [Occur::Must];
+  // Expect an error because the fields and flags differ in length.
   let error = MultiFieldQueryParser::parse_with_flags(
     "blah",
     &fields,
@@ -357,6 +364,7 @@ fn test_static_method3() -> Result<()> {
   assert_eq!("+f1:one -f2:two f3:three", q.to_string("")?);
 
   let flags2 = [Occur::Must];
+  // Expect an error because the flag count differs from the query and field counts.
   let error = MultiFieldQueryParser::parse_queries_with_flags(
     &queries,
     &fields,
@@ -382,6 +390,7 @@ fn test_static_method3_old() -> Result<()> {
   assert_eq!("+b:one -t:two", q.to_string("")?);
 
   let flags2 = [Occur::Must];
+  // Expect an error because the flag count differs from the query and field counts.
   let error = MultiFieldQueryParser::parse_queries_with_flags(
     &queries,
     &fields,
@@ -463,8 +472,9 @@ impl AnalyzerReturningNull {
 impl Analyzer for AnalyzerReturningNull {
   fn init_reader(&self, field_name: &str, mut reader: ReaderEnum) -> ReaderEnum {
     if field_name == "f1" {
-      // Close the unused reader and give the tokenizer an empty input.
+      // Close the unused reader.
       let _ = reader.close();
+      // An empty reader makes the tokenizer return no tokens.
       StringReader::new("").into()
     } else {
       reader
@@ -500,7 +510,8 @@ fn test_simple_regex() -> Result<()> {
   Ok(())
 }
 
-/// Whitespace and lowercase analysis with synonyms for "dogs" and "guinea pig".
+/// Whitespace and lowercase analysis with the synonym pairs
+/// `dogs` and `dog`, and `guinea pig` and `cavy`.
 #[derive(Default)]
 struct MockSynonymAnalyzer {
   stored_value: AnalyzerStoredValue,

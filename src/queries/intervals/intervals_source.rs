@@ -36,8 +36,8 @@ pub trait IntervalsSource {
     ctx: &LeafReaderContext<LR>,
   ) -> Result<Option<Self::Iter<LR>>>;
 
-  /// Returns a [`MatchesIterator`] over the intervals defined by this source
-  /// for document `doc` in the leaf context `ctx`.
+  /// Returns an [`IntervalMatchesIterator`], a [`MatchesIterator`] over this
+  /// source's intervals for document `doc` in the leaf context `ctx`.
   ///
   /// Reads positions from `field`. Returns `None` if no intervals exist for
   /// that document and field.

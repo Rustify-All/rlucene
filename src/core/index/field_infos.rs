@@ -52,10 +52,12 @@ pub struct FieldInfos {
   soft_deletes_field: Option<Arc<FieldInfo>>,
 
   parent_field: Option<Arc<FieldInfo>>,
+  // Optional mapping from field numbers to entries in the sorted field list.
   by_number: Option<Box<[u32]>>,
   search_by_number: bool,
   by_name: HashMap<Box<str>, Arc<FieldInfo>>,
   name_slots: Box<[u32]>,
+  /// Field metadata in ascending field number order.
   values: Box<[Arc<FieldInfo>]>,
   pub(crate) hook: FieldInfosHook,
 }
@@ -369,8 +371,8 @@ impl FieldInfosHook {
 }
 
 impl FieldInfos {
-  /// Constructs a new FieldInfos from an array of FieldInfo objects. The
-  /// array can be used directly as the backing structure.
+  /// Takes ownership of the field metadata and may reuse the supplied vector
+  /// as backing storage.
   pub fn new(infos: Vec<Arc<FieldInfo>>) -> Result<Self> {
     Self::from_infos(infos, None)
   }
@@ -663,15 +665,13 @@ impl FieldInfos {
     self.hook.size(self)
   }
 
-  /// Returns an iterator over all the FieldInfo objects present, ordered by
-  /// ascending field number.
+  /// Iterates over the shared [`FieldInfo`] entries in ascending field number order.
   pub fn iter(&self) -> std::slice::Iter<'_, Arc<FieldInfo>> {
     self.hook.values(self).iter()
   }
 
-  /// Return the FieldInfo object referenced by the field name.
-  ///
-  /// Returns None if the given field name doesn't exist.
+  /// Borrows the [`FieldInfo`] for this field name, or returns `Ok(None)`
+  /// if the field is absent.
   #[inline(always)]
   pub fn field_info_by_name(&self, field_name: &str) -> Result<Option<&Arc<FieldInfo>>> {
     match self.hook {
@@ -680,9 +680,8 @@ impl FieldInfos {
     }
   }
 
-  /// Return the FieldInfo object referenced by the field number.
-  ///
-  /// Returns None if the given field number doesn't exist.
+  /// Borrows the [`FieldInfo`] for this field number, or returns `Ok(None)`
+  /// if the field is absent.
   #[inline(always)]
   pub fn field_info_by_number(&self, field_number: i32) -> Result<Option<&Arc<FieldInfo>>> {
     match self.hook {
@@ -691,6 +690,7 @@ impl FieldInfos {
     }
   }
 }
+/// Shared empty set of field metadata.
 pub(crate) static EMPTY: LazyLock<Arc<FieldInfos>> = LazyLock::new(|| {
   Arc::new(expect_invariant!(
     FieldInfos::new(vec![]),
@@ -698,6 +698,9 @@ pub(crate) static EMPTY: LazyLock<Arc<FieldInfos>> = LazyLock::new(|| {
   ))
 });
 
+/// Returns field metadata across the leaves of a composite reader.
+/// Field numbers in the merged view may differ from those in each leaf.
+/// Do not rely on codec-specific field attributes being available.
 pub fn get_merged_field_infos<IR>(reader: IR) -> Result<Arc<FieldInfos>>
 where
   IR: IndexReader,
@@ -827,10 +830,10 @@ pub(crate) struct FieldNumbers {
   // Preserve wide dimensions accepted by the low-level FieldInfo API.
   wide_point_dimensions: HashMap<i32, FieldDimensions>,
   assigned_prefix_end: i32,
+  // Enforce a single soft-delete field using the name from the writer configuration.
   soft_deletes_field_name: Option<String>,
-  // The parent document field from IWC to mark parent document when indexing
+  // The configured parent field marks parent documents during indexing.
   parent_field_name: Option<String>,
-  // The soft-deletes field from IWC to enforce a single soft-deletes field
 }
 
 impl FieldNumbers {
@@ -881,15 +884,19 @@ impl FieldNumbers {
     self.verify_parent_field_name(field_name, fi.is_parent_field())?;
     let number = match self.field_properties.get(field_name) {
       Some(field_properties) => {
+        // A field must keep the same schema, including its DocValues type, across segments.
         self.verify_same_schema(fi, field_properties)?;
         field_properties.number
       },
       None => {
+        // First occurrence of this name anywhere in the index.
         let field_dimensions = FieldDimensions {
           dimension_count: fi.get_point_dimension_count().try_convert()?,
           index_dimension_count: fi.get_point_index_dimension_count().try_convert()?,
           dimension_num_bytes: fi.get_point_num_bytes().try_convert()?,
         };
+        // Keep the segment's preferred number if globally free. Otherwise fill the first gap
+        // after the assigned prefix.
         let preferred = fi.number;
         let next = self.assigned_prefix_end.checked_add(1);
         let field_number = if preferred != -1
@@ -901,6 +908,7 @@ impl FieldNumbers {
           next.ok_or_else(|| LuceneError::illegal_argument("too many registered field numbers"))?
         };
         debug_assert!(field_number >= 0);
+        // Extend the dense prefix across any higher numbers that were already assigned.
         if Some(field_number) == next {
           self.assigned_prefix_end = field_number;
           while let Some(candidate) = self.assigned_prefix_end.checked_add(1)
@@ -1140,8 +1148,7 @@ impl FieldNumbers {
         self.add_or_get(&fi)?;
       }
     } else {
-      // verify that field is doc values only field with the give doc
-      // values type
+      // Verify that the existing field has only DocValues and that its type matches the update.
       let field_props = self.field_properties.get(field_name).ok_or_else(|| {
         LuceneError::illegal_state(format!("field properties are missing for [{field_name}]"))
       })?;
@@ -1331,6 +1338,7 @@ impl Builder {
       return Ok(cur_fi);
     }
     self.assert_not_finished()?;
+    // This segment has no entry yet. Get the global number before installing the local field.
     let field_number = self.global_field_numbers.lock().add_or_get(&fi)?;
     fi.number = field_number;
     fi.set_doc_values_gen(-1)?;
@@ -1364,6 +1372,7 @@ impl Builder {
   pub fn field_info(&self, field_name: &str) -> Option<Arc<FieldInfo>> {
     self.by_name.get(field_name).cloned()
   }
+  /// Used in assertions to catch changes after the builder has finished.
   fn assert_not_finished(&self) -> Result<()> {
     if self.finished.load(Relaxed) {
       return Err(LuceneError::illegal_state(

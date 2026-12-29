@@ -40,6 +40,8 @@ use std::ops::Deref;
 /// origin determine a [central plane](Self::from_points). A parallel of latitude
 /// lies in a [horizontal plane](Self::horizontal) at constant Z. A meridian lies
 /// in a [vertical plane](Self::vertical) containing the Z axis and an XY position.
+///
+/// This API is experimental.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plane {
   /// The normal `(A, B, C)`, also accessible through the vector operations on this plane.
@@ -187,6 +189,7 @@ impl Plane {
     // The second plane contains the origin, so D1 is zero in exact arithmetic.
     // Its unit normal n1 = (A1, B1, C1) must satisfy both equations
     //   A1*Mx + B1*My + C1*Mz = 0
+    // A unit normal also requires A1² + B1² + C1² = 1.
     //   A0*A1 + B0*B1 + C0*C1 = 0.
     //
     // Fix one component of n1 at 1 before normalizing. Choose the largest
@@ -282,6 +285,7 @@ impl Plane {
     //   A1*dx + B1*dy + C1*dz = 0
     //   A0*A1 + B0*B1 + C0*C1 = 0.
     // After normalizing n1 we can recover D1 from either point.
+    // Normalize the solution so A1² + B1² + C1² = 1.
 
     let x_diff = m.x - n.x;
     let y_diff = m.y - n.y;
@@ -303,6 +307,7 @@ impl Plane {
     let b1_choice = c0 * x_diff - a0 * z_diff;
     let c1_choice = b0 * x_diff - a0 * y_diff;
     if a1_choice.abs() >= b1_choice.abs() && a1_choice.abs() >= c1_choice.abs() {
+      // println!("Choosing A1 = 1");
       // A1 = 1 leaves B1*dy + C1*dz = -dx and B0*B1 + C0*C1 = -A0.
       a1 = 1.0;
       if y_diff.abs() >= z_diff.abs() {
@@ -315,6 +320,7 @@ impl Plane {
         c1 = (-b1 * y_diff - x_diff) / z_diff;
       }
     } else if b1_choice.abs() >= a1_choice.abs() && b1_choice.abs() >= c1_choice.abs() {
+      // println!("Choosing B1 = 1");
       // B1 = 1 leaves A1*dx + C1*dz = -dy and A0*A1 + C0*C1 = -B0.
       b1 = 1.0;
       if x_diff.abs() >= z_diff.abs() {
@@ -327,6 +333,7 @@ impl Plane {
         c1 = (-a1 * x_diff - y_diff) / z_diff;
       }
     } else if c1_choice.abs() >= a1_choice.abs() && c1_choice.abs() >= b1_choice.abs() {
+      // println!("Choosing C1 = 1");
       // C1 = 1 leaves A1*dx + B1*dy = -dz and A0*A1 + B0*B1 = -C0.
       c1 = 1.0;
       if x_diff.abs() >= y_diff.abs() {
@@ -349,6 +356,7 @@ impl Plane {
     let v = Vector::new(a1 * norm_factor, b1 * norm_factor, c1 * norm_factor);
     let rval = Self::from_vector(&v, -(v.x * m.x + v.y * m.y + v.z * m.z));
     debug_assert!(rval.evaluate_is_zero(n));
+    // println!("Both points lie on the plane. Dot product = {}", rval.dot_product(&center_plane));
 
     debug_assert!(
       (rval.x * center_plane.x + rval.y * center_plane.y + rval.z * center_plane.z).abs()
@@ -370,6 +378,7 @@ impl Plane {
   pub fn construct_normalized_z_plane_from_points(
     plane_points: &[&Vector],
   ) -> Result<Option<Self>> {
+    // Choose the largest XY projection to normalize the plane from the best separated point.
     let mut best_distance = 0.0;
     let mut best_point = None;
     for &point in plane_points {
@@ -400,6 +409,7 @@ impl Plane {
   pub fn construct_normalized_y_plane_from_points(
     plane_points: &[&Vector],
   ) -> Result<Option<Self>> {
+    // Use the point farthest from the Y axis to maximize the length of the XZ projection.
     let mut best_distance = 0.0;
     let mut best_point = None;
     for &point in plane_points {
@@ -431,6 +441,7 @@ impl Plane {
   pub fn construct_normalized_x_plane_from_points(
     plane_points: &[&Vector],
   ) -> Result<Option<Self>> {
+    // Use the point farthest from the X axis to maximize the length of the YZ projection.
     let mut best_distance = 0.0;
     let mut best_point = None;
     for &point in plane_points {
@@ -761,6 +772,7 @@ impl Plane {
     // Translate both endpoints relative to the point -D n on the normal.
     // Since translate subtracts its argument, this adds D*(A, B, C) to each
     // endpoint. Compute the offset before normalizing the rotation axes.
+    // Thus (x1, y1, z1) = (x0 + D*A, y0 + D*B, z0 + D*C).
     let trans_x = -self.d * a;
     let trans_y = -self.d * b;
     let trans_z = -self.d * c;
@@ -773,6 +785,8 @@ impl Plane {
       c *= denom;
       // Rotate in XY by ra = -atan2(B, A) to put the normal in the XZ plane.
       // Its XY projection has length r, so cos(ra) = A/r and sin(ra) = -B/r.
+      // The first rotation gives x2 = x1 cos(ra) - y1 sin(ra),
+      // y2 = x1 sin(ra) + y1 cos(ra) and z2 = z1.
       let xy_magnitude = (a * a + b * b).sqrt();
       if xy_magnitude >= Vector::MINIMUM_RESOLUTION {
         let xy_denom = 1.0 / xy_magnitude;
@@ -785,6 +799,10 @@ impl Plane {
       }
       // The unit normal is now (r, 0, C). The XZ rotation with sin(ha) = r
       // and cos(ha) = C carries it onto the positive Z axis.
+      // For a normal of length L before normalization, ha = π/2 - asin(C/L),
+      // sin(ha) = sqrt(A² + B²)/L and cos(ha) = C/L.
+      // Now x3 = x2 cos(ha) - z2 sin(ha), y3 = y2 and
+      // z3 = x2 sin(ha) + z2 cos(ha), which should be zero for each endpoint.
       sin_ha = xy_magnitude;
       cos_ha = c;
     } else {
@@ -837,6 +855,8 @@ impl Plane {
     };
     // Advance from the start angle by each fraction of that span. Undo the
     // two rotations and the translation before projecting onto the planet.
+    // Negate the sines for -ha and -ra, keeping both cosines. First undo XZ,
+    // then XY. Subtract D*(A, B, C) to restore the original origin.
     let mut return_values = Vec::with_capacity(proportions.len());
     for proportion in proportions {
       let new_angle = start_angle + proportion * delta;
@@ -996,6 +1016,7 @@ impl Plane {
     bounds: &[&M],
     more_bounds: &[&N],
   ) -> Result<Vec<GeoPoint>> {
+    // eprintln!("Looking for intersections of {self} and {q} within bounds");
     // The cross product of the two normals gives the direction v of the
     // intersection line. Its length only sets the scale of the parameter t.
     let line_vector_x = self.y * q.z - self.z * q.y;
@@ -1006,6 +1027,7 @@ impl Plane {
       && line_vector_z.abs() < Vector::MINIMUM_RESOLUTION
     {
       // Parallel normals give no unique line.
+      // eprintln!("Parallel planes have no unique intersection");
 
       return Ok(Vec::new());
     }
@@ -1031,6 +1053,7 @@ impl Plane {
     let (x0, y0, z0) = if denom_yz.abs() >= denom_xz.abs() && denom_yz.abs() >= denom_xy.abs() {
       // Set x0 = 0 and solve for y0 and z0.
       if denom_yz.abs() < Vector::MINIMUM_RESOLUTION_SQUARED {
+        // eprintln!("YZ determinant too small for an intersection");
         return Ok(Vec::new());
       }
       let denom = 1.0 / denom_yz;
@@ -1042,6 +1065,7 @@ impl Plane {
     } else if denom_xz.abs() >= denom_xy.abs() && denom_xz.abs() >= denom_yz.abs() {
       // Set y0 = 0 and solve for x0 and z0.
       if denom_xz.abs() < Vector::MINIMUM_RESOLUTION_SQUARED {
+        // eprintln!("XZ determinant too small for an intersection");
         return Ok(Vec::new());
       }
       let denom = 1.0 / denom_xz;
@@ -1053,6 +1077,7 @@ impl Plane {
     } else {
       // Set z0 = 0 and solve for x0 and y0.
       if denom_xy.abs() < Vector::MINIMUM_RESOLUTION_SQUARED {
+        // eprintln!("XY determinant too small for an intersection");
         return Ok(Vec::new());
       }
       let denom = 1.0 / denom_xy;
@@ -1087,6 +1112,7 @@ impl Plane {
     if b_squared_minus.abs() < Vector::MINIMUM_RESOLUTION_SQUARED {
       let inverse_2a = 1.0 / (2.0 * a);
       // A discriminant within the tolerance of zero gives one tangent point.
+      // eprintln!("One point of intersection");
       let t = -b * inverse_2a;
       // Test the coordinates before allocating the result or constructing a point.
       let point_x = line_vector_x * t + x0;
@@ -1106,6 +1132,7 @@ impl Plane {
     } else if b_squared_minus > 0.0 {
       let inverse_2a = 1.0 / (2.0 * a);
       // Visit the root with the positive square-root term first.
+      // eprintln!("Two points of intersection");
       let sqrt_term = b_squared_minus.sqrt();
       let t1 = (-b + sqrt_term) * inverse_2a;
       let t2 = (-b - sqrt_term) * inverse_2a;
@@ -1162,6 +1189,7 @@ impl Plane {
       }
       Ok(Vec::new())
     } else {
+      // eprintln!("No solutions, so no intersection");
       Ok(Vec::new())
     }
   }
@@ -1330,6 +1358,7 @@ impl Plane {
     q: &Plane,
     bounds: &[&M],
   ) -> Result<()> {
+    // println!("Finding intersection bounds");
     // The cross product of the normals gives the direction v of all four lines.
     // Keep its original scale for the parallelism test and the determinants below.
     let line_vector_x = self.y * q.z - self.z * q.y;
@@ -1340,6 +1369,7 @@ impl Plane {
       && line_vector_z.abs() < Vector::MINIMUM_RESOLUTION
     {
       // Parallel planes give no distinct line to bound.
+      // println!("Parallel planes have no intersection line");
       return Ok(());
     }
 
@@ -1361,7 +1391,9 @@ impl Plane {
     let denom_xy = self.x * q.y - self.y * q.x;
     if denom_yz.abs() >= denom_xz.abs() && denom_yz.abs() >= denom_xy.abs() {
       // Set x0 = 0 and solve for y0 and z0.
+      // println!("Largest component along X");
       if denom_yz.abs() < Vector::MINIMUM_RESOLUTION_SQUARED {
+        // println!("YZ determinant too small for an intersection");
         return Ok(());
       }
       let denom = 1.0 / denom_yz;
@@ -1429,7 +1461,9 @@ impl Plane {
       )?;
     } else if denom_xz.abs() >= denom_xy.abs() && denom_xz.abs() >= denom_yz.abs() {
       // Set y0 = 0 and solve for x0 and z0.
+      // println!("Largest component along Y");
       if denom_xz.abs() < Vector::MINIMUM_RESOLUTION_SQUARED {
+        // println!("XZ determinant too small for an intersection");
         return Ok(());
       }
       let denom = 1.0 / denom_xz;
@@ -1495,7 +1529,9 @@ impl Plane {
       )?;
     } else {
       // Set z0 = 0 and solve for x0 and y0.
+      // println!("Largest component along Z");
       if denom_xy.abs() < Vector::MINIMUM_RESOLUTION_SQUARED {
+        // println!("XY determinant too small for an intersection");
         return Ok(());
       }
       let denom = 1.0 / denom_xy;
@@ -1599,6 +1635,7 @@ impl Plane {
     if b_squared_minus.abs() < Vector::MINIMUM_RESOLUTION_SQUARED {
       let inverse2_a = 1.0 / (2.0 * a);
       // A discriminant close to zero gives a single point of tangency.
+      // eprintln!("One point of intersection");
       let t = -b * inverse2_a;
       // Check the coordinates before constructing the point.
       let point_x = line_vector_x * t + x0;
@@ -1613,6 +1650,7 @@ impl Plane {
     } else if b_squared_minus > 0.0 {
       let inverse2_a = 1.0 / (2.0 * a);
       // Visit the positive square-root branch first.
+      // eprintln!("Two points of intersection");
       let sqrt_term = b_squared_minus.sqrt();
       let t1 = (-b + sqrt_term) * inverse2_a;
       let t2 = (-b - sqrt_term) * inverse2_a;
@@ -1652,6 +1690,12 @@ impl Plane {
     }
     Ok(())
   }
+
+  // A diagnostic for an intersection point before introducing any offsets
+  // checks that it satisfies both plane equations and the surface equation.
+  // debug_assert!(self.evaluate_is_zero(point), "{point} missed {self}");
+  // debug_assert!(q.evaluate_is_zero(point), "{point} missed {q}");
+  // debug_assert!(planet_model.point_on_surface(point), "{point} missed the ellipsoid");
 
   /// Extends `bounds_info` with Cartesian extrema where this plane and `p` meet
   /// the surface of `planet_model`.
@@ -1697,11 +1741,13 @@ impl Plane {
 
     // An accepted point can extend the bounds along all three axes.
     if !bounds_info.is_smallest_min_z(planet_model) || !bounds_info.is_largest_max_z(planet_model) {
+      // eprintln!("Computing Z bounds");
       // Reflection across the vertical plane B x - A y = 0 preserves both
       // surfaces. For a nonhorizontal section its highest and lowest points
       // lie in that plane.
       if plane_a.abs() >= Vector::MINIMUM_RESOLUTION || plane_b.abs() >= Vector::MINIMUM_RESOLUTION
       {
+        // eprintln!("Nonhorizontal section");
         // Intersect the two planes with the ellipsoid, keeping at most two points.
         let normalized_z_plane = expect_invariant!(
           Self::construct_normalized_z_plane(plane_a, plane_b),
@@ -1714,10 +1760,13 @@ impl Plane {
           Self::NO_BOUNDS,
         )?;
         for point in &points {
+          // eprintln!("Point {point} gives residuals {} and {}",
+          //     self.evaluate(point), normalized_z_plane.evaluate(point));
           debug_assert!(planet_model.point_on_surface(point));
           Self::add_point(bounds_info, bounds, point)?;
         }
       } else {
+        // eprintln!("Plane perpendicular to Z");
         // A horizontal circle has constant Z. Take the first point at y = 0,
         // trying x = 0 only if the first intersection is empty. This step
         // records only Z and does not apply the membership constraints.
@@ -1758,6 +1807,11 @@ impl Plane {
     let r = 2.0 * self.d * k;
     let r_squared = r * r;
 
+    // For both X and Y extrema, the reconstructed points can miss either
+    // equation by more than the tolerance. Leave these diagnostic checks
+    // disabled for each root, including the linear case.
+    // debug_assert!(planet_model.point_on_surface(&point), "{point} missed {planet_model}");
+    // debug_assert!(self.evaluate_is_zero(&point), "Residual = {}", self.evaluate(&point));
     if !bounds_info.is_smallest_min_x(planet_model) || !bounds_info.is_largest_max_x(planet_model) {
       // For the X extrema, maximize or minimize f = x subject to
       //   g = A x + B y + C z + D = 0
@@ -1767,12 +1821,14 @@ impl Plane {
       // For nonzero m, solve for the coordinates to obtain
       //   2m (x, y, z) = ((1 - l A) R^2, -l B R^2, -l C S^2).
       // Substitution into g = 0 gives l T = A R^2 + 2m D, hence l = r m + q.
+      // In detail, 2m g = A R² - l ((A² + B²) R² + C² S²) + 2m D = 0.
 
       // For X, q = A R^2 k. The Y calculation below uses B in place of A.
       let q = plane_a * ab_squared * k;
       let q_squared = q * q;
 
       // Multiplying h = 0 by 4m^2 gives R^2 - 2 A R^2 l + T l^2 - 4m^2 = 0.
+      // Indeed, (1 - l A)² R² + l² B² R² + l² C² S² = 4m².
       // Substitute l = r m + q and collect powers of m in a m^2 + b m + c = 0.
       //   a = T r^2 - 4
       //   b = 2 T r q - 2 A R^2 r
@@ -1872,12 +1928,14 @@ impl Plane {
       // For nonzero m this gives
       //   2m (x, y, z) = (-l A R^2, (1 - l B) R^2, -l C S^2).
       // The plane equation gives l T = B R^2 + 2m D, so l = r m + q.
+      // Here 2m g = B R² - l ((A² + B²) R² + C² S²) + 2m D = 0.
 
       // Use B in place of A in q. The values of T, k and r are unchanged.
       let q = plane_b * ab_squared * k;
       let q_squared = q * q;
 
       // The ellipsoid equation becomes R^2 - 2 B R^2 l + T l^2 - 4m^2 = 0.
+      // Before expansion this is l² A² R² + (1 - l B)² R² + l² C² S² = 4m².
       // Substitution gives a m^2 + b m + c = 0 with
       //   a = T r^2 - 4
       //   b = 2 T r q - 2 B R^2 r
@@ -2008,6 +2066,7 @@ impl Plane {
     // On this ellipsoid latitude increases with Z. Look for both extrema
     // as long as either latitude limit can still change.
     if !bounds_info.check_no_top_latitude_bound() || !bounds_info.check_no_bottom_latitude_bound() {
+      // eprintln!("Computing latitude limits for {self}");
       // For a nonhorizontal section the vertical plane B x - A y = 0 contains
       // both latitude extrema. Its intersection with the section gives at most
       // two candidates before filtering.
@@ -2052,8 +2111,11 @@ impl Plane {
       }
     }
 
+    // eprintln!("Finished latitude bounds");
     // An earlier update may already have removed the longitude limit.
     if !bounds_info.check_no_longitude_bound() {
+      // eprintln!("Computing longitude limits for {self}");
+      // println!("A={plane_a} B={plane_b} C={plane_c} D={}", self.d);
       // Longitude is the polar angle of the projection onto the XY plane.
 
       let a;
@@ -2061,6 +2123,7 @@ impl Plane {
       let c;
 
       if plane_c.abs() < Vector::MINIMUM_RESOLUTION {
+        // println!("The projected ellipse has zero width");
         // Treat the section as vertical. It projects to a segment of
         // A x + B y + D = 0. When D is also negligible the line passes through
         // the origin, so this step adds no longitude candidates.
@@ -2135,6 +2198,7 @@ impl Plane {
           }
         }
       } else {
+        // eprintln!("General longitude bounds");
         // For nonzero C, project the section by eliminating z = (-A x - B y - D)/C.
         // Substituting into the ellipsoid equation and multiplying by C^2 gives
         //   C^2 (x^2 + y^2)/R^2 + (A x + B y + D)^2/S^2 = C^2.
@@ -2143,6 +2207,8 @@ impl Plane {
         //   Q(x, y) = E x^2 + F y^2 + G x y + H x + I y + J = 0.
         // The angle of (x, y) gives the longitude. Recover z from the plane for
         // the membership checks. These coordinates need not have unit length.
+        // In particular, E = C²/R² + A²/S², F = C²/R² + B²/S² and G = 2AB/S².
+        // The remaining terms are H = 2AD/S², I = 2BD/S² and J = D²/S² - C².
         let e = plane_a * plane_a * planet_model.inverse_z_scaling_squared
           + plane_c * plane_c * planet_model.inverse_xy_scaling_squared;
         let f = plane_b * plane_b * planet_model.inverse_z_scaling_squared
@@ -2151,10 +2217,14 @@ impl Plane {
         let h = 2.0 * plane_a * self.d * planet_model.inverse_z_scaling_squared;
         let i = 2.0 * plane_b * self.d * planet_model.inverse_z_scaling_squared;
         let j = self.d * self.d * planet_model.inverse_z_scaling_squared - plane_c * plane_c;
+        // eprintln!("E={e} F={f} G={g} H={h} I={i} J={j}");
 
         // Q(0, 0) = J. Only seek tangents from the origin when it is outside
         // the projected ellipse and J reaches MINIMUM_RESOLUTION.
         if j.abs() >= Vector::MINIMUM_RESOLUTION && j > 0.0 {
+          // Differentiate Q = 0 along the projected curve.
+          //   (2 E x + G y + H) dx + (2 F y + G x + I) dy = 0.
+          // Where defined, the tangent slope dy/dx must equal y/x.
           // At a longitude extremum the radius vector (x, y) is tangent to the
           // ellipse, so it is perpendicular to the gradient of Q. This also covers
           // vertical tangents without dividing by a slope.
@@ -2166,6 +2236,7 @@ impl Plane {
           // Eliminate the coordinate with the larger absolute linear coefficient.
 
           if h.abs() > i.abs() {
+            // eprintln!("Solving the quadratic in y");
             // Substitute x = (-2 J - I y)/H and multiply by H^2 to get
             //   E (2 J + I y)^2 + F H^2 y^2 - G H (2 J + I y) y - J H^2 = 0.
             // Collect powers of y to solve a y^2 + b y + c = 0.
@@ -2175,17 +2246,20 @@ impl Plane {
             c = 4.0 * e * j * j - j * h * h;
 
             let sqrt_clause = b * b - 4.0 * a * c;
+            // println!("a={a} b={b} c={c} discriminant={sqrt_clause}");
 
             // Use MINIMUM_RESOLUTION_CUBED for the tangent discriminant.
             // Recover x from the line through the two tangent points and z from
             // the original plane.
             if sqrt_clause.abs() < Vector::MINIMUM_RESOLUTION_CUBED {
+              // eprintln!("One solution");
               let y0 = -b / (2.0 * a);
               let x0 = (-2.0 * j - i * y0) / h;
               let z0 = (-plane_a * x0 - plane_b * y0 - self.d) / plane_c;
 
               Self::add_point(bounds_info, bounds, &GeoPoint::from_xyz(x0, y0, z0))?;
             } else if sqrt_clause > 0.0 {
+              // eprintln!("Two solutions");
               let sqrt_result = sqrt_clause.sqrt();
               let denom = 1.0 / (2.0 * a);
               let h_denom = 1.0 / h;
@@ -2202,6 +2276,7 @@ impl Plane {
               Self::add_point(bounds_info, bounds, &GeoPoint::from_xyz(x0b, y0b, z0b))?;
             }
           } else {
+            // eprintln!("Solving the quadratic in x");
             // Substitute y = (-2 J - H x)/I and multiply by I^2 to get
             //   E I^2 x^2 + F (2 J + H x)^2 - G I (2 J + H x) x - J I^2 = 0.
             // Collect powers of x to solve a x^2 + b x + c = 0.
@@ -2211,13 +2286,17 @@ impl Plane {
             c = 4.0 * f * j * j - j * i * i;
 
             let sqrt_clause = b * b - 4.0 * a * c;
+            // println!("a={a} b={b} c={c} discriminant={sqrt_clause}");
             // Use the same cubed tolerance, this time recovering y before z.
             if sqrt_clause.abs() < Vector::MINIMUM_RESOLUTION_CUBED {
+              // eprintln!("One solution with discriminant {sqrt_clause}");
               let x0 = -b / (2.0 * a);
               let y0 = (-2.0 * j - h * x0) / i;
               let z0 = (-plane_a * x0 - plane_b * y0 - self.d) / plane_c;
+              // The tangent point must satisfy 2 E x² + 2 F y² + 2 G xy + H x + I y = 0.
               Self::add_point(bounds_info, bounds, &GeoPoint::from_xyz(x0, y0, z0))?;
             } else if sqrt_clause > 0.0 {
+              // eprintln!("Two solutions");
               let sqrt_result = sqrt_clause.sqrt();
               let denom = 1.0 / (2.0 * a);
               let i_denom = 1.0 / i;
@@ -2284,6 +2363,7 @@ impl Plane {
     bounds: &[&M],
     more_bounds: &[&N],
   ) -> Result<bool> {
+    // eprintln!("Does {self} intersect {q}?");
     // Coincident planes have no unique intersection line. Test the boundary
     // samples of each section against both sets of constraints instead.
     if self.is_numerically_identical(q) {
@@ -2437,6 +2517,7 @@ impl Plane {
       }
       Ok(true)
     } else {
+      // eprintln!("No solutions, so no intersection");
       Ok(false)
     }
   }
@@ -2462,6 +2543,7 @@ impl Plane {
     bounds: &[&M],
     more_bounds: &[&N],
   ) -> Result<bool> {
+    // eprintln!("Does {self} cross {q}?");
     // Coincident planes have no unique intersection line. Test the boundary
     // samples of each section against both sets of constraints instead.
     if self.is_numerically_identical(q) {
@@ -2599,6 +2681,7 @@ impl Plane {
       }
       Ok(true)
     } else {
+      // eprintln!("No solutions, so no crossing");
       Ok(false)
     }
   }
@@ -2615,6 +2698,7 @@ impl Plane {
     let cross1 = self.y * p.z - self.z * p.y;
     let cross2 = self.z * p.x - self.x * p.z;
     let cross3 = self.x * p.y - self.y * p.x;
+    // println!("Squared cross product = {}", cross1*cross1 + cross2*cross2 + cross3*cross3);
     if cross1 * cross1 + cross2 * cross2 + cross3 * cross3 >= 5.0 * Vector::MINIMUM_RESOLUTION {
       return false;
     }
@@ -2635,10 +2719,14 @@ impl Plane {
     let cross1 = self.y * p.z - self.z * p.y;
     let cross2 = self.z * p.x - self.x * p.z;
     let cross3 = self.x * p.y - self.y * p.x;
+    // println!("Squared cross product = {}", cross1*cross1 + cross2*cross2 + cross3*cross3);
     if cross1 * cross1 + cross2 * cross2 + cross3 * cross3 >= Vector::MINIMUM_RESOLUTION_SQUARED {
       return false;
     }
 
+    // The old test checked each component separately, rejecting the pair if
+    // any of |cross1|, |cross2| or |cross3| reached MINIMUM_RESOLUTION.
+    // A vector can pass all three checks while its total length exceeds the limit.
     // Project the origin onto p. The resulting point -D n / (n · n) lies on p
     // even when its normal n has not been normalized. Test it against this plane.
     let denom = 1.0 / (p.x * p.x + p.y * p.y + p.z * p.z);
@@ -2679,6 +2767,8 @@ impl Plane {
     if !self.evaluate_is_zero(start_point) {
       return Err(LuceneError::illegal_argument("Start point is not on plane"));
     }
+    // Disabled because rounding alone can exceed the squared tolerance.
+    // debug_assert!((self.dot_product(self) - 1.0).abs() < Vector::MINIMUM_RESOLUTION_SQUARED);
     // Rotate in XY until the plane contains the Y axis, then in XZ until
     // it coincides with the XY plane. The normal is assumed to have unit
     // length. Even after normalization, rounding can make a check of the
@@ -2698,6 +2788,7 @@ impl Plane {
         < Vector::MINIMUM_RESOLUTION
     );
 
+    // Rotation through T maps (x, y) to (x cos T - y sin T, x sin T + y cos T).
     // Rotate the starting point by the negative azimuth. Reversing the
     // angle negates its sine and leaves its cosine unchanged.
     let x0 = start_point.x;
@@ -2712,6 +2803,8 @@ impl Plane {
     let z2 = x1 * sin_plane_altitude + z1 * cos_plane_altitude;
     debug_assert!(z2.abs() < Vector::MINIMUM_RESOLUTION);
     // Use the start angle as the reference for both directions along the arc.
+    // Measuring angles relative to the start has the same effect as a final
+    // XY rotation placing that point on the positive X axis.
     let start_angle = libm::atan2(y2, x2);
     let point1_angle = start_angle + arc_distance_value;
     let point2_angle = start_angle - arc_distance_value;

@@ -170,6 +170,7 @@ fn test_arbitrary_fields() -> Result<()> {
           let mut dp_enum = terms_enum.postings_with_flags(Some(dp_enum), ALL as i32)?;
           assert_ne!(NO_MORE_DOCS, dp_enum.next_doc()?);
           assert_eq!(1, dp_enum.freq()?);
+          // TODO: Check term-vector offsets too.
           assert_eq!(0, dp_enum.next_position()?);
 
           assert!(terms_enum.next()?.is_none());

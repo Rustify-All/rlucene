@@ -28,6 +28,8 @@ use crate::spatial3d::geom::planet_model::PlanetModel;
 /// origin in the direction of `u`. For a plane with a unit normal, the
 /// projection must satisfy every bound. Neither calculation uses the planet
 /// model. Reverse mapping is unsupported.
+///
+/// This API is experimental.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NormalDistance;
 

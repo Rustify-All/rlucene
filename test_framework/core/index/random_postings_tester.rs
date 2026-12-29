@@ -118,7 +118,7 @@ pub enum Option_ {
 }
 
 pub struct ThreadState<P> {
-  // Only used with REUSE option:
+  // Keep the current iterator here so the next term can take it when reuse is enabled.
   pub reuse_postings_enum: Option<P>,
 }
 
@@ -132,6 +132,7 @@ impl<P> Default for ThreadState<P> {
 
 /// Helper struct extracted from `BasePostingsFormatTestCase` to exercise a postings format.
 pub struct RandomPostingsTester {
+  // Keep the seed and ordinal needed to regenerate each field's postings.
   fields: HashMap<String, BTreeMap<BytesRef<Vec<u8>>, SeedAndOrd>>,
   field_infos: Arc<FieldInfos>,
   current_field_infos: Option<Arc<FieldInfos>>,
@@ -199,6 +200,7 @@ impl RandomPostingsTester {
       while postings.len() < num_terms {
         let term_upto = postings.len();
         let mut term = loop {
+          // Use simple strings so the reference order agrees with the term dictionary's byte order.
           let term = TestUtil::random_simple_string(&mut random);
           if !seen_terms.contains(&term) {
             break term;
@@ -207,18 +209,23 @@ impl RandomPostingsTester {
         seen_terms.insert(term.clone());
 
         if is_night_mode() && term_upto == 0 && field_upto == 0 {
+          // Reserve one high-frequency term for nightly runs.
           term = format!("big_{term}");
         } else if term_upto == 1 && field_upto == 0 {
+          // Generate one medium-frequency term.
           term = format!("medium_{term}");
         } else if random.random_bool(0.5) {
+          // Generate low-frequency postings.
           term = format!("low_{term}");
         } else {
+          // Keep the rarest postings lists short even when scaling up the test.
           term = format!("verylow_{term}");
         }
 
         let term_seed = random.next_u64();
         postings.insert(BytesRef::from(term.clone()), SeedAndOrd::new(term_seed));
 
+        // Enumerate the entire generated list just to find its highest document ID.
         let mut docs_enum = get_seed_postings(&term, term_seed, IndexOptions::Docs, true);
         let mut last_doc = 0;
         let mut doc_count = 0i64;
@@ -235,6 +242,7 @@ impl RandomPostingsTester {
         total_payload_bytes += doc_count * docs_enum.payload_size as i64;
       }
 
+      // Assign ordinals in sorted term order.
       let mut ord = 0i64;
       #[allow(clippy::explicit_counter_loop)]
       for ent in postings.values_mut() {
@@ -246,6 +254,7 @@ impl RandomPostingsTester {
     }
 
     let field_infos = Arc::new(FieldInfos::new(field_info_array)?);
+    // Convert the largest document ID to a count.
     max_doc += 1;
 
     let mut all_terms = Vec::new();
@@ -271,6 +280,7 @@ impl RandomPostingsTester {
     })
   }
 
+  // Treat the requested index options as a ceiling. Individual fields may store less.
   pub fn build_index<C, D>(
     &mut self,
     codec: &C,
@@ -315,11 +325,14 @@ impl RandomPostingsTester {
     let mut random = random_from_seed(self.random);
     let mut new_field_info_array: Vec<Arc<FieldInfo>> = Vec::with_capacity(self.fields.len());
     for (field_upto, old_field_info) in self.field_infos.iter().enumerate() {
+      // Randomize the detail stored for this field unless testing the maximum.
       let index_options = if always_test_max {
         values[max_index_option]
       } else {
         values[TestUtil::next_usize(&mut random, 1, max_index_option)]
       };
+      // Only fields with positions can carry payloads.
+      // The caller must also enable them with allow_payloads.
       let do_payloads = index_options >= IndexOptions::DocsAndFreqsAndPositions && allow_payloads;
 
       new_field_info_array.push(Arc::new(FieldInfo::new(
@@ -347,6 +360,7 @@ impl RandomPostingsTester {
     let new_field_infos = Arc::new(FieldInfos::new(new_field_info_array)?);
     self.current_field_infos = Some(Arc::clone(&new_field_infos));
 
+    // Estimate the flushed size at one quarter of the in-memory size.
     let bytes = self.total_postings * 8 + self.total_payload_bytes;
     let io_context = IOContext::with_flush(FlushInfo::new(self.max_doc, bytes))?;
     let write_state = SegmentWriteState::new(
@@ -403,6 +417,7 @@ impl RandomPostingsTester {
     field: &str,
     term: &BytesRef<Vec<u8>>,
     terms_enum: &mut TE,
+    // Limit the features to verify even if the index contains more detail.
     max_test_options: IndexOptions,
     max_index_options: IndexOptions,
     options: &std::collections::HashSet<Option_>,
@@ -419,11 +434,13 @@ impl RandomPostingsTester {
       println!("  verifyEnum: options={options:?} maxTestOptions={max_test_options:?}");
     }
 
+    // Check that the seek actually positioned the iterator on the requested term.
     assert_eq!(term.as_byte_slice(), terms_enum.term()?.as_bytes());
 
     let field_infos = self.current_field_infos.as_ref().unwrap();
     let field_info = field_infos.field_info_by_name(field)?.unwrap();
 
+    // A live-docs filter could remove every document for this term.
     let mut expected = get_seed_postings(
       &term.utf8_to_string()?,
       self
@@ -467,6 +484,7 @@ impl RandomPostingsTester {
       };
 
     let postings_enum = if !do_check_positions {
+      // Occasionally request positions even when the test will only read documents.
       if allow_positions && random.random_range(0..10) == 7 {
         let mut flags = POSITIONS as i32;
         if always_test_max || random.random_bool(0.5) {
@@ -521,6 +539,7 @@ impl RandomPostingsTester {
 
     assert_eq!(-1, postings_enum.doc_id());
 
+    // Sometimes stop early to exercise reuse of a partially consumed iterator.
     let stop_at = if !always_test_max
       && options.contains(&Option_::PartialDocConsume)
       && expected.doc_freq > 1
@@ -553,6 +572,7 @@ impl RandomPostingsTester {
     };
     let skip_inc = expected.doc_freq / num_skips;
     let skip_doc_inc = self.max_doc / num_skips;
+    // Occasionally use skips for the entire traversal.
     let do_all_skipping = options.contains(&Option_::Skipping) && random.random_range(0..7) == 1;
 
     let freq_ask_chance: f64 = if always_test_max {
@@ -596,6 +616,7 @@ impl RandomPostingsTester {
             postings_enum.next_doc()?,
             "DocsEnum should have ended but didn't"
           );
+          // Check the iterator's stored document ID as well as the return value of next_doc.
           assert_eq!(
             NO_MORE_DOCS,
             postings_enum.doc_id(),
@@ -610,6 +631,7 @@ impl RandomPostingsTester {
       {
         let mut target_doc_id = -1;
         if expected.upto < stop_at && random.random_bool(0.5) {
+          // Skip to a document known to exist in the generated list.
           let skip_count = TestUtil::next_int(random, 1, skip_inc);
           for _ in 0..skip_count {
             if expected.next_doc()? == NO_MORE_DOCS {
@@ -617,6 +639,7 @@ impl RandomPostingsTester {
             }
           }
         } else {
+          // Try an arbitrary target that may fall in a gap.
           let skip_doc_ids = TestUtil::next_int(random, 1, skip_doc_inc);
           if skip_doc_ids > 0 {
             target_doc_id = expected.doc_id() + skip_doc_ids;
@@ -747,6 +770,7 @@ impl RandomPostingsTester {
                     );
                   }
 
+                  // Save an independent copy before the next payload access can reuse the buffer.
                   let payload_copy = payload.as_bytes().to_vec();
                   assert_eq!(
                     payload_copy,
@@ -812,6 +836,7 @@ impl RandomPostingsTester {
         }
       };
 
+      // First verify impacts and the upper document bounds for their blocks.
       let mut max = -1;
       let mut impacts_copy: Option<Vec<Impact>> = None;
       let flags = if do_check_positions {
@@ -876,6 +901,7 @@ impl RandomPostingsTester {
         );
       }
 
+      // Start over to exercise advancing through those blocks.
       impacts_enum = terms_enum.impacts(flags)?;
       postings = terms_enum.postings_with_flags(Some(postings), flags)?;
 
@@ -1137,6 +1163,7 @@ impl Terms for SeedTerms {
   }
 }
 
+/// A fixed seed always reproduces the same sequence of random postings.
 pub struct SeedPostings {
   // Used only to generate docIDs; this way if you pull w/
   // or w/o positions you get the same doc ID sequence:
@@ -1174,8 +1201,10 @@ impl SeedPostings {
     let doc_random_seed = random.next_u64();
     let doc_random = random_from_seed(doc_random_seed);
     let doc_freq = TestUtil::next_int(&mut random, min_doc_freq, max_doc_freq);
+    // TODO: Vary the maximum gap inversely with document frequency.
     let max_doc_spacing = TestUtil::next_int(&mut random, 1, 100);
 
+    // Allow larger payloads one time in ten.
     let payload_size = if random.random_range(0..10) == 7 {
       1 + random.random_range(0..3)
     } else {
@@ -1219,15 +1248,18 @@ impl SeedPostings {
       self.doc_id = 0;
     }
 
+    // Consume skipped positions to keep the random sequence reproducible.
     while self.pos_upto < self.freq {
       self.next_position()?;
     }
 
     if self.upto < self.doc_freq {
+      // Sometimes leave the first document ID at zero.
       if self.upto == 0 && self.doc_random.random_bool(0.5) {
       } else if self.max_doc_spacing == 1 {
         self.doc_id += 1;
       } else {
+        // TODO: Occasionally generate a much larger gap.
         self.doc_id += TestUtil::next_int(&mut self.doc_random, 1, self.max_doc_spacing);
       }
 
@@ -1288,6 +1320,7 @@ impl PostingsEnum for SeedPostings {
 
     assert!(self.pos_upto < self.freq);
 
+    // Sometimes leave the first position at zero.
     if self.pos_upto == 0 && self.random.random_bool(0.5) {
     } else if self.pos_spacing == 1 {
       self.pos += 1;
@@ -1744,6 +1777,7 @@ impl RandomPostingsTester {
     F: Fields + Sync,
   {
     let mut thread_state = ThreadState::default();
+    // Select terms across fields and keep states for later seeks.
     let mut term_states: Vec<TermStateEnum> = Vec::new();
     let mut term_state_terms: Vec<&FieldAndTerm> = Vec::new();
     let mut supports_ords = true;
@@ -1757,6 +1791,7 @@ impl RandomPostingsTester {
       let use_term_ord = supports_ords && !use_term_state && random.random_range(0..5) == 1;
 
       let (field_and_term, term_state) = if !use_term_state {
+        // Choose a fresh field and term.
         let field_and_term = all_terms[upto];
         upto += 1;
         if cfg!(feature = "test_log_verbose") {
@@ -1777,6 +1812,7 @@ impl RandomPostingsTester {
         }
         (field_and_term, None)
       } else {
+        // Revisit a term by restoring its saved state.
         let idx = random.random_range(0..term_states.len());
         let field_and_term = term_state_terms[idx];
         if cfg!(feature = "test_log_verbose") {
@@ -1797,6 +1833,7 @@ impl RandomPostingsTester {
       if let Some(term_state) = term_state {
         terms_enum.seek_exact_with_state(&field_and_term.term, &term_state)?;
       } else if use_term_ord {
+        // Try an ordinal seek when supported.
         match terms_enum.seek_exact_with_ord(field_and_term.ord) {
           Ok(()) => {},
           Err(error) if matches!(error.kind(), LuceneErrorKind::UnsupportedOperation(_)) => {
@@ -1809,6 +1846,7 @@ impl RandomPostingsTester {
         assert!(terms_enum.seek_exact(&field_and_term.term)?);
       }
 
+      // Verify the resulting position independently of the seek method.
       assert_eq!(
         field_and_term.term.as_byte_slice(),
         terms_enum.term()?.as_bytes()
@@ -1828,12 +1866,14 @@ impl RandomPostingsTester {
       };
 
       if term_ord != -1 {
+        // Check the ordinal when the postings format supports it.
         assert_eq!(field_and_term.ord, term_ord);
       }
 
       let mut saved_term_state = false;
       if options.contains(&Option_::TermState) && !use_term_state && random.random_range(0..5) == 1
       {
+        // Save the state before requesting postings.
         term_states.push(terms_enum.term_state()?);
         term_state_terms.push(field_and_term);
         saved_term_state = true;
@@ -1851,6 +1891,7 @@ impl RandomPostingsTester {
         always_test_max,
       )?;
 
+      // Also exercise capturing the state after retrieving postings.
       if options.contains(&Option_::TermState)
         && !use_term_state
         && !saved_term_state
@@ -1860,6 +1901,7 @@ impl RandomPostingsTester {
         term_state_terms.push(field_and_term);
       }
 
+      // Sometimes request another postings iterator without moving off the term.
       if always_test_max || random.random_range(0..10) == 7 {
         if cfg!(feature = "test_log_verbose") {
           println!("TEST: try enum again on same term");
@@ -1878,6 +1920,7 @@ impl RandomPostingsTester {
       }
     }
 
+    // Exercise automaton intersection on each field.
     for field in self.fields.keys() {
       loop {
         let automaton = AutomatonTestUtil::random_automaton(random)?;
@@ -1890,6 +1933,7 @@ impl RandomPostingsTester {
           Cow::Owned(automaton) => automaton,
         };
         let mut ca = CompiledAutomaton::new(automaton.clone(), false, true)?;
+        // Retry until the automaton requires the format's intersection code instead of a shortcut.
         if ca.type_ != AutomatonType::Normal {
           continue;
         }
@@ -1906,6 +1950,7 @@ impl RandomPostingsTester {
             start_term = Some(BytesRef::from_string(&s));
             break;
           }
+          // Exclude the empty string as a starting term.
           if start_term.is_none() {
             continue;
           }
@@ -1923,6 +1968,7 @@ impl RandomPostingsTester {
             None => break,
           };
           if let Some(ref start_term) = start_term {
+            // The starting term is exclusive.
             assert!(start_term < &term);
           }
           intersected_terms.insert(BytesRef::deep_copy_of(&term)?);
@@ -1975,11 +2021,13 @@ impl RandomPostingsTester {
     while iterator.has_next()? {
       let _ = iterator.next()?;
     }
+    // Exhaustion must be stable across repeated calls.
     assert!(!iterator.has_next()?);
     assert!(iterator.next()?.is_none());
     Ok(())
   }
 
+  /// Indexes every field and term with the requested index options and checks the full result with those options.
   pub fn test_full<C, R>(
     &mut self,
     random: &mut R,
@@ -1996,6 +2044,7 @@ impl RandomPostingsTester {
       Send + Sync,
   {
     let dir = new_fs_directory(random, path)?;
+    // TODO: Exercise concurrent index construction as well as concurrent reads.
     let fields_producer = Arc::new(self.build_index(
       codec,
       Arc::clone(&dir),
@@ -2019,6 +2068,7 @@ impl RandomPostingsTester {
     for index_option in all_index_options.iter().take(max_index_option + 1).copied() {
       let mut opts = HashSet::new();
       opts.extend(all_options.iter().copied());
+      // If payloads were indexed, also verify traversal without reading them.
       self.test_terms(
         random,
         &fields_producer,

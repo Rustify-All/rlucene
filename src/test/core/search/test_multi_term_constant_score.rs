@@ -52,6 +52,7 @@ use std::sync::{Arc, LazyLock};
 #[allow(dead_code)] // for quick search
 pub struct TestMultiTermConstantScore;
 
+/// Tolerance for comparing floating-point scores.
 const SCORE_COMP_THRESH: f32 = 1e-6f32;
 const T: bool = true;
 const F: bool = false;
@@ -161,6 +162,7 @@ where
   writer.close(random)?;
   Ok((small, reader))
 }
+/// Shorthand for a term range query with the specified rewrite method.
 fn csrq<T>(
   f: &str,
   l: Option<&str>,
@@ -175,6 +177,7 @@ where
   Ok(TermRangeQuery::new_string_range_with_rewrite(f, l, h, il, ih, method)?.into_query())
 }
 
+/// Shorthand for a prefix query with the specified rewrite method.
 fn cspq<T>(prefix: Term, method: T) -> Result<Query>
 where
   T: Into<RewriteMethodEnum>,
@@ -182,6 +185,7 @@ where
   Ok(PrefixQuery::with_rewrite(prefix, method)?.into_query())
 }
 
+/// Shorthand for a wildcard query with the specified rewrite method.
 fn cswcq<T>(wild: Term, method: T) -> Result<Query>
 where
   T: Into<RewriteMethodEnum>,
@@ -223,6 +227,8 @@ fn test_basics() -> Result<()> {
 
 #[test]
 fn test_equal_scores() -> Result<()> {
+  // In this fixture documents match different numbers of terms in the range. Their constant
+  // scores must agree.
   let search = &*CONTEXT;
 
   let mut result = search
@@ -290,10 +296,13 @@ fn test_equal_scores() -> Result<()> {
 
 #[test]
 fn test_equal_scores_when_no_hits() -> Result<()> {
+  // LUCENE-5245. Empty expansions must leave the matching clause's score unchanged across rewrite
+  // methods.
   let search = &*CONTEXT;
   let dummy_term = TermQuery::new(Term::from_text("data", "1"));
 
   let mut bq = BooleanQueryBuilder::new();
+  // Only the term matches a document. The range contributes no hits.
   bq.add(dummy_term.clone(), Occur::Should)?;
   bq.add(
     csrq(
@@ -318,6 +327,7 @@ fn test_equal_scores_when_no_hits() -> Result<()> {
   }
 
   bq = BooleanQueryBuilder::new();
+  // Pair the same single hit with another empty range rewrite.
   bq.add(dummy_term.clone(), Occur::Should)?;
   bq.add(
     csrq(
@@ -341,6 +351,7 @@ fn test_equal_scores_when_no_hits() -> Result<()> {
   }
 
   bq = BooleanQueryBuilder::new();
+  // Check the single hit again with the constant-score rewrite for the empty range.
   bq.add(dummy_term, Occur::Should)?;
   bq.add(
     csrq("data", Some("#"), Some("#"), T, T, ConstantScoreRewrite)?,
@@ -361,6 +372,7 @@ fn test_equal_scores_when_no_hits() -> Result<()> {
 
 #[test]
 fn test_boolean_order_un_affected() -> Result<()> {
+  // Establish the order for the narrower range using this test's local index.
   let search = &*CONTEXT;
 
   for rw in constant_score_rewrites() {
@@ -368,6 +380,7 @@ fn test_boolean_order_un_affected() -> Result<()> {
     let expected = search.search(rq.clone(), 1000)?.score_docs;
     let num_hits = expected.len();
 
+    // Adding a required constant-score range containing every hit must preserve that order.
     let mut q = BooleanQueryBuilder::new();
     q.add(rq, Occur::Must)?;
     q.add(
@@ -400,6 +413,7 @@ fn test_range_query_id() -> Result<()> {
   let max_ip = pad(max_id);
   let med_ip = pad(med_id);
 
+  // Use the shared range fixture's index and padded document IDs.
   let num_docs = search.get_index_reader().num_docs()?;
 
   assert_eq!(1 + max_id - min_id, num_docs, "num of docs");
@@ -571,6 +585,7 @@ fn test_range_query_rand() -> Result<()> {
 
   let min_rp = pad(min_r);
   let max_rp = pad(max_r);
+  // Use the shared range fixture for the random-value bounds too.
   let num_docs = search.get_index_reader().num_docs()?;
 
   assert_eq!(1 + max_id - min_id, num_docs, "num of docs");

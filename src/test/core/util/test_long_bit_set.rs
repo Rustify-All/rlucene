@@ -133,9 +133,11 @@ where
       }
     }
 
+    // Compare access to individual bits after the randomized updates.
     do_get(&a, &b);
 
     // Flip range
+    // Choose half-open ranges that can extend all the way to the logical end.
     let from_index = random.random_range(0..(sz / 2 + 1));
     let to_index = from_index + random.random_range(0..(sz - from_index + 1));
     let mut aa = a.clone();
@@ -151,6 +153,7 @@ where
     let mut bb = b.clone();
     bb.clear_range(from_index, to_index);
 
+    // Check the cleared range by scanning for set bits in both directions.
     do_next_set_bit(&aa, &bb);
     do_prev_set_bit(random, &aa, &bb);
 
@@ -162,6 +165,7 @@ where
     let mut bb = b.clone();
     bb.set_range(from_index, to_index);
 
+    // Repeat the scan after setting a range.
     do_next_set_bit(&aa, &bb);
     do_prev_set_bit(random, &aa, &bb);
 
@@ -201,8 +205,8 @@ where
   }
   Ok(())
 }
-// large enough to flush obvious bugs, small enough to run in <.5 sec as
-// part of a larger testsuite.
+// Keep this randomized test small enough for the regular suite while covering both update
+// patterns. Nightly runs use more iterations.
 #[test]
 fn test_small() -> Result<()> {
   let mut random = random();
@@ -246,6 +250,7 @@ fn test_equals() -> Result<()> {
 fn test_hash_code_equals() -> Result<()> {
   let mut random = random();
 
+  // Use a nonempty set so each trial can choose a valid bit to toggle.
   let num_bits = random.random_range(0..2000) + 1;
   let mut b1 = LongBitSet::new(num_bits)?;
   let mut b2 = LongBitSet::new(num_bits)?;
@@ -288,7 +293,7 @@ fn test_negative_num_bits() -> Result<()> {
 }
 #[test]
 fn test_small_bitsets() -> Result<()> {
-  // Make sure size 0-10 bit sets are OK:
+  // Exercise bit sets of size zero through nine.
   for num_bits in 0..10 {
     let mut b1 = LongBitSet::new(num_bits)?;
     let b2 = LongBitSet::new(num_bits)?;
@@ -380,7 +385,9 @@ fn test_ensure_capacity() -> Result<()> {
   let mut bits = LongBitSet::new(5)?;
   bits.set(1);
   bits.set(4);
+  // Grow within the first word.
   LongBitSet::ensure_capacity(&mut bits, 8)?;
+  // Even within one word the clone must be independent of later mutations.
   let mut new_bits = bits.clone();
   assert!(bits.get(1));
   assert!(bits.get(4));
@@ -390,10 +397,12 @@ fn test_ensure_capacity() -> Result<()> {
 
   new_bits.set(1);
   let length = bits.length();
+  // A smaller request can reuse the existing allocation.
   LongBitSet::ensure_capacity(&mut new_bits, length - 2)?;
   assert!(new_bits.get(1));
 
   new_bits.set(1);
+  // This request needs a second word.
   LongBitSet::ensure_capacity(&mut new_bits, 72)?;
   assert!(new_bits.get(1));
   assert!(new_bits.get(4));
@@ -426,6 +435,7 @@ fn test_bits2words() -> Result<()> {
   assert_eq!(LongBitSet::bits2words(128)?, 2);
   assert_eq!(LongBitSet::bits2words(129)?, 3);
 
+  // Exactly 2^31 bits fill whole words. One further bit requires another word.
   let v1 = LongBitSet::bits2words(i32::MAX as usize + 1)?;
   assert_eq!(v1, 1 << (31 - 6));
 
@@ -438,7 +448,8 @@ fn test_bits2words() -> Result<()> {
   let v4 = LongBitSet::bits2words((1 << 32) + 1)?;
   assert_eq!(v4, (1 << (32 - 6)) + 1);
 
-  // Ensure MAX_NUM_BITS doesn't return
+  // The advertised maximum must yield a valid word count. Its exact value depends on the
+  // supported allocation limit.
   let v5 = LongBitSet::bits2words(LongBitSet::MAX_NUM_BITS)?;
   assert!(v5 > 0);
 

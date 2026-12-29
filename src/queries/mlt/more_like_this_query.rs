@@ -108,13 +108,15 @@ impl QueryBase for MoreLikeThisQuery {
     for clause in query.clauses() {
       builder.add_clause(clause.clone())?;
     }
-    // Require at least the configured fraction of selected terms, truncated to an integer.
+    // To require half the selected terms, set the fraction to 0.5. The default
+    // is 0.3, and the minimum match count is truncated to an integer.
     builder.set_minimum_number_should_match(
       (query.clauses().len() as f32 * self.percent_terms_to_match) as i32,
     );
     Ok(Some(builder.build().into()))
   }
 
+  /// Describes the query using the source terms, independently of the field.
   fn to_string(&self, _field: &str) -> Result<String> {
     Ok(format!("like:{}", self.like_terms.join(" ")))
   }

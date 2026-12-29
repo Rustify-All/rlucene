@@ -127,7 +127,7 @@ use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-/// JUnit Test for Highlighter class.
+/// Tests the [`Highlighter`].
 struct TestHighlighter {
   reader: DefaultCRReaderShared,
   dir1: Arc<DirEnum>,
@@ -135,7 +135,7 @@ struct TestHighlighter {
   analyzer: Arc<MockAnalyzer>,
   dir2: Arc<DirEnum>,
   a: MockAnalyzer,
-  field_type: FieldType,
+  field_type: FieldType, // See TestHighlighter::doc.
 }
 
 const FIELD_NAME: &str = "contents";
@@ -154,7 +154,8 @@ const TEXTS: [&str; 9] = [
 ];
 
 impl TestHighlighter {
-  // Convenience method for succinct tests; doesn't represent "best practice"
+  // Convenience method for concise tests. Production code should reuse the document
+  // and term vectors when highlighting multiple fields.
   fn get_any_token_stream(
     &self,
     searcher: &DefaultIndexSearchCRShared,
@@ -407,7 +408,7 @@ fn test_highlighting_index_or_doc_values_query() -> Result<()> {
   test.tear_down_after(result)
 }
 
-// The anonymous Query in testHighlightUnknownQueryAfterRewrite uses identity for equality and hashing.
+// The query in test_highlight_unknown_query_after_rewrite uses identity for equality and hashing.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HighlightUnknownQuery {
   id: Identity,
@@ -436,7 +437,7 @@ impl Accountable for HighlightUnknownQuery {
 impl QueryBase for HighlightUnknownQuery {
   type Weight<IRC: IndexReaderContext + 'static, SIM: Similarity> = QueryWeight<IRC, SIM>;
 
-  // Query.createWeight is unsupported until rewrite returns a primitive query.
+  // QueryBase::create_weight is unsupported until rewrite returns a primitive query.
   fn create_weight<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     self,
     _searcher: &IndexSearcher<IRC, SIM>,
@@ -470,7 +471,7 @@ impl QueryBase for HighlightUnknownQuery {
   }
 
   fn to_string(&self, _field: &str) -> Result<String> {
-    // The Java fixture returns null. QueryBase requires a String.
+    // This fixture has no textual representation. Return an empty String.
     Ok(String::new())
   }
 }
@@ -578,7 +579,7 @@ fn test_highlighting_with_default_field() -> Result<()> {
 }
 
 impl TestHighlighter {
-  /// This method intended for use with `test_highlighting_with_default_field()`
+  /// Intended for use with `test_highlighting_with_default_field`.
   fn highlight_field(&self, query: Query, field_name: &str, text: &str) -> Result<String> {
     let mut token_stream = self
       .analyzer
@@ -634,8 +635,7 @@ fn test_simple_span_highlighter() -> Result<()> {
       }
     }
 
-    // Not sure we can assert anything here - just running to check we dont
-    // throw any exceptions
+    // There is no clear result to assert here. Check that the call succeeds.
     Ok(())
   }));
   test.tear_down_after(result)
@@ -1005,7 +1005,7 @@ fn test_dimensional_range_query() -> Result<()> {
   let mut random = random();
   let test = TestHighlighter::set_up(&mut random)?;
   let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
-    // doesn't currently highlight, but make sure it doesn't cause exception either
+    // This currently produces no highlighting. Check that it still succeeds.
     let query = IntPoint::new_range_query(NUMERIC_FIELD_NAME, 2, 6)?;
     let searcher = new_searcher(&mut random, test.reader.clone())?;
     let hits = searcher.search(query.clone(), 100)?;
@@ -1029,14 +1029,14 @@ fn test_dimensional_range_query() -> Result<()> {
 
       highlighter = highlighter.set_text_fragmenter(SimpleFragmenter::with_fragment_size(40));
 
-      //      String result =
+      // let result =
       highlighter.get_best_fragments_with_separator(
         &mut token_stream,
         &text,
         max_num_fragments_required,
         "...",
       )?;
-      // if (VERBOSE) System.out.println("\t" + result);
+      // if std::env::var("tests.verbose").is_ok_and(|v| v == "true") { println!("\t{result}"); }
     }
     Ok(())
   }));
@@ -1166,7 +1166,7 @@ fn test_simple_span_fragmenter() -> Result<()> {
 
     let _phrase_query = PhraseQuery::from_terms_no_slop(FIELD_NAME, ["been", "shot"])?;
 
-    // Java's doSearching(query) searches the previous rewritten query again.
+    // Search the previously rewritten query again.
     let (searcher, query, hits) = test.do_searching(&mut random, query)?;
 
     let max_num_fragments_required = 2;
@@ -1285,10 +1285,8 @@ fn test_query_scorer_multi_phrase_query_highlighting_with_gap() -> Result<()> {
   let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
     let mut mpqb = MultiPhraseQueryBuilder::new();
 
-    /*
-     * The toString of MultiPhraseQuery doesn't work so well with these
-     * out-of-order additions, but the Query itself seems to match accurately.
-     */
+    // MultiPhraseQuery::to_string handles these out-of-order additions poorly,
+    // although the query itself appears to match accurately.
 
     mpqb.add_terms_with_position([Term::from_text(FIELD_NAME, "wordz")], 2)?;
     mpqb.add_terms_with_position([Term::from_text(FIELD_NAME, "wordx")], 0)?;
@@ -1372,8 +1370,7 @@ fn test_simple_query_term_scorer_highlighter() -> Result<()> {
         println!("\t{result}");
       }
     }
-    // Not sure we can assert anything here - just running to check we dont
-    // throw any exceptions
+    // There is no clear result to assert here. Check that the call succeeds.
     Ok(())
   }));
   test.tear_down_after(result)
@@ -1620,8 +1617,8 @@ fn test_get_range_fragments() -> Result<()> {
     let mut helper = TestHighlightRunner::new();
     helper.start(|runner| {
       test.num_highlights.set(0);
-      // Need to explicitly set the QueryParser property to use TermRangeQuery
-      // rather than RangeFilters
+      // With a parser this requires selecting TermRangeQuery over range filters.
+      // Here we construct the term range query directly.
       let query = TermRangeQuery::with_rewrite(
         FIELD_NAME,
         Some(BytesRef::from("kannedy")),
@@ -1658,9 +1655,9 @@ fn test_constant_score_multi_term_query() -> Result<()> {
     )?
     .into_query();
     let searcher = new_searcher(&mut random, test.reader.clone())?;
-    // can't rewrite ConstantScore if you want to highlight it -
-    // it rewrites to ConstantScoreQuery which cannot be highlighted
-    // query = unReWrittenQuery.rewrite(reader);
+    // Leave the constant-score query unrewritten for highlighting. Rewriting
+    // produces a ConstantScoreQuery that this test cannot highlight.
+    // let query = searcher.rewrite(query)?;
     if std::env::var("tests.verbose").is_ok_and(|value| value == "true") {
       println!("Searching for: {}", query.to_string(FIELD_NAME)?);
     }
@@ -1694,7 +1691,7 @@ fn test_constant_score_multi_term_query() -> Result<()> {
       test.num_highlights.get()
     );
 
-    // try null field
+    // Try passing None for the field.
     let hits = searcher.search(query.clone(), 1000)?;
     test.num_highlights.set(0);
 
@@ -2134,9 +2131,8 @@ fn test_get_best_single_fragment_with_weights() -> Result<()> {
       let position_spans = [PositionSpan::new(14, 14)];
       w_terms[1].add_position_spans(&position_spans);
 
-      let highlighter = runner.get_highlighter_with_terms(&w_terms, &test)?; // new
-      // Highlighter(new
-      // QueryTermScorer(wTerms));
+      let highlighter = runner.get_highlighter_with_terms(&w_terms, &test)?;
+      // The term scorer variant uses Highlighter::new(QueryTermScorer::from_weighted_terms(...)).
       let mut token_stream = test
         .analyzer
         .token_stream_from_text(FIELD_NAME, TEXTS[0].into())?;
@@ -2230,7 +2226,7 @@ fn test_get_simple_highlight() -> Result<()> {
         &mut random,
         TermQuery::new(Term::from_text(FIELD_NAME, "kennedy")),
       )?;
-      // new Highlighter(TestHighlighter.this, new QueryTermScorer(query));
+      // Highlighter::with_formatter(&test, QueryTermScorer::new(query.clone())?)
 
       for score_doc in &hits.score_docs[..hits.total_hits.value()] {
         let doc = searcher.stored_fields()?.document(score_doc.doc)?;
@@ -2274,8 +2270,8 @@ fn test_get_text_fragments() -> Result<()> {
         let text = doc.get(FIELD_NAME)?.expect("stored text");
         let mut token_stream = test.get_any_token_stream(&searcher, FIELD_NAME, doc_id)?;
 
-        let highlighter = runner.get_highlighter(&query, Some(FIELD_NAME), &test)?; // new Highlighter(this, new
-        // QueryTermScorer(query));
+        let highlighter = runner.get_highlighter(&query, Some(FIELD_NAME), &test)?;
+        // Highlighter::with_formatter(&test, QueryTermScorer::new(query.clone())?)
         let mut highlighter =
           highlighter.set_text_fragmenter(SimpleFragmenter::with_fragment_size(20));
         let string_results = highlighter.get_best_fragments(
@@ -2320,11 +2316,11 @@ fn test_max_size_highlight() -> Result<()> {
   let mut random = random();
   let mut test = TestHighlighter::set_up(&mut random)?;
   let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
-    // we disable MockTokenizer checks because we will forcefully limit the
-    // tokenstream and call end() before incrementToken() returns false.
-    // But we first need to clear the re-used tokenstream components that have enableChecks.
-    // FIELD_NAME is the only analyzed field in this fixture. Rust's reuse strategy
-    // requires non-null components, so clear its per-thread map before reuse.
+    // Disable MockTokenizer checks because limiting the stream makes us call
+    // end() before increment_token() returns false. First clear the reusable
+    // components that still have checks enabled.
+    // FIELD_NAME is the only analyzed field in this fixture. Clear the per-thread
+    // map so the reuse strategy cannot return the old components.
     *test.analyzer.stored_value().reuse_strategy()? =
       ReuseStrategyEnum::PerField(PerFieldReuseStrategy::default());
     Arc::get_mut(&mut test.analyzer)
@@ -2338,8 +2334,8 @@ fn test_max_size_highlight() -> Result<()> {
       TermQuery::new(Term::from_text(FIELD_NAME, "meat")),
     )?;
     let mut token_stream = test.analyzer.token_stream_from_text(FIELD_NAME, TEXTS[0].into())?;
-    let mut highlighter = runner.get_highlighter(&query, Some(FIELD_NAME), &test)?; // new Highlighter(this, new
-    // QueryTermScorer(query));
+    let mut highlighter = runner.get_highlighter(&query, Some(FIELD_NAME), &test)?;
+    // Highlighter::with_formatter(&test, QueryTermScorer::new(query.clone())?)
     highlighter.set_max_doc_chars_to_analyze(30);
 
     highlighter.get_best_fragment(&mut token_stream, TEXTS[0])?;
@@ -2364,8 +2360,8 @@ fn test_max_size_highlight_truncates() -> Result<()> {
     helper.start(|runner| {
       let good_word = "goodtoken";
       let stop_words = CharacterRunAutomaton::new(Automata::make_string("stoppedtoken")?)?;
-      // we disable MockTokenizer checks because we will forcefully limit the
-      // tokenstream and call end() before incrementToken() returns false.
+      // Disable MockTokenizer checks because limiting the stream makes us call
+      // end() before increment_token() returns false.
       let mut analyzer = MockAnalyzer::with_filter(&mut random, SIMPLE.clone(), true, stop_words);
       analyzer.set_enable_checks(false);
       let query = TermQuery::new(Term::from_text("data", good_word));
@@ -2378,9 +2374,8 @@ fn test_max_size_highlight_truncates() -> Result<()> {
         sb.push_str("stoppedtoken");
       }
       let fm = SimpleHTMLFormatter::new();
-      let hg = runner.get_highlighter(&query.into(), Some("data"), fm)?; // new Highlighter(fm,
-      // new
-      // QueryTermScorer(query));
+      let hg = runner.get_highlighter(&query.into(), Some("data"), fm)?;
+      // Highlighter::with_formatter(fm, QueryTermScorer::new(query)?)
       let mut hg = hg.set_text_fragmenter(NullFragmenter::new());
       hg.set_max_doc_chars_to_analyze(100);
       let match_ = hg
@@ -2391,11 +2386,8 @@ fn test_max_size_highlight_truncates() -> Result<()> {
         "Matched text should be no more than 100 chars in length "
       );
 
-      // add another tokenized word to the overrall length - but set way
-      // beyond
-      // the length of text under consideration (after a large slug of stop
-      // words
-      // + whitespace)
+      // Add another tokenized word far beyond the analyzed portion of the text,
+      // after a long run of stop words and whitespace.
       sb.push(' ');
       sb.push_str(good_word);
       let match_ = hg
@@ -2557,15 +2549,12 @@ fn test_un_rewritten_query() -> Result<()> {
       if std::env::var("tests.verbose").is_ok_and(|value| value == "true") {
         println!("Searching with primitive query");
       }
-      // forget to set this and...
-      // query=query.rewrite(reader);
+      // Deliberately omit this rewrite to demonstrate what happens without it.
+      // let rewritten = searcher.rewrite(query.clone().build())?;
       let hits = searcher.search(query.clone().build(), 1000)?;
 
-      // create an instance of the highlighter with the tags used to surround
-      // highlighted text
-      // QueryHighlightExtractor highlighter = new
-      // QueryHighlightExtractor(this,
-      // query, new StandardAnalyzer(TEST_VERSION));
+      // Create a highlighter with the tags that surround highlighted text.
+      // The original example paired the test formatter and query with a StandardAnalyzer.
 
       let max_num_fragments_required = 3;
 
@@ -2595,9 +2584,7 @@ fn test_un_rewritten_query() -> Result<()> {
           println!("{highlighted_text}");
         }
       }
-      // We expect to have zero highlights if the query is multi-terms and is
-      // not
-      // rewritten!
+      // Expect no highlights for a multi-term query that has not been rewritten.
       assert!(
         test.num_highlights.get() == 0,
         "Failed to find correct number of highlights {} found",
@@ -2642,16 +2629,15 @@ fn test_no_fragments() -> Result<()> {
   test.tear_down_after(result)
 }
 
-// Demonstrates creation of an XHTML compliant doc using new encoding facilities.
+/// Demonstrates how to create an XHTML-compliant document using the encoder.
 #[test]
 fn test_encoding() -> Result<()> {
   let mut random = random();
   let test = TestHighlighter::set_up(&mut random)?;
   let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
     let raw_doc_content = "\"Smith & sons' prices < 3 and >4\" claims article";
-    // run the highlighter on the raw content (scorer does not score any tokens
-    // for
-    // highlighting but scores a single fragment for selection
+    // Run the highlighter on raw content. The scorer selects a single fragment
+    // without scoring any tokens for highlighting.
     struct FragmentScorer;
 
     impl Scorer for FragmentScorer {
@@ -2685,7 +2671,7 @@ fn test_encoding() -> Result<()> {
 
     let encoded_snippet =
       highlighter.get_best_fragments_with_separator(&mut token_stream, raw_doc_content, 1, "")?;
-    // An ugly bit of XML creation:
+    // Build a minimal XML document around the snippet.
     let xhtml = format!(
       concat!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
@@ -2702,7 +2688,7 @@ fn test_encoding() -> Result<()> {
       ),
       encoded_snippet,
     );
-    // now an ugly built of XML parsing to test the snippet is encoded OK
+    // Parse the XML to check that the snippet was encoded correctly.
     let doc = roxmltree::Document::parse(&xhtml).expect("valid XHTML");
     let root = doc.root_element();
     let body = root
@@ -2812,7 +2798,7 @@ fn test_field_specific_highlighting() -> Result<()> {
 
 impl TestHighlighter {
   fn get_ts2(&self) -> Result<impl TokenStream<Attrs = Attributes>> {
-    // String s = "Hi-Speed10 foo";
+    // let s = "Hi-Speed10 foo";
     struct TokenStream2 {
       // An index range avoids a self-reference from the iterator into lst.
       iter: std::ops::Range<usize>,
@@ -2891,7 +2877,7 @@ impl TestHighlighter {
 
   // same token-stream as above, but the bigger token comes first this time
   fn get_ts2a(&self) -> Result<impl TokenStream<Attrs = Attributes>> {
-    // String s = "Hi-Speed10 foo";
+    // let s = "Hi-Speed10 foo";
     struct TokenStream2a {
       // An index range avoids a self-reference from the iterator into lst.
       iter: std::ops::Range<usize>,
@@ -3020,8 +3006,7 @@ fn test_overlap_analyzer2() -> Result<()> {
         highlighter.get_best_fragments_with_separator(&mut test.get_ts2()?, s, 3, "...")?;
       assert_eq!("<B>Hi-Speed</B>10 foo", result);
 
-      // ///////////////// same tests, just put the bigger overlapping token
-      // first
+      // Repeat the same tests with the larger overlapping token first.
       let query = TermQuery::new(Term::from_text("text", "foo")).into_query();
       let mut highlighter = runner.get_highlighter(&query, Some("text"), &test)?;
       let result =
@@ -3120,7 +3105,7 @@ impl TestHighlighter {
     config.set_open_mode(OpenMode::Append);
     let writer = IndexWriter::new(self.dir1.clone(), config)?;
     writer.delete_documents_with_terms([Term::from_text("t_text1", "del")])?;
-    // To see negative idf, keep comment the following line
+    // Leave the following line commented out to see a negative IDF.
     // writer.force_merge(1)?;
     writer.close()
   }
@@ -3129,7 +3114,7 @@ impl TestHighlighter {
     let query = TermQuery::new(Term::from_text("t_text1", "random"));
     let reader = Arc::new(directory_reader::open(self.dir1.clone())?);
     let searcher = new_searcher(random, reader.clone())?;
-    // This scorer can return negative idf -> null fragment
+    // A negative IDF from this scorer can result in no fragment (None).
     let scorer = QueryTermScorer::with_reader(
       query.clone(),
       searcher.get_index_reader().clone(),
@@ -3159,16 +3144,15 @@ impl TestHighlighter {
   }
 }
 
-// We can highlight based on payloads. It's supported both via term vectors and MemoryIndex since
-// Lucene 5.
+/// Since Lucene 5, both term vectors and MemoryIndex support highlighting based on payloads.
 #[test]
 fn test_payload_query() -> Result<()> {
   let mut random = random();
   let test = TestHighlighter::set_up(&mut random)?;
   let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
-    let text = "random words and words"; // "words" at positions 1 & 4
+    let text = "random words and words"; // The two "words" tokens carry "pos: 1" and "pos: 2".
 
-    let analyzer = Arc::new(MockPayloadAnalyzer::new()); // sets payload to "pos: X" (where X is position #)
+    let analyzer = Arc::new(MockPayloadAnalyzer::new()); // Store the position counter as payload.
     let writer = IndexWriter::new(
       test.dir1.clone(),
       IndexWriterConfig::with_analyzer(AnalyzerEnum::Custom(Box::new(analyzer.clone())))?,
@@ -3193,7 +3177,7 @@ fn test_payload_query() -> Result<()> {
     let read_result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
       let query = SpanPayloadCheckQuery::new(
         SpanTermQuery::new(Term::from_text(FIELD_NAME, "words")).into(),
-        vec![Some(BytesRef::from_string("pos: 1"))], // just match the first "word" occurrence
+        vec![Some(BytesRef::from_string("pos: 1"))], // Match only the first "words" token.
       );
       let searcher = new_searcher(&mut random, reader.clone())?;
       let mut scorer = QueryScorer::with_reader(
@@ -3215,7 +3199,8 @@ fn test_payload_query() -> Result<()> {
       } else {
         h.get_best_fragment(HighlighterInput::from_token_source(&mut stream), text)?
       };
-      assert_eq!(Some("random <B>words</B> and words"), result.as_deref()); // only highlight first "word"
+      // Highlight only the first "words" token.
+      assert_eq!(Some("random <B>words</B> and words"), result.as_deref());
       Ok(())
     }));
     let close_result = catch_unwind(AssertUnwindSafe(|| reader.close()));
@@ -3242,8 +3227,8 @@ impl TestHighlighter {
     un_re_written_query: Q,
   ) -> Result<(DefaultIndexSearchCRShared, Query, TopDocs<ScoreDoc>)> {
     let searcher = new_searcher(random, self.reader.clone())?;
-    // for any multi-term queries to work (prefix, wildcard, range,fuzzy etc)
-    // you must use a rewritten query!
+    // Rewrite multi-term queries such as prefix, wildcard, range and fuzzy queries for
+    // highlighting. Keep the original query if no rewrite is needed.
     let un_re_written_query = un_re_written_query.into_query();
     let query = un_re_written_query
       .rewrite(&searcher)?
@@ -3376,7 +3361,7 @@ impl TestHighlighter {
     self.dir2.close()
   }
 
-  // JUnit tears down every fixture after the test body, outside both runner modes.
+  // Clean up after either runner mode, even if the test failed or panicked.
   fn tear_down_after(&self, result: CaughtResult) -> Result<()> {
     let close_result = catch_unwind(AssertUnwindSafe(|| self.tear_down()));
     IOUtils::finally_caught_result(result, close_result)
@@ -3384,7 +3369,8 @@ impl TestHighlighter {
 
   fn doc(name: &'static str, value: &str, field_type: &FieldType) -> Result<Document> {
     let mut d = Document::new();
-    d.add(Field::from_string(name, value, field_type.clone())?); // fieldType is randomly chosen for term vectors in setUp
+    // set_up randomly chooses whether field_type stores term vectors.
+    d.add(Field::from_string(name, value, field_type.clone())?);
     Ok(d)
   }
 }
@@ -3395,15 +3381,10 @@ impl TestHighlighter {
   }
 }
 
-// ===================================================================
-// ========== BEGIN TEST SUPPORTING CLASSES
-// ========== THESE LOOK LIKE, WITH SOME MORE EFFORT THESE COULD BE
-// ========== MADE MORE GENERALLY USEFUL.
-// TODO - make synonyms all interchangeable with each other and produce
-// a version that does hyponyms - the "is a specialised type of ...."
-// so that car = audi, bmw and volkswagen but bmw != audi so different
-// behaviour to synonyms
-// ===================================================================
+// Test helpers that could be generalized with a little more work.
+// TODO: Make synonyms interchangeable and add a variant for hyponyms
+// ("is a specialized type of"). For instance, "car" should match "audi",
+// "bmw" and "volkswagen", but "bmw" and "audi" should remain distinct.
 
 struct SynonymAnalyzer {
   synonyms: Arc<HashMap<String, String>>,
@@ -3423,12 +3404,7 @@ impl SynonymAnalyzer {
 }
 
 impl Analyzer for SynonymAnalyzer {
-  /*
-   * (non-Javadoc)
-   *
-   * @see org.apache.lucene.analysis.Analyzer#tokenStream(java.lang.String,
-   *      java.io.Reader)
-   */
+  // See Analyzer::token_stream.
   fn create_components(&self, _arg0: &str) -> Result<TokenStreamComponents> {
     let stream = MockTokenizer::with_default_max_token_length(
       random_from_seed(self.seed),
@@ -3450,7 +3426,8 @@ impl Analyzer for SynonymAnalyzer {
 
 crate::impl_analyzer_close!(SynonymAnalyzer);
 
-/// Expands a token stream with synonyms (TODO - make the synonyms analyzed by choice of analyzer)
+/// Expands a token stream with synonyms.
+// TODO: Let the caller choose an analyzer for the synonyms.
 struct SynonymTokenizer<TS> {
   real_stream: TS,
   current_real_token: Option<Token>,
@@ -3482,7 +3459,9 @@ impl<TS: TokenStream<Attrs = Attributes>> TokenStream for SynonymTokenizer<TS> {
         if !next {
           return Ok(false);
         }
-        // Token nextRealToken = new Token(, offsetAtt.startOffset(), offsetAtt.endOffset());
+        // let offsets = self.real_stream.get_attribute_source();
+        // let next_real_token =
+        //   token::with_range(None, offsets.start_offset()?, offsets.end_offset()?)?;
         self.attributes.clear_attributes()?;
         let real = self.real_stream.get_attribute_source();
         self
@@ -3567,7 +3546,7 @@ impl<TS: TokenStream<Attrs = Attributes>> Closeable for SynonymTokenizer<TS> {
   }
 }
 
-// Java's TestHighlightRunner chooses the Scorer implementation at run time.
+// The test runner chooses a Scorer implementation at run time.
 enum RunnerScorer {
   Query(Box<QueryScorer>),
   Term(QueryTermScorer),
@@ -3692,7 +3671,7 @@ impl TestHighlightRunner {
     weighted_terms: &[WeightedSpanTerm],
     formatter: F,
   ) -> Result<Highlighter<RunnerScorer, F>> {
-    // The scorers own their terms. Keep the input array for the second setWeight call.
+    // The scorers own their terms. Keep the input array for the second set_weight call.
     if self.mode == QUERY {
       let terms = weighted_terms.iter().map(|term| {
         let mut copy = WeightedSpanTerm::with_position_sensitive(
@@ -3778,7 +3757,7 @@ impl TestHighlightRunner {
     Ok(())
   }
 
-  // Each anonymous run() implementation is supplied by its test.
+  // Each test supplies a closure that runs once for each scorer.
   fn run<F: FnOnce(&mut Self) -> Result<()>>(&mut self, run: F) -> Result<()> {
     run(self)
   }

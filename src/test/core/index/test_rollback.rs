@@ -33,6 +33,7 @@ use std::collections::HashMap;
 #[allow(dead_code)] // for quick search
 struct TestRollback;
 
+// Exercise rollback after a writer failure (LUCENE-2536).
 #[test]
 fn test_rollback_integrity_with_buffer_flush() -> Result<()> {
   let mut random = random();
@@ -54,7 +55,7 @@ fn test_rollback_integrity_with_buffer_flush() -> Result<()> {
   }
   rw.close(&mut random)?;
   drop(rw);
-  // If buffer size is small enough to cause a flush, errors ensue...
+  // Force a flush during the updates to exercise rollback after some changes have reached disk.
   let mock = MockAnalyzer::new(&mut random);
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, mock)?;
   iwc.set_max_buffered_docs(2);

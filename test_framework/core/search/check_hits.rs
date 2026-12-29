@@ -66,6 +66,7 @@ use std::collections::BTreeSet;
 use std::fmt::{Display, Formatter};
 use std::sync::{Arc, LazyLock};
 
+/// Assertions for checking expected search hits.
 pub struct CheckHits;
 impl CheckHits {
   fn assert_equals_f32(expected: f32, actual: f32, delta: f64) -> bool {
@@ -198,6 +199,7 @@ impl CheckHits {
     QueryUtils::check_from_searcher_with_wrap(random, query, searcher, wrap)
   }
 
+  /// Checks that the hits contain the expected document IDs in order.
   pub fn check_doc_ids<S>(mes: &str, result: &[i32], hits: &[S]) -> Result<()>
   where
     S: ScoreDocLike,
@@ -208,6 +210,8 @@ impl CheckHits {
     }
     Ok(())
   }
+  /// Checks that both hit lists have the expected document order and
+  /// the same scores.
   pub fn check_hits_query<S>(query: &Query, hits1: &[S], hits2: &[S], result: &[i32]) -> Result<()>
   where
     S: ScoreDocLike,
@@ -293,6 +297,10 @@ impl CheckHits {
     searcher.search_with_collector_manager(query.clone(), &manager)
   }
 
+  /// Checks that `expl` reports the actual `score` for document `doc`. Uses
+  /// the query description `q` and document ID in failure messages. When
+  /// `deep` is set, also verifies that maxima, sums and products of the
+  /// sub-explanations agree with the reported score.
   pub fn verify_explanation(
     q: &str,
     doc: i32,
@@ -314,9 +322,11 @@ impl CheckHits {
       return Ok(());
     }
 
+    // TODO: Make deep verification cheaper and less dependent on TF-IDF explanation formats.
     let details = expl.get_details();
     let descr = expl.get_description().to_lowercase();
 
+    // Skip compound computations whose descriptions do not specify how to combine the details.
     if descr.ends_with("computed from:") {
       return Ok(());
     }
@@ -327,6 +337,8 @@ impl CheckHits {
 
     if !details.is_empty() && expl.is_match() {
       if details.len() == 1 && !COMPUTED_FROM_PATTERN.is_match(&descr) {
+        // A single detail usually has the parent's score. It may instead explain frequency, or
+        // contribute a different negative score to a disjunction-max query.
         let allow_compute_freq = !expl.get_description().ends_with("with freq of:")
           && (score >= 0.0 || !expl.get_description().ends_with("times others of:"));
 
@@ -336,6 +348,7 @@ impl CheckHits {
         return Ok(());
       }
 
+      // Identify the operation used to combine multiple sub-explanations.
       let product_of = descr.ends_with("product of:");
       let sum_of = descr.ends_with("sum of:");
       let max_of = descr.ends_with("max of:");
@@ -345,6 +358,7 @@ impl CheckHits {
       let mut x: f32 = 0.0;
 
       if !(product_of || sum_of || max_of || computed_of) {
+        // Look for the tie-break multiplier in a disjunction-max explanation.
         let pat = "max plus ";
         if let Some(k1) = descr.find(pat) {
           let k1 = k1 + pat.len();
@@ -362,6 +376,7 @@ impl CheckHits {
         }
       }
 
+      // TODO: Use a structured indication of the operation instead of depending on its wording.
       if !(product_of || sum_of || max_of || computed_of || max_times_others) {
         unreachable!(
           "{}: multi valued explanation description=\"{}\" must be 'max plus x times others', \
@@ -387,6 +402,9 @@ impl CheckHits {
         max = CoreHelper::max_f32(max, dval);
 
         if sum_of {
+          // Boolean scorers can round intermediate sums to f32 before adding further terms. Allow
+          // two units in the last place per contribution until the summation order can be
+          // reproduced.
           max_error += ulp_f32(dval) as f64 * 2.0;
         }
       }
@@ -445,6 +463,8 @@ impl CheckHits {
     IRC: IndexReaderContext + 'static + Sync,
     crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
   {
+    // Compare exhaustive collection with top-score collection allowed to skip noncompetitive
+    // hits.
     let complete = TopScoreDocCollectorManager::with_after(num_hits, None, i32::MAX as usize)?;
     let top_scores = TopScoreDocCollectorManager::with_after(num_hits, None, 1)?;
 
@@ -480,6 +500,7 @@ impl CheckHits {
       let mut s1 = w1.scorer(ctx, searcher)?;
       let mut ss2 = w2.scorer_supplier(ctx, searcher)?;
       let mut s2 = if let Some(mut ss2) = ss2.take() {
+        // Mark the second scorer as top-level so we can raise its minimum competitive score.
         ss2.set_top_level_scoring_clause()?;
         Some(ss2.get(i64::MAX, ctx, searcher)?)
       } else {
@@ -536,6 +557,7 @@ impl CheckHits {
           assert_eq!(s1.score()?, score);
           assert!(score <= max_score);
 
+          // Changing the threshold can change how the scorer visits subsequent documents.
           if score >= min_score && random.random_range(0..10) == 0 {
             min_score = score;
             s2.set_min_competitive_score(min_score)?;
@@ -551,6 +573,7 @@ impl CheckHits {
       let mut s1 = w1.scorer(ctx, searcher)?;
       let mut ss2 = w2.scorer_supplier(ctx, searcher)?;
       let mut s2 = if let Some(mut ss2) = ss2.take() {
+        // The second scorer will receive minimum competitive score updates.
         ss2.set_top_level_scoring_clause()?;
         Some(ss2.get(i64::MAX, ctx, searcher)?)
       } else {
@@ -635,6 +658,8 @@ impl CheckHits {
 
           assert!(score <= max_score);
 
+          // Vary the threshold during iteration to exercise scorers that change their skipping
+          // strategy.
           if score >= min_score && random.random_range(0..10) == 0 {
             min_score = score;
             s2.set_min_competitive_score(min_score)?;

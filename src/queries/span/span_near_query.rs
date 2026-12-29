@@ -58,7 +58,8 @@ pub struct SpanNearQueryBuilder {
 }
 
 impl SpanNearQueryBuilder {
-  /// Constructs a builder for `field` and the specified clause order.
+  /// Constructs a builder for `field`. Set `ordered` to `true` to require
+  /// matches in the order in which the clauses are added.
   pub fn new(field: &str, ordered: bool) -> Self {
     Self {
       ordered,
@@ -68,7 +69,7 @@ impl SpanNearQueryBuilder {
     }
   }
 
-  /// Adds a new clause.
+  /// Adds a clause. Returns an error if its field differs from the builder's field.
   pub fn add_clause(&mut self, clause: SpanQueryEnum) -> Result<&mut Self> {
     if clause.get_field() != Some(self.field.as_ref()) {
       return Err(LuceneError::illegal_argument(format!(
@@ -81,7 +82,8 @@ impl SpanNearQueryBuilder {
     Ok(self)
   }
 
-  /// Adds a gap of the specified width after the previous clause.
+  /// Adds a gap of `width` positions after the previous clause. Only ordered
+  /// near queries accept gaps.
   pub fn add_gap(&mut self, width: i32) -> Result<&mut Self> {
     if !self.ordered {
       return Err(LuceneError::illegal_argument(
@@ -133,8 +135,9 @@ impl SpanNearQuery {
   /// A near iterator requires at least two child spans. This is checked when
   /// the weight builds the intersection for a leaf.
   ///
-  /// Ordered queries require non-overlapping spans in clause order. Unordered
-  /// queries permit overlapping spans and do not require clause order.
+  /// When `in_order` is `true`, spans must occur in the order given by
+  /// `clauses_in` and cannot overlap. When it is `false`, spans may overlap
+  /// and appear in any order.
   pub fn new<I: IntoIterator<Item = SpanQueryEnum>>(
     clauses_in: I,
     slop: i32,
@@ -144,6 +147,7 @@ impl SpanNearQuery {
     let mut clauses = Vec::with_capacity(clauses_in.size_hint().0);
     let mut field: Option<Arc<str>> = None;
     for clause in clauses_in {
+      // Check that every clause with a field names the same field.
       if field.is_none() {
         field = clause.get_field().map(Arc::from);
       } else if clause
@@ -303,8 +307,8 @@ impl Accountable for SpanNearQuery {
 
 /// Creates scorer instances for a [`SpanNearQuery`].
 ///
-/// The shared `SpanWeight` uses a default scorer supplier with the same spans
-/// and norms as the Java near-specific override.
+/// The shared `SpanWeight` uses a default scorer supplier with the near
+/// query's spans and the field's norms.
 ///
 /// This API is for internal use.
 pub struct SpanNearWeight<SIM: Similarity> {

@@ -47,17 +47,11 @@ pub fn get_extension(name: &str) -> &str {
   }
 }
 
-/// Expert: A [`Directory`] instance that switches files between two other
-/// [`Directory`] instances.
+/// Routes files and lock requests between two directories by extension.
 ///
-/// Files with the specified extensions are placed in the primary directory;
-/// others are placed in the secondary directory. The provided set must not
-/// change once passed to this struct, and must allow multiple threads to call
-/// `contains` at once.
-///
-/// Locks with a name having the specified extensions are delegated to the
-/// primary directory; others are delegated to the secondary directory. Ideally,
-/// both [`Directory`] instances should use the same lock factory.
+/// Names with one of the configured extensions go to the primary directory.
+/// All others go to the secondary directory. The set stays fixed and supports
+/// concurrent lookups. Both directories should use the same locking mechanism.
 ///
 /// This API is experimental.
 pub struct FileSwitchDirectory<D>
@@ -197,19 +191,16 @@ where
 {
   fn list_all(&self) -> Result<Vec<String>> {
     let mut files = Vec::new();
-    // LUCENE-3380: either or both of our dirs could be FSDirs,
-    // but if one underlying delegate is an FSDir and mkdirs() has not
-    // yet been called, because so far everything is written to the other,
-    // In this case, we do not want to return a not-found I/O error.
+    // One filesystem directory may not yet exist if all writes have gone to
+    // the other one. A missing directory alone need not fail the listing
+    // (LUCENE-3380).
     let mut exc = None;
     match self.primary_dir.list_all() {
       Ok(mut primary_files) => {
-        // we should respect the extension here as well to ensure that we
-        // don't list a file that is already deleted or rather in the one of
-        // the directories pending deletions if both directories point to the
-        // same filesystem path. This is quite common for instance to use
-        // NIOFS as a primary and MMap as a secondary to only mmap files like
-        // docvalues or term dictionaries.
+        // Respect routing even if both directories use the same filesystem
+        // path. A file pending deletion in one must stay hidden in the other.
+        // For example, use positional reads for some files and memory mapping
+        // only for doc values or term dictionaries.
         // Retain the primary result's allocation for the combined listing.
         primary_files.retain(|file| self.primary_extensions.contains(get_extension(file)));
         files = primary_files;
@@ -289,11 +280,9 @@ where
     suffix: &str,
     context: &IOContext,
   ) -> Result<Self::IndexOutput> {
-    // this is best effort - it's ok to create a tmp file with any prefix and
-    // suffix. Yet if this file is then in-turn used to rename they must match
-    // to the same directory hence we use the full file-name to find the right
-    // directory. Here we can't make a decision but we need to ensure that all
-    // other operations map to the right directory.
+    // A later rename requires the temporary file and its destination to share a directory. Infer
+    // the extension from the prefix or suffix, falling back to tmp, so subsequent lookups use the
+    // same routing rule.
     let extension = embedded_extension(prefix)
       .or_else(|| embedded_extension(suffix))
       .unwrap_or("tmp");

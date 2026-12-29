@@ -18,16 +18,13 @@ use crate::core::index::postings_enum::PostingsEnum;
 use crate::core::index::term::Term;
 use crate::core::util::error::lucene_error::Result;
 
-/// A trait defining the collection of postings information from the
-/// leaves of a [`Spans`](crate::queries::span::spans::Spans)
+/// Collects postings information from the leaves of a
+/// [`Spans`](crate::queries::span::spans::Spans) iterator.
 ///
 /// This API is experimental.
 pub trait SpanCollector {
-  /// Collect information from postings
-  ///
-  /// * `postings` a [`PostingsEnum`]
-  /// * `position` the position of the PostingsEnum
-  /// * `term`    the [`Term`] for this postings list
+  /// Collects information from `postings`, the [`PostingsEnum`] for `term`,
+  /// at its current `position`. Propagates I/O errors while reading postings.
   fn collect_leaf<P: PostingsEnum>(
     &mut self,
     postings: &mut P,
@@ -35,6 +32,6 @@ pub trait SpanCollector {
     term: &Term,
   ) -> Result<()>;
 
-  /// Call to indicate that the driving Spans has moved to a new position
+  /// Signals that the driving spans iterator has moved to a new position.
   fn reset(&mut self);
 }

@@ -43,6 +43,7 @@ pub struct TestThreadedForceMerge {
   failed: bool,
 }
 
+// Use three workers. Lucene also lists five as an alternative for this test.
 const NUM_THREADS: i32 = 3;
 const NUM_ITER: i32 = 1;
 const NUM_ITER2: i32 = 1;

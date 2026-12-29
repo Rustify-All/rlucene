@@ -57,6 +57,30 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+/// An inclusive range query that can exploit the index sort to find the
+/// first and last matching documents by binary search over numeric doc values.
+///
+/// The primary sort must be on the queried field, using an `Int` or `Long`
+/// sort. The field must have numeric or sorted numeric doc values with at
+/// most one value per document in the segment. Otherwise the query delegates
+/// to the supplied fallback, which must match the same documents with a
+/// constant score.
+///
+/// For example, if the same values are indexed as long points, the point
+/// range query can serve as the fallback.
+///
+/// ```rust
+/// # use rlucene::core::document::long_point::LongPoint;
+/// # use rlucene::core::search::index_sort_sorted_numeric_doc_values_range_query::IndexSortSortedNumericDocValuesRangeQuery;
+/// let fallback = LongPoint::new_range_query("field", 0, 10)?;
+/// let query = IndexSortSortedNumericDocValuesRangeQuery::new(
+///     "field", 0, 10, Box::new(fallback.into()),
+/// );
+/// # let _ = query;
+/// # Ok::<(), rlucene::core::util::error::lucene_error::LuceneError>(())
+/// ```
+///
+/// This API is experimental.
 #[derive(Debug, Clone)]
 pub struct IndexSortSortedNumericDocValuesRangeQuery {
   id: Identity,
@@ -66,6 +90,9 @@ pub struct IndexSortSortedNumericDocValuesRangeQuery {
   pub(crate) fallback_query: Box<Query>,
 }
 impl IndexSortSortedNumericDocValuesRangeQuery {
+  /// Searches `field` for values in `lower_value..=upper_value`. The
+  /// `fallback_query` must match the same documents when the index sort
+  /// cannot be used to optimize the range.
   pub fn new<S, T>(field: S, lower_value: i64, upper_value: i64, fallback_query: T) -> Self
   where
     S: Into<String>,
@@ -339,6 +366,7 @@ where
 
       let point_values = reader.get_point_values(self.field())?;
 
+      // Try the BKD shortcut first when every document has an indexed point.
       if let Some(ref points) = point_values
         && points.get_doc_count()? == reader.max_doc()?
       {
@@ -386,6 +414,8 @@ where
               None => false,
             };
 
+            // A contiguous range can be counted directly only if all documents have values or the
+            // missing sort value is outside the query bounds.
             if (all_docs_have_values
               || (missing_long_value < self.lower_value || missing_long_value > self.upper_value))
               && let Some(numeric_values) = numeric_values
@@ -514,6 +544,9 @@ impl ValueAndDoc {
     }
   }
 }
+/// Finds the first leaf containing a value greater than `value`, accepting
+/// equality when `allow_equal` is set. Returns the next qualifying value
+/// and document, leaving the tree positioned on that leaf, or `None`.
 fn find_next_value<P>(
   point_tree: &mut P,
   value: &[u8],
@@ -542,6 +575,7 @@ where
     }
   }
   loop {
+    // Recurse into the child whose bounds still admit the target value.
     if let Some(vd) = find_next_value(point_tree, value, allow_equal, comparator, last_doc)? {
       return Ok(Some(vd));
     }
@@ -555,6 +589,9 @@ where
   debug_assert!(moved);
   Ok(None)
 }
+/// Finds the next value greater than `value`, allowing equality when
+/// `allow_equal` is set. Returns the first document ID with that value,
+/// or the last when `last_doc_flag` is set. Returns `-1` if none qualifies.
 fn next_doc<P>(
   point_tree: &mut P,
   value: &[u8],
@@ -584,12 +621,14 @@ where
   let doc = last_doc(point_tree, value, comparator)?;
 
   if doc == -1 {
-    // The doc-values iterator was already at the last document ID.
+    // No later leaf contains this value, so the original ID was the last.
     Ok(vd.doc_id)
   } else {
     Ok(doc)
   }
 }
+/// Finds the last document with this value in a later leaf. Returns `-1`
+/// if no leaf after the current one contains the value.
 fn last_doc<P>(
   point_tree: &mut P,
   value: &[u8],
@@ -740,6 +779,8 @@ impl<'a> IntersectVisitor for IntersectVisitorImpl<'a> {
     Ok(Relation::CellCrossesQuery)
   }
 }
+/// Restricts the wrapped iterator to document IDs in
+/// `[first_doc_inclusive, last_doc)`.
 pub struct BoundedDocIdSetIterator<D> {
   first_doc: i32,
   last_doc: i32,
@@ -806,6 +847,11 @@ where
   }
 }
 
+/// Finds the documents in the inclusive value range by binary search.
+/// The comparator accounts for missing values. Reload it before moving
+/// backward because doc values support only forward iteration. Restrict
+/// the original doc values iterator to the resulting document interval
+/// so that documents without values cannot match.
 fn get_doc_id_set_iterator<LR>(
   sort_field: &SortFieldEnum,
   context: &LeafReaderContext<LR>,
@@ -830,7 +876,7 @@ where
 
   let reader = context.reader();
   let max_doc = reader.max_doc()?;
-  // Perform a binary search to find the first document with value >= lower.
+  // Find the first document at or beyond the lower bound in index sort order.
   let mut comparator = load_comparator(sort_field, lower, context)?;
   let mut low: i32 = 0;
   let mut high: i32 = max_doc - 1;
@@ -846,9 +892,8 @@ where
   }
 
   let first_doc_id_inclusive = high + 1;
-  // Perform a binary search to find the first document with value > upper.
-  // Since we know that upper >= lower, we can initialize the lower bound
-  // of the binary search to the result of the previous search.
+  // Find the first document strictly beyond the upper bound in sort order.
+  // Since the bounds are ordered, start at the previous search's result.
   let mut comparator = load_comparator(sort_field, upper, context)?;
   low = first_doc_id_inclusive;
   high = max_doc - 1;
@@ -1105,6 +1150,7 @@ where
       &comparator,
       false,
     )?;
+    // No document reaches the lower bound.
     if min_doc_id == -1 {
       return Ok((Some(IteratorAndCount::empty()), None));
     }
@@ -1119,6 +1165,7 @@ where
       true,
     )? + 1;
 
+    // Adding one to the no-match sentinel gives an empty half-open range.
     if max_doc_id == 0 {
       return Ok((Some(IteratorAndCount::empty()), None));
     }
@@ -1154,6 +1201,7 @@ where
     ))
   }
 }
+/// Compares a document's value with the stored reference value.
 trait ValueComparator {
   fn compare(&mut self, doc_id: i32) -> Result<i32>;
 }
@@ -1204,6 +1252,7 @@ where
   LR: LeafReader,
 {
   let mut field_comparator = sort_field.get_comparator(1, Pruning::None)?;
+  // Only integer and long comparators are supported, including their sorted-numeric variants.
   match field_comparator {
     FieldComparatorEnum::Long(ref mut fc) => {
       fc.set_top_value(top_value)?;
@@ -1237,6 +1286,7 @@ fn get_sort_field_type(sort_field: &SortFieldEnum) -> SortFieldType {
   }
 }
 
+/// A document iterator with its exact count, or `-1` when unknown.
 struct IteratorAndCount<D> {
   it: IteratorAndCountDisi<D>,
   count: i32,

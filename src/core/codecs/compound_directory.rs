@@ -96,6 +96,8 @@ where
     }
   }
 
+  /// Delegates deletion to the selected directory. A read-only compound
+  /// directory reports an unsupported operation.
   fn delete_file(&self, name: &str) -> Result<()> {
     match self {
       CompoundDirectoryEnum::A(dir) => dir.delete_file(name),
@@ -110,6 +112,8 @@ where
     }
   }
 
+  /// Creates an output only through the writable directory variant.
+  /// The compound variant reports an unsupported operation.
   fn create_output(&self, name: &str, context: &IOContext) -> Result<Self::IndexOutput> {
     match self {
       CompoundDirectoryEnum::A(_) => Err(LuceneError::unsupported_operation("create_output")),
@@ -119,6 +123,7 @@ where
 
   type IndexOutput = B::IndexOutput;
 
+  /// Temporary outputs are unsupported in the read-only compound variant.
   fn create_temp_output(
     &self,
     prefix: &str,
@@ -145,6 +150,8 @@ where
     }
   }
 
+  /// Delegates renaming to the selected directory. A read-only compound
+  /// directory reports an unsupported operation.
   fn rename(&self, source: &str, dest: &str) -> Result<()> {
     match self {
       CompoundDirectoryEnum::A(dir) => dir.rename(source, dest),

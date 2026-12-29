@@ -31,7 +31,7 @@ use crate::queries::function::value_source::{ValueSource, ValueSourceEnum};
 use std::fmt::{self, Display};
 use std::sync::Arc;
 
-/// Computes a byte vector similarity score for each document.
+/// Computes the similarity between two KNN vectors with byte elements for each document.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct ByteVectorSimilarityFunction(Arc<VectorSimilarityFunctionBase>);
 

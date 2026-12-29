@@ -71,6 +71,8 @@ const FIELD_NAME: &str = "point";
 /// impl that if this test passes, then all Lucene tests should also pass. Ie, if there is some bug
 /// in a given geo impl that this test fails to catch then this test needs to be improved!
 pub trait BaseGeoPointTestCase {
+  // TODO: Remove these hooks once all implementations can use the same random coordinate
+  // generators.
   fn next_longitude<R>(&self, random: &mut R) -> f64
   where
     R: Rng + ?Sized,
@@ -217,9 +219,12 @@ pub trait BaseGeoPointTestCase {
   where
     R: Rng + ?Sized,
   {
+    // Coordinate encoding loses precision, so use a box around the point instead of requiring
+    // an exact match.
     let dir = new_directory_shared(random)?;
     let writer = RandomIndexWriter::new(random, dir)?;
 
+    // Index a single point and check that its enclosing rectangle finds it.
     let mut document = Document::new();
     self.add_point_to_doc("field", &mut document, 18.313694, -65.227444)?;
     writer.add_document(random, document)?;
@@ -265,6 +270,7 @@ pub trait BaseGeoPointTestCase {
     assert!(expected.unwrap_err().to_string().contains(expected_message));
   }
 
+  /// Checks a basic geographic point search.
   fn test_distance_basics<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -272,6 +278,7 @@ pub trait BaseGeoPointTestCase {
     let dir = new_directory_shared(random)?;
     let writer = RandomIndexWriter::new(random, dir)?;
 
+    // The indexed point lies within 50 km of the query center.
     let mut document = Document::new();
     self.add_point_to_doc("field", &mut document, 18.313694, -65.227444)?;
     writer.add_document(random, document)?;
@@ -365,6 +372,7 @@ pub trait BaseGeoPointTestCase {
     let dir = new_directory_shared(random)?;
     let writer = RandomIndexWriter::new(random, dir)?;
 
+    // Check that the polygon enclosing the only indexed point returns its document.
     let mut document = Document::new();
     self.add_point_to_doc("field", &mut document, 18.313694, -65.227444)?;
     writer.add_document(random, document)?;
@@ -393,6 +401,7 @@ pub trait BaseGeoPointTestCase {
     let dir = new_directory_shared(random)?;
     let writer = RandomIndexWriter::new(random, dir)?;
 
+    // A hole away from the indexed point must leave the match intact.
     let mut document = Document::new();
     self.add_point_to_doc("field", &mut document, 18.313694, -65.227444)?;
     writer.add_document(random, document)?;
@@ -426,6 +435,7 @@ pub trait BaseGeoPointTestCase {
     let dir = new_directory_shared(random)?;
     let writer = RandomIndexWriter::new(random, dir)?;
 
+    // Put the indexed point inside the hole so the outer ring alone cannot produce a hit.
     let mut document = Document::new();
     self.add_point_to_doc("field", &mut document, 18.313694, -65.227444)?;
     writer.add_document(random, document)?;
@@ -459,6 +469,7 @@ pub trait BaseGeoPointTestCase {
     let dir = new_directory_shared(random)?;
     let writer = RandomIndexWriter::new(random, dir)?;
 
+    // Only one of the polygons needs to contain the indexed point.
     let mut document = Document::new();
     self.add_point_to_doc("field", &mut document, 18.313694, -65.227444)?;
     writer.add_document(random, document)?;
@@ -495,6 +506,7 @@ pub trait BaseGeoPointTestCase {
   where
     R: Rng + ?Sized,
   {
+    // Repeated copies of one point force the BKD tree to handle ties on every dimension.
     let num_points = at_least_usize(random, 1000);
 
     let the_lat = self.next_latitude(random);
@@ -511,6 +523,7 @@ pub trait BaseGeoPointTestCase {
     R: Rng + ?Sized,
   {
     let num_points = at_least_usize(random, 1000);
+    // Few distinct coordinates force the BKD tree to split many ties.
     let cardinality = random.random_range(2..=20);
 
     let mut diff_lons = vec![0.0; cardinality];
@@ -545,6 +558,7 @@ pub trait BaseGeoPointTestCase {
     for doc_id in 0..num_points {
       let x = random.random_range(0..20);
       if x == 17 {
+        // A NaN latitude marks a document without a point.
         lats[doc_id] = f64::NAN;
         continue;
       }
@@ -556,6 +570,7 @@ pub trait BaseGeoPointTestCase {
             break old_doc_id;
           }
         };
+        // With latitude fixed, copying the longitude reproduces the whole point.
         lons[doc_id] = lons[old_doc_id];
       } else {
         lons[doc_id] = self.next_longitude(random);
@@ -581,6 +596,7 @@ pub trait BaseGeoPointTestCase {
     for doc_id in 0..num_points {
       let x = random.random_range(0..20);
       if x == 17 {
+        // A NaN latitude marks a document without a point.
         lats[doc_id] = f64::NAN;
         continue;
       }
@@ -592,6 +608,7 @@ pub trait BaseGeoPointTestCase {
             break old_doc_id;
           }
         };
+        // With longitude fixed, copying the latitude reproduces the whole point.
         lats[doc_id] = lats[old_doc_id];
       } else {
         lats[doc_id] = self.next_latitude(random);
@@ -608,12 +625,15 @@ pub trait BaseGeoPointTestCase {
     R: Rng + ?Sized,
   {
     let num_points = at_least_usize(random, 1000);
+    // Keep two consecutive point entries per document.
     let mut lats = vec![0.0; 2 * num_points];
     let mut lons = vec![0.0; 2 * num_points];
     let dir = new_directory_shared(random)?;
     let mut iwc = new_index_writer_config(random)?;
 
+    // Preserve insertion order so document IDs still address the expected point pairs.
     iwc.set_merge_policy(new_log_merge_policy(random)?);
+    // Keep merge order reproducible from the test seed.
     iwc.set_merge_scheduler(SerialMergeScheduler::new());
     let w = RandomIndexWriter::with_config(random, dir, iwc);
 
@@ -630,6 +650,7 @@ pub trait BaseGeoPointTestCase {
       w.add_document(random, doc)?;
     }
 
+    // TODO: Share this with verify by keeping the expected document IDs in a parallel array.
     if random.random_bool(0.5) {
       w.force_merge(random, 1)?;
     }
@@ -772,6 +793,7 @@ pub trait BaseGeoPointTestCase {
     if rect.min_lon <= rect.max_lon {
       lon >= rect.min_lon && lon <= rect.max_lon
     } else {
+      // Across the dateline either outer longitude interval is inside the rectangle.
       lon <= rect.max_lon || lon >= rect.min_lon
     }
   }
@@ -780,6 +802,8 @@ pub trait BaseGeoPointTestCase {
   where
     R: Rng + ?Sized,
   {
+    // Compare against the same quantized coordinates that the index can represent. Preserve
+    // missing values.
     for lat in lats.iter_mut() {
       if !lat.is_nan() {
         *lat = self.quantize_lat(*lat);
@@ -802,14 +826,16 @@ pub trait BaseGeoPointTestCase {
     R: Rng + ?Sized,
   {
     let mut iwc = new_index_writer_config(random)?;
+    // Keep merge order reproducible from the test seed.
     iwc.set_merge_scheduler(SerialMergeScheduler::new());
+    // Scale the flush threshold with the input to avoid quadratic merging of tiny segments.
     let mbd = iwc.get_max_buffered_docs();
     let min_buffered_docs = (lats.len() / 100) as i32;
     if mbd != -1 && mbd < min_buffered_docs {
       iwc.set_max_buffered_docs(min_buffered_docs);
     }
     let dir = if lats.len() > 100_000 {
-      // Avoid slow codecs like SimpleText
+      // Use the default codec on large inputs to avoid the cost of slower test codecs.
       iwc.set_codec(TestUtil::get_default_codec());
       new_fs_directory(
         random,
@@ -820,6 +846,7 @@ pub trait BaseGeoPointTestCase {
     };
 
     let mut deleted = HashSet::new();
+    // Use the writer directly to keep large randomized runs affordable.
     let w = IndexWriter::new(dir.clone(), iwc)?;
     self.index_points(random, lats, lons, &mut deleted, &w)?;
 
@@ -855,6 +882,7 @@ pub trait BaseGeoPointTestCase {
           .as_ref()
           .is_none_or(|live_docs| live_docs.get(doc_index).expect(""));
 
+        // A deleted document or a missing point can never match.
         let expected = if !is_live || lats[id].is_nan() {
           false
         } else {
@@ -888,14 +916,16 @@ pub trait BaseGeoPointTestCase {
     R: Rng + ?Sized,
   {
     let mut iwc = new_index_writer_config(random)?;
+    // Keep merge order reproducible from the test seed.
     iwc.set_merge_scheduler(SerialMergeScheduler::new());
+    // Scale the flush threshold with the input to avoid quadratic merging of tiny segments.
     let mbd = iwc.get_max_buffered_docs();
     let min_buffered_docs = (lats.len() / 100) as i32;
     if mbd != -1 && mbd < min_buffered_docs {
       iwc.set_max_buffered_docs(min_buffered_docs);
     }
     let dir = if lats.len() > 100_000 {
-      // Avoid slow codecs like SimpleText
+      // Use the default codec on large inputs to avoid the cost of slower test codecs.
       iwc.set_codec(TestUtil::get_default_codec());
       new_fs_directory(
         random,
@@ -906,6 +936,7 @@ pub trait BaseGeoPointTestCase {
     };
 
     let mut deleted = HashSet::new();
+    // Use the writer directly to keep large randomized runs affordable.
     let w = IndexWriter::new(dir.clone(), iwc)?;
     self.index_points(random, lats, lons, &mut deleted, &w)?;
 
@@ -919,8 +950,11 @@ pub trait BaseGeoPointTestCase {
     let max_doc = s.get_index_reader().max_doc()?;
 
     for _iter in 0..iters {
+      // Check the random distance query against haversine distances computed from the quantized
+      // coordinates.
       let center_lat = self.next_latitude(random);
       let center_lon = self.next_longitude(random);
+      // Limit the search cap to roughly half the earth to keep negative examples.
       let radius_meters =
         random.random::<f64>() * GeoUtils::EARTH_MEAN_RADIUS_METERS * std::f64::consts::PI / 2.0
           + 1.0;
@@ -940,6 +974,7 @@ pub trait BaseGeoPointTestCase {
           .as_ref()
           .is_none_or(|live_docs| live_docs.get(doc_index).expect(""));
 
+        // A deleted document or a missing point can never match.
         let expected = if !is_live || lats[id].is_nan() {
           false
         } else {
@@ -981,14 +1016,16 @@ pub trait BaseGeoPointTestCase {
     R: Rng + ?Sized,
   {
     let mut iwc = new_index_writer_config(random)?;
+    // Keep merge order reproducible from the test seed.
     iwc.set_merge_scheduler(SerialMergeScheduler::new());
+    // Scale the flush threshold with the input to avoid quadratic merging of tiny segments.
     let mbd = iwc.get_max_buffered_docs();
     let min_buffered_docs = (lats.len() / 100) as i32;
     if mbd != -1 && mbd < min_buffered_docs {
       iwc.set_max_buffered_docs(min_buffered_docs);
     }
     let dir = if lats.len() > 100_000 {
-      // Avoid slow codecs like SimpleText
+      // Use the default codec on large inputs to avoid the cost of slower test codecs.
       iwc.set_codec(TestUtil::get_default_codec());
       new_fs_directory(
         random,
@@ -999,12 +1036,14 @@ pub trait BaseGeoPointTestCase {
     };
 
     let mut deleted = HashSet::new();
+    // Use the writer directly to keep large randomized runs affordable.
     let w = IndexWriter::new(dir.clone(), iwc)?;
     self.index_points(random, lats, lons, &mut deleted, &w)?;
 
     let r = directory_reader::open_from_writer(&w)?;
     w.close()?;
 
+    // Search the original reader so point values and the reference document IDs stay aligned.
     let s = new_searcher_with_reader(r)?;
     let iters = at_least(random, 75);
 
@@ -1012,6 +1051,7 @@ pub trait BaseGeoPointTestCase {
     let max_doc = s.get_index_reader().max_doc()?;
 
     for _iter in 0..iters {
+      // Check the polygon query against the reference point-in-polygon test.
       let polygon = self.next_polygon(random)?;
       let query = self.new_polygon_query(FIELD_NAME, vec![polygon.clone()])?;
 
@@ -1028,6 +1068,7 @@ pub trait BaseGeoPointTestCase {
           .as_ref()
           .is_none_or(|live_docs| live_docs.get(doc_index).expect(""));
 
+        // A deleted document or a missing point can never match.
         let expected = if !is_live || lats[id].is_nan() {
           false
         } else {
@@ -1061,14 +1102,16 @@ pub trait BaseGeoPointTestCase {
     R: Rng + ?Sized,
   {
     let mut iwc = new_index_writer_config(random)?;
+    // Keep merge order reproducible from the test seed.
     iwc.set_merge_scheduler(SerialMergeScheduler::new());
+    // Scale the flush threshold with the input to avoid quadratic merging of tiny segments.
     let mbd = iwc.get_max_buffered_docs();
     let min_buffered_docs = (lats.len() / 100) as i32;
     if mbd != -1 && mbd < min_buffered_docs {
       iwc.set_max_buffered_docs(min_buffered_docs);
     }
     let dir = if lats.len() > 100_000 {
-      // Avoid slow codecs like SimpleText
+      // Use the default codec on large inputs to avoid the cost of slower test codecs.
       iwc.set_codec(TestUtil::get_default_codec());
       new_fs_directory(
         random,
@@ -1080,12 +1123,14 @@ pub trait BaseGeoPointTestCase {
 
     let mut deleted = HashSet::new();
 
+    // Use the writer directly to keep large randomized runs affordable.
     let w = IndexWriter::new(dir.clone(), iwc)?;
     self.index_points(random, lats, lons, &mut deleted, &w)?;
 
     let r = directory_reader::open_from_writer(&w)?;
     w.close()?;
 
+    // Search the original reader so point values and the reference document IDs stay aligned.
     let s = new_searcher_with_reader(r)?;
     let iters = at_least(random, 75);
 
@@ -1093,6 +1138,7 @@ pub trait BaseGeoPointTestCase {
     let max_doc = s.get_index_reader().max_doc()?;
 
     for _iter in 0..iters {
+      // Compare a query over random geometries with the combined component's containment test.
       let geometries = self.next_geometry(random)?;
       let query = self.new_geometry_query(FIELD_NAME, geometries.clone())?;
 
@@ -1111,6 +1157,7 @@ pub trait BaseGeoPointTestCase {
           .as_ref()
           .is_none_or(|live_docs| live_docs.get(doc_index).expect(""));
 
+        // A deleted document or a missing point can never match.
         let expected = if !is_live || lats[id].is_nan() {
           false
         } else {
@@ -1225,6 +1272,7 @@ pub trait BaseGeoPointTestCase {
   where
     R: Rng + ?Sized,
   {
+    // TODO: Can this boundary test also cover rectangles that cross the dateline?
     let rect = loop {
       let rect = self.next_box(random)?;
       if !rect.crosses_dateline() {
@@ -1232,6 +1280,8 @@ pub trait BaseGeoPointTestCase {
       }
     };
 
+    // Work in the index's quantized space so a rounding difference cannot move a point off the
+    // boundary.
     let rect = Rectangle::new(
       self.quantize_lat(rect.min_lat),
       self.quantize_lat(rect.max_lat),
@@ -1240,6 +1290,7 @@ pub trait BaseGeoPointTestCase {
     )?;
     let dir = new_directory_shared(random)?;
     let mut iwc = new_index_writer_config(random)?;
+    // Keep merge order reproducible from the test seed.
     iwc.set_merge_scheduler(SerialMergeScheduler::new());
     let w = RandomIndexWriter::with_config(random, dir, iwc);
     for x in 0..3 {
@@ -1269,6 +1320,7 @@ pub trait BaseGeoPointTestCase {
     }
     let r = w.get_reader(random)?;
     let s = new_searcher_with_reader(r)?;
+    // The exact bounds include all four corners and the four side points.
     assert_eq!(
       8,
       s.count(self.new_rect_query(
@@ -1280,6 +1332,8 @@ pub trait BaseGeoPointTestCase {
       )?)?
     );
 
+    // Move the bounds out by one representable step where possible. All boundary points must
+    // still match.
     if rect.min_lat != -90.0 {
       assert_eq!(
         8,
@@ -1329,6 +1383,8 @@ pub trait BaseGeoPointTestCase {
       );
     }
 
+    // Move each side inward by one representable step. The side points exercise each bound
+    // independently of the corners.
     if rect.min_lat != 90.0
       && rect.max_lat != -90.0
       && rect.min_lon != 80.0
@@ -1351,6 +1407,7 @@ pub trait BaseGeoPointTestCase {
     Ok(())
   }
 
+  /// Runs small distance searches on ten documents to simplify debugging.
   fn test_random_distance<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1362,6 +1419,7 @@ pub trait BaseGeoPointTestCase {
     Ok(())
   }
 
+  /// Exercises distance searches with 2,000 documents per iteration.
   #[cfg_attr(not(feature = "nightly"), allow(dead_code))]
   fn test_random_distance_huge<R>(&self, random: &mut R) -> Result<()>
   where
@@ -1384,6 +1442,7 @@ pub trait BaseGeoPointTestCase {
   {
     let dir = new_directory_shared(random)?;
     let mut iwc = new_index_writer_config(random)?;
+    // Keep merge order reproducible from the test seed.
     iwc.set_merge_scheduler(SerialMergeScheduler::new());
     let points_in_leaf = 2 + random.random_range(0..4);
     iwc.set_codec(RandomDistanceCodec::new(points_in_leaf));
@@ -1392,6 +1451,7 @@ pub trait BaseGeoPointTestCase {
     for _ in 0..num_docs {
       let lat_raw = self.next_latitude(random);
       let lon_raw = self.next_longitude(random);
+      // Normalize once so the reference distance uses the coordinates stored in the index.
       let lat = self.quantize_lat(lat_raw);
       let lon = self.quantize_lon(lon_raw);
       let mut doc = Document::new();
@@ -1489,6 +1549,7 @@ pub trait BaseGeoPointTestCase {
       rect.max_lon,
     )?;
     assert_eq!(q1, q2);
+    // An impossible range can rewrite to MatchNoDocs and lose its field identity.
     if !matches!(q1, Query::MatchNoDocs(_)) {
       assert_ne!(
         q1,
@@ -1537,6 +1598,7 @@ pub trait BaseGeoPointTestCase {
     Ok(())
   }
 
+  /// Returns the top hits from a small collection of points in the `point` field.
   fn search_small_set<R>(
     &self,
     random: &mut R,
@@ -1546,6 +1608,10 @@ pub trait BaseGeoPointTestCase {
   where
     R: Rng + ?Sized,
   {
+    // Reuse a fixed set of locations, including a pole and points on both sides of the
+    // dateline.
+    // These high-precision coordinates make the test sensitive to quantization. The reference
+    // values do not account for that rounding.
     let pts = [
       [32.763420, -96.774],
       [32.7559529921407, -96.7759895324707],
@@ -1569,7 +1635,9 @@ pub trait BaseGeoPointTestCase {
     let analyzer = MockAnalyzer::new(random);
     let mut iwc = new_index_writer_config_with_analyzer(random, analyzer)?;
     iwc.set_max_buffered_docs(random.random_range(100..=1000));
+    // TODO: Can these systematic checks avoid relying on document ID order?
     iwc.set_merge_policy(new_log_merge_policy(random)?);
+    // Keep merge order reproducible from the test seed.
     iwc.set_merge_scheduler(SerialMergeScheduler::new());
     let writer = RandomIndexWriter::with_config(random, directory, iwc);
 
@@ -1579,6 +1647,7 @@ pub trait BaseGeoPointTestCase {
       writer.add_document(random, doc)?;
     }
 
+    // Index each adjacent pair again as a single multi-valued document.
     for i in (0..pts.len()).step_by(2) {
       let mut doc = Document::new();
       self.add_point_to_doc("point", &mut doc, pts[i][0], pts[i][1])?;
@@ -1586,6 +1655,7 @@ pub trait BaseGeoPointTestCase {
       writer.add_document(random, doc)?;
     }
 
+    // Mix in documents with no point field.
     for i in 0..random.random_range(0..10) {
       let mut doc = Document::new();
       doc.add(StringField::from_string(
@@ -1638,6 +1708,8 @@ pub trait BaseGeoPointTestCase {
       self.new_rect_query("point", 32.755, 32.776, -96.454, -96.770)?,
       20,
     )?;
+    // Count three single-valued and two multi-valued documents, regardless of how many points
+    // match.
     assert_eq!(5, td.total_hits.value());
     Ok(())
   }
@@ -1738,6 +1810,7 @@ pub trait BaseGeoPointTestCase {
     Ok(())
   }
 
+  /// Regression test for an unexpectedly empty distance result ([LUCENE-6905](https://issues.apache.org/jira/browse/LUCENE-6905)).
   fn test_small_set_distance_not_empty<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1756,6 +1829,7 @@ pub trait BaseGeoPointTestCase {
     Ok(())
   }
 
+  /// Exercises an explicitly large search radius.
   fn test_small_set_huge_distance<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1791,6 +1865,7 @@ pub trait BaseGeoPointTestCase {
     let dir = new_directory_shared(random)?;
     let w = IndexWriter::new(dir.clone(), iwc)?;
 
+    // Choose a point two encoding steps below the upper latitude and longitude limits.
     let mut doc = Document::new();
     let base = i32::MAX;
     self.add_point_to_doc(
@@ -1805,6 +1880,7 @@ pub trait BaseGeoPointTestCase {
     let reader = directory_reader::open_from_writer(&w)?;
     let s = new_searcher_with_reader(reader)?;
 
+    // Build a polygon around it that reaches the largest representable coordinates.
     let min_lat = GeoEncodingUtils::decode_latitude(base - 3);
     let max_lat = GeoEncodingUtils::decode_latitude(base);
     let min_lon = GeoEncodingUtils::decode_longitude(base - 3);

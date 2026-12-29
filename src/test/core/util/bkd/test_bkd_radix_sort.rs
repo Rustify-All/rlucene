@@ -223,6 +223,7 @@ where
 
   Ok(())
 }
+/// Chooses a common prefix length no greater than the current one.
 fn get_random_common_prefix<O, R>(
   config: BKDConfig,
   points: &mut PointWriterEnum<O>,

@@ -152,6 +152,8 @@ impl ThreadedIndexingAndSearchingTestCase for TestSearcherManager {
     ));
     let mgr = if random.random_bool(0.5) {
       self.is_nrt.store(true, Ordering::Relaxed);
+      // TODO: Vary whether refreshes apply all deletes while still requiring them for the final
+      // searcher.
       SearcherManager::from_writer(&self.state.writer(), Some(factory))?
     } else {
       // SearcherManager needs to see empty commit:
@@ -348,7 +350,7 @@ impl ThreadedIndexingAndSearchingTestCase for TestSearcherManager {
 fn test_intermediate_close() -> Result<()> {
   let mut random = random();
   let directory = new_directory_shared(&mut random)?;
-  // Test can deadlock if we use SMS:
+  // Use concurrent merges to avoid deadlock with the serial merge scheduler.
   let analyzer = MockAnalyzer::new(&mut random);
   let mut config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   config.set_merge_scheduler(ConcurrentMergeScheduler::new());
@@ -399,6 +401,8 @@ fn test_intermediate_close() -> Result<()> {
   await_enter_warm.wait();
   searcher_manager.close()?;
   await_close.count_down();
+  // Joining the refresh thread makes its writes visible before we inspect the result and reopen
+  // flag.
   let success = match refresh_thread.join() {
     Ok(result) => result?,
     Err(payload) => std::panic::resume_unwind(payload),
@@ -418,7 +422,7 @@ fn test_intermediate_close() -> Result<()> {
 
 #[test]
 fn test_close_twice() -> Result<()> {
-  // test that we can close SM twice (per Closeable's contract).
+  // Closing the same SearcherManager twice should succeed.
   let mut random = random();
   let directory = new_directory_shared(&mut random)?;
   let config = IndexWriterConfig::new()?;

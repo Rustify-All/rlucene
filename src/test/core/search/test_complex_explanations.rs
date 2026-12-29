@@ -76,6 +76,7 @@ impl BaseExplanationTestCase for TestComplexExplanations {
     let searcher =
       crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
         searcher.get_index_reader().clone(),
+        // TODO: Consider using BM25 for these explanation tests.
         search_similarity(classic_similarity::new()),
       )?;
     self.default_q_test(random, &searcher, q, exp_doc_nrs)
@@ -117,6 +118,8 @@ where
   }
 }
 
+// TODO: Add more deeply nested cases. Even relatively simple wrappers can mishandle matching
+// clauses whose score is zero.
 mod complex_explanations_tests {
   use super::{ComplexExplanations, run_case};
   use crate::core::util::error::lucene_error::Result;
@@ -279,7 +282,7 @@ pub(crate) trait ComplexExplanations: BaseExplanationTestCase {
   where
     R: Rng + ?Sized,
   {
-    // NOTE: using qtest not bqtest
+    // Use q_test directly for the zero-boost optional clause.
     let mut query = BooleanQueryBuilder::new();
     query.add(TermQuery::new(Term::from_text(FIELD, "w1")), Occur::Should)?;
     let boosted_query = TermQuery::new(Term::from_text(FIELD, "w2"));
@@ -297,7 +300,7 @@ pub(crate) trait ComplexExplanations: BaseExplanationTestCase {
   where
     R: Rng + ?Sized,
   {
-    // NOTE: using qtest not bqtest
+    // Use q_test directly for the zero-boost prohibited clause.
     let mut query = BooleanQueryBuilder::new();
     query.add(TermQuery::new(Term::from_text(FIELD, "w1")), Occur::Should)?;
     let boosted_query = TermQuery::new(Term::from_text(FIELD, "w5"));
@@ -310,7 +313,7 @@ pub(crate) trait ComplexExplanations: BaseExplanationTestCase {
   where
     R: Rng + ?Sized,
   {
-    // NOTE: using qtest not bqtest
+    // Use q_test directly for the zero-boost required clause.
     let mut query = BooleanQueryBuilder::new();
     let boosted_query = TermQuery::new(Term::from_text(FIELD, "w1"));
     query.add(BoostQuery::new(boosted_query, 0.0)?, Occur::Must)?;

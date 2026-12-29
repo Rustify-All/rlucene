@@ -46,7 +46,7 @@ pub struct SpanFirstQuery {
 }
 
 impl SpanFirstQuery {
-  /// Creates a query that matches spans ending at or before the given position.
+  /// Matches spans from `match_query` whose end position is at most `end`.
   pub fn new(match_query: SpanQueryEnum, end: i32) -> Self {
     Self {
       base: SpanPositionRangeQuery::new(match_query, 0, end),

@@ -37,10 +37,16 @@ pub struct MultiFieldQueryParser {
 }
 
 impl MultiFieldQueryParser {
-  /// Creates a parser that applies the supplied boost to terms in each configured field.
+  /// Creates a parser that looks up each field in `boosts` and applies the
+  /// corresponding factor to the terms in that field.
   ///
-  /// With the AND operator and boosts of 5 and 10 for title and body, two
-  /// unqualified terms yield `+(title:term1^5.0 body:term1^10.0) +(title:term2^5.0 body:term2^10.0)`.
+  /// For `title` and `body`, parsing `term1 term2` without boosts yields
+  /// `(title:term1 body:term1) (title:term2 body:term2)`. Setting
+  /// [`QueryParserBase::AND_OPERATOR`] gives
+  /// `+(title:term1 body:term1) +(title:term2 body:term2)`.
+  /// Both terms must then occur, each in either field. Boosting `title`
+  /// by 5 and `body` by 10 gives
+  /// `+(title:term1^5.0 body:term1^10.0) +(title:term2^5.0 body:term2^10.0)`.
   pub fn with_boosts<I, F, A>(fields: I, analyzer: A, boosts: HashMap<String, f32>) -> Self
   where
     I: IntoIterator<Item = F>,
@@ -55,8 +61,10 @@ impl MultiFieldQueryParser {
   /// Creates a parser over the supplied fields.
   ///
   /// For title and body, two unqualified terms yield
-  /// `(title:term1 body:term1) (title:term2 body:term2)`. With the AND
-  /// operator, both terms must appear and each may match any configured field.
+  /// `(title:term1 body:term1) (title:term2 body:term2)`. Setting
+  /// [`QueryParserBase::AND_OPERATOR`] gives
+  /// `+(title:term1 body:term1) +(title:term2 body:term2)`.
+  /// Both terms must appear and each may match any configured field.
   pub fn new<I, F, A>(fields: I, analyzer: A) -> Self
   where
     I: IntoIterator<Item = F>,
@@ -128,10 +136,12 @@ impl ClassicQueryParser for MultiFieldQueryParser {
       let mut clauses = Vec::new();
       for field in &self.fields {
         if let Some(q) = self.parser.get_field_query(Some(field), query_text, true)? {
+          // Look up and apply the field's boost if the caller supplied one.
           let q = self.apply_boost(q, field)?;
           clauses.push(Self::apply_slop(q, slop)?);
         }
       }
+      // Stop words may leave no clauses to combine.
       return self.get_multi_field_query(clauses);
     }
     self
@@ -169,10 +179,12 @@ impl ClassicQueryParser for MultiFieldQueryParser {
         for (field, field_query) in self.fields.iter().zip(&field_queries) {
           let q = match field_query {
             Some(Query::Boolean(q)) => q.clauses().get(term_num).map(|clause| &clause.query),
+            // A single query, such as a TermQuery, contributes only at the first position.
             Some(q) if term_num == 0 => Some(q),
             _ => None,
           };
           if let Some(q) = q {
+            // Apply the boost from the field's entry in the map.
             term_clauses.push(self.apply_boost(q.clone(), field)?);
           }
         }
@@ -188,6 +200,7 @@ impl ClassicQueryParser for MultiFieldQueryParser {
           clauses.extend(term_clauses);
         }
       }
+      // Stop words may leave no clauses to combine.
       return self.get_multi_field_query(clauses);
     }
     self.parser.get_field_query(field, query_text, quoted)
@@ -326,9 +339,14 @@ impl MultiFieldQueryParser {
     Ok(Some(query.build().into()))
   }
 
-  /// Parses one query per field, combining them as optional clauses.
+  /// Parses each string in `queries` on the corresponding entry in `fields`
+  /// using `analyzer`. For `x` fields, the resulting optional clauses are
+  /// `(field1:query1) (field2:query2) (field3:query3) ... (fieldx:queryx)`.
   ///
-  /// The queries and fields must have the same length.
+  /// # Errors
+  ///
+  /// Returns a parse error for invalid query syntax or an illegal argument
+  /// error if `queries` and `fields` differ in length.
   pub fn parse<A: Analyzer + ?Sized + 'static>(
     queries: &[&str],
     fields: &[&str],
@@ -344,6 +362,7 @@ impl MultiFieldQueryParser {
     for (&field, &query) in fields.iter().zip(queries) {
       let qp = QueryParser::new(field, AnalyzerEnum::Custom(Box::new(Arc::clone(analyzer))));
       let q = qp.parse(query)?;
+      // Parsing always returns a query on success. Defensively skip empty results.
       if !matches!(&q, Query::Boolean(query) if query.clauses().is_empty()) {
         boolean_query.add(q, Occur::Should)?;
       }
@@ -351,9 +370,28 @@ impl MultiFieldQueryParser {
     Ok(boolean_query.build().into())
   }
 
-  /// Parses the same query on each field, applying the corresponding occurrence flag.
+  /// Parses `query` on each of the supplied `fields` using `analyzer`.
+  /// Choose an occurrence in `flags` for each field to make it optional,
+  /// required or prohibited.
   ///
-  /// The fields and flags must have the same length.
+  /// ```rust
+  /// # use rlucene::core::analysis::standard::standard_analyzer::StandardAnalyzer;
+  /// # use rlucene::core::search::boolean_clause::Occur;
+  /// # use rlucene::queryparser::classic::multi_field_query_parser::MultiFieldQueryParser;
+  /// # let analyzer = std::sync::Arc::new(StandardAnalyzer::new());
+  /// let fields = ["filename", "contents", "description"];
+  /// let flags = [Occur::Should, Occur::Must, Occur::MustNot];
+  /// let query = MultiFieldQueryParser::parse_with_flags("query", &fields, &flags, &analyzer)?;
+  /// # let _ = query;
+  /// # Ok::<(), rlucene::core::util::error::lucene_error::LuceneError>(())
+  /// ```
+  ///
+  /// This builds `(filename:query) +(contents:query) -(description:query)`.
+  ///
+  /// # Errors
+  ///
+  /// Returns a parse error for invalid query syntax or an illegal argument
+  /// error if `fields` and `flags` differ in length.
   pub fn parse_with_flags<A: Analyzer + ?Sized + 'static>(
     query: &str,
     fields: &[&str],
@@ -369,6 +407,7 @@ impl MultiFieldQueryParser {
     for (&field, &flag) in fields.iter().zip(flags) {
       let qp = QueryParser::new(field, AnalyzerEnum::Custom(Box::new(Arc::clone(analyzer))));
       let q = qp.parse(query)?;
+      // Parsing always returns a query on success. Defensively skip empty results.
       if !matches!(&q, Query::Boolean(query) if query.clauses().is_empty()) {
         boolean_query.add(q, flag)?;
       }
@@ -376,9 +415,31 @@ impl MultiFieldQueryParser {
     Ok(boolean_query.build().into())
   }
 
-  /// Parses one query per field, applying the corresponding occurrence flag.
+  /// Parses each string in `queries` on the corresponding entry in `fields`
+  /// using `analyzer`. Choose an occurrence in `flags` for each field to
+  /// make it optional, required or prohibited.
   ///
-  /// The queries, fields, and flags must have the same length.
+  /// ```rust
+  /// # use rlucene::core::analysis::standard::standard_analyzer::StandardAnalyzer;
+  /// # use rlucene::core::search::boolean_clause::Occur;
+  /// # use rlucene::queryparser::classic::multi_field_query_parser::MultiFieldQueryParser;
+  /// # let analyzer = std::sync::Arc::new(StandardAnalyzer::new());
+  /// let queries = ["query1", "query2", "query3"];
+  /// let fields = ["filename", "contents", "description"];
+  /// let flags = [Occur::Should, Occur::Must, Occur::MustNot];
+  /// let query = MultiFieldQueryParser::parse_queries_with_flags(
+  ///     &queries, &fields, &flags, &analyzer,
+  /// )?;
+  /// # let _ = query;
+  /// # Ok::<(), rlucene::core::util::error::lucene_error::LuceneError>(())
+  /// ```
+  ///
+  /// This builds `(filename:query1) +(contents:query2) -(description:query3)`.
+  ///
+  /// # Errors
+  ///
+  /// Returns a parse error for invalid query syntax or an illegal argument
+  /// error if `queries`, `fields` and `flags` differ in length.
   pub fn parse_queries_with_flags<A: Analyzer + ?Sized + 'static>(
     queries: &[&str],
     fields: &[&str],
@@ -394,6 +455,7 @@ impl MultiFieldQueryParser {
     for ((&field, &query), &flag) in fields.iter().zip(queries).zip(flags) {
       let qp = QueryParser::new(field, AnalyzerEnum::Custom(Box::new(Arc::clone(analyzer))));
       let q = qp.parse(query)?;
+      // Parsing always returns a query on success. Defensively skip empty results.
       if !matches!(&q, Query::Boolean(query) if query.clauses().is_empty()) {
         boolean_query.add(q, flag)?;
       }

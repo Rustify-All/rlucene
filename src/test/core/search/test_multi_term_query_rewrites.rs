@@ -142,6 +142,7 @@ fn set_up<R: Rng + ?Sized>(random: &mut R) -> Result<TestMultiTermQueryRewritesC
 }
 fn extract_inner_query(q: &Query) -> &Query {
   match q {
+    // Unwrap a constant-score rewrite before inspecting the expanded query.
     Query::ConstantScore(q) => q.get_query(),
     _ => q,
   }
@@ -302,6 +303,7 @@ where
       method,
     )?;
     let err = context.multi_searcher_dupls.rewrite(mtq);
+    // This assertion depends on how the current rewrite implementation reports the clause limit.
     assert!(matches!(
       err.as_ref().map_err(LuceneError::kind),
       Err(LuceneErrorKind::TooManyClauses(_))

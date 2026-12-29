@@ -68,6 +68,9 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Reads term vectors in the Lucene 9.0 compressed term vectors format.
+///
+/// This API is experimental.
 pub struct Lucene90CompressingTermVectorsReader<I>
 where
   I: IndexInput,
@@ -123,6 +126,7 @@ where
     let mut reader = None;
     let mut success = false;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+      // Open the term vector data file for random access.
       vectors_stream = Some(IndexFileNames::with_segment_file_name(
         segment,
         segment_suffix,
@@ -262,6 +266,7 @@ where
       .ok_or_else(|| LuceneError::illegal_state("term vectors reader is missing"))
   }
 
+  // Cloned term vector readers use this path to obtain independent input positions.
   pub fn with_reader(reader: &Lucene90CompressingTermVectorsReader<I>) -> Result<Self> {
     Ok(Self {
       vectors_stream: reader.vectors_stream.try_clone()?,
@@ -339,6 +344,7 @@ where
   pub(crate) fn num_docs(&self) -> i32 {
     0
   }
+  /// Returns an already-closed error if this term vectors reader has been closed.
   pub fn ensure_open(&self) -> Result<()> {
     if self.closed.load(Ordering::Relaxed) {
       Err(LuceneError::already_closed("this FieldsReader is closed"))
@@ -353,6 +359,7 @@ where
     input.read_bytes(&mut buf, 0, length)?;
     Ok(buf)
   }
+  /// Checks whether the currently loaded chunk contains `doc_id`.
   pub(crate) fn is_loaded(&self, doc_id: i32) -> bool {
     let bs = &self.block_state;
     let doc_base = bs.doc_base.unwrap_or(-1);
@@ -365,6 +372,7 @@ where
     term_freqs: &[i32],
     flags: &[u8],
   ) -> Vec<Vec<i32>> {
+    // Map each field and term ordinal to the start of its positions.
     let mut position_index = Vec::with_capacity(num_fields);
     let mut term_index = 0;
     #[allow(clippy::needless_range_loop)] // Preserve indexed failure timing for malformed chunks.
@@ -409,7 +417,7 @@ where
     // reset reader
     self.reader.reset(total_positions);
 
-    // skip
+    // Skip one value per occurrence in preceding fields that store the requested feature.
     let mut to_skip = 0;
     let mut term_index = 0;
     for i in 0..skip {
@@ -423,7 +431,7 @@ where
       term_index += term_count;
     }
     self.reader.skip(to_skip, &mut self.vectors_stream)?;
-    // read doc positions
+    // Read the requested occurrence data for the current document's fields.
     for i in 0..num_fields {
       let f = i32::from(flags[skip + i]);
       let term_count = num_terms[skip + i];
@@ -495,6 +503,7 @@ where
   fn get(&mut self, doc: i32) -> Result<Option<Self::Fields>> {
     self.ensure_open()?;
     // seek to the right place
+    // Reuse the cached start pointer for documents in the current chunk.
     let start_pointer = if self.is_loaded(doc) {
       self
         .block_state
@@ -516,6 +525,7 @@ where
       )));
     }
     self.block_state = BlockState::new(Some(start_pointer), Some(doc_base), chunk_docs);
+    // Count the fields before this document, in this document and in the entire chunk.
     let (skip, num_fields, total_fields) = if chunk_docs == 1 {
       let nf = self.vectors_stream.read_vint()? as usize;
       (0, nf, nf)
@@ -535,6 +545,7 @@ where
     };
 
     if num_fields == 0 {
+      // This document has no term vectors.
       return Ok(None);
     }
 
@@ -642,7 +653,7 @@ where
     {
       self.reader.reset(total_terms);
 
-      // skip
+      // Skip prefix lengths for all terms in the preceding documents.
       let mut to_skip = 0;
       #[allow(clippy::needless_range_loop)] // Preserve indexed failure timing for malformed chunks.
       for i in 0..skip {
@@ -676,6 +687,7 @@ where
 
       self.reader.reset(total_terms);
 
+      // Sum the preceding suffix lengths to find this document's byte offset.
       #[allow(clippy::needless_range_loop)] // Preserve indexed failure timing for malformed chunks.
       for i in 0..skip {
         let mut remaining = num_terms[i];
@@ -852,7 +864,7 @@ where
           let f_lengths = &mut lengths[i];
           let term_count = num_terms[skip + i];
           for j in 0..term_count {
-            // delta-decode start offsets and  patch lengths using term lengths
+            // Sum start offset deltas and decode lengths relative to the term length.
             let term_length = (f_prefix_lengths[j] as usize + f_suffix_lengths[j] as usize) as i32;
             let pos_start = position_index[i][j] as usize;
             let pos_end = position_index[i][j + 1] as usize;
@@ -878,7 +890,7 @@ where
         if !f_positions.is_empty() {
           let term_count = num_terms[skip + i];
           for j in 0..term_count {
-            // delta-decode start offsets
+            // Sum position deltas for each term, starting after its first occurrence.
             for k in (f_position_index[j] as usize + 1)..f_position_index[j + 1] as usize {
               f_positions[k] += f_positions[k - 1];
             }
@@ -886,6 +898,7 @@ where
         }
       }
     }
+    // Build payload byte offsets from the encoded lengths when this chunk contains payloads.
     let mut payload_index = if total_payloads > 0 {
       Vec::with_capacity(num_fields)
     } else {
@@ -897,7 +910,7 @@ where
 
     if total_payloads > 0 {
       self.reader.reset(total_payloads);
-      // skip
+      // Sum payload lengths in earlier documents to locate this document's payload bytes.
       let mut term_index = 0;
       for i in 0..skip {
         let f = i32::from(all_flags[i]);
@@ -1515,6 +1528,7 @@ impl BytesRefIterator for TVTermsEnum {
 
     debug_assert!(ord < self.num_terms + 1);
 
+    // Reconstruct the term from the shared prefix and the stored suffix.
     let prefix_len = self.term_data.prefix_lengths[ord] as usize;
     let suffix_len = self.term_data.suffix_lengths[ord] as usize;
     let total_len = prefix_len + suffix_len;

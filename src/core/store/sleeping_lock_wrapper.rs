@@ -25,9 +25,8 @@ use std::fmt::{Display, Formatter};
 use std::thread;
 use std::time::Duration;
 
-/// Directory that wraps another, and that sleeps and retries if obtaining the lock fails.
-///
-/// This is not a good idea.
+/// Wraps a directory and retries lock acquisition after sleeping.
+/// Retrying in this way is discouraged.
 pub struct SleepingLockWrapper<D> {
   in_: D,
   lock_wait_timeout: i64,
@@ -42,12 +41,15 @@ impl<D> SleepingLockWrapper<D> {
   /// How long `obtain_lock` waits, in milliseconds, in between attempts to acquire the lock.
   pub const DEFAULT_POLL_INTERVAL: i64 = 1000;
 
-  /// Create a new SleepingLockFactory.
+  /// Wraps `delegate` and retries using [`Self::DEFAULT_POLL_INTERVAL`].
+  /// `lock_wait_timeout` is in milliseconds, or [`Self::LOCK_OBTAIN_WAIT_FOREVER`].
   pub fn new(delegate: D, lock_wait_timeout: i64) -> Result<Self> {
     Self::with_poll_interval(delegate, lock_wait_timeout, Self::DEFAULT_POLL_INTERVAL)
   }
 
-  /// Create a new SleepingLockFactory.
+  /// Wraps `delegate`, sleeping `poll_interval` milliseconds between attempts.
+  /// `lock_wait_timeout` is the retry budget in milliseconds. Pass
+  /// [`Self::LOCK_OBTAIN_WAIT_FOREVER`] to keep trying indefinitely.
   pub fn with_poll_interval(
     delegate: D,
     lock_wait_timeout: i64,
@@ -182,6 +184,7 @@ where
       }
     }
 
+    // The retry budget ran out. Keep the first acquisition error as the cause.
     let failure_reason = failure_reason
       .unwrap_or_else(|| LuceneError::lock_obtain_failed(format!("Lock obtain timed out: {self}")));
     let reason = format!("Lock obtain timed out: {self}: {failure_reason}");

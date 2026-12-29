@@ -109,6 +109,7 @@ impl QueryBase for WildcardQuery {
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
+  /// Formats the wildcard pattern relative to the supplied field.
   fn to_string(&self, field: &str) -> Result<String> {
     let mut buffer = String::new();
 
@@ -215,6 +216,8 @@ impl PartialEq for WildcardQuery {
   }
 }
 
+/// Converts wildcard syntax to a finite automaton subject to the supplied
+/// determinization work limit. This API is for internal use.
 pub fn to_automaton(wildcard_query: &Term, determinize_work_limit: i32) -> Result<Automaton> {
   let wildcard_text = wildcard_query.text()?;
   let mut chars = wildcard_text.chars();
@@ -229,6 +232,7 @@ pub fn to_automaton(wildcard_query: &Term, determinize_work_limit: i32) -> Resul
         automata.push(Automata::make_any_char()?);
       },
       WildcardQuery::WILDCARD_ESCAPE => {
+        // Escape the next code point, treating a trailing backslash as a literal backslash.
         let next = chars.next().unwrap_or(c) as i32;
         automata.push(Automata::make_char(next)?);
       },

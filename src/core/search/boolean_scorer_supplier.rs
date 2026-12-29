@@ -395,6 +395,8 @@ where
     let num_required = num_must + self.subs.get(&Occur::Filter).map(|v| v.len()).unwrap_or(0);
 
     let mut positive = if num_required == 0 {
+      // TODO: Revisit the density heuristic, including whether sparse disjunctions would benefit
+      // from the regular scorer.
       let cost_threshold: i64 = if self.min_should_match <= 1 {
         // when all clauses are optional, use BooleanScorer aggressively
         -1
@@ -426,6 +428,7 @@ where
         None => return Ok(None),
       }
     } else {
+      // TODO: Some mixed conjunctions may also benefit from bulk scoring.
       return Ok(None);
     };
 
@@ -463,6 +466,7 @@ where
     let v = ReqExclBulkScorer::new(positive, prohibited_scorer);
     Ok(Some(QueryWeightSsBulkScorer::<IRC, SIM>::new(v)))
   }
+  // Try bulk scoring the optional clauses alone. Return None when inapplicable.
   #[allow(clippy::type_complexity)]
   fn optional_bulk_scorer(
     &mut self,
@@ -647,6 +651,7 @@ where
     )?);
     Ok(Some(v))
   }
+  // Build a bulk scorer for the required clauses only.
   #[allow(clippy::type_complexity)]
   fn required_bulk_scorer(
     &mut self,
@@ -739,6 +744,7 @@ where
       }
     }
 
+    // The block-max conjunction shortcut requires single-phase scoring and filtering clauses.
     if self.score_mode == ScoreMode::TopScores && required_scoring.len() > 1 {
       let mut all_no_scoring_no_two_phase = true;
       for s in required_no_scoring.iter_mut() {
@@ -1103,7 +1109,7 @@ where
       return Ok(Some(bs));
     }
 
-    // use a Scorer-based impl (BS2)
+    // Fall back to the default bulk scorer built from the individual scorer.
     match self.default_bulk_scorer(context, searcher).map(Some)? {
       Some(v) => Ok(Some(QueryWeightSsBulkScorer::<IRC, SIM>::new(v))),
       None => Ok(None),

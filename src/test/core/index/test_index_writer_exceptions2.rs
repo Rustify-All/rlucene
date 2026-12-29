@@ -88,6 +88,7 @@ impl Analyzer for Exceptions2Analyzer {
       SIMPLE.clone(),
       false,
     );
+    // TODO: Revisit the tokenizer checks when the failure-injecting filter can satisfy them.
     tokenizer.set_enable_checks(false);
     let stream: Box<dyn TokenStream<Attrs = Attributes> + Send + Sync> =
       if field_name.contains("payloads") {
@@ -116,7 +117,7 @@ impl Analyzer for Exceptions2Analyzer {
 
 crate::impl_analyzer_close!(Exceptions2Analyzer);
 
-// just one thread, serial merge policy, hopefully debuggable
+// Run merges on the indexing thread so injected failures are easier to reproduce.
 #[test]
 fn test_basics() -> Result<()> {
   let mut random = random();
@@ -155,6 +156,7 @@ fn test_basics() -> Result<()> {
     let mut allow_already_closed = false;
     let mut field_types = HashMap::new();
     for i in 0..num_docs {
+      // TODO: Include failure-injecting DocValues fields as well.
       let mut doc = Document::new();
       doc.add(new_string_field(
         &mut random,

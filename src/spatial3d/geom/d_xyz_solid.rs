@@ -38,29 +38,44 @@ use std::sync::Arc;
 
 /// A rectangular solid with a fixed X coordinate and limits along Y and Z.
 /// The part of the planet inside the rectangle lies on the X plane.
+///
+/// This is an internal implementation detail of Geo3D.
 #[allow(non_camel_case_types)]
 #[derive(Clone, Debug)]
 pub struct dXYZSolid {
   base: BasePlanetObject,
+  /// Fixed X coordinate.
   x: f64,
+  /// Minimum Y coordinate.
   min_y: f64,
+  /// Maximum Y coordinate.
   max_y: f64,
+  /// Minimum Z coordinate.
   min_z: f64,
+  /// Maximum Z coordinate.
   max_z: f64,
 
+  /// Fixed X plane.
   x_plane: Plane,
+  /// Minimum Y plane.
   min_y_plane: SidedPlane,
+  /// Maximum Y plane.
   max_y_plane: SidedPlane,
+  /// Minimum Z plane.
   min_z_plane: SidedPlane,
+  /// Maximum Z plane.
   max_z_plane: SidedPlane,
-  // The X plane's notable points are the prefix of the edge points.
-  // The optional single-plane sample belongs only to the edge points.
+  /// The X plane's notable points are the prefix of the edge points.
+  /// The optional single-plane sample belongs only to the edge points.
   edge_points: Vec<GeoPoint>,
+  /// Number of points shared by the X plane and a bounding plane.
   notable_x_points_len: usize,
 }
 
 impl dXYZSolid {
   /// Clips the X plane to the Y and Z limits and samples each boundary.
+  ///
+  /// The coordinates on `planet_model` are `x`, `min_y`, `max_y`, `min_z`, `max_z`.
   ///
   /// # Errors
   ///
@@ -76,6 +91,7 @@ impl dXYZSolid {
   ) -> Result<Self> {
     let base = BasePlanetObject::new(planet_model);
     let planet_model = base.get_planet_model();
+    // Check that each non-degenerate interval has a distinguishable extent.
     if max_y - min_y < Vector::MINIMUM_RESOLUTION {
       return Err(LuceneError::illegal_argument(
         "Y values in wrong order or identical",
@@ -99,7 +115,7 @@ impl dXYZSolid {
 
     // We need a sample for each of up to two disconnected parts on opposite
     // sides of the planet. Check all four pairs of adjacent planes, since
-    // any pair can produce two intersections.
+    // any pair can produce two intersections. This usually takes four square roots.
     let x_min_y = x_plane
       .find_intersections(
         planet_model,
@@ -152,6 +168,7 @@ impl dXYZSolid {
       && x_min_y_max_z
       && x_max_y_min_z
       && x_max_y_max_z
+      // Intersect the fixed plane with a perpendicular plane through the origin.
       // Sample the X plane using the vertical plane through the X axis.
       && let Some(int_point) = x_plane.get_sample_intersection_point(planet_model, &X_VERTICAL_PLANE)?
     {
@@ -175,7 +192,8 @@ impl dXYZSolid {
     })
   }
 
-  /// Reads the defining coordinates in X, Y, Z order and reconstructs the solid.
+  /// Reads the defining coordinates from `input` in X, Y, Z order and reconstructs
+  /// the solid on `planet_model`.
   pub fn read<R: Read + ?Sized>(planet_model: Arc<PlanetModel>, input: &mut R) -> Result<Self> {
     Self::new(
       planet_model,
@@ -230,22 +248,27 @@ impl Membership for dXYZSolid {
 impl GeoArea for dXYZSolid {
   /// Tests both sets of boundary samples before looking for a crossing of the X plane.
   fn get_relationship<S: GeoShape>(&self, path: &S) -> Result<i32> {
+    // eprintln!("{self} relationship with shape {:p}", path);
     let inside_rectangle = base_xyz_solid::is_shape_inside_area(self, path)?;
     if inside_rectangle == SOME_INSIDE {
+      // eprintln!("Some shape points inside the solid");
       return Ok(OVERLAPS);
     }
 
     // Determine whether the shape contains the entire solid.
     let inside_shape = base_xyz_solid::is_area_inside_shape(self, path)?;
     if inside_shape == SOME_INSIDE {
+      // eprintln!("Some solid points inside the shape");
       return Ok(OVERLAPS);
     }
 
     if inside_rectangle == ALL_INSIDE && inside_shape == ALL_INSIDE {
+      // eprintln!("All samples inside each other");
       return Ok(OVERLAPS);
     }
 
     // The whole solid lies on the X plane. Test only the part inside its four bounds.
+    // eprintln!("fixed plane = {}", self.x_plane);
     if path.intersects(
       &self.x_plane,
       &self.edge_points[..self.notable_x_points_len],
@@ -256,17 +279,21 @@ impl GeoArea for dXYZSolid {
         &self.max_z_plane,
       ],
     )? {
+      // eprintln!("Edges intersect");
       return Ok(OVERLAPS);
     }
 
     if inside_rectangle == ALL_INSIDE {
+      // eprintln!("All shape samples inside the solid");
       return Ok(WITHIN);
     }
 
     if inside_shape == ALL_INSIDE {
+      // eprintln!("Shape contains all solid samples");
       return Ok(CONTAINS);
     }
 
+    // eprintln!("Disjoint");
     Ok(DISJOINT)
   }
 }

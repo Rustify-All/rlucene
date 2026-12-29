@@ -20,7 +20,7 @@ use crate::core::util::array_util::ArrayUtil;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::ints_ref::IntsRef;
 
-/// A builder for [`IntsRef`] instances.
+/// Builds [`IntsRef`] values.
 ///
 /// Internal utility used during FST construction.
 ///
@@ -54,6 +54,7 @@ impl<AV> IntsRefBuilder<AV>
 where
   AV: SharedAccessVec<i32>,
 {
+  /// Creates an empty builder for integer sequences.
   pub fn new() -> Self
   where
     AV: WritableVec<i32>,
@@ -138,7 +139,7 @@ where
       .access_mut(|ints_bytes| ArrayUtil::grow_no_copy(ints_bytes, new_length, || 0))
   }
 
-  /// Copies the given slice into this instance.
+  /// Copies the given slice into this builder.
   pub fn copy_ints(&mut self, other: &[i32], other_offset: usize, other_length: usize) -> Result<()>
   where
     AV: WritableVec<i32>,
@@ -152,7 +153,7 @@ where
       Ok(())
     })
   }
-  /// Copies the given [`IntsRef`] into this instance.
+  /// Copies the given [`IntsRef`] into this builder.
   pub fn copy_ints_ref(&mut self, ints: &IntsRef<AV>) -> Result<()>
   where
     AV: WritableVec<i32>,

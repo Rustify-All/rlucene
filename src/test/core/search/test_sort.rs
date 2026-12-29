@@ -56,6 +56,8 @@ use std::hash::DefaultHasher;
 use std::sync::Arc;
 use std::vec;
 
+// Keep each sort case self-contained and focused on sorting, with its setup and checks together
+// and no tracing.
 /// Very simple sorting tests.
 #[allow(dead_code)] // for quick search
 struct TestSort;
@@ -479,6 +481,7 @@ fn test_int_reverse() -> Result<()> {
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(3, td.total_hits().value);
 
+  // Check descending integer order, from 300000 through 4 to -1.
   let v0 = searcher
     .stored_fields()?
     .document(td.score_docs()[0].doc())?;
@@ -540,6 +543,7 @@ fn test_int_missing() -> Result<()> {
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(3, td.total_hits().value);
 
+  // A missing integer sorts as zero, between -1 and 4.
   let v0 = searcher
     .stored_fields()?
     .document(td.score_docs()[0].doc())?;
@@ -604,6 +608,7 @@ fn test_int_missing_last() -> Result<()> {
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(3, td.total_hits().value);
 
+  // With i32::MAX as the missing value, both indexed integers sort first.
   let v0 = searcher
     .stored_fields()?
     .document(td.score_docs()[0].doc())?;
@@ -878,6 +883,7 @@ fn test_long_missing_last() -> Result<()> {
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(3, td.total_hits().value);
 
+  // Using i64::MAX puts the missing value after the indexed longs.
   let v0 = searcher
     .stored_fields()?
     .document(td.score_docs()[0].doc())?;
@@ -1559,6 +1565,7 @@ fn test_double_missing_last() -> Result<()> {
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(4, td.total_hits().value);
 
+  // The missing value sorts last because its replacement is f64::MAX.
   let v0 = searcher
     .stored_fields()?
     .document(td.score_docs()[0].doc())?;
@@ -1714,6 +1721,7 @@ fn test_multi_sort() -> Result<()> {
   assert_eq!("foo", v2.get("value1")?.unwrap().as_ref());
   assert_eq!("foo", v3.get("value1")?.unwrap().as_ref());
 
+  // The secondary sort places 0 before 1 within both primary key groups.
   assert_eq!("0", v0.get("value2")?.unwrap().as_ref());
   assert_eq!("1", v1.get("value2")?.unwrap().as_ref());
   assert_eq!("0", v2.get("value2")?.unwrap().as_ref());
@@ -1756,6 +1764,8 @@ fn test_rewrite() -> Result<()> {
 }
 #[test]
 fn test_string_ghost() -> Result<()> {
+  // A ghost field has metadata but no remaining values in this segment. Sorting must handle it
+  // like any other missing value.
   let mut random = random();
   do_test_string_ghost(&mut random, true)?;
   do_test_string_ghost(&mut random, false)?;

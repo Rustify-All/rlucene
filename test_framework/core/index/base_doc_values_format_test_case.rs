@@ -56,6 +56,7 @@ use rand::Rng;
 use rand::RngExt;
 use std::collections::HashMap;
 
+/// Extends the legacy doc values test suite with checks for the doc values skipper.
 pub trait BaseDocValuesFormatTestCase: LegacyBaseDocValuesFormatTestCase {
   /// Return `false` if the [`DocValuesSkipper`] produced by this format
   /// sometimes returns documents in [`DocValuesSkipper::min_doc_id`] or
@@ -292,6 +293,7 @@ pub trait BaseDocValuesFormatTestCase: LegacyBaseDocValuesFormatTestCase {
     Ok(())
   }
 
+  // Use more than 1,024 documents to exercise sparse encoding when the merge removes every value.
   fn test_sorted_merge_away_all_values_large_segment_with_skipper<R>(
     &self,
     random: &mut R,
@@ -351,6 +353,7 @@ pub trait BaseDocValuesFormatTestCase: LegacyBaseDocValuesFormatTestCase {
     Ok(())
   }
 
+  // Use more than 1,024 documents to exercise sparse encoding when the merge removes every value.
   fn test_sorted_set_merge_away_all_values_large_segment_with_skipper<R>(
     &self,
     random: &mut R,
@@ -410,6 +413,7 @@ pub trait BaseDocValuesFormatTestCase: LegacyBaseDocValuesFormatTestCase {
     Ok(())
   }
 
+  // Use more than 1,024 documents to exercise sparse encoding when the merge removes every value.
   fn test_numeric_merge_away_all_values_large_segment_with_skipper<R>(
     &self,
     random: &mut R,
@@ -460,6 +464,7 @@ pub trait BaseDocValuesFormatTestCase: LegacyBaseDocValuesFormatTestCase {
     Ok(())
   }
 
+  // Use more than 1,024 documents to exercise sparse encoding when the merge removes every value.
   fn test_sorted_numeric_merge_away_all_values_large_segment_with_skipper<R>(
     &self,
     random: &mut R,

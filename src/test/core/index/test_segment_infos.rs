@@ -69,6 +69,7 @@ fn test_illegal_created_version() -> Result<()> {
   }
   Ok(())
 }
+// Check version metadata for an empty index (LUCENE-5954).
 #[test]
 fn test_versions_no_segments() -> Result<()> {
   let mut random = random();
@@ -82,6 +83,7 @@ fn test_versions_no_segments() -> Result<()> {
   assert_eq!(*result.unwrap(), *LATEST);
   Ok(())
 }
+// Check versions for a single segment (LUCENE-5954).
 #[test]
 fn test_versions_one_segment() -> Result<()> {
   let mut random = random();
@@ -124,6 +126,7 @@ fn test_versions_one_segment() -> Result<()> {
   Ok(())
 }
 
+// Check how versions are combined across two segments (LUCENE-5954).
 #[test]
 fn test_versions_two_segments() -> Result<()> {
   let mut random = random();
@@ -208,6 +211,7 @@ fn test_versions_two_segments() -> Result<()> {
 
   Ok(())
 }
+/// Checks the display representation of segment metadata.
 #[test]
 fn test_to_string() -> Result<()> {
   let mut random = random();
@@ -228,7 +232,7 @@ fn test_to_string() -> Result<()> {
   .into_iter()
   .collect();
 
-  // diagnostics X, attributes X
+  // Both diagnostics and attributes are empty.
   let si = SegmentInfo::new(
     dir.clone(),
     Some((*LATEST).clone()),
@@ -248,7 +252,7 @@ fn test_to_string() -> Result<()> {
     format!("{}", si)
   );
 
-  // diagnostics O, attributes X
+  // Include diagnostics only.
   let si = SegmentInfo::new(
     dir.clone(),
     Some((*LATEST).clone()),
@@ -271,7 +275,7 @@ fn test_to_string() -> Result<()> {
     format!("{}", si)
   );
 
-  // diagnostics X, attributes O
+  // Include attributes only.
   let si = SegmentInfo::new(
     dir.clone(),
     Some((*LATEST).clone()),
@@ -294,7 +298,7 @@ fn test_to_string() -> Result<()> {
     format!("{}", si)
   );
 
-  // diagnostics O, attributes O
+  // Include both diagnostics and attributes.
   let si = SegmentInfo::new(
     dir.clone(),
     Some((*LATEST).clone()),
@@ -508,6 +512,7 @@ fn test_bit_flipped_triggers_corrupt_index_exception() -> Result<()> {
 
   Ok(())
 }
+/// Checks diagnostics recorded for a segment.
 #[test]
 fn test_add_diagnostics() -> Result<()> {
   let mut random = random();

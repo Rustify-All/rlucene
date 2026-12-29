@@ -37,12 +37,22 @@ use crate::queries::function::value_source::{ValueSource, ValueSourceEnum, dispa
 use std::fmt::{self, Debug, Formatter};
 use std::hash::{Hash, Hasher};
 
-/// Matches documents whose function value falls within a range and scores them
-/// by that value. Used alone, this query must visit every document.
+/// Matches documents whose [`ValueSource`] produces a value within the configured
+/// range and scores them with [`FunctionValues::float_val`].
+///
+/// This query wraps [`FunctionValues::get_range_scorer`]. Used alone, it must
+/// visit every document and can be slow. Combine it with other queries to
+/// restrict the number of documents visited.
+///
+/// See also [`FunctionQuery`](super::function_query::FunctionQuery)
+/// for function scoring without a range restriction.
+///
+/// This API is experimental.
 #[derive(Clone)]
 pub struct FunctionRangeQuery {
   value_source: ValueSourceEnum,
-  // FunctionValues parses the endpoints according to the underlying field type.
+  // Store both endpoints as strings because FunctionValues::get_range_scorer
+  // parses them according to the underlying field type.
   lower_val: Option<String>,
   upper_val: Option<String>,
   include_lower: bool,
@@ -131,6 +141,7 @@ impl QueryBase for FunctionRangeQuery {
     SIM: Similarity,
     IndexSearcher<IRC, SIM>: Sync,
   {
+    // Prepare the entire value source tree.
     self.value_source.create_weight(searcher)?;
     Ok(FunctionRangeWeight { query: self })
   }

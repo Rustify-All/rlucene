@@ -31,6 +31,7 @@ use rand::Rng;
 use rand::RngExt;
 use rand::prelude::IndexedRandom;
 
+/// Adds compression checks to the shared doc values format tests.
 pub trait BaseCompressingDocValuesFormatTestCase: BaseDocValuesFormatTestCase {
   fn dir_size<D>(&self, directory: &D) -> Result<usize>
   where
@@ -82,6 +83,7 @@ pub trait BaseCompressingDocValuesFormatTestCase: BaseDocValuesFormatTestCase {
     }
     iwriter.force_merge(1)?;
     let size2 = self.dir_size(dir.as_ref())?;
+    // Additional values should cost less than eight bytes apiece.
     assert!(size2 < size1 + 8 * 20);
 
     iwriter.close()?;
@@ -97,6 +99,7 @@ pub trait BaseCompressingDocValuesFormatTestCase: BaseDocValuesFormatTestCase {
     let iwc = IndexWriterConfig::with_analyzer(analyzer)?;
     let iwriter = IndexWriter::new(dir.clone(), iwc)?;
 
+    // Use a prime base.
     let base = 13_i64;
     let day = 1000_i64 * 60 * 60 * 24;
 
@@ -120,6 +123,7 @@ pub trait BaseCompressingDocValuesFormatTestCase: BaseDocValuesFormatTestCase {
     }
     iwriter.force_merge(1)?;
     let size2 = self.dir_size(dir.as_ref())?;
+    // Check that the extra values take less space than simple bit packing would require.
     let packed_cost = (PackedInts::bits_required(day)? as usize * 50) / 8;
     assert!(size2 < size1 + packed_cost);
 
@@ -154,6 +158,7 @@ pub trait BaseCompressingDocValuesFormatTestCase: BaseDocValuesFormatTestCase {
     iwriter.add_document(doc)?;
     iwriter.force_merge(1)?;
     let size2 = self.dir_size(dir.as_ref())?;
+    // One outlier should not increase the bits per value across the entire field.
     assert!(size2 < size1 + (20000 * (63 - 10)) / 8);
 
     iwriter.close()?;

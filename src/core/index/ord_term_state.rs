@@ -26,6 +26,7 @@ pub struct OrdTermState {
   pub ord: i64,
 }
 impl OrdTermState {
+  /// Creates a term state with ordinal zero.
   pub fn new() -> OrdTermState {
     OrdTermState { ord: 0 }
   }

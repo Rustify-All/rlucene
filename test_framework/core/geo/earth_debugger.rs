@@ -20,6 +20,9 @@ use crate::core::util::SloppyMath;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt::Write as _;
 
+/// Plots shapes on the Earth with [WebGL Earth](http://www.webglearth.org).
+/// Create a debugger, add the shapes and call `finish`. Save the returned
+/// HTML and open it in a browser to view the result.
 pub struct EarthDebugger {
   b: String,
   next_shape: i32,
@@ -105,6 +108,7 @@ impl EarthDebugger {
   const MAX_KM_PER_STEP: f64 = 100.0;
 
   fn get_step_count(&self, min_lat: f64, max_lat: f64, min_lon: f64, max_lon: f64) -> i32 {
+    // Subdivide long chords so the globe renderer does not draw them through the earth.
     let distance_meters = SloppyMath::haversin_meters(min_lat, min_lon, max_lat, max_lon);
     i32::max(
       1,
@@ -114,6 +118,7 @@ impl EarthDebugger {
 
   fn draw_segment(&mut self, min_lat: f64, max_lat: f64, min_lon: f64, max_lon: f64) {
     let steps = self.get_step_count(min_lat, max_lat, min_lon, max_lon);
+    // Include the start of this segment and let the next segment supply the shared endpoint.
     for i in 0..steps {
       writeln!(
         self.b,
@@ -173,6 +178,7 @@ impl EarthDebugger {
     writeln!(self.b, "        {}.addTo(earth);", name).expect("writing to a String cannot fail");
   }
 
+  /// Draws a fixed latitude between the minimum and maximum longitudes.
   pub fn add_lat_line(&mut self, lat: f64, min_lon: f64, max_lon: f64) {
     let name = format!("latline{}", self.next_shape);
     self.next_shape += 1;
@@ -197,6 +203,7 @@ impl EarthDebugger {
     writeln!(self.b, "        {}.addTo(earth);", name).expect("writing to a String cannot fail");
   }
 
+  /// Draws a fixed longitude between the minimum and maximum latitudes.
   #[allow(dead_code)]
   pub fn add_lon_line(&mut self, min_lat: f64, max_lat: f64, lon: f64) {
     let name = format!("lonline{}", self.next_shape);
@@ -313,6 +320,8 @@ impl EarthDebugger {
         let lon = Self::wrap_lon(center_lon + x * factor);
         let distance_meters = SloppyMath::haversin_meters(center_lat, center_lon, lat, lon);
 
+        // For a large circle the target distance may be unreachable at this angle. Move on when
+        // the measured distance reverses direction.
         if last == 1 && distance_meters < last_distance_meters {
           angle += 360.0 / steps as f64;
           continue 'new_angle;
@@ -327,6 +336,7 @@ impl EarthDebugger {
           writeln!(b, "          [{}, {}],", lat, lon).expect("writing to a String cannot fail");
           break;
         }
+        // Move inward or outward and halve the step whenever we cross the target radius.
         if distance_meters > radius_meters {
           factor -= step;
           if last == 1 {
@@ -346,6 +356,7 @@ impl EarthDebugger {
     }
   }
 
+  // Wrap coordinates for plotting when a step crosses a pole or the dateline.
   fn wrap_lat(lat: f64) -> f64 {
     if lat > 90.0 {
       180.0 - lat

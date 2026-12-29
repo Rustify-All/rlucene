@@ -407,6 +407,7 @@ fn test_sorted_set() -> Result<()> {
     (Some(multi), Some(single)) => {
       assert_eq!(single.get_value_count()?, multi.get_value_count()?);
 
+      // Compare dictionary values at every ordinal.
       let value_count = single.get_value_count()?;
       for i in 0..value_count {
         let expected = single.lookup_ord(i)?;
@@ -414,6 +415,7 @@ fn test_sorted_set() -> Result<()> {
         assert_eq!(expected.as_bytes(), actual.as_bytes());
       }
 
+      // Compare the ordinal lists document by document.
       loop {
         let doc_id = single.next_doc()?;
         assert_eq!(doc_id, multi.next_doc()?);
@@ -598,6 +600,7 @@ fn test_sorted_numeric() -> Result<()> {
       // pass
     },
     (Some(multi), Some(single)) => {
+      // Compare values across all documents.
       for i in 0..num_docs {
         if i > single.doc_id() {
           assert_eq!(single.next_doc()?, multi.next_doc()?);

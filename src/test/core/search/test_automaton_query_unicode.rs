@@ -105,6 +105,8 @@ where
   let values = [
     "\u{29B05}abcdef",
     "\u{29B06}ghijkl",
+    // Both of these code points precede the previous two in UTF-8 and scalar order, but follow
+    // them in UTF-16 code-unit order.
     "\u{FB94}mnopqr",
     "\u{FB95}stuvwx",
     "a\u{FFFC}bc",

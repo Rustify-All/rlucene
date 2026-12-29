@@ -84,6 +84,37 @@ pub trait TokenStreamAttributes: AttributeSource {
   }
 }
 
+/// Enumerates tokens from document fields or query text.
+///
+/// A [tokenizer](super::tokenizer::Tokenizer) takes input from a reader.
+/// A [filter](super::token_filter::TokenFilter) decorates another stream.
+/// Both expose token attributes through [`Self::get_attribute_source`].
+/// A stream reuses the storage for each attribute across tokens, avoiding
+/// per-token allocation and repeated attribute registration.
+///
+/// # Consuming a stream
+///
+/// 1. Construct the stream and its filters. Register or obtain the attributes
+///    they need at construction time.
+/// 2. Call [`Self::reset`].
+/// 3. Identify the attributes to read from the stream. Borrow their values
+///    only for as long as needed before advancing the stream.
+/// 4. Call [`Self::increment_token`] until it returns `false`. Consume the
+///    attributes after each successful advance.
+/// 5. Call [`Self::end`] to perform end-of-stream processing.
+/// 6. Call [`Closeable::close`] to release resources. Implementations must
+///    forward this call to the underlying stream so the tokenizer can be reused.
+///
+/// Filters and consumers can rely on the attributes registered at construction
+/// without checking availability on every advance. To buffer tokens, save and
+/// restore their attribute state with `Attributes::capture_state` and
+/// `Attributes::restore_state`, as in
+/// [`CachingTokenFilter`](super::caching_token_filter::CachingTokenFilter).
+/// The same technique can supply a second consumer with a copy of the stream.
+///
+/// Each concrete stream provides its own implementation of
+/// [`Self::increment_token`]. Wrap the stream in a filter to extend it.
+/// See the [analysis module](crate::core::analysis) for examples.
 pub trait TokenStream: Closeable {
   type Attrs: TokenStreamAttributes;
 
@@ -93,16 +124,37 @@ pub trait TokenStream: Closeable {
     false
   }
 
+  /// Advances to the next token for consumers such as `IndexWriter`.
+  /// Returns `true` after populating the token attributes, or `false` at EOF.
+  ///
+  /// Every producer must implement this method. Callers may change any attribute
+  /// after it returns, so capture a copy of any state needed on subsequent calls.
+  /// This runs for every token in a document. Set up attribute access during
+  /// construction so neither producers nor consumers have to register attributes
+  /// or check for them on each call.
   fn increment_token(&mut self) -> Result<bool> {
     Err(LuceneError::unsupported_operation(
       "must be implemented by sub",
     ))
   }
+  /// Finishes the stream after [`Self::increment_token`] returns `false`.
+  /// Streams using the older consumption protocol should also implement this step.
+  ///
+  /// The final offset can exceed the last token's end offset when a whitespace
+  /// tokenizer encounters trailing whitespace. A stop filter can add skipped
+  /// positions to the position increment. Other attributes can likewise supply
+  /// a final value. Run the underlying stream's `end` or [`Self::default_end`]
+  /// before applying these adjustments, propagating any I/O error.
   fn end(&mut self) -> Result<()>;
   fn default_end(&mut self) -> Result<()> {
+    // LUCENE-3849. Do not consume stale attributes.
     self.get_attribute_source_mut().end_attributes();
     Ok(())
   }
+  /// Prepares the stream before the first [`Self::increment_token`] call.
+  /// Stateful streams must restore their initial state for reuse and delegate
+  /// to their input or tokenizer base. Skipping this step may leave a tokenizer
+  /// in an illegal state.
   fn reset(&mut self) -> Result<()> {
     Ok(())
   }
@@ -154,15 +206,19 @@ pub(crate) trait BuiltinTokenStream: TokenStream<Attrs = Attributes> {
   fn concrete_stream(&mut self) -> Option<impl ConcreteTokenStream + '_>;
 }
 
+/// Storage for a token stream's attributes.
 pub struct TokenStreamBase<A = Attributes> {
   pub(crate) att: A,
 }
 impl<A> TokenStreamBase<A> {
+  /// Creates a stream base with the supplied attributes. Filters share the
+  /// attributes of their input stream.
   pub fn new(att: A) -> Self {
     Self { att }
   }
 }
 
+/// Creates the default packed attributes for a token stream.
 pub fn default_attribute() -> Result<Attributes> {
   PackedTokenAttributeImpl::new().map(Into::into)
 }

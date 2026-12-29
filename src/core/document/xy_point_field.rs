@@ -62,7 +62,7 @@ pub(crate) static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
 /// Finding all documents within a range at search time is efficient. Multiple values for the same
 /// field in one document is allowed.
 ///
-/// This field defines static factory methods for common operations:
+/// The following associated functions cover common operations.
 ///
 /// - `new_box_query` for matching points within a bounding box.
 /// - `new_distance_query` for matching points within a specified
@@ -135,6 +135,7 @@ impl XYPointField {
 
   /// Checks field information and returns an error if it is definitely not an [`XYPoint`](crate::core::geo::xy_point::XYPoint).
   pub(crate) fn check_compatible(field_info: &FieldInfo) -> Result<()> {
+    // A stored-only field may leave both the point dimensions and the DocValues type unset.
     if field_info.get_point_dimension_count() != 0
       && field_info.get_point_dimension_count() != TYPE.point_dimension_count()
     {

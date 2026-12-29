@@ -51,6 +51,7 @@ pub(crate) fn to_bytes<R>(
 where
   R: rand::Rng + ?Sized,
 {
+  // A negative i64 uses all 64 bits and can require ten seven-bit groups.
   let mut bytes: BytesRef<Vec<u8>> = new_bytes_ref_with_length(10, random)?;
   let mut upto = 0usize;
 

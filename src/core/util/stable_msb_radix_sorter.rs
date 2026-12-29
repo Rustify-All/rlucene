@@ -20,6 +20,7 @@ use crate::core::util::{
   BINARY_SORT_THRESHOLD, HISTOGRAM_SIZE, MSBRadixSorterBase, Sorter, check_range,
 };
 
+/// A stable most-significant-byte radix sorter for variable-length strings.
 pub struct StableMSBRadixSorter<T> {
   delegate: T,
   fixed_start_offsets: [usize; HISTOGRAM_SIZE],
@@ -78,6 +79,9 @@ where
     self.delegate.should_fallback(from, to, l)
   }
 
+  /// Reorders through temporary storage to preserve the order of equal keys.
+  /// An in-place Dutch flag partition can swap equal keys. On return each
+  /// entry in `start_offsets` equals its corresponding end offset.
   fn reorder(
     &mut self,
     from: usize,
@@ -124,6 +128,7 @@ pub trait StableMSBRadixSorterBase: MSBRadixSorterBase {
   }
 }
 
+/// A merge sorter that uses temporary storage while merging runs.
 pub struct MergeSorter<T> {
   pub(crate) delegate: T,
   pub(crate) pivot_index: usize,

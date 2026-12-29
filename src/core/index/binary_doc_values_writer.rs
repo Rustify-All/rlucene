@@ -106,6 +106,8 @@ impl BinaryDocValuesWriter {
     }
 
     self.max_length = self.max_length.max(value.length);
+    // Building the lengths consumes the pending buffer. Further additions would violate the
+    // writer's lifecycle.
     let BinaryLengths::Pending(lengths) = &mut self.lengths else {
       return Err(LuceneError::illegal_state("Cannot be reused after build()"));
     };

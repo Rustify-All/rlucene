@@ -38,6 +38,8 @@ impl MergeScheduler for MyMergeScheduler {
     OneMerge<D, MS::Reader>: Send + 'static,
   {
     loop {
+      // Intercept every merge to ensure no input segment reaches the configured limit of 20
+      // documents.
       let merge = match merge_source.get_next_merge()? {
         Some(merge) => merge,
         None => break,

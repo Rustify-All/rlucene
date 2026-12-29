@@ -57,6 +57,8 @@ where
   ///
   /// This is only intended to pass special parameters for testing.
   pub fn new_with_format(in_: PF) -> Self {
+    // TODO: Consider moving parameter randomization to a dedicated test codec, as for
+    // stored fields and term vectors.
     Self { in_ }
   }
 }
@@ -129,6 +131,7 @@ where
 {
   fn close(&self) -> Result<()> {
     self.in_.close()?;
+    // The points reader must tolerate a second close.
     self.in_.close()
   }
 }
@@ -237,6 +240,7 @@ where
 {
   fn close(&mut self) -> Result<()> {
     self.in_.close()?;
+    // Check the writer for the same idempotent close behavior.
     self.in_.close()
   }
 }

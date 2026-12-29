@@ -22,8 +22,7 @@ use crate::core::util::packed::{Format, FormatAndBits, PackedInts, fastest_forma
 /// have the same number of bits per value. It can be a useful replacement for
 /// `PackedIntsMutable` to store more than 2 billion values.
 ///
-/// # Lucene Internal
-/// This is an internal utility for use within the Lucene system.
+/// Internal API.
 #[derive(Default)]
 pub struct PagedMutable {
   format: Format,

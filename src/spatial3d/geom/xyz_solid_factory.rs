@@ -30,10 +30,13 @@ use crate::spatial3d::geom::xyz_solid::XYZSolidEnum;
 use std::sync::Arc;
 
 /// Constructs Cartesian solids from three pairs of coordinate limits.
+///
+/// This API is experimental.
 pub struct XYZSolidFactory;
 
 impl XYZSolidFactory {
-  /// Selects the solid according to which axes have a range smaller than
+  /// Returns the solid on `planet_model` bounded by `min_x` and `max_x`, `min_y` and
+  /// `max_y`, and `min_z` and `max_z`. Its type depends on which axes span less than
   /// [`Vector::MINIMUM_RESOLUTION`]. A collapsed axis can reduce the solid
   /// to a plane, a line or a single point.
   pub fn make_xyz_solid(
@@ -136,7 +139,7 @@ impl XYZSolidFactory {
     Ok(StandardXYZSolid::new(planet_model, min_x, max_x, min_y, max_y, min_z, max_z)?.into())
   }
 
-  /// Creates a solid from the six limits in an [`XYZBounds`].
+  /// Returns a solid on `planet_model` from the six limits in the supplied [`XYZBounds`].
   /// Read the limits in X, Y, Z order, stopping at the first missing value.
   pub fn make_xyz_solid_from_bounds(
     planet_model: Arc<PlanetModel>,

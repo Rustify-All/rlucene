@@ -31,15 +31,11 @@ pub struct LongBitSet {
   num_words: usize,
 }
 impl LongBitSet {
+  /// Largest supported bit count, with 64 bits per backing word.
   pub const MAX_NUM_BITS: usize = 64 * ArrayUtil::MAX_ARRAY_LENGTH;
-  /// If the given [`LongBitSet`] is large enough to hold `num_bits + 1`,
-  /// returns the given bitset, otherwise returns a new [`LongBitSet`]
-  /// which can hold the requested number of bits.
-  ///
-  /// **NOTE:** the returned bitset reuses the underlying `Vec<i64>` of the
-  /// given `bits` if possible. Also, calling
-  /// [`length()`](LongBitSet::length) on the returned bitset may return a
-  /// value greater than `num_bits`.
+  /// Ensures that bit index `num_bits` fits. Leaves a sufficiently large set
+  /// unchanged and reuses the backing vector when possible. After growth
+  /// the length can exceed `num_bits + 1`.
   pub fn ensure_capacity(bits: &mut LongBitSet, num_bits: usize) -> Result<()> {
     if num_bits < bits.num_bits {
     } else {
@@ -49,6 +45,7 @@ impl LongBitSet {
         ArrayUtil::grow_with(&mut bits.bits, num_words + 1, || 0)?;
       }
       debug_assert!(bits.bits.len() <= i32::MAX as usize);
+      // Growth exposes previously unused bits. These must already be clear.
       bits.num_bits = (bits.bits.len()) << 6;
       bits.num_words = Self::bits2words(bits.num_bits)?;
     }
@@ -66,6 +63,8 @@ impl LongBitSet {
     if num_bits == 0 {
       Ok(0)
     } else {
+      // The last bit determines the last word. Handle zero above to avoid unsigned
+      // underflow.
       Ok(((num_bits - 1) >> 6) + 1)
     }
   }
@@ -180,9 +179,8 @@ impl LongBitSet {
       self.num_bits
     );
     let i = index >> 6;
-    // signed shift will keep a negative index and force an
-    // array-index-out-of-bounds-error, removing the need for an
-    // explicit check.
+    // The unsigned index selects a word by division by 64. The wrapping shift uses the low
+    // six bits for the position within that word.
     let bitmask = 1i64.wrapping_shl(index as u32);
     (self.bits[i] & bitmask) != 0
   }
@@ -254,6 +252,7 @@ impl LongBitSet {
 
     let mut i = index >> 6;
     let sub_index = index & 63;
+    // Discard lower positions so the trailing-zero count is relative to index.
     let mut word = self.bits[i] >> sub_index;
 
     if word != 0 {
@@ -282,6 +281,8 @@ impl LongBitSet {
 
     let i = index >> 6;
     let sub_index = index & 0x3f;
+    // Align the starting bit with the high end of the word, discarding all later positions
+    // (LUCENE-3197).
     let word = self.bits[i] << (63 - sub_index);
 
     if word != 0 {
@@ -382,6 +383,8 @@ impl LongBitSet {
   ///
   /// This depends on the ghost bits being clear!
   pub fn scan_is_empty(&self) -> bool {
+    // A direct word scan avoids iterator setup for small sets and relies on unused bits
+    // being clear.
     // Constructors validate num_words <= bits.len(); keep the bound explicit
     // so the grouped loads do not need individual bounds checks.
     let mut num_words = self.num_words;
@@ -434,9 +437,12 @@ impl LongBitSet {
     }
 
     let start_word = start_index >> 6;
+    // Use the last included bit so an aligned end selects the preceding word with a full
+    // mask.
     let end_word = (end_index - 1) >> 6;
 
     let start_mask = -1_i64 << (start_index % 64);
+    // Negating the exclusive end modulo 64 gives the number of high bits to omit.
     let shift = 0usize.wrapping_sub(end_index) & 63;
     let end_mask = (u64::MAX >> shift) as i64;
 
@@ -494,6 +500,7 @@ impl LongBitSet {
     let end_word = (end_index - 1) >> 6;
 
     let start_mask = -1_i64 << (start_index % 64);
+    // The end is exclusive. An end on a word boundary keeps all 64 bits of the final mask.
     let shift = 0usize.wrapping_sub(end_index) & 63;
     let end_mask = (u64::MAX >> shift) as i64;
 
@@ -574,6 +581,7 @@ impl PartialEq for LongBitSet {
     if self.num_bits != other.num_bits {
       return false;
     }
+    // This compares every backing word, so unused bits must stay clear.
     self.bits == other.bits
   }
 }
@@ -583,6 +591,7 @@ impl Hash for LongBitSet {
   where
     H: std::hash::Hasher,
   {
+    // Keep unused bits clear because every backing word contributes to the hash.
     self.bits.hash(state);
     self.num_bits.hash(state);
   }

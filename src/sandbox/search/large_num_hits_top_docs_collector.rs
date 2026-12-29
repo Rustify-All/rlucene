@@ -33,7 +33,7 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::priority_queue::PriorityQueue;
 use std::fmt::{Display, Formatter};
 
-/// Optimized collector for large number of hits.
+/// Collector optimized for a large number of hits.
 ///
 /// The collector maintains a vector of hits until it accumulates the requested
 /// number of hits. After that, it builds a priority queue and starts filtering
@@ -41,6 +41,7 @@ use std::fmt::{Display, Formatter};
 pub struct LargeNumHitsTopDocsCollector {
   requested_hit_count: usize,
   hits: Option<Vec<ScoreDoc>>,
+  // Expose the queue within the crate for tests.
   pub(crate) pq: Option<PriorityQueue<ScoreDoc, HitQueueComparator>>,
   pub(crate) total_hits: usize,
 }
@@ -63,11 +64,13 @@ impl LargeNumHitsTopDocsCollector {
       ));
     }
 
+    // Retrieve the requested hits from either the vector or the priority queue.
     let results = self.populate_results(how_many)?;
 
     Ok(self.new_top_docs(Some(results)))
   }
-  /// Populates the results with the requested number of `ScoreDoc` values.
+  /// Populates the results with the requested number of [`ScoreDoc`] values.
+  /// A collector returning a different hit type would customize this step.
   fn populate_results(&mut self, how_many: usize) -> Result<Vec<ScoreDoc>> {
     if let Some(pq) = &mut self.pq {
       debug_assert!(self.total_hits > self.requested_hit_count);
@@ -89,7 +92,9 @@ impl LargeNumHitsTopDocsCollector {
     Ok(hits[..how_many].to_vec())
   }
 
-  /// Wraps the collected hits in `TopDocs`, or returns empty results for `None`.
+  /// Wraps the given hits in [`TopDocs`]. A caller can pass `None` to represent no results,
+  /// for example when no hits were collected or the requested count was invalid.
+  /// [`Self::top_docs_with_how_many`] rejects an invalid count before calling this helper.
   fn new_top_docs(&self, results: Option<Vec<ScoreDoc>>) -> TopDocs<ScoreDoc> {
     match results {
       None => EMPTY_TOP_DOCS.clone(),
@@ -128,8 +133,7 @@ impl Collector for LargeNumHitsTopDocsCollector {
     ))
   }
 
-  // We always return COMPLETE since this collector should ideally
-  // be used only with large number of hits case.
+  // Always use ScoreMode::Complete because this collector targets large hit counts.
   fn score_mode(&self) -> ScoreMode {
     ScoreMode::Complete
   }
@@ -164,7 +168,7 @@ impl LeafCollector for LargeNumHitsTopDocsLeafCollector<'_> {
   fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, scorer: &mut SC) -> Result<()> {
     let score = scorer.score()?;
 
-    // This collector relies on the fact that scorers produce positive values:
+    // This collector relies on scorers producing non-negative values.
     debug_assert!(score >= 0.0); // NOTE: false for NaN
 
     if self.base.total_hits < self.base.requested_hit_count {

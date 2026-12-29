@@ -456,6 +456,7 @@ where
     if has_deletions {
       (self.apply_retention_query)(&self.field, (self.retention_query_supplier)()?, wrapped)
     } else {
+      // With no deleted documents, keep the wrapped reader without running the retention query.
       Ok(wrapped)
     }
   }

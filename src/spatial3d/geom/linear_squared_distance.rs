@@ -27,6 +27,8 @@ use crate::spatial3d::geom::planet_model::PlanetModel;
 /// bounded plane, [`Plane::linear_distance_squared`] squares the minimum
 /// straight-line distance. To combine segments, sum their lengths and square
 /// the total. Reverse mapping is unsupported.
+///
+/// This API is experimental.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LinearSquaredDistance;
 

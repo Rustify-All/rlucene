@@ -122,7 +122,8 @@ impl Lucene99ScalarQuantizedVectorsFormat {
     }
 
     if bits > 4 && compress {
-      // compress=true otherwise silently does nothing when bits=7?
+      // Packing two dimensions per byte requires four-bit values. Reject compression
+      // at seven bits instead of silently ignoring it.
       return Err(LuceneError::illegal_argument(
         "compress=true only applies when bits=4",
       ));

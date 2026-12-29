@@ -211,6 +211,7 @@ fn test_circle_bounds() -> Result<()> {
     xyzb.get_minimum_z().expect("minimum Z"),
     xyzb.get_maximum_z().expect("maximum Z"),
   )?;
+  // eprintln!("{area}");
   relationship = area.get_relationship(&c)?;
   assert!(WITHIN == relationship || OVERLAPS == relationship);
 
@@ -232,6 +233,7 @@ fn test_circle_bounds() -> Result<()> {
     xyzb.get_minimum_z().expect("minimum Z"),
     xyzb.get_maximum_z().expect("maximum Z"),
   )?;
+  // eprintln!("{area}");
   relationship = area.get_relationship(&c)?;
   assert!(WITHIN == relationship || OVERLAPS == relationship);
 
@@ -253,6 +255,7 @@ fn test_circle_bounds() -> Result<()> {
     xyzb.get_minimum_z().expect("minimum Z"),
     xyzb.get_maximum_z().expect("maximum Z"),
   )?;
+  // eprintln!("{area}");
   relationship = area.get_relationship(&c)?;
   assert!(WITHIN == relationship || OVERLAPS == relationship);
 
@@ -274,6 +277,7 @@ fn test_circle_bounds() -> Result<()> {
     xyzb.get_minimum_z().expect("minimum Z"),
     xyzb.get_maximum_z().expect("maximum Z"),
   )?;
+  // eprintln!("{area}");
   relationship = area.get_relationship(&c)?;
   assert!(WITHIN == relationship || OVERLAPS == relationship);
 
@@ -295,6 +299,7 @@ fn test_circle_bounds() -> Result<()> {
     xyzb.get_minimum_z().expect("minimum Z"),
     xyzb.get_maximum_z().expect("maximum Z"),
   )?;
+  // eprintln!("{area}");
   relationship = area.get_relationship(&c)?;
   assert!(WITHIN == relationship || OVERLAPS == relationship);
 
@@ -306,6 +311,12 @@ fn test_circle_bounds() -> Result<()> {
     0.00489710732634323,
   )?;
   // Retain the original BKD cell. Computing the bounds of the circle gives a different box.
+  // xyzb = XYZBounds::new();
+  // c.get_bounds(&mut xyzb)?;
+  // eprintln!("{xyzb}");
+  // xmin=1.0010356621420726, xmax=1.0011141249179447
+  // ymin=-2.5326643901354566E-4, ymax=0.009584741915757169
+  // zmin=-0.011359874956269283, zmax=-0.0015549504447452225
   area = GeoAreaFactory::make_geo_area_xyz(
     Arc::clone(&WGS84),
     1.0010822580620098,
@@ -315,6 +326,16 @@ fn test_circle_bounds() -> Result<()> {
     -0.0021855011220022575,
     -0.001896122718181518,
   )?;
+  // p1 = GeoPoint::from_xyz(1.0010893045436076, 0.007380935180644008, -0.002140671370616495);
+  // This point has a different bounding box, so we cannot use it.
+  // let p2 = GeoPoint::new(&WGS84, -0.002164069780096702, 0.007505617500830066)?;
+  // let p2 = GeoPoint::new(&WGS84, p1.get_latitude(), p1.get_longitude())?;
+  // assert!(WGS84.point_on_surface(&p2));
+  // assert!(!c.is_within_vector(&p2)?);
+  // assert!(!area.is_within_vector(&p2)?);
+  // assert!(!c.is_within_vector(&p1)?);
+  // assert!(WGS84.point_on_surface(&p1)); // This failed.
+  // assert!(!area.is_within_vector(&p1)?); // This failed.
   assert!(CONTAINS != area.get_relationship(&c)?);
 
   // Fifth failure found by the BKD tests.
@@ -789,6 +810,8 @@ fn test_circle_bounds() -> Result<()> {
 #[test]
 fn test_bounds_failure_case_1() -> Result<()> {
   // This WGS84 circle is centered almost on the equator at longitude -π.
+  // Recorded center (-1.0011188539924791, -1.226017000107956E-16, 2.743015573303327E-13)
+  // at latitude 2.7399499693409367E-13 and radius 2.1814042682464985.
   let gc = GeoCircleFactory::make_geo_circle(
     Arc::clone(&WGS84),
     2.7399499693409367E-13,
@@ -804,6 +827,7 @@ fn test_bounds_failure_case_1() -> Result<()> {
   let gp_on_surface = WGS84.create_surface_point(&gp);
   let mut bounds = XYZBounds::new();
   gc.get_bounds(&mut bounds)?;
+  // println!("Bounds: {bounds}");
   let solid = XYZSolidFactory::make_xyz_solid(
     Arc::clone(&WGS84),
     bounds.get_minimum_x().expect("minimum X"),

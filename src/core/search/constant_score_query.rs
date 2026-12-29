@@ -185,6 +185,7 @@ impl QueryBase for ConstantScoreQuery {
     IndexSearcher<IRC, SIM>: Sync,
     Self: Sized,
   {
+    // Skip inner scoring but keep dynamic pruning available for non-exhaustive searches.
     let inner_score_mode = if score_mode.is_exhaustive() {
       ScoreMode::CompleteNoScores
     } else {
@@ -493,6 +494,7 @@ where
     Self: 'a;
 
   fn set_scorer<SC: Scorable + ?Sized>(&mut self, scorer: &mut SC) -> Result<()> {
+    // The bulk scorer can supply a new scorer. Apply the constant score to that instance too.
     let mut v = FilterScorableImpl::new(self.the_score, scorer);
     self.in_.set_scorer(&mut v)
   }

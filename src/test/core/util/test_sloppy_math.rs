@@ -23,9 +23,11 @@ use rand::RngExt;
 #[allow(dead_code)] // for quick search
 struct TestSloppyMath;
 
+// Absolute error tolerances for cosine, inverse sine and haversine distance in meters.
 const COS_DELTA: f64 = 1E-15;
 const ASIN_DELTA: f64 = 1E-7;
 const HAVERSIN_DELTA: f64 = 38E-2;
+// Use a tighter distance tolerance below 1,000 km.
 const REASONABLE_HAVERSIN_DELTA: f64 = 1E-5;
 
 #[test]
@@ -73,6 +75,8 @@ fn test_cos() {
   );
 
   let mut random = random();
+  // Sample directly in the fast range. Arbitrary floating-point bit patterns often fall
+  // back to the standard cosine.
   for _ in 0..10_000 {
     let mut d = random.random::<f64>() * SIN_COS_MAX_VALUE_FOR_INT_MODULO;
     if random.random::<bool>() {
@@ -99,6 +103,7 @@ fn test_asin() {
   assert!(((std::f64::consts::PI / 2.0) - SloppyMath::asin(1.0)).abs() <= ASIN_DELTA);
 
   let mut random = random();
+  // Restrict random inputs to the real domain of inverse sine, from -1 to 1.
   for _ in 0..10_000 {
     let mut d = random.random::<f64>();
     if random.random::<bool>() {
@@ -129,6 +134,8 @@ fn test_haversin() {
   assert_eq!(0.0, SloppyMath::haversin_meters(90.0, -180.0, 90.0, 180.0));
   assert_eq!(0.0, SloppyMath::haversin_meters(90.0, 180.0, 90.0, 180.0));
 
+  // Opposite points on the equator are half a circumference apart using the WGS84 mean
+  // Earth radius.
   let half_circle = TO_METERS * std::f64::consts::PI;
   assert_eq!(
     half_circle,
@@ -146,6 +153,7 @@ fn test_haversin() {
       <= 0.01
   );
 
+  // Reference distances and tolerances from the Solr and Elasticsearch tests.
   assert_eq!(
     0.0,
     SloppyMath::haversin_meters(40.7143528, -74.0059731, 40.7143528, -74.0059731)
@@ -176,6 +184,7 @@ fn test_haversin() {
   );
 }
 
+/// Checks that distance sort keys give the same ordering as haversine distances.
 #[test]
 fn test_haversin_sort_key() -> Result<()> {
   let mut random = random();
@@ -246,6 +255,8 @@ fn test_against_slow_version() -> Result<()> {
   }
   Ok(())
 }
+/// Steps across the whole world to exercise very long distances, where the
+/// absolute error can be largest and random sampling may miss the extremes.
 #[test]
 fn test_across_whole_world_steps() {
   for lat1 in (-90..=90).step_by(10) {
@@ -286,6 +297,8 @@ fn test_against_slow_version_reasonable() -> Result<()> {
   Ok(())
 }
 pub(crate) fn slow_haversin(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+  // Evaluate the standard haversine formula directly as a reference for the optimized
+  // implementation.
   let h1 = (1.0 - (lat2.to_radians() - lat1.to_radians()).cos()) / 2.0;
   let h2 = (1.0 - (lon2.to_radians() - lon1.to_radians()).cos()) / 2.0;
   let h = h1 + lat1.to_radians().cos() * lat2.to_radians().cos() * h2;

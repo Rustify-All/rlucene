@@ -21,29 +21,25 @@ use crate::core::search::leaf_collector::LeafCollector;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::weight::Weight;
-/// Expert: Collectors are primarily meant to be used to gather raw results from a search,
-/// and implement sorting or custom result filtering, collation, etc.
-///
-/// Lucene's core collectors are derived from [`Collector`] and [`SimpleCollector`](crate::core::search::simple_collector::SimpleCollector).
-/// Applications can usually use one of these collector types or implement [`TopDocsCollector`](crate::core::search::top_docs_collector::TopDocsCollector),
-/// instead of implementing Collector directly:
-///
-/// - [`TopDocsCollector`](crate::core::search::top_docs_collector::TopDocsCollector) is a base trait that assumes you will retrieve the top N
-///   docs, according to some criteria, after collection is done.
-/// - `TopScoreDocCollector` implements [`TopDocsCollector`](crate::core::search::top_docs_collector::TopDocsCollector) and sorts
-///   by descending score and then ascending document ID. This is used internally by the
-///   [`IndexSearcher`] search methods that do not take an explicit [`Sort`](crate::core::search::sort::Sort). It is likely
-///   the most frequently used
-///   collector.
-/// - [`TopFieldCollector`](crate::core::search::top_field_collector::TopFieldCollector) implements [`TopDocsCollector`](crate::core::search::top_docs_collector::TopDocsCollector) and sorts according to a
-///   specified [`Sort`](crate::core::search::sort::Sort) object (sort by field). This is used
-///   internally by the
-///   [`IndexSearcher`] search methods that take
-///   an explicit [`Sort`](crate::core::search::sort::Sort).
-/// - [`PositiveScoresOnlyCollector`](crate::core::search::positive_scores_only_collector::PositiveScoresOnlyCollector) wraps any other Collector and prevents collection of
-///   hits whose score is <= 0.0
 use crate::core::util::error::lucene_error::Result;
 
+/// Collects raw search results for sorting, custom filtering, collation and
+/// other processing. This is an experimental API for advanced use.
+///
+/// Lucene's core collectors implement this trait or
+/// [`SimpleCollector`](super::simple_collector::SimpleCollector). Most applications
+/// can use an existing collector or implement
+/// [`TopDocsCollector`](super::top_docs_collector::TopDocsCollector).
+///
+/// * `TopDocsCollector` provides the top N documents according to a chosen
+///   criterion once collection finishes.
+/// * `TopScoreDocCollector` collects top hits by descending score, breaking
+///   ties by ascending document ID. This is the most common collector.
+///   [`IndexSearcher`] uses it when no explicit [`Sort`](super::sort::Sort) is given.
+/// * [`TopFieldCollector`](super::top_field_collector::TopFieldCollector) collects
+///   top hits by field. The searcher uses it for an explicit sort.
+/// * [`PositiveScoresOnlyCollector`](super::positive_scores_only_collector::PositiveScoresOnlyCollector)
+///   wraps another collector and excludes hits with scores at or below zero.
 pub trait Collector {
   type LeafCollector<'a, IRC>: LeafCollector
   where
@@ -51,8 +47,6 @@ pub trait Collector {
     IRC: IndexReaderContext + 'a;
   /// Create a new [`LeafCollector`] to collect the given context.
   ///
-  /// Set the [`Weight`] that will be used to produce scorers that will feed [`LeafCollector`]s.
-  /// This is typically useful to have access to [`Weight::count`] from [`Collector::get_leaf_collector`].
   /// # Arguments
   /// * `context` - next atomic reader context
   /// * `weight` - weight used to produce scorers for the leaf
@@ -72,6 +66,8 @@ pub trait Collector {
   /// Indicates what features are required from the scorer.
   fn score_mode(&self) -> ScoreMode;
 
+  /// Sets the [`Weight`] that produces scorers for the leaf collectors. This
+  /// makes [`Weight::count`] available when [`Self::get_leaf_collector`] is called.
   fn set_weight<W, IRC, SIM>(&self, _weight: Option<&W>) -> Result<()>
   where
     SIM: Similarity,

@@ -186,6 +186,7 @@ fn test_direct_instantiation() -> Result<()> {
   let path = create_temp_dir_with_prefix("testDirectInstantiation")?;
 
   let mut random = random();
+  // Converting each index to u8 cycles through the byte values modulo 256.
   let large_buffer: Vec<u8> = (0..random.random_range(0..256 * 1024))
     .map(|i| i as u8)
     .collect();

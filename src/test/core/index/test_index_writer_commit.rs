@@ -116,6 +116,7 @@ fn test_commit_on_close() -> Result<()> {
     );
   }
 
+  // Close the writer to publish its pending changes.
   writer.close()?;
 
   assert!(!reader.is_current()?, "reader should not be current now");
@@ -133,6 +134,8 @@ fn test_commit_on_close() -> Result<()> {
 
   Ok(())
 }
+// Pending changes should stay invisible until close. Rollback must discard them and leave the index
+// writable.
 #[test]
 fn test_commit_on_close_abort() -> Result<()> {
   let mut random = random();
@@ -163,6 +166,7 @@ fn test_commit_on_close_abort() -> Result<()> {
   for _ in 0..17 {
     add_doc(&mut random, &writer, &mut field_types)?;
   }
+  // Delete all documents in the pending transaction.
   writer.delete_documents_with_terms(vec![search_term.clone()])?;
 
   let reader = directory_reader::open(dir.clone())?;
@@ -174,6 +178,7 @@ fn test_commit_on_close_abort() -> Result<()> {
     "reader incorrectly sees changes from writer"
   );
 
+  // Roll back instead of committing on close.
   writer.rollback()?;
   drop(writer);
   assert_no_unreferenced_files(dir.clone(), "unreferenced files remain after rollback()")?;
@@ -184,6 +189,7 @@ fn test_commit_on_close_abort() -> Result<()> {
   assert_eq!(14, hits.score_docs.len(), "saw changes after writer.abort");
 
   let mock = MockAnalyzer::new(&mut random);
+  // Reopen the index and verify that it still accepts documents.
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, mock)?;
   iwc.set_open_mode(OpenMode::Append);
   iwc.set_max_buffered_docs(10);
@@ -212,15 +218,15 @@ fn test_commit_on_close_abort() -> Result<()> {
   Ok(())
 }
 
+// Track peak temporary disk usage to detect unreferenced segments left behind by a writer that
+// commits on close.
+// TODO: Reduce the fixture size while preserving the temporary space check.
 #[cfg(feature = "nightly")]
 #[test]
 #[ignore = "nightly"]
 fn test_commit_on_close_disk_usage() -> Result<()> {
-  // MemoryCodec, since it uses FST, is not necessarily
-  // "additive", ie if you add up N small FSTs, then merge
-  // them, the merged result can easily be larger than the
-  // sum because the merged FST may use array encoding for
-  // some arcs (which uses more space):
+  // FST sizes need not be additive. A merged FST can switch some arcs to a larger fixed-width
+  // layout and occupy more space than its inputs combined.
 
   let mut random = random();
   let dir = new_mock_directory_shared(&mut random)?;
@@ -294,6 +300,7 @@ fn test_commit_on_close_disk_usage() -> Result<()> {
 
   Ok(())
 }
+// Test a forced merge with both ways of finishing the writer, rollback and commit on close.
 #[test]
 fn test_commit_on_close_force_merge() -> Result<()> {
   let mut random = random();
@@ -317,18 +324,23 @@ fn test_commit_on_close_force_merge() -> Result<()> {
   writer = IndexWriter::new(dir.clone(), iwc)?;
   writer.force_merge(1)?;
 
+  // Open a directory reader before the merge is published.
   let reader = directory_reader::open(dir.clone())?;
+  // It should still see multiple segments.
   assert!(
     (&reader).get_context()?.leaves()?.len() > 1,
     "Reader incorrectly sees one segment"
   );
   reader.close()?;
 
+  // Discard the merge.
   writer.rollback()?;
   drop(writer);
   assert_no_unreferenced_files(dir.clone(), "aborted writer after forceMerge")?;
 
+  // Reopen after rollback.
   let reader = directory_reader::open(dir.clone())?;
+  // The original segments should remain visible.
   assert!(
     (&reader).get_context()?.leaves()?.len() > 1,
     "Reader incorrectly sees one segment"
@@ -344,7 +356,9 @@ fn test_commit_on_close_force_merge() -> Result<()> {
   drop(writer);
   assert_no_unreferenced_files(dir.clone(), "aborted writer after forceMerge")?;
 
+  // Reopen after committing the second merge on close.
   let reader = directory_reader::open(dir.clone())?;
+  // The committed index should now contain just one segment.
   assert_eq!(
     1,
     (&reader).get_context()?.leaves()?.len(),
@@ -354,6 +368,8 @@ fn test_commit_on_close_force_merge() -> Result<()> {
 
   Ok(())
 }
+// Under concurrent indexing, commit must wait until all preceding changes are visible
+// (LUCENE-2095).
 #[test]
 fn test_commit_thread_safety() -> Result<()> {
   const NUM_THREADS: usize = 5;
@@ -434,6 +450,7 @@ fn test_commit_thread_safety() -> Result<()> {
 
   Ok(())
 }
+// Exercise an explicit commit with a force merge (LUCENE-1044).
 #[test]
 fn test_force_commit() -> Result<()> {
   let mut random = random();
@@ -550,6 +567,7 @@ fn test_future_commit() -> Result<()> {
 fn test_zero_commits() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
+  // A newly opened writer should leave zero commits until it publishes changes (LUCENE-2386).
   let mock = MockAnalyzer::new(&mut random);
   let writer = IndexWriter::new(
     dir.clone(),
@@ -569,6 +587,7 @@ fn test_zero_commits() -> Result<()> {
   );
   Ok(())
 }
+// Check the preparation phase of a two-phase commit (LUCENE-1274).
 #[test]
 fn test_prepare_commit() -> Result<()> {
   let mut random = random();
@@ -628,6 +647,7 @@ fn test_prepare_commit() -> Result<()> {
   Ok(())
 }
 
+// Check the preparation phase of a two-phase commit (LUCENE-1274).
 #[test]
 fn test_prepare_commit_rollback() -> Result<()> {
   let mut random = random();
@@ -690,6 +710,7 @@ fn test_prepare_commit_rollback() -> Result<()> {
 
   Ok(())
 }
+// Prepare a commit without pending changes (LUCENE-1274).
 #[test]
 fn test_prepare_commit_no_changes() -> Result<()> {
   let mut random = random();
@@ -708,6 +729,7 @@ fn test_prepare_commit_no_changes() -> Result<()> {
   Ok(())
 }
 
+// Check user data stored with the commit (LUCENE-1382).
 #[test]
 fn test_commit_user_data() -> Result<()> {
   let mut random = random();
@@ -725,7 +747,7 @@ fn test_commit_user_data() -> Result<()> {
   drop(writer);
 
   let r = directory_reader::open(dir.clone())?;
-  // commit(Map) never called for this index
+  // No user data was supplied for this commit.
   assert_eq!(0, r.get_index_commit()?.get_user_data().len());
   r.close()?;
 
@@ -791,6 +813,7 @@ fn test_prepare_commit_then_close() -> Result<()> {
   Ok(())
 }
 
+// Commit data must be resolved late enough to include subsequent changes (LUCENE-7335).
 #[test]
 fn test_commit_data_is_live() -> Result<()> {
   let mut random = random();

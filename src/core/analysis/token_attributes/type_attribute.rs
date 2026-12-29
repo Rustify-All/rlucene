@@ -32,7 +32,7 @@ pub trait TypeAttribute: Attribute {
   ///
   /// # See
   ///
-  /// [`type`](TypeAttribute::type_)
+  /// [`type_`](TypeAttribute::type_)
   fn set_type(&mut self, type_: &str);
 }
 

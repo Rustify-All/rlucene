@@ -326,6 +326,7 @@ where
     match self {
       Self::Default => AssertingKnnVectorsReaderDefaults::get_merge_instance(reader),
       Self::MergeInstance { .. } => {
+        // Only the original reader may create a merge instance. Never chain merge readers.
         assert!(false, "merging from a merge instance is not allowed");
         Ok(None)
       },
@@ -351,6 +352,8 @@ where
     match self {
       Self::Default => AssertingKnnVectorsReaderDefaults::close(reader),
       Self::MergeInstance { .. } => {
+        // A merge reader signals completion through finish_merge. Closing remains the
+        // responsibility of the original reader.
         assert!(false, "closing the merge instance is not allowed");
         Ok(())
       },

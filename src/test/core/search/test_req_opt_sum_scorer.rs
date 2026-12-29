@@ -78,6 +78,7 @@ where
 
   let mut iwc = new_index_writer_config(random)?;
   let use_cfs = random.random_bool(0.5);
+  // Preserve doc ID order across merges.
   iwc.set_merge_policy(new_log_merge_policy_with_cfs(random, use_cfs)?);
   let w = RandomIndexWriter::with_config(random, dir.clone(), iwc);
 
@@ -198,6 +199,7 @@ fn test_max_block() -> Result<()> {
   ft.set_tokenized(true)?;
   ft.freeze();
 
+  // Increase the frequency of "a" with the doc ID. Some documents also contain "b" once.
   for i in 0..1024 {
     let mut doc = Document::new();
     doc.add(Field::from_token_stream(
@@ -221,6 +223,7 @@ fn test_max_block() -> Result<()> {
   w.close()?;
 
   let reader = directory_reader::open(dir)?;
+  // Use the simple similarity so each term's contribution equals its frequency.
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
       Arc::new(reader),
@@ -243,6 +246,7 @@ fn test_max_block() -> Result<()> {
 
   actual.set_min_competitive_score(f32::next_up(1.0))?;
 
+  // Every block must be visited. Compare each ID and score with exhaustive Boolean scoring.
   for i in 0..1024 {
     assert_eq!(i, actual.next_doc()?);
     assert_eq!(i, expected.next_doc()?);

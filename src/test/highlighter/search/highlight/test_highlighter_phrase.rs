@@ -448,8 +448,8 @@ fn test_stop_words() -> Result<()> {
   IOUtils::finally_caught_result(result, close_result)
 }
 
-// Shows the need to require inOrder if getSlop() == 0, not if final slop == 0
-// in WeightedSpanTermExtractor.
+// WeightedSpanTermExtractor must require in_order when the original get_slop() is zero,
+// even if accounting for position gaps makes the final slop positive.
 #[test]
 fn test_in_order_with_stop_words() -> Result<()> {
   let mut random = random();

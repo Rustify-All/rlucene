@@ -14,6 +14,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Fast, general-purpose, grammar-based text analysis.
+//!
+//! [`StandardTokenizer`](standard_tokenizer::StandardTokenizer) implements
+//! the word break rules of Unicode Text Segmentation, specified in
+//! [Unicode Standard Annex #29](https://unicode.org/reports/tr29/).
+//! It splits URLs and email addresses according to those rules.
+//! To preserve each URL or email address as a single token, use a tokenizer
+//! that recognizes those patterns before applying word breaks.
+//!
+//! [`StandardAnalyzer`](standard_analyzer::StandardAnalyzer) chains this
+//! tokenizer with `LowerCaseFilter` and `StopFilter`.
+
 pub mod standard_analyzer;
 pub mod standard_tokenizer;
 pub mod standard_tokenizer_impl;

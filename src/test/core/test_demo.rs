@@ -70,6 +70,7 @@ fn test_demo() -> Result<()> {
     })();
     IOUtils::use_or_suppress_result(write_result, writer.close())?;
 
+    // Search the completed index with a newly opened reader.
     let reader = directory_reader::open(dir.clone())?;
     let searcher = new_searcher_with_reader(reader)?;
     let search_result = (|| -> Result<()> {
@@ -82,12 +83,14 @@ fn test_demo() -> Result<()> {
       let hits = searcher.search(query, 1)?;
       assert_eq!(1, hits.total_hits().value());
 
+      // Resolve the matching document IDs to stored fields.
       let mut stored_fields = searcher.stored_fields()?;
       for hit in hits.score_docs() {
         let hit_doc = stored_fields.document(hit.doc)?;
         assert_eq!(text.as_str(), hit_doc.get("fieldname")?.unwrap().as_ref());
       }
 
+      // Check that the terms also match in phrase order.
       let phrase_query = PhraseQuery::from_terms_no_slop("fieldname", ["to", "be"])?;
       assert_eq!(1, searcher.count(phrase_query)?);
       Ok(())

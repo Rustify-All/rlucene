@@ -18,6 +18,7 @@ use strum_macros::{Display, FromRepr};
 
 use crate::core::index::doc_values_type::DocValuesType;
 
+// TODO: Support precomputed aggregates for integer and floating-point values.
 /// Options for skip indexes on doc values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, FromRepr, Hash, Display)]
 #[repr(u8)]

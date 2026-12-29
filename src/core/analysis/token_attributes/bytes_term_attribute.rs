@@ -17,13 +17,13 @@
 use crate::core::analysis::token_attributes::term_to_bytes_ref_attribute::TermToBytesRefAttribute;
 use crate::core::index::BytesRef;
 use crate::core::util::error::lucene_error::Result;
-/// This attribute can be used if you have the raw term bytes to be indexed.
-/// It can be used as replacement for CharTermAttribute,
-/// if binary terms should be indexed.
+/// Internal attribute for indexing raw term bytes. Use it in place of
+/// [`CharTermAttribute`](super::char_term_attribute::CharTermAttribute)
+/// for binary terms.
 pub trait BytesTermAttribute: TermToBytesRefAttribute {
   #[cfg(any(test, debug_assertions))]
   const ATTRIBUTE_NAME: &'static str = NAME;
-  /// Sets the BytesRef of the term
+  /// Sets the term’s [`BytesRef`].
   fn set_bytes_ref(&mut self, bytes: Option<BytesRef<Vec<u8>>>) -> Result<()>;
 }
 

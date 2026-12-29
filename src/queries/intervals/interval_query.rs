@@ -21,8 +21,10 @@ use super::*;
 /// Use [`Intervals`] to construct interval sources.
 ///
 /// A document's score is a function of the sloppy frequency of its matching
-/// intervals. This frequency depends on the number and width of the intervals,
-/// with wider intervals contributing less. Two optional parameters adjust the score.
+/// intervals. Each interval contributes `1 / max(1, length - min_extent + 1)`,
+/// where `length` includes both endpoints and [`min_extent`](IntervalsSource::min_extent)
+/// is the source's minimum interval width. More matches increase the frequency,
+/// and wider intervals contribute less. Two optional parameters adjust the score.
 ///
 /// * `pivot` is the sloppy frequency at which the score is 0.5. It defaults to 1.
 /// * Increasing `exp` makes the score rise more slowly below the pivot and
@@ -30,8 +32,9 @@ use super::*;
 ///
 /// The best values for `pivot` and `exp` depend on the queries and the document corpus.
 ///
-/// Scores range from 0 to 1. Use [`crate::core::search::boost_query::BoostQuery`]
-/// for a higher contribution.
+/// Unboosted scores range from 0 to 1. Wrap the query in a
+/// [`BoostQuery`](crate::core::search::boost_query::BoostQuery) for a higher
+/// contribution.
 #[derive(Debug, Clone)]
 pub struct IntervalQuery {
   field: String,

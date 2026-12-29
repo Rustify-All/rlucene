@@ -26,28 +26,31 @@ use crate::test_framework::core::search::base_explanation_test_case::{
 };
 
 pub(super) trait BaseSpanExplanationTestCase: BaseExplanationTestCase {
-  /// Makes a span term query for the explanation test field.
+  /// Creates a `SpanTermQuery` for the explanation test field.
   fn st(&self, term: &str) -> SpanQueryEnum {
     span_term_query(FIELD, term)
   }
 
-  /// Makes a span not query.
+  /// Creates a `SpanNotQuery` from the included and excluded spans.
   fn snot(&self, include: SpanQueryEnum, exclude: SpanQueryEnum) -> Result<SpanQueryEnum> {
     span_not_query(include, exclude)
   }
 
-  /// Makes a span or query from terms in the explanation test field.
+  /// Creates a `SpanOrQuery` from terms in the explanation test field.
+  /// The slice covers Lucene's two- and three-term helpers.
   fn sor(&self, terms: &[&str]) -> Result<SpanQueryEnum> {
     span_or_query(FIELD, terms)
   }
 
-  /// Makes a span or query from the given span queries.
+  /// Creates a `SpanOrQuery` from the given span queries, including the
+  /// two- and three-clause cases.
   #[allow(dead_code)]
   fn sor_with_clauses<const N: usize>(&self, clauses: [SpanQueryEnum; N]) -> Result<SpanQueryEnum> {
     span_or_query_with_clauses(clauses)
   }
 
-  /// Makes a span near query from terms in the explanation test field.
+  /// Creates a `SpanNearQuery` from terms in the explanation test field.
+  /// The array covers Lucene's two- and three-term helpers.
   fn snear<const N: usize>(
     &self,
     terms: [&str; N],
@@ -57,7 +60,8 @@ pub(super) trait BaseSpanExplanationTestCase: BaseExplanationTestCase {
     self.snear_with_clauses(terms.map(|term| self.st(term)), slop, in_order)
   }
 
-  /// Makes a span near query from the given span queries.
+  /// Creates a `SpanNearQuery` from the given span queries, including the
+  /// two- and three-clause cases.
   fn snear_with_clauses<const N: usize>(
     &self,
     clauses: [SpanQueryEnum; N],
@@ -71,7 +75,7 @@ pub(super) trait BaseSpanExplanationTestCase: BaseExplanationTestCase {
     }
   }
 
-  /// Makes a span first query from a term in the explanation test field.
+  /// Wraps a `SpanTermQuery` for the explanation test field in a `SpanFirstQuery`.
   fn sf(&self, term: &str, end: i32) -> SpanQueryEnum {
     span_first_query(self.st(term), end)
   }

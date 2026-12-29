@@ -149,6 +149,7 @@ where
     let index = self.add(doc)?;
     self.sub_update.add_byte_ref(doc, value, index)
   }
+  // TODO: Let merges consume these updates directly instead of writing them to disk first.
   /// Returns an iterator for updated documents and their values.
   pub(crate) fn iterator(&self) -> Result<DocValuesFieldIteratorEnum> {
     self.ensure_finished()?;
@@ -241,6 +242,7 @@ where
     }
     let size = self.size;
     debug_assert!(doc < self.max_doc, "doc must be less than max_doc");
+    // The sorter's indices are signed 32-bit values. A wider sorter could lift this limit.
     if size == i32::MAX as usize {
       return Err(LuceneError::illegal_state(
         "cannot support more than i32::MAX doc/value entries",
@@ -1081,6 +1083,8 @@ where
   }
 
   fn next_doc(&mut self) -> Result<i32> {
+    // Advance every sub-iterator still on the current document before selecting the next
+    // update.
     loop {
       if self.queue.size() == 0 {
         self.doc = NO_MORE_DOCS;
@@ -1117,6 +1121,7 @@ where
 }
 pub(crate) struct AbstractIterator<A> {
   inner: DocValuesFieldInnerIter,
+  // Keep the cursor wide enough to advance past the last entry even at the update limit.
   idx: usize,
   doc: i32,
   del_gen: i64,
@@ -1469,6 +1474,8 @@ const HAS_VALUE_MASK: i64 = 1;
 const HAS_NO_VALUE_MASK: i64 = 0;
 // we use the first bit of each value to mark if the doc has a value or not
 const SHIFT: i32 = 1;
+/// Merge-sorts updates by document ID, with one iterator per deletion
+/// generation. For documents updated more than once, the newest generation wins.
 pub fn merged_iterator<T>(subs: Vec<T>) -> Result<Option<MergedIterator<T>>>
 where
   T: DocValuesFieldIterator,

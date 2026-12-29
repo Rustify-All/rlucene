@@ -50,8 +50,7 @@ use crate::core::util::packed::monotonic_block_packed_reader::expected;
 /// # See Also
 /// - [`MonotonicBlockPackedReader`](crate::core::util::packed::monotonic_block_packed_reader::MonotonicBlockPackedReader)
 ///
-/// # Note
-/// This is an internal implementation detail of the Lucene-like system.
+/// Internal API.
 pub struct MonotonicBlockPackedWriter;
 impl AbstractBlockPackedWriterBase for MonotonicBlockPackedWriter {
   fn flush<DO>(
@@ -72,7 +71,8 @@ impl AbstractBlockPackedWriterBase for MonotonicBlockPackedWriter {
     };
 
     let mut min = values[0];
-    // adjust min so that all deltas will be positive
+    // Lower the intercept as needed so each predicted value is at most the actual value, allowing
+    // zero deltas.
     for (i, &actual) in values.iter().enumerate().skip(1).take(*off - 1) {
       let expected = expected(min, avg, i);
       if expected > actual {

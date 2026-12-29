@@ -41,7 +41,7 @@ fn test_result_collection() -> Result<()> {
 
   let top_docs = collector.top_docs()?;
   let result_scores: Vec<f32> = top_docs.score_docs.iter().map(|sd| sd.score).collect();
-  // All nodes above `result_similarity` appear in collection order.
+  // Nodes at or above `result_similarity` appear in collection order.
   let expected_nodes = [4, 3, 2, 7, 9];
   assert!(
     top_docs
@@ -58,7 +58,8 @@ fn test_result_collection() -> Result<()> {
       .collect::<Vec<_>>()
   );
   assert_eq_approx(&result_scores, &[0.5, 0.6, 0.9, 0.7, 0.8], 1e-3);
-  // All nodes above `result_similarity` appear in collection order.
+  // The competitive threshold is the lesser of the traversal threshold and the best similarity
+  // seen so far.
   let expected_min = [0.1, 0.2, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3];
   assert_eq_approx(&min_competitive_similarities, &expected_min, 1e-3);
   Ok(())

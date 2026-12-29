@@ -20,6 +20,8 @@ use crate::core::util::mutable::mutable_value::MutableValue;
 use std::cmp::Ordering;
 use std::fmt::{self, Display, Formatter};
 
+/// Mutable 32-bit integer. When setting `exists` to false, callers must also
+/// reset `value` to zero.
 #[derive(Clone, Copy, Debug)]
 pub struct MutableValueInt {
   pub value: i32,
@@ -76,6 +78,7 @@ impl MutableValue for MutableValueInt {
 impl HashCode for MutableValueInt {
   fn hash_code(&self) -> i32 {
     debug_assert!(self.exists || self.value == 0);
+    // TODO: Consider using the value directly when the table already mixes its keys.
     (self.value >> 8) + (self.value >> 16)
   }
 }

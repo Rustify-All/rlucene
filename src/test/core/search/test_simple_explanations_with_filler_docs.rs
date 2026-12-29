@@ -54,7 +54,9 @@ const EXTRA: &str = "extra";
 #[allow(dead_code)] // for quick search
 struct TestSimpleExplanationsWithFillerDocs {
   context: BaseExplanationTestContext,
+  /// Number of empty documents inserted after each test document.
   num_filler_docs: usize,
+  /// Number of empty documents inserted before the first test document.
   pre_filler_docs: usize,
   extra: Option<&'static str>,
 }
@@ -92,6 +94,8 @@ impl TestSimpleExplanationsWithFillerDocs {
     };
     self.pre_filler_docs = random.random_range(0..=(self.num_filler_docs / 2));
 
+    // Release the original fixture's reader before replacing the index with one containing filler
+    // documents.
     self.context.reader.close()?;
     self.context.directory.close()?;
 

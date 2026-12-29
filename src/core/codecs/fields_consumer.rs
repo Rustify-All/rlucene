@@ -30,12 +30,14 @@ use crate::core::store::directory::Directory;
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// Abstract API that consumes terms, doc, freq, prox, offset and payloads postings. Concrete
-/// implementations of this actually do "something" with the postings (write it into the index in a
-/// specific format).
+/// Consumes terms and their postings, including document IDs, frequencies,
+/// positions, offsets and payloads. Each implementation writes the postings
+/// in its own index format.
 ///
 /// The caller retains ownership of the segment state and segment info. Implementations borrow them
 /// only for the duration of each [`Self::write`] or [`Self::merge`] call.
+// TODO: Consider computing statistics centrally and exposing only iteration over fields, terms
+// and postings to the writer.
 pub trait FieldsConsumer: Closeable {
   /// Write all fields, terms and postings. This is the "pull" API, allowing you to iterate more than
   /// once over the postings, somewhat analogous to using a DOM API to traverse an XML tree.

@@ -35,6 +35,8 @@ use crate::core::util::selector::Selector;
 /// # Internal
 /// This method is intended for internal use in the library.
 pub struct IntroSelector<T> {
+  // The radix selector repeatedly hands off small ranges. Defer random number generator
+  // initialization until a shuffle is actually needed.
   random: Option<ThreadRng>,
   sub_selector: T,
 }
@@ -51,6 +53,7 @@ impl<T> IntroSelector<T>
 where
   T: IntroSelectorBase,
 {
+  // Tests can supply the depth limit to exercise the fallback path.
   pub fn select(
     &mut self,
     mut from: usize,
@@ -106,8 +109,10 @@ where
           // k is close to 'from': select the lowest median.
           pivot = self.min(median_first, median_middle, median_last)?;
         } else if to - k <= range {
+          // Near the upper end, choose the highest of the three medians.
           pivot = self.max(median_first, median_middle, median_last)?;
         } else {
+          // For an interior rank, use the median of the three medians.
           pivot = self.median(median_first, median_middle, median_last)?;
         }
       }
@@ -163,6 +168,8 @@ where
         self.sub_selector.swap(l, i)?;
         i += 1;
       }
+      // Continue only in the partition containing k. The equal middle partition is already
+      // in its final position.
       let v: i32 = k.try_convert()?;
       if v <= j {
         to = (j + 1).try_convert()?;
@@ -218,6 +225,7 @@ where
     }
   }
 
+  /// Chooses a median pivot using the same procedure as `IntroSorter::median`.
   pub fn median(&mut self, i: usize, j: usize, k: usize) -> Result<usize> {
     if IntroSelectorBase::compare(&mut self.sub_selector, i, j)? < 0 {
       if IntroSelectorBase::compare(&mut self.sub_selector, j, k)? <= 0 {

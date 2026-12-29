@@ -38,8 +38,11 @@ impl ShapeTestUtil {
     if random.random_bool(0.5) {
       return Self::surprise_me_polygon(random);
     } else if is_night_mode() && random.random_range(0..10) == 1 {
+      // Regular polygons are expensive to generate. Sample them only occasionally in night
+      // mode.
       loop {
         let gons = TestUtil::next_usize(random, 4, 500);
+        // Bound the radius by roughly half the positive coordinate range.
         let radius = random.random::<f64>() * 0.5 * f32::MAX as f64 + 1.0;
         match Self::create_regular_polygon(
           Self::next_float(random) as f64,
@@ -48,12 +51,14 @@ impl ShapeTestUtil {
           gons,
         ) {
           Ok(polygon) => return Ok(polygon),
+          // Retry if the sampled polygon has invalid coordinates.
           Err(error) if matches!(error.kind(), LuceneErrorKind::IllegalArgument(_)) => {},
           Err(err) => return Err(err),
         }
       }
     }
 
+    // Use a nondegenerate box directly or form a triangle from its corners.
     let box_ = Self::next_box(random)?;
     if random.random_bool(0.5) {
       Self::box_polygon(&box_)
@@ -107,6 +112,7 @@ impl ShapeTestUtil {
   where
     R: Rng + ?Sized,
   {
+    // Require positive extent along both axes so the rectangle cannot collapse into a line.
     let mut x0 = Self::next_float(random);
     let mut x1 = Self::next_float(random);
     while x0 == x1 {
@@ -173,6 +179,7 @@ impl ShapeTestUtil {
       y_list.push(y);
     }
 
+    // Repeat the first vertex to close the ring.
     x_list.push(x_list[0]);
     y_list.push(y_list[0]);
 
@@ -208,6 +215,7 @@ impl ShapeTestUtil {
       x[i] = (center_x + cos * radius) as f32;
     }
 
+    // Close the polygon with an exact copy of its starting coordinate.
     y[gons] = y[0];
     x[gons] = x[0];
 
@@ -270,6 +278,8 @@ impl ShapeTestUtil {
     let poly_xs = XYEncodingUtils::float_array_to_double_array(polygon.get_poly_x());
     let poly_ys = XYEncodingUtils::float_array_to_double_array(polygon.get_poly_y());
 
+    // Reject points beyond the bounds before rounding in the crossing test can affect the
+    // result.
     if x < polygon.min_x as f64
       || x > polygon.max_x as f64
       || y < polygon.min_y as f64
@@ -296,6 +306,7 @@ impl ShapeTestUtil {
             != (testx >= vertx[j] && testx <= vertx[i]))
             && GeoUtils::orient(vertx[i], verty[i], vertx[j], verty[j], testx, testy) == 0)
         {
+          // Count a point on the boundary as inside.
           return true;
         } else if ((verty[i] > testy) != (verty[j] > testy))
           && (testx < (vertx[j] - vertx[i]) * (testy - verty[i]) / (verty[j] - verty[i]) + vertx[i])

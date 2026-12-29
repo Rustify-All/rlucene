@@ -24,6 +24,7 @@ use crate::core::store::{BufferedIndexInput, FSDirectory, NativeFSLockFactory};
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::store::base_directory_test_case::BaseDirectoryTestCase;
 
+/// Exercises `NIOFSDirectory` with the shared directory tests.
 #[allow(dead_code)] // for quick search
 pub struct TestNIOFSDirectory;
 

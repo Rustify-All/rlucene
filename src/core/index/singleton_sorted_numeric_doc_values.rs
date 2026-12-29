@@ -119,6 +119,8 @@ where
 
   type NumericDocValues = N;
 
+  /// Takes the wrapped numeric values before iteration starts. Returns an
+  /// `IllegalState` error if the iterator was used or the values already taken.
   fn get_numeric_doc_values(&mut self) -> Result<Self::NumericDocValues> {
     let inner = self.inner_ref()?;
     if inner.doc_id() != -1 {

@@ -29,6 +29,9 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 
 const REQUIRED_ATTRIBUTES: &[AttributeKey] = &[AttributeKey::CharTerm, AttributeKey::Offset];
 
+/// A simple character-oriented tokenizer. Implement [`CharTokenizerBase`]
+/// or supply a function or closure to [`from_token_char_predicate`].
+/// For example, accept only Unicode letters to split text into runs of letters.
 pub struct CharTokenizer<S, A: TokenStreamAttributes = Attributes> {
   state: CharTokenizerState<S>,
   pub(crate) tokenizer_base: TokenizerBase<A>,
@@ -47,14 +50,19 @@ impl<S> CharTokenizer<S, Attributes>
 where
   S: CharTokenizerBase,
 {
+  /// Creates a tokenizer with the default attributes and maximum word length.
   pub fn new(sub: S) -> Result<Self> {
     Self::with_max_token_len(default_attribute()?, DEFAULT_MAX_WORD_LEN, sub)
   }
 
+  /// Creates a tokenizer with the supplied attributes and default maximum word length.
   pub fn with_att(att: Attributes, sub: S) -> Result<Self> {
     Self::with_attributes(att, sub)
   }
 
+  /// Creates a tokenizer with the supplied attributes and maximum token length
+  /// in UTF-16 units. Returns an error if the limit is zero or exceeds
+  /// [`MAX_TOKEN_LENGTH_LIMIT`] (1,048,576).
   pub fn with_max_token_len(att: Attributes, max_token_len: usize, sub: S) -> Result<Self> {
     Self::with_max_token_len_and_attributes(att, max_token_len, sub)
   }
@@ -81,10 +89,13 @@ where
   S: CharTokenizerBase,
   A: TokenStreamAttributes,
 {
+  /// Uses the given attribute source and the default maximum token length.
   pub fn with_attributes(att: A, sub: S) -> Result<Self> {
     Self::with_max_token_len_and_attributes(att, DEFAULT_MAX_WORD_LEN, sub)
   }
 
+  /// Uses the given attribute source and a positive token length limit
+  /// no greater than [`MAX_TOKEN_LENGTH_LIMIT`]. Invalid limits return an error.
   pub fn with_max_token_len_and_attributes(
     mut att: A,
     max_token_len: usize,
@@ -120,12 +131,15 @@ impl<S: CharTokenizerBase> CharTokenizerState<S> {
     att: &mut A,
   ) -> Result<bool> {
     let mut length: usize = 0;
+    // The first accepted character always initializes the start offset.
     let mut start: i32 = -1;
     let mut end: i32 = -1;
     loop {
       if self.buffer_index >= self.data_len {
+        // Read complete code points, including supplementary characters.
         CharacterUtils::fill(&mut self.io_buffer, input)?;
         if self.io_buffer.get_length() == 0 {
+          // Leave an empty buffer so the next refill cannot move the offset backwards.
           self.data_len = 0;
           if length > 0 {
             break;
@@ -137,10 +151,13 @@ impl<S: CharTokenizerBase> CharTokenizerState<S> {
         self.data_len = self.io_buffer.get_length();
         self.buffer_index = 0;
       }
+      // Rust chars already hold whole code points. Keep the UTF-16 width
+      // for offsets, even though a supplementary character uses one slot.
       let c = self.io_buffer.get_buffer()[self.buffer_index];
       self.buffer_index += 1;
       let char_count = c.len_utf16() as i32;
       self.offset += char_count;
+      // Include characters accepted by the token predicate.
       if self.sub.is_token_char(&c) {
         let mut buffer = att.buffer_mut()?;
         if length == 0 {
@@ -149,17 +166,21 @@ impl<S: CharTokenizerBase> CharTokenizerState<S> {
           start = self.offset - char_count;
           end = start;
         } else if length >= buffer.len() - 1 {
+          // Keep Lucene's two-slot margin for a supplementary character.
           buffer = att.resize_buffer(2 + length)?;
         }
 
+        // Buffer the accepted character.
         buffer[length] = c;
         length += 1;
         end += char_count;
 
+        // A surrogate pair can take the token past the limit, so test >=.
         if end - start >= self.max_token_len as i32 {
           break;
         }
       } else if length > 0 {
+        // A separator following token characters ends this token.
         break;
       }
     }
@@ -173,6 +194,7 @@ impl<S: CharTokenizerBase> CharTokenizerState<S> {
   #[inline]
   fn finish<A: AttributeSource>(&self, att: &mut A) -> Result<()> {
     att.end_attributes();
+    // Set the final offset.
     att.set_offset(self.final_offset, self.final_offset)
   }
 }
@@ -263,6 +285,7 @@ where
     self.state.offset = 0;
     self.state.data_len = 0;
     self.state.final_offset = 0;
+    // Reset the I/O buffer as well as the offsets.
     self.state.io_buffer.reset();
     Ok(())
   }
@@ -293,14 +316,28 @@ where
     &self.tokenizer_base
   }
 }
-/// An trait for simple, character-oriented tokenizers.
+/// A predicate for simple, character-oriented tokenizers.
 pub trait CharTokenizerBase {
+  /// Returns `true` exactly when a code point belongs to a token. Consecutive
+  /// accepted code points form tokens. Rejected code points delimit tokens
+  /// and are excluded from them.
   fn is_token_char(&self, c: &char) -> bool;
 }
-/// Creates a new instance of [`CharTokenizer`] using a custom predicate, supplied as a method
-/// reference or lambda expression.
+/// Creates a [`CharTokenizer`] using a custom predicate.
 /// The predicate should return `true` for all valid token characters.
 /// Function pointers and closures with captured state are both accepted.
+///
+/// To tokenize runs of alphabetic characters, use the Unicode Alphabetic property.
+///
+/// ```rust
+/// use rlucene::core::analysis::util::char_tokenizer::from_token_char_predicate;
+/// # fn main() -> rlucene::core::util::error::lucene_error::Result<()> {
+/// let _tokenizer = from_token_char_predicate(|cp| {
+///     char::from_u32(cp as u32).is_some_and(char::is_alphabetic)
+/// })?;
+/// # Ok(())
+/// # }
+/// ```
 pub fn from_token_char_predicate<P>(
   token_char_predicate: P,
 ) -> Result<CharTokenizer<CharTokenizerImpl<P>>>
@@ -310,7 +347,20 @@ where
   from_token_char_predicate_with_attr(default_attribute()?, token_char_predicate)
 }
 
-/// Creates a new instance of CharTokenizer with the supplied attribute factory using a custom predicate, supplied as method reference or lambda expression. The predicate should return true for all valid token characters.
+/// Creates a [`CharTokenizer`] with the supplied attributes and a function
+/// or closure that returns `true` for all token characters.
+///
+/// ```rust
+/// use rlucene::core::analysis::util::char_tokenizer::from_token_char_predicate_with_attr;
+/// use rlucene::core::analysis::token_stream::default_attribute;
+/// # fn main() -> rlucene::core::util::error::lucene_error::Result<()> {
+/// let attributes = default_attribute()?;
+/// let _tokenizer = from_token_char_predicate_with_attr(attributes, |cp| {
+///     char::from_u32(cp as u32).is_some_and(char::is_alphabetic)
+/// })?;
+/// # Ok(())
+/// # }
+/// ```
 pub fn from_token_char_predicate_with_attr<P>(
   att: Attributes,
   f: P,
@@ -320,10 +370,21 @@ where
 {
   CharTokenizerImpl::new(att, f)
 }
-/// Creates a new instance of CharTokenizer using a custom predicate,
-/// supplied as method reference or lambda expression.
-/// The predicate should return true for all valid token separator characters.
-/// This method is provided for convenience to easily use predicates that are negated (they match the separator characters, not the token characters).
+/// Accepts a function or closure intended to identify separator characters.
+///
+/// **Caution** This function forwards the predicate unchanged to the token
+/// character factory. Characters for which it returns `true` become part of
+/// tokens. To split on whitespace, negate the separator condition explicitly.
+///
+/// ```rust
+/// use rlucene::core::analysis::util::char_tokenizer::from_token_char_predicate;
+/// # fn main() -> rlucene::core::util::error::lucene_error::Result<()> {
+/// let _tokenizer = from_token_char_predicate(|cp| {
+///     char::from_u32(cp as u32).is_some_and(|ch| !ch.is_whitespace())
+/// })?;
+/// # Ok(())
+/// # }
+/// ```
 pub fn from_separator_char_predicate<P>(
   separator_char_predicate: P,
 ) -> Result<CharTokenizer<CharTokenizerImpl<P>>>
@@ -332,9 +393,22 @@ where
 {
   from_separator_char_predicate_with_attr(default_attribute()?, separator_char_predicate)
 }
-/// Creates a new instance of CharTokenizer with the supplied attribute factory using a custom predicate,
-/// supplied as method reference or lambda expression.
-/// The predicate should return true for all valid token separator characters.
+/// Accepts explicit attributes and a function or closure intended to identify
+/// separators. As in [`from_separator_char_predicate`], the predicate is passed
+/// through unchanged, so `true` selects token characters. Negate the separator
+/// condition explicitly to split on whitespace.
+///
+/// ```rust
+/// use rlucene::core::analysis::util::char_tokenizer::from_token_char_predicate_with_attr;
+/// use rlucene::core::analysis::token_stream::default_attribute;
+/// # fn main() -> rlucene::core::util::error::lucene_error::Result<()> {
+/// let attributes = default_attribute()?;
+/// let _tokenizer = from_token_char_predicate_with_attr(attributes, |cp| {
+///     char::from_u32(cp as u32).is_some_and(|ch| !ch.is_whitespace())
+/// })?;
+/// # Ok(())
+/// # }
+/// ```
 pub fn from_separator_char_predicate_with_attr<P>(
   att: Attributes,
   separator_char_predicate: P,

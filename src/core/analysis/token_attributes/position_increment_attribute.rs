@@ -22,17 +22,16 @@ use crate::core::util::error::lucene_error::Result;
 ///
 /// The default value is `1`.
 ///
-/// Some common uses for this are:
-/// - Set it to zero to put multiple terms in the same position. This is useful if, e.g., a word  
-///   has multiple stems. Searches for phrases including either stem will match. In this case,  
-///   all but the first stem's increment should be set to zero: the increment of the first  
-///   instance should be one. Repeating a token with an increment of zero can also be used to  
-///   boost the scores of matches on that token.
-/// - Set it to values greater than one to inhibit exact phrase matches. If, for example, one  
-///   does not want phrases to match across removed stop words, then one could build a stop word  
-///   filter that removes stop words and also sets the increment to the number of stop words  
-///   removed before each non-stop word. Then exact phrase queries will only match when the terms  
-///   occur with no intervening stop words.
+/// Common uses include the following.
+///
+/// - Set the increment to zero to put multiple terms in the same position.
+///   For example, give the first stem of a word an increment of one and all
+///   other stems an increment of zero. A phrase containing any of the stems
+///   can match. Repeating a token at the same position can also boost its score.
+/// - Use increments greater than one to inhibit exact phrase matches. A stop
+///   filter can add the position increments of removed stop words to that of
+///   the next retained word. Exact phrases requiring adjacent terms then match
+///   only when there are no intervening stop words.
 ///
 /// # See
 /// [`PostingsEnum`](crate::core::index::postings_enum::PostingsEnum)
@@ -44,11 +43,13 @@ pub trait PositionIncrementAttribute: Attribute {
   ///
   /// # Parameters
   ///
-  /// - `position_increment`: the distance from the prior term; must be non-negative.
+  /// - `position_increment` is the nonnegative distance from the prior term.
   ///
   /// # Error
   ///
   /// Error if `position_increment < 0`.
+  ///
+  /// See [`Self::get_position_increment`].
   fn set_position_increment(&mut self, position_increment: i32) -> Result<()>;
 
   /// Returns the position increment of this Token.

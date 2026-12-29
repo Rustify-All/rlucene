@@ -14,12 +14,40 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+/*
+ * LZ4 Library
+ * Copyright (c) 2011-2016, Yann Collet
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without modification,
+ * are permitted provided that the following conditions are met:
+ *
+ *  * Redistributions of source code must retain the above copyright notice, this
+ *   list of conditions and the following disclaimer.
+ *
+ * * Redistributions in binary form must reproduce the above copyright notice, this
+ *   list of conditions and the following disclaimer in the documentation and/or
+ *   other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+ * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+ * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ * ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+ * (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+ * LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ * ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+ * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
 use crate::core::store::{DataInput, DataOutput};
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::{CoreHelper, TryIntoInt};
 
-// Share Java hash-table calculations between the public HashTable methods
+// Share hash-table calculations between the public HashTable methods
 // and the concrete table borrows used during compression.
 // Keep the same mutations and lookup order for each table implementation.
 macro_rules! compression_hash_table {
@@ -110,7 +138,7 @@ impl LZ4 {
   /// Window size: this is the maximum supported distance between two strings
   /// so that LZ4 can replace the second one by a reference to the first
   /// one.
-  pub const MAX_DISTANCE: i32 = 1 << 16; // maximum distance of a reference
+  pub const MAX_DISTANCE: i32 = 1 << 16; // Exclusive upper bound for match distances.
 
   pub const MEMORY_USAGE: i32 = 14;
   pub const MIN_MATCH: i32 = 4; // minimum length of a match
@@ -132,13 +160,16 @@ impl LZ4 {
   #[inline]
   fn read_int(buf: &[u8], i: i32) -> i32 {
     debug_assert!(i >= 0);
-    // According to LZ4's algorithm the endianness does not matter at all:
+    // Read four bytes consistently for hashing and equality. Either byte order works for match
+    // detection. This is independent of how the compressed stream encodes offsets.
     BitUtil::get_i32_le(buf, i as usize)
   }
 
   #[inline]
   fn common_bytes(b: &[u8], o1: i32, o2: i32, limit: i32) -> i32 {
     debug_assert!(o1 < o2);
+    // The slices have different lengths, so even a complete prefix match ends at the
+    // shorter length and cannot return -1.
     CoreHelper::miss_match_u8(
       &b[o1 as usize..limit as usize],
       &b[o2 as usize..limit as usize],
@@ -197,6 +228,7 @@ impl LZ4 {
   {
     let dest_end = d_off + decompressed_len;
     loop {
+      // The high nibble gives the literal length. A value of 15 signals extra length bytes.
       let token = compressed.read_byte()? as i32;
       let mut literal_len = (token as u32 >> 4) as i32;
 
@@ -237,11 +269,14 @@ impl LZ4 {
       }
       match_len += LZ4::MIN_MATCH;
 
-      // copying a multiple of 8 bytes can make decompression from 5% to
+      // Round up to an eight-byte multiple for the fast copy. The checks below keep it within the
+      // destination and handle matches that overlap their source.
       // 10% faster
       let fast_len = (match_len + 7) & !7;
 
       if match_dec < match_len || d_off + fast_len > dest_end {
+        // An overlapping match can read bytes just written. Copy incrementally, or fill
+        // for distance one. Also use this path if rounding up would overrun the output.
         let mut start: usize = (d_off - match_dec).try_convert()?;
         let end = d_off + match_len;
 
@@ -259,6 +294,7 @@ impl LZ4 {
           }
         }
       } else {
+        // The requested match does not overlap and there is room for the rounded copy.
         Self::copy_fast_match(dest, d_off, match_dec, fast_len);
         d_off += match_len;
       }
@@ -661,7 +697,7 @@ impl Default for FastCompressionHashTable {
 }
 
 impl FastCompressionHashTable {
-  /// Creates a new instance.
+  /// Creates an empty compression hash table.
   pub fn new() -> Self {
     FastCompressionHashTable {
       base: 0,
@@ -785,7 +821,7 @@ impl Default for HighCompressionHashTable {
 impl HighCompressionHashTable {
   const MAX_ATTEMPTS: i32 = 256;
   pub const MASK: i32 = LZ4::MAX_DISTANCE - 1;
-  /// Creates a new instance.
+  /// Creates an empty compression hash table.
   pub fn new() -> Self {
     HighCompressionHashTable {
       base: 0,

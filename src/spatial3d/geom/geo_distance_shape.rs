@@ -21,6 +21,8 @@ use crate::spatial3d::geom::geo_area_shape::GeoAreaShape;
 use crate::spatial3d::geom::geo_distance::GeoDistance;
 
 /// An area that supports geohashing, point membership and internal distance.
+///
+/// This API is experimental.
 pub trait GeoDistanceShape: GeoAreaShape + GeoDistance {
   /// Updates `bounds` for the part of the shape within `distance_value`.
   ///

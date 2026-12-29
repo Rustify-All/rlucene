@@ -21,6 +21,8 @@ use crate::core::util::mutable::mutable_value::MutableValue;
 use std::cmp::Ordering;
 use std::fmt::{self, Display, Formatter};
 
+/// Mutable string value. When setting `exists` to false, callers must also
+/// clear the byte sequence so its length is zero.
 pub struct MutableValueStr {
   pub value: BytesRefBuilder<Vec<u8>>,
   pub exists: bool,

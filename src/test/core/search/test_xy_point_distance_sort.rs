@@ -209,6 +209,7 @@ fn test_random_huge() -> Result<()> {
   Ok(())
 }
 
+// Sort these ID and distance pairs independently as a reference for the search results.
 #[derive(Clone, Debug)]
 struct ResultItem {
   id: i32,
@@ -258,7 +259,7 @@ where
 {
   let dir = new_directory_shared(random)?;
   let mut iwc = new_index_writer_config(random)?;
-  // else seeds may not to reproduce:
+  // Use serial merges to keep runs with the same random seed reproducible.
   iwc.set_merge_scheduler(SerialMergeScheduler::new());
   let writer = RandomIndexWriter::with_config(random, dir.clone(), iwc);
 

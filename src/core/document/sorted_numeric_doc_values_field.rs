@@ -34,10 +34,7 @@ use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 use std::sync::LazyLock;
 
-/// Field that stores per-document `i64` values for scoring, sorting, or value retrieval.
-/// Note that if you want to encode `f64` or `f32` values with proper sort order,  
-/// you should encode them using [`NumericUtils`](crate::core::util::numeric_utils::NumericUtils):
-/// If you also need to store the value, you should add a separate [`StoredField`](crate::core::document::stored_field::StoredField) instance.
+/// Frozen type for sorted numeric doc values without a skip index.
 static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
   let mut ft = FieldType::new();
   expect_invariant!(
@@ -61,6 +58,26 @@ static INDEXED_TYPE: LazyLock<FieldType> = LazyLock::new(|| {
   ft
 });
 
+/// Stores one or more `i64` values per document for scoring, sorting or
+/// retrieval. Add a separate [`StoredField`](super::stored_field::StoredField)
+/// if the value should also be stored.
+///
+/// Use [`NumericUtils`](crate::core::util::numeric_utils::NumericUtils) to preserve
+/// floating-point sort order. Convert `f64` with `double_to_sortable_long`
+/// and `f32` with `float_to_sortable_int`, widening the latter to `i64`.
+///
+/// ```rust
+/// use rlucene::core::document::{
+///     document::Document, sorted_numeric_doc_values_field::SortedNumericDocValuesField,
+/// };
+/// use rlucene::core::util::numeric_utils::NumericUtils;
+///
+/// let mut document = Document::new();
+/// document.add(SortedNumericDocValuesField::new("count", 5));
+/// document.add(SortedNumericDocValuesField::new("count", 14));
+/// let value = NumericUtils::float_to_sortable_int(-5.3);
+/// document.add(SortedNumericDocValuesField::new("temperature", i64::from(value)));
+/// ```
 pub struct SortedNumericDocValuesField {
   parent_field: Field,
 }
@@ -89,6 +106,17 @@ impl SortedNumericDocValuesField {
     let parent_field = Field::new(name, value, field_type);
     Self { parent_field }
   }
+  /// Matches documents with a value in `lower_value..=upper_value`, including
+  /// both endpoints. Also works with single-valued `NumericDocValuesField`s.
+  /// For an open end, use `i64::MIN` or `i64::MAX`. To exclude an endpoint,
+  /// use `checked_add(1)` for the lower bound or `checked_sub(1)` for the upper
+  /// bound. Overflow means the requested interval is empty.
+  ///
+  /// Advancing directly to the next match can be slow. Combine this query
+  /// with a selective clause, or use an `IndexOrDocValuesQuery` with a point
+  /// query such as [`LongPoint::new_range_query`](super::long_point::LongPoint::new_range_query).
+  /// The numeric field types `IntField`, `LongField`, `FloatField` and
+  /// `DoubleField` provide range queries combining these approaches.
   pub fn new_slow_range_query<T>(
     field: T,
     lower_value: i64,
@@ -100,7 +128,8 @@ impl SortedNumericDocValuesField {
     let field = field.into();
     SortedNumericDocValuesRangeQuery::new(field, lower_value, upper_value)
   }
-  ///
+  /// Matches any of the specified values. Like [`Self::new_slow_range_query`],
+  /// this works best alongside a selective query or a point query.
   /// Accepts an owned vector, array, or borrowed slice of values.
   pub fn new_slow_set_query<T, V>(field: T, values: V) -> Result<SortedNumericDocValuesSetQuery>
   where

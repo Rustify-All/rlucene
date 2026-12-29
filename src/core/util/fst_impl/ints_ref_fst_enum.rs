@@ -41,6 +41,7 @@ where
   /// `advance` positions to the biggest term before target.
   pub fn new(fst: FST<O, F>) -> Result<Self> {
     let mut result_input: IntsRef<Vec<i32>> = IntsRef::with_capacity(10)?;
+    // The root arc occupies depth zero. The first input label is always at offset one.
     result_input.offset = 1;
     let base = FSTEnum::new(fst)?;
     Ok(Self {

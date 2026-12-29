@@ -46,6 +46,7 @@ pub struct NFARunAutomaton {
   dstates: Vec<DState>,
   dstate_slots: usize,
   state: State,
+  // Reuse the counted set of destinations across subset constructions.
   states_set: StateSet,
 }
 pub(crate) struct NFARunAutomatonTables {
@@ -60,13 +61,17 @@ struct State {
   transition_set: PointTransitionSet, // reusable
 }
 impl NFARunAutomaton {
+  /// State ordinal indicating that no destination exists.
   const MISSING: i32 = -1;
+  /// Sentinel for a transition whose destination has not yet been computed.
   const NOT_COMPUTED: i32 = -2;
   pub fn new(automaton: Automaton) -> Result<Self> {
     Self::with_alphabet_size(automaton, 0x10FFFF + 1)
   }
   pub fn with_alphabet_size(automaton: Automaton, alphabet_size: i32) -> Result<Self> {
     let points = automaton.get_start_points();
+    // Map up to the first 256 symbols to their character classes in advance, so byte
+    // labels need no binary search.
     let classmap_len = std::cmp::min(256, alphabet_size) as usize;
     let mut classmap = Vec::with_capacity(classmap_len);
     let mut i = 0;
@@ -104,7 +109,7 @@ impl NFARunAutomaton {
   /// by the automaton. This should only be used in tests.
   ///
   /// Parameters:
-  /// - `s`: A string represented by an array of Unicode codepoints (`i32`)
+  /// - `input`: A sequence of Unicode code points (`i32`).
   ///
   /// Returns:
   /// - `true` if the input is accepted; `false` otherwise.
@@ -229,9 +234,10 @@ impl NFARunAutomaton {
       let ord = self.find_dstate(next_dstate)?;
       let dstate = &mut self.dstates[index];
       dstate.assign_transition(char_class, ord);
-      // we could potentially update more than one char classes
+      // One transition can supply the destination for several character classes.
       if let Some(minimal_transition) = dstate.minimal_transition.take() {
         let mut cls = char_class;
+        // Reuse this destination for the adjacent character classes to the left.
         while cls > 0 && self.tables.points[cls - 1] >= minimal_transition.min {
           cls -= 1;
           debug_assert!(
@@ -241,6 +247,7 @@ impl NFARunAutomaton {
           dstate.assign_transition(cls, dstate.transitions[char_class]);
         }
 
+        // Extend to the right up to the same transition’s upper bound.
         let mut cls = char_class;
         {
           while cls + 1 < self.tables.points.len()
@@ -275,6 +282,8 @@ impl NFARunAutomaton {
         .automaton
         .init_transition(nfa_state, step_transition);
 
+      // TODO: Use the sorted ranges to narrow the search, allowing for overlaps between
+      // NFA transitions.
       for _ in 0..num_transitions {
         self.tables.automaton.get_next_transition(step_transition)?;
 
@@ -310,12 +319,16 @@ impl NFARunAutomaton {
   fn determinize(&mut self, index: usize) -> Result<()> {
     let len = self.tables.points.len();
     let dstate = &mut self.dstates[index];
+    // Apply the subset construction from Operations::determinize only to this state.
+    // Earlier steps may already have filled its entire row.
     if dstate.computed_transitions == len {
       return Ok(());
     }
     dstate.init_transitions(len);
     self.state.transition_set.reset();
 
+    // TODO: The outgoing edges of each NFA state are sorted. A heap could merge the lists
+    // instead of sorting all boundary points together.
     for &nfa_state in dstate.nfa_states.iter() {
       let num_transitions = self
         .tables
@@ -332,6 +345,8 @@ impl NFARunAutomaton {
 
     {
       if self.state.transition_set.count == 0 {
+        // With no outgoing transitions, every character class is a known miss. Mark the whole
+        // row complete.
         dstate.transitions.fill(NFARunAutomaton::MISSING);
         dstate.computed_transitions = dstate.transitions.len();
         return Ok(());
@@ -401,7 +416,8 @@ impl NFARunAutomaton {
     debug_assert_eq!(self.states_set.size(), 0);
     debug_assert!(dstate.computed_transitions >= char_class);
     // Some transitions after `char_class` may already have been explored.
-    // no more outgoing transitions, set rest of transition to MISSING
+    // No outgoing edges remain. The unused suffix is reset to NOT_COMPUTED even though the
+    // count below marks the row complete.
     if char_class < dstate.transitions.len() {
       debug_assert!(
         dstate.transitions[char_class] == NFARunAutomaton::MISSING
@@ -562,6 +578,7 @@ impl DState {
   }
 
   fn init_transitions(&mut self, points_len: usize) {
+    // Allocate a transition row only when the state needs to record destinations.
     if self.transitions.len() < points_len {
       self
         .transitions

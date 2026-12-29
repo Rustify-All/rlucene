@@ -73,9 +73,11 @@ fn do_test_basics(do_levels: bool) -> Result<()> {
   assert!(range_iterator.matches()?);
   assert!(range_iterator_with_gaps.matches()?);
 
+  // With no gaps, the range alone proves the match without advancing the values.
   assert!(
     range_iterator.approximation.inner_approximation.values.doc < range_iterator.approximation.doc
   );
+  // Gaps require checking that this particular document has a value.
   assert_eq!(
     range_iterator_with_gaps
       .approximation
@@ -400,6 +402,7 @@ where
   }
 
   fn match_cost(&self) -> f32 {
+    // Account for the lower and upper bound comparisons.
     2.0
   }
 }
@@ -436,6 +439,7 @@ impl DocValuesSkipper for DocValuesSkipperImpl {
   }
 
   fn min_doc_id_with_level(&self, level: usize) -> i32 {
+    // Each level supplies the base-two logarithm of its interval length.
     let range_log = self.range_log(level);
 
     if self.doc < 0 {
@@ -443,6 +447,7 @@ impl DocValuesSkipper for DocValuesSkipperImpl {
     } else if self.doc >= 2048 {
       NO_MORE_DOCS
     } else {
+      // Clear the low bits to round down to the start of the containing interval.
       let mask = (1 << range_log) - 1;
       self.doc & !mask
     }
@@ -491,6 +496,7 @@ impl DocValuesSkipper for DocValuesSkipperImpl {
     if self.doc < 1024 {
       1 << range_log
     } else {
+      // Only half the documents in each interval have values in this part of the index.
       (1 << range_log) >> 1
     }
   }

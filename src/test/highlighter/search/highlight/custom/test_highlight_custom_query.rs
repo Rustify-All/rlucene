@@ -14,8 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Tests the extensibility of [`WeightedSpanTermExtractor`] and [`QueryScorer`] in a user
-//! defined package.
+//! Tests the extensibility of [`WeightedSpanTermExtractor`] and [`QueryScorer`] in a
+//! user-defined module.
 
 use crate::core::analysis::analyzer::Analyzer;
 use crate::core::analysis::token_stream::TokenStream;
@@ -126,7 +126,7 @@ fn test_highlight_known_query() -> Result<()> {
   Ok(())
 }
 
-/// Intended for use with `testHighlightingWithDefaultField()`.
+/// Helper for testing highlighting with a default field in `test_highlight_custom_query`.
 fn highlight_field<R: Rng>(
   random: &mut R,
   query: Query,

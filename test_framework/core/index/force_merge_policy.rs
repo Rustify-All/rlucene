@@ -27,12 +27,15 @@ use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 
+/// Experimental wrapper that suppresses background merges while retaining
+/// explicitly requested forced merges.
 #[derive(Clone)]
 pub struct ForceMergePolicy<MP> {
   in_: Box<MP>,
 }
 
 impl<MP> ForceMergePolicy<MP> {
+  /// Wraps the supplied merge policy.
   pub fn new(in_: MP) -> Self {
     Self { in_: Box::new(in_) }
   }

@@ -16,9 +16,8 @@
  */
 use crate::core::util::error::lucene_error::Result;
 
-// These entries cover JUnit, RandomizedRunner, JVM permissions and object inspection.
-// Keep the method mappings explicit even though the test harness has no corresponding
-// lifecycle, rule or runner extension points.
+// Keep explicit mappings for tests that require lifecycle hooks, runner
+// extensions, permission checks or introspection unavailable in this harness.
 #[allow(dead_code)]
 struct TestBeforeAfterOverrides;
 #[allow(dead_code)]
@@ -33,26 +32,35 @@ struct TestFailIfDirectoryNotClosed;
 struct TestFailIfUnreferencedFiles;
 #[allow(dead_code)]
 struct TestGroupFiltering;
+// Since JUnit 4.10, rules should wrap both the before and after hooks.
 #[allow(dead_code)]
 struct TestJUnitRuleOrder;
 #[allow(dead_code)]
 struct TestJvmInfo;
+// Ignore subsequent tests once the failure limit is reached.
 #[allow(dead_code)]
 struct TestMaxFailuresRule;
+// Trigger failures and errors manually to exercise the test runner from the command line.
 #[allow(dead_code)]
 struct TestPleaseFail;
+// Exercise memory accounting on large and unusual reference graphs.
 #[allow(dead_code)]
 struct TestRamUsageTesterOnWildAnimals;
+// Check the instructions printed for reproducing a test failure.
 #[allow(dead_code)]
 struct TestReproduceMessage;
+// Check reproduction instructions for tests run with JUnit repetition enabled.
 #[allow(dead_code)]
 struct TestReproduceMessageWithRepeated;
 #[allow(dead_code)]
 struct TestRunWithRestrictedPermissions;
+// An uncaught exception must cause the runner to print the seed.
 #[allow(dead_code)]
 struct TestSeedFromUncaught;
+// Check that overrides invoke the base setup and teardown hooks.
 #[allow(dead_code)]
 struct TestSetupTeardownChaining;
+// Exercise the runner’s limits on console output.
 #[allow(dead_code)]
 struct TestSysoutsLimits;
 #[allow(dead_code)]
@@ -130,12 +138,15 @@ fn test_exception_within_before() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// The Java helper returns the actual exception, including a more specific subtype.
 #[test]
 #[ignore = "Java-only: this exercises the JUnit/RandomizedRunner or JVM test harness"]
 fn test_pass() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// A missing expected exception must fail the test. Check the assertion directly
+// so the helper is never used to test itself.
 #[test]
 #[ignore = "Java-only: this exercises the JUnit/RandomizedRunner or JVM test harness"]
 fn test_fail() -> Result<()> {
@@ -148,24 +159,28 @@ fn test_error() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// An unexpected nested assertion failure must propagate and fail the test.
 #[test]
 #[ignore = "Java-only: this exercises the JUnit/RandomizedRunner or JVM test harness"]
 fn test_nested_fail() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// An unmet nested assumption must propagate and skip the test.
 #[test]
 #[ignore = "Java-only: this exercises the JUnit/RandomizedRunner or JVM test harness"]
 fn test_nested_assume() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// Return the assertion failure when that failure was explicitly expected.
 #[test]
 #[ignore = "Java-only: this exercises the JUnit/RandomizedRunner or JVM test harness"]
 fn test_expecting_nested_fail() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// Return the assumption failure when that failure was explicitly expected.
 #[test]
 #[ignore = "Java-only: this exercises the JUnit/RandomizedRunner or JVM test harness"]
 fn test_expecting_nested_assume() -> Result<()> {
@@ -412,18 +427,21 @@ fn test_completely_forbidden2() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// Check that the failure trace contains both the seed and the original message.
 #[test]
 #[ignore = "Java-only: this exercises the JUnit/RandomizedRunner or JVM test harness"]
 fn test_uncaught_dumps_seed() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// Skipping the base setup hook must produce one failure.
 #[test]
 #[ignore = "Java-only: this exercises the JUnit/RandomizedRunner or JVM test harness"]
 fn test_setup_chaining() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// Skipping the base teardown hook must produce one failure.
 #[test]
 #[ignore = "Java-only: this exercises the JUnit/RandomizedRunner or JVM test harness"]
 fn test_teardown_chaining() -> Result<()> {

@@ -115,7 +115,7 @@ impl MergeRateLimiter {
         let target_ns = last.wrapping_add((1_000_000_000_f64 * seconds_to_pause) as i64);
         let cur_pause = target_ns.wrapping_sub(cur_ns);
 
-        // We don't bother with thread pausing if the pause is smaller than 2 msec.
+        // Skip pauses of two milliseconds or less.
         if cur_pause <= MIN_PAUSE_NS {
           // Set to cur_ns, not target_ns, to enforce the instant rate, not
           // the "averaged over all history" rate:
@@ -163,6 +163,8 @@ impl RateLimiter for MergeRateLimiter {
       )));
     }
 
+    // Publish the rate and the derived pause threshold in separate atomic stores before waking
+    // the merge.
     self
       .mb_per_sec
       .store(mb_per_sec.to_bits(), Ordering::SeqCst);

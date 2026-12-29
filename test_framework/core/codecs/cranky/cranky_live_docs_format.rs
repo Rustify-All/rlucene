@@ -79,6 +79,7 @@ where
   }
 
   fn files<D>(&self, info: &SegmentCommitInfo<D>, files: &mut HashSet<String>) -> Result<()> {
+    // TODO: If only write operations call this method, inject occasional I/O errors here too.
     self.delegate.files(info, files)
   }
 }

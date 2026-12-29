@@ -42,6 +42,7 @@ struct TestFunctionRangeQuery {
 impl FunctionTestSetup for TestFunctionRangeQuery {}
 impl TestFunctionRangeQuery {
   fn before_class() -> Result<Arc<DirEnum>> {
+    // Allow multiple segments.
     Self::create_index(&mut random(), true)
   }
   fn before() -> Result<Self> {
@@ -121,6 +122,7 @@ impl TestFunctionRangeQuery {
   fn do_test_deleted(&self, value_source: ValueSourceEnum) -> Result<()> {
     // Delete document #3 without committing, then search with a near-real-time reader.
     let writer = IndexWriter::new(self.dir.clone(), IndexWriterConfig::new()?)?;
+    // Use an inclusive range containing only the value 3.
     writer.delete_documents_with_queries([FunctionRangeQuery::new(
       value_source.clone(),
       Some(3),

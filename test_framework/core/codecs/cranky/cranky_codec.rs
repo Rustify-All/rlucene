@@ -40,8 +40,8 @@ pub struct CrankyCodec<C> {
 impl<C> CrankyCodec<C> {
   /// Wrap the provided codec with crankiness. Try passing Asserting for the most fun.
   pub fn new(delegate: C, random: StdRng) -> Self {
-    // We impersonate the passed-in codec, so we don't need to be in SPI,
-    // and so we don't change file formats.
+    // Keep the delegate's codec name so readers can open the same file format without registering
+    // the failure-injecting wrapper.
     Self {
       delegate,
       random: Arc::new(Mutex::new(random)),

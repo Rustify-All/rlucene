@@ -58,7 +58,7 @@ type SwitchIndexInput = BufferedIndexInput<NIOFSIndexInput>;
 pub struct TestFileSwitchDirectory;
 
 impl TestFileSwitchDirectory {
-  /// Test if writing doc stores to disk and everything else to ram works.
+  /// Checks that stored fields and the remaining index files go to separate directories.
   fn test_basic<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -80,7 +80,7 @@ impl TestFileSwitchDirectory {
       true,
     )?);
 
-    // For now we use the default codec because we rely upon its specific impl.
+    // The assertions depend on how the default codec names its stored fields files.
     let analyzer = MockAnalyzer::new(random);
     let mut config = IndexWriterConfig::with_analyzer(analyzer)?;
     config.set_merge_policy(new_log_merge_policy_with_cfs(random, false)?);
@@ -92,7 +92,7 @@ impl TestFileSwitchDirectory {
     assert_eq!(100, reader.max_doc()?);
     writer.commit()?;
 
-    // We should see only fdx,fdt files here.
+    // Only stored fields data, index and metadata files belong in the primary directory.
     let mut files = fsd.get_primary_dir().list_all()?;
     assert!(!files.is_empty());
     for file in &files {
@@ -101,7 +101,7 @@ impl TestFileSwitchDirectory {
     }
     files = fsd.get_secondary_dir().list_all()?;
     assert!(!files.is_empty());
-    // We should not see fdx,fdt files here.
+    // None of the stored fields extensions belong in the secondary directory.
     for file in &files {
       let ext = get_extension(file);
       assert!(!file_extensions.contains(ext));
@@ -133,7 +133,7 @@ impl TestFileSwitchDirectory {
     FileSwitchDirectory::new(primary_extensions, a, b, true)
   }
 
-  // LUCENE-3380 -- make sure we get error if the directory really does not exist.
+  /// LUCENE-3380. Opening a reader must report a missing index across both directories.
   fn test_no_dir<R>(&self, _random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,

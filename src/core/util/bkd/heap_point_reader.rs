@@ -20,6 +20,7 @@ use crate::core::util::bkd::point_reader::PointReader;
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
+/// Reads buffered points from in-memory arrays during BKD construction.
 pub struct HeapPointReader {
   points: Option<HeapPointValue>,
   cur_read: Option<usize>,

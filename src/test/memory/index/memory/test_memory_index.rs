@@ -110,7 +110,7 @@ struct TestMemoryIndex;
 
 fn setup() -> MockAnalyzer {
   let mut analyzer = MockAnalyzer::new(&mut random());
-  // MemoryIndex may close a stream on an initialization error.
+  // MemoryIndex may close a TokenStream on an initialization error.
   analyzer.set_enable_checks(false);
   analyzer
 }
@@ -1113,8 +1113,8 @@ fn array_binary_contains(array: &[&[u8]], value: &[u8]) -> bool {
 #[test]
 fn test_integer_numeric_doc_value() -> Result<()> {
   let _analyzer = setup();
-  // MemoryIndex used to fail when doc values were enabled and numeric_value
-  // returned an i32, as it does for IntField.
+  // MemoryIndex used to fail when doc values were enabled and numeric_value()
+  // supplied a 32-bit integer (Number::I32), as it does for IntField.
   let mut ft = FieldType::new();
   ft.set_doc_values_type(DocValuesType::Numeric)?;
   ft.freeze();

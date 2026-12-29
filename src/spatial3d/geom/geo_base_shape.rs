@@ -21,4 +21,6 @@ use crate::spatial3d::geom::geo_shape::GeoShape;
 ///
 /// [`get_bounds`](super::geo_base_bounds::get_bounds) adds the axis extrema
 /// inside the shape before the shape adds its own boundary contributions.
+///
+/// This is an internal implementation detail of Geo3D.
 pub trait GeoBaseShape: GeoBaseBounds + GeoShape {}

@@ -57,6 +57,7 @@ impl BitTableUtil {
   {
     debug_assert!(bit_table_bytes >= 0, "bitTableBytes={bit_table_bytes}");
     let mut bit_count = 0u32;
+    // Count full 64-bit words before processing any partial tail.
     let num_long_blocks = bit_table_bytes >> 3;
     for _ in 0..num_long_blocks {
       bit_count += Self::bit_count_8_bytes(reader)?;
@@ -187,7 +188,8 @@ impl BitTableUtil {
         return Ok(-1);
       }
       byte_index -= 1;
-      // FST.BytesReader implementations support negative skip.
+      // FST byte readers accept negative skips. Back up past the byte just read to read the
+      // preceding byte.
       reader.skip_bytes(-2)?;
       i = reader.read_byte()?;
     }

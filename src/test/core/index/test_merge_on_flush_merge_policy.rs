@@ -34,6 +34,7 @@ use rand::{Rng, RngExt};
 use std::collections::HashSet;
 use std::sync::Arc;
 
+/// Tests [`MergeOnFlushMergePolicy`].
 struct TestMergeOnFlushMergePolicy;
 
 fn run_case<F>(f: F) -> Result<()>
@@ -156,6 +157,8 @@ fn test_find_full_flush_merges() -> Result<()> {
         }
       }
     } else {
+      // With no merge scheduled, at most one small segment can still be available
+      // outside the merges already in progress.
       let mut found_non_merging_small_segment = false;
       for small_segment in &small_segments {
         if !merging_segments.contains(small_segment) {
@@ -197,5 +200,6 @@ fn test_simulate_updates() -> Result<()> {
 
 #[test]
 fn test_no_pathological_merges() -> Result<()> {
+  // No-op. MergeOnFlushMergePolicy makes no attempt to avoid O(n²) merges.
   Ok(())
 }

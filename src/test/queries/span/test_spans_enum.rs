@@ -53,6 +53,7 @@ impl TestSpansEnum {
     config.set_max_buffered_docs(TestUtil::next_int(&mut random, 100, 1000));
     config.set_merge_policy(new_log_merge_policy(&mut random)?);
     let writer = RandomIndexWriter::with_config(&mut random, directory, config);
+    // Leave the optional writer diagnostics to standard output disabled.
     let mut field_to_type = HashMap::new();
 
     for number in 0..10 {

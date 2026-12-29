@@ -56,19 +56,21 @@ use std::fmt::{Display, Formatter};
 use std::mem::size_of_val;
 use std::sync::{Arc, OnceLock};
 
-/// Wraps [`Lucene101PostingsFormat`] for on-disk storage, but then at read time loads and stores
-/// all terms and postings directly in RAM as byte and integer arrays.
+// TODO: Build a depth-N prefix hash or use dense skip lists spanning more than the next byte.
+
+/// Wraps [`Lucene101PostingsFormat`] for on-disk storage. At read time, it loads all terms and
+/// postings directly into RAM as byte and integer vectors.
 ///
-/// **WARNING**: This is exceptionally RAM intensive: it makes no effort to compress the postings
-/// data, storing terms as separate byte arrays and postings as separate integer arrays, but as a
-/// result it gives a substantial increase in search performance.
+/// **Warning** — This format uses an exceptionally large amount of RAM. It stores term bytes
+/// separately from the uncompressed integer postings, which can substantially speed up searches.
 ///
 /// This postings format supports [`TermsEnum::ord`] and [`TermsEnum::seek_exact_with_ord`].
 ///
-/// Because this holds all term bytes as a single byte array, a single segment cannot have more
-/// than 2.1GB worth of term bytes.
+/// All term bytes for a field share one `Vec<u8>` with `i32` offsets. This limits the term bytes
+/// for that field to about 2.1 GB per segment.
 ///
 /// # Experimental
+/// This experimental API may change in future versions.
 pub struct DirectPostingsFormat {
   min_skip_count: i32,
   low_freq_cutoff: i32,
@@ -247,6 +249,7 @@ where
 
 const DEFAULT_MIN_SKIP_COUNT: i32 = 8;
 const DEFAULT_LOW_FREQ_CUTOFF: i32 = 32;
+// const DEBUG: bool = true;
 
 impl Default for DirectPostingsFormat {
   fn default() -> Self {
@@ -255,13 +258,14 @@ impl Default for DirectPostingsFormat {
 }
 
 impl DirectPostingsFormat {
+  // TODO: Allow callers to supply an arbitrary postings format to wrap.
   pub fn new() -> Self {
     Self::with_params(DEFAULT_MIN_SKIP_COUNT, DEFAULT_LOW_FREQ_CUTOFF)
   }
 
   /// `min_skip_count` is how many terms in a row must have the same prefix before a skip pointer
-  /// is added. Terms with `doc_freq <= low_freq_cutoff` use one integer array to hold all docs,
-  /// freqs, positions and offsets; higher-frequency terms use separate arrays.
+  /// is added. Terms with `doc_freq <= low_freq_cutoff` use one `Vec<i32>` to hold all document
+  /// IDs, frequencies, positions and offsets. Higher-frequency terms use separate vectors.
   pub fn with_params(min_skip_count: i32, low_freq_cutoff: i32) -> Self {
     Self {
       min_skip_count,
@@ -405,6 +409,7 @@ impl CloseableRef for DirectFields {}
 impl FieldsProducer for DirectFields {
   fn check_integrity(&self) -> Result<()> {
     // If we read entirely into RAM, we already validated.
+    // Otherwise, the caller receives the original postings reader.
     Ok(())
   }
 }
@@ -456,6 +461,7 @@ struct LowFreqTerm {
   total_term_freq: i32,
 }
 
+// TODO: Consider specializing for terms with positions, without positions or without frequencies.
 struct HighFreqTerm {
   skips: Vec<i32>,
   total_term_freq: i64,
@@ -598,6 +604,7 @@ impl DirectField {
     let mut terms = Vec::with_capacity(num_terms);
     let mut term_offsets = vec![0; 1 + num_terms];
     let mut term_bytes = Vec::with_capacity(1024);
+    // TODO: Consider a separate builder for the counters and skip threshold used during loading.
     let mut same_counts = vec![0; 10];
     let mut skip_count = 0usize;
 
@@ -612,9 +619,15 @@ impl DirectField {
     let mut terms_enum = terms_in.iterator()?;
     let mut term_offset = 0usize;
     let mut scratch = IntArrayWriter::new();
+    // Collect payload bytes here if the field has payloads.
     let mut payload_output = Vec::new();
     let mut count = 0usize;
 
+    // When tracing a load, record the segment name along with these field details.
+    // if DEBUG {
+    //   println!("LOAD terms field={field} offsets={has_offsets} freq={has_freq} \
+    //             pos={has_pos} payloads={has_payloads}");
+    // }
     loop {
       let term = match terms_enum.next()? {
         Some(term) => term.into_owned(),
@@ -623,6 +636,7 @@ impl DirectField {
       let doc_freq = terms_enum.doc_freq()?;
       let total_term_freq = terms_enum.total_term_freq()?;
 
+      // if DEBUG { println!("term={}", term.utf8_to_string()?); }
       term_offsets[count] = term_offset as i32;
       let term_slice = &term.bytes[term.offset..term.offset + term.length];
       term_bytes.extend_from_slice(term_slice);
@@ -647,6 +661,7 @@ impl DirectField {
 
       let entry = if doc_freq <= low_freq_cutoff {
         payload_output.clear();
+        // Pack postings for a low-frequency term into a single Vec<i32>.
         while postings_enum2.next_doc()? != NO_MORE_DOCS {
           scratch.add(postings_enum2.doc_id());
           if has_freq {
@@ -689,6 +704,7 @@ impl DirectField {
         let mut positions = has_pos.then(|| vec![Vec::new(); doc_count]);
         let mut payloads = has_payloads.then(|| vec![Vec::new(); doc_count]);
 
+        // Use separate vectors of integers for high-frequency postings.
         let mut upto = 0usize;
         while postings_enum2.next_doc()? != NO_MORE_DOCS {
           docs[upto] = postings_enum2.doc_id();
@@ -757,6 +773,7 @@ impl DirectField {
       count += 1;
     }
 
+    // End sentinel.
     term_offsets[count] = term_offset as i32;
     Self::finish_skips(
       count,
@@ -767,6 +784,9 @@ impl DirectField {
       &mut skip_count,
     );
 
+    // println!("{skip_count} skips for {field}");
+
+    // Pack the skip pointers.
     let mut skips = Vec::with_capacity(skip_count);
     let mut skip_offsets = vec![0; 1 + num_terms];
     let mut skip_offset = 0usize;
@@ -843,6 +863,7 @@ impl DirectField {
         return diff;
       }
     }
+    // One term is a prefix of the other, or the terms are equal.
     term_len as i32 - other.length as i32
   }
 
@@ -859,6 +880,7 @@ impl DirectField {
     if same_counts.len() < term_length {
       same_counts.resize(term_length, 0);
     }
+    // Update the skip pointers.
     if term_ord > 0 {
       let last_term_length = (term_offsets[term_ord] - term_offsets[term_ord - 1]) as usize;
       let limit = term_length.min(last_term_length);
@@ -874,6 +896,7 @@ impl DirectField {
         } else {
           while i < limit {
             if same_counts[i] >= min_skip_count {
+              // Add a skip pointer to the first term of this run.
               Self::save_skip(term_ord, same_counts[i], terms, skip_count);
             }
             same_counts[i] = 1;
@@ -884,6 +907,7 @@ impl DirectField {
       }
       while i < last_term_length {
         if same_counts[i] >= min_skip_count {
+          // Add a skip pointer to the first term of this run.
           Self::save_skip(term_ord, same_counts[i], terms, skip_count);
         }
         same_counts[i] = 0;
@@ -916,9 +940,11 @@ impl DirectField {
     for (i, same_count) in same_counts.iter().enumerate().take(last_term_length) {
       if *same_count >= min_skip_count {
         let _ = i;
+        // Add a skip pointer to the first term of this run.
         Self::save_skip(count, *same_count, terms, skip_count);
       }
     }
+    // Reverse each list of skip pointers so their ranges nest.
     for term in terms {
       let skips = match term {
         PendingTerm::LowFreq(term) => &mut term.skips,
@@ -931,6 +957,8 @@ impl DirectField {
   fn save_skip(ord: usize, back_count: i32, terms: &mut [PendingTerm], skip_count: &mut usize) {
     let term = &mut terms[ord - back_count as usize];
     *skip_count += 1;
+    // Normally we would grow the buffer geometrically. Since there are only O(log N)
+    // skips, even growing by one at a time would give amortized linear time.
     match term {
       PendingTerm::LowFreq(term) => term.skips.push(ord as i32),
       PendingTerm::HighFreq(term) => term.skips.push(ord as i32),
@@ -1072,6 +1100,7 @@ impl DirectTermsEnum {
 
   // If non-negative, exact match; else, -ord-1, where ord is where the term would be inserted.
   fn find_term<BS: ByteSource>(&self, term: &BytesRef<BS>) -> i32 {
+    // A binary search should be faster than traversing the skip list by a constant factor.
     let mut low = 0i32;
     let mut high = self.data.terms.len() as i32 - 1;
     while low <= high {
@@ -1082,10 +1111,10 @@ impl DirectTermsEnum {
       } else if cmp > 0 {
         high = mid - 1;
       } else {
-        return mid;
+        return mid; // Key found.
       }
     }
-    -(low + 1)
+    -(low + 1) // Key not found.
   }
 
   fn current_term(&self) -> Result<&DirectTerm> {
@@ -1133,6 +1162,8 @@ impl TermsEnum for DirectTermsEnum {
   }
 
   fn seek_exact<BS: ByteSource>(&mut self, term: &BytesRef<BS>) -> Result<bool> {
+    // TODO: Skip pointers may be faster than binary search. Retain and reuse the current
+    // state to speed up forward seeks.
     let ord = self.find_term(term);
     if ord >= 0 {
       self.term_ord = Some(ord as usize);
@@ -1153,7 +1184,12 @@ impl TermsEnum for DirectTermsEnum {
   }
 
   fn seek_ceil<BS: ByteSource>(&mut self, term: &BytesRef<BS>) -> Result<SeekStatus> {
+    // TODO: Skip pointers may be faster than binary search. Retain and reuse the current
+    // state to speed up forward seeks.
     let ord = self.find_term(term);
+    // if DEBUG {
+    //   println!("find term={} ord={ord}", String::from_utf8_lossy(term.as_byte_slice()));
+    // }
     if ord >= 0 {
       self.term_ord = Some(ord as usize);
       self.set_term_ref()?;
@@ -1289,6 +1325,7 @@ impl DirectIntersectTermsEnum {
       states: vec![first_state],
       state_upto: 0,
     };
+    // println!("IE.init start_term={start_term:?}");
     if let Some(start_term) = start_term {
       result.seek_to_start_term(start_term)?;
     }
@@ -1338,25 +1375,35 @@ impl DirectIntersectTermsEnum {
           let term_length =
             (self.data.term_offsets[term_ord + 1] - self.data.term_offsets[term_ord]) as usize;
 
+          // if DEBUG {
+          //   let term = &self.data.term_bytes[term_offset..term_offset + term_length];
+          //   println!("check term_ord={term_ord} term={} skips={:?} i={i}",
+          //            String::from_utf8_lossy(term), self.data.skips);
+          // }
           if self.term_ord == Some(self.states[self.state_upto].change_ord) {
+            // if DEBUG { println!("end of pushed range, returning"); }
             self.state_upto -= 1;
             self.term_ord = self.term_ord.and_then(|term_ord| term_ord.checked_sub(1));
             return Ok(());
           }
 
           if term_length == i {
+            // if DEBUG { println!("term too short, try the next term"); }
             self.term_ord = Some(self.term_ord.map_or(0, |term_ord| term_ord + 1));
             skip_upto = 0;
           } else if label < self.data.term_bytes[term_offset + i] as i32 {
             self.term_ord = self.term_ord.and_then(|term_ord| term_ord.checked_sub(1));
+            // if DEBUG { println!("past the label, returning term_ord={:?}", self.term_ord); }
             self.state_upto -= skip_upto;
             return Ok(());
           } else if label == self.data.term_bytes[term_offset + i] as i32 {
+            // if DEBUG { println!("label[{i}] matches"); }
             if skip_upto < num_skips {
               self.grow();
               let next_state = self
                 .automaton
                 .step(self.states[self.state_upto].state, label)?;
+              // The automaton must accept start_term.
               debug_assert_ne!(next_state, -1);
 
               self.state_upto += 1;
@@ -1369,8 +1416,12 @@ impl DirectIntersectTermsEnum {
                 .init_transition(next_state, &mut state.transition)?;
               state.transition_upto = -1;
               state.transition_max = -1;
+              // println!("push {} transitions", state.transition_count);
+              // if DEBUG { println!("push skip to change_ord={}", state.change_ord); }
+              // Match the next label against this same term.
               continue 'next_label;
             } else {
+              // if DEBUG { println!("linear scan"); }
               // Index exhausted: just scan now (the number of scans required will be less than
               // min_skip_count).
               let start_term_ord = term_ord;
@@ -1395,12 +1446,17 @@ impl DirectIntersectTermsEnum {
               );
               self.term_ord = self.term_ord.and_then(|term_ord| term_ord.checked_sub(1));
               self.state_upto -= skip_upto;
+              // if DEBUG { println!("end term_ord={:?}", self.term_ord); }
               return Ok(());
             }
           } else {
             if skip_upto < num_skips {
+              // if DEBUG {
+              //   println!("no match, skip to {}", self.data.skips[skip_offset + skip_upto]);
+              // }
               self.term_ord = Some(self.data.skips[skip_offset + skip_upto] as usize);
             } else {
+              // if DEBUG { println!("no match, try the next term"); }
               self.term_ord = Some(self.term_ord.map_or(0, |term_ord| term_ord + 1));
             }
             skip_upto = 0;
@@ -1409,6 +1465,7 @@ impl DirectIntersectTermsEnum {
 
         // `start_term` is at or beyond the last term, so this iterator will not return any terms.
         self.term_ord = self.term_ord.and_then(|term_ord| term_ord.checked_sub(1));
+        // if DEBUG { println!("past the end, no terms will match"); }
         return Ok(());
       }
     }
@@ -1425,6 +1482,9 @@ impl DirectIntersectTermsEnum {
         self.term_ord = self.term_ord.and_then(|term_ord| term_ord.checked_sub(1));
       }
     }
+    // if DEBUG {
+    //   println!("end, return term_ord={:?} state_upto={}", self.term_ord, self.state_upto);
+    // }
     Ok(())
   }
 
@@ -1471,12 +1531,14 @@ impl BytesRefIterator for DirectIntersectTermsEnum {
     Self: 'a;
 
   fn next(&mut self) -> Result<Option<Self::Value<'_>>> {
+    // if DEBUG { println!("IE.next"); }
     self.term_ord = Some(self.term_ord.map_or(0, |term_ord| term_ord + 1));
     let mut skip_upto = 0usize;
 
     if self.term_ord == Some(0) && self.data.term_offsets[1] == 0 {
       // Special-case empty string:
       debug_assert_eq!(self.state_upto, 0);
+      // if DEBUG { println!("visit empty string"); }
       if self.automaton.is_accept(self.states[0].state)? {
         self.term_ref_ord = Some(0);
         return Ok(Some(self.term_ref()));
@@ -1485,13 +1547,21 @@ impl BytesRefIterator for DirectIntersectTermsEnum {
     }
 
     'next_term: loop {
+      // if DEBUG {
+      //   println!("cycle term_ord={:?} state_upto={} skip_upto={skip_upto}",
+      //            self.term_ord, self.state_upto);
+      // }
       if self.term_ord == Some(self.data.terms.len()) {
+        // if DEBUG { println!("return END"); }
         return Ok(None);
       }
 
       if self.term_ord == Some(self.states[self.state_upto].change_ord) {
         // Pop:
+        // if DEBUG { println!("pop state_upto={}", self.state_upto); }
         self.state_upto -= 1;
+        // To trace the prefix after popping, take min(state_upto, term_length) bytes
+        // of the current term. Print them as UTF-8 or fall back to the raw bytes.
         continue;
       }
 
@@ -1505,21 +1575,32 @@ impl BytesRefIterator for DirectIntersectTermsEnum {
       let num_skips =
         (self.data.skip_offsets[term_ord + 1] - self.data.skip_offsets[term_ord]) as usize;
 
+      // if DEBUG {
+      //   let term = &self.data.term_bytes[term_offset..term_offset + term_length];
+      //   println!("term={} skips={:?}", String::from_utf8_lossy(term), self.data.skips);
+      // }
       debug_assert!(term_ord < self.states[self.state_upto].change_ord);
       debug_assert!(self.state_upto <= term_length);
       let label = self.data.term_bytes[term_offset + self.state_upto] as i32;
 
       while label > self.states[self.state_upto].transition_max {
+        // let state = &self.states[self.state_upto];
+        // println!("label={label} vs max={}, transition={} of {}",
+        //          state.transition_max, state.transition_upto, state.transition_count);
         self.states[self.state_upto].transition_upto += 1;
         if self.states[self.state_upto].transition_upto
           == self.states[self.state_upto].transition_count
         {
           // We've exhausted transitions leaving this state; force pop+next/skip now.
+          // println!("force pop at state_upto={}", self.state_upto);
           if self.state_upto == 0 {
             self.term_ord = Some(self.data.terms.len());
             return Ok(None);
           }
           debug_assert!(self.states[self.state_upto].change_ord > term_ord);
+          // let end = self.states[self.state_upto].change_ord;
+          // if DEBUG { println!("jump to end by {}", end - term_ord); }
+          // println!("jump to term_ord={end} from {term_ord}");
           self.term_ord = Some(self.states[self.state_upto].change_ord);
           skip_upto = 0;
           self.state_upto -= 1;
@@ -1535,14 +1616,22 @@ impl BytesRefIterator for DirectIntersectTermsEnum {
         debug_assert!((0..=255).contains(&state.transition_max));
       }
 
+      // To trace this check, log term_ord, the label at state_upto, the term,
+      // the transition range, change_ord - term_ord and the skip pointers.
+      // Show the term both as UTF-8 and as bytes, with the label and bounds in
+      // character, decimal and hexadecimal form.
       let target_label = self.states[self.state_upto].transition_min;
       if label < target_label {
+        // if DEBUG { println!("binary search"); }
+        // let start_term_ord = term_ord;
         let mut low = term_ord as i32 + 1;
         let mut high = self.states[self.state_upto].change_ord as i32 - 1;
         loop {
           if low > high {
             // Label not found.
             self.term_ord = Some(low as usize);
+            // if DEBUG { println!("advanced by {}", low as usize - start_term_ord); }
+            // println!("jump {}", low as usize - start_term_ord);
             skip_upto = 0;
             continue 'next_term;
           }
@@ -1551,6 +1640,11 @@ impl BytesRefIterator for DirectIntersectTermsEnum {
             [self.data.term_offsets[mid as usize] as usize + self.state_upto]
             as i32
             - target_label;
+          // if DEBUG {
+          //   let offset = self.data.term_offsets[low as usize] as usize;
+          //   let ch = char::from(self.data.term_bytes[offset + self.state_upto]);
+          //   println!("binary search checking label={ch} ord={mid}");
+          // }
           if cmp < 0 {
             low = mid + 1;
           } else if cmp > 0 {
@@ -1566,6 +1660,8 @@ impl BytesRefIterator for DirectIntersectTermsEnum {
               mid -= 1;
             }
             self.term_ord = Some(mid as usize);
+            // if DEBUG { println!("advanced by {}", mid as usize - start_term_ord); }
+            // println!("jump {}", mid as usize - start_term_ord);
             skip_upto = 0;
             continue 'next_term;
           }
@@ -1577,7 +1673,12 @@ impl BytesRefIterator for DirectIntersectTermsEnum {
         .step(self.states[self.state_upto].state, label)?;
       if next_state == -1 {
         // Skip.
+        // if DEBUG { println!("automaton rejected label, skip"); }
         if skip_upto < num_skips {
+          // if DEBUG {
+          //   let end = self.data.skips[skip_offset + skip_upto] as usize;
+          //   println!("jump over {} terms", end - 1 - term_ord);
+          // }
           self.term_ord = Some(self.data.skips[skip_offset + skip_upto] as usize);
         } else {
           self.term_ord = Some(self.term_ord.map_or(0, |term_ord| term_ord + 1));
@@ -1585,6 +1686,9 @@ impl BytesRefIterator for DirectIntersectTermsEnum {
         skip_upto = 0;
       } else if skip_upto < num_skips {
         // Push:
+        // if DEBUG { println!("push"); }
+        // To trace the prefix being pushed, print the first state_upto + 1 bytes of the term
+        // as UTF-8 or fall back to the raw bytes.
         self.grow();
         self.state_upto += 1;
         let state = &mut self.states[self.state_upto];
@@ -1598,16 +1702,24 @@ impl BytesRefIterator for DirectIntersectTermsEnum {
         state.transition_max = -1;
 
         if self.state_upto == term_length {
+          // if DEBUG { println!("term ends after push"); }
           if self.automaton.is_accept(next_state)? {
+            // if DEBUG { println!("automaton accepts, return"); }
             self.set_term_ref()?;
+            // if DEBUG {
+            //   println!("return {}", String::from_utf8_lossy(self.term_ref().as_byte_slice()));
+            // }
             return Ok(Some(self.term_ref()));
           }
+          // if DEBUG { println!("automaton rejects, try the next term"); }
           self.term_ord = Some(self.term_ord.map_or(0, |term_ord| term_ord + 1));
           skip_upto = 0;
         }
       } else {
         // Run the non-indexed tail of this term.
+        // TODO: Assert that we do not advance too many times.
         if let Some(common_suffix_ref) = &self.common_suffix_ref {
+          // println!("suffix {}", common_suffix_ref.utf8_to_string()?);
           debug_assert_eq!(common_suffix_ref.offset, 0);
           if term_length < common_suffix_ref.length {
             self.term_ord = Some(self.term_ord.map_or(0, |term_ord| term_ord + 1));
@@ -1630,6 +1742,7 @@ impl BytesRefIterator for DirectIntersectTermsEnum {
             .automaton
             .step(next_state, self.data.term_bytes[term_offset + upto] as i32)?;
           if next_state == -1 {
+            // if DEBUG { println!("tail did not match, try the next term"); }
             self.term_ord = Some(self.term_ord.map_or(0, |term_ord| term_ord + 1));
             skip_upto = 0;
             continue 'next_term;
@@ -1639,8 +1752,15 @@ impl BytesRefIterator for DirectIntersectTermsEnum {
 
         if self.automaton.is_accept(next_state)? {
           self.set_term_ref()?;
+          // if DEBUG {
+          //   let term = self.term_ref();
+          //   let text = String::from_utf8_lossy(term.as_byte_slice());
+          //   println!("tail matched, return {text}");
+          //   println!("return {text}");
+          // }
           return Ok(Some(self.term_ref()));
         }
+        // if DEBUG { println!("tail did not match, try the next term"); }
         self.term_ord = Some(self.term_ord.map_or(0, |term_ord| term_ord + 1));
         skip_upto = 0;
       }
@@ -1772,6 +1892,8 @@ impl DirectPostingsEnum {
     let has_pos = data.has_pos;
     let has_offsets = data.has_offsets;
     let has_payloads = data.has_payloads;
+    // TODO: Complete iterator reuse for the remaining cases. This is tricky.
+    // TODO: Simplify the choice of postings iterator for both ordinary and intersected terms.
     if feature_requested(flags, POSITIONS) {
       return Ok(match term {
         DirectTerm::LowFreq(index) if !has_freq => {
@@ -1859,6 +1981,10 @@ impl DirectPostingsEnum {
       },
       DirectTerm::HighFreq(index) => {
         let term = HighFreqTermOwner::new(data, *index);
+        // let start = data.term_offsets[ord] as usize;
+        // let end = data.term_offsets[ord + 1] as usize;
+        // let text = String::from_utf8_lossy(&data.term_bytes[start..end]);
+        // println!("docs iterator for term={text} with {} docs", term.doc_ids.len());
         let docs_enum = match reuse {
           Some(Self::HighFreqDocs(mut value)) => {
             value.reset(term);
@@ -2014,12 +2140,14 @@ impl DocIdSetIterator for LowFreqDocsEnumNoTf {
     }
   }
 
+  // TODO: Can we advance without updating the iterator fields?
   fn next_doc(&mut self) -> Result<i32> {
     self.upto = Some(self.upto.map_or(0, |upto| upto + 1));
     Ok(self.doc_id())
   }
 
   fn advance(&mut self, target: i32) -> Result<i32> {
+    // A linear scan is cheap for a low-frequency term.
     self.slow_advance(target)
   }
 
@@ -2083,12 +2211,14 @@ impl DocIdSetIterator for LowFreqDocsEnumNoPos {
     }
   }
 
+  // TODO: Can we advance without updating the iterator fields?
   fn next_doc(&mut self) -> Result<i32> {
     self.upto = Some(self.upto.map_or(0, |upto| upto + 2));
     Ok(self.doc_id())
   }
 
   fn advance(&mut self, target: i32) -> Result<i32> {
+    // A linear scan is cheap for a low-frequency term.
     self.slow_advance(target)
   }
 
@@ -2122,7 +2252,7 @@ impl PostingsEnum for LowFreqDocsEnumNoPos {
   }
 }
 
-// Docs + freqs + positions/offsets:
+// Each posting holds a document ID and frequency followed by position and optional offset data.
 pub struct LowFreqDocsEnum {
   term: LowFreqTermOwner,
   pos_mult: usize,
@@ -2132,6 +2262,7 @@ pub struct LowFreqDocsEnum {
 
 impl LowFreqDocsEnum {
   fn new(term: LowFreqTermOwner, pos_mult: usize) -> Self {
+    // if DEBUG { println!("LowFreqDocsEnum pos_mult={pos_mult}"); }
     Self {
       term,
       pos_mult,
@@ -2160,6 +2291,7 @@ impl crate::core::search::doc_id_set_iterator::BitSetIteratorAccess for LowFreqD
 
 impl DocIdSetIterator for LowFreqDocsEnum {
   fn doc_id(&self) -> i32 {
+    // TODO: Store the document ID in a field?
     match self.upto {
       None => -1,
       Some(upto) if upto < self.postings().len() => self.postings()[upto],
@@ -2167,11 +2299,15 @@ impl DocIdSetIterator for LowFreqDocsEnum {
     }
   }
 
+  // TODO: Can we advance without updating the iterator fields?
   fn next_doc(&mut self) -> Result<i32> {
     let upto = self
       .upto
       .map_or(0, |upto| upto + (2 + self.freq as usize * self.pos_mult));
     self.upto = Some(upto);
+    // if DEBUG {
+    //   println!("next_doc freq={} upto={upto} of {}", self.freq, self.postings().len());
+    // }
     if upto < self.postings().len() {
       self.freq = self.postings()[upto + 1];
       debug_assert!(self.freq > 0);
@@ -2180,16 +2316,19 @@ impl DocIdSetIterator for LowFreqDocsEnum {
   }
 
   fn advance(&mut self, target: i32) -> Result<i32> {
+    // A linear scan is cheap for a low-frequency term.
     self.slow_advance(target)
   }
 
   fn cost(&self) -> Result<i64> {
+    // TODO: Improve this cost estimate.
     Ok((self.postings().len() / 2) as i64)
   }
 }
 
 impl PostingsEnum for LowFreqDocsEnum {
   fn freq(&mut self) -> Result<i32> {
+    // TODO: Can we read postings[upto + 1] directly?
     Ok(self.freq)
   }
 
@@ -2302,6 +2441,7 @@ impl DocIdSetIterator for LowFreqPostingsEnum {
   }
 
   fn cost(&self) -> Result<i64> {
+    // TODO: Improve this cost estimate.
     Ok((self.low_term().postings.len() / 2) as i64)
   }
 }
@@ -2413,6 +2553,14 @@ impl DocIdSetIterator for HighFreqDocsEnum {
   }
 
   fn advance(&mut self, target: i32) -> Result<i32> {
+    // An alternative is to advance one slot and return NO_MORE_DOCS at the end.
+    // Use binary_search on the remaining document IDs, taking either the exact match
+    // or the insertion point. If a live-docs mask is available, skip deleted documents.
+    // Return NO_MORE_DOCS at the end. Otherwise, store and return the document ID.
+
+    // println!("advance target={target} cur={} upto={:?} of {}",
+    //          self.doc_id, self.upto, self.high_term().doc_ids.len());
+    // if DEBUG { println!("advance target={target} len={}", self.high_term().doc_ids.len()); }
     let mut upto = self.upto.map_or(0, |upto| upto + 1);
     self.upto = Some(upto);
     let length = self.high_term().doc_ids.len() as i32;
@@ -2421,15 +2569,18 @@ impl DocIdSetIterator for HighFreqDocsEnum {
       return Ok(self.doc_id);
     }
 
+    // Grow the search range outwards first because most advances target nearby documents.
     let mut inc = 10;
     let mut next_upto = upto as i32 + 10;
     let (mut low, mut high);
     loop {
+      // println!("grow next_upto={next_upto} inc={inc}");
       if next_upto >= length {
         low = next_upto - inc;
         high = length - 1;
         break;
       }
+      // println!("doc_id={}", self.high_term().doc_ids[next_upto as usize]);
       if target <= self.high_term().doc_ids[next_upto as usize] {
         low = next_upto - inc;
         high = next_upto;
@@ -2438,27 +2589,39 @@ impl DocIdSetIterator for HighFreqDocsEnum {
       inc *= 2;
       next_upto += inc;
     }
+    // Now do a normal binary search.
+    // println!("after forward scan low={low} high={high}");
     loop {
       if low > high {
+        // No exact match. Use the insertion point.
         upto = low as usize;
         self.upto = Some(upto);
+        // println!("break on no match");
         break;
       }
       let mid = ((low + high) as u32 >> 1) as i32;
       let cmp = self.high_term().doc_ids[mid as usize] - target;
+      // println!("binary search low={low} high={high} doc_ids[{mid}]={}",
+      //          self.high_term().doc_ids[mid as usize]);
       if cmp < 0 {
         low = mid + 1;
       } else if cmp > 0 {
         high = mid - 1;
       } else {
+        // Found the target.
         upto = mid as usize;
         self.upto = Some(upto);
+        // println!("break on match");
         break;
       }
     }
+    // let doc_id = self.high_term().doc_ids.get(upto).copied().unwrap_or(NO_MORE_DOCS);
+    // println!("end upto={upto} doc_id={doc_id}");
     if upto == length as usize {
+      // println!("return END");
       self.doc_id = NO_MORE_DOCS;
     } else {
+      // println!("return doc_id={} upto={upto}", self.high_term().doc_ids[upto]);
       self.doc_id = self.high_term().doc_ids[upto];
     }
     Ok(self.doc_id)
@@ -2498,6 +2661,7 @@ impl PostingsEnum for HighFreqDocsEnum {
   }
 }
 
+// TODO: Specialize for postings with and without offsets.
 pub struct HighFreqPostingsEnum {
   term: HighFreqTermOwner,
   has_offsets: bool,
@@ -2548,6 +2712,15 @@ impl DocIdSetIterator for HighFreqPostingsEnum {
   }
 
   fn advance(&mut self, target: i32) -> Result<i32> {
+    // An alternative is to advance one slot and return NO_MORE_DOCS at the end.
+    // Use binary_search on the remaining document IDs, taking either the exact match
+    // or the insertion point. If a live-docs mask is available, skip deleted documents.
+    // Reset pos_upto to -3 with offsets or -1 without. Return NO_MORE_DOCS at the end
+    // or the current document ID otherwise.
+
+    // println!("advance target={target} cur={} upto={:?} of {}",
+    //          self.doc_id, self.upto, self.high_term().doc_ids.len());
+    // if DEBUG { println!("advance target={target} len={}", self.high_term().doc_ids.len()); }
     let mut upto = self.upto.map_or(0, |upto| upto + 1);
     self.upto = Some(upto);
     let length = self.high_term().doc_ids.len() as i32;
@@ -2556,15 +2729,18 @@ impl DocIdSetIterator for HighFreqPostingsEnum {
       return Ok(self.doc_id);
     }
 
+    // Grow the search range outwards first because most advances target nearby documents.
     let mut inc = 10;
     let mut next_upto = upto as i32 + 10;
     let (mut low, mut high);
     loop {
+      // println!("grow next_upto={next_upto} inc={inc}");
       if next_upto >= length {
         low = next_upto - inc;
         high = length - 1;
         break;
       }
+      // println!("doc_id={}", self.high_term().doc_ids[next_upto as usize]);
       if target <= self.high_term().doc_ids[next_upto as usize] {
         low = next_upto - inc;
         high = next_upto;
@@ -2573,27 +2749,39 @@ impl DocIdSetIterator for HighFreqPostingsEnum {
       inc *= 2;
       next_upto += inc;
     }
+    // Now do a normal binary search.
+    // println!("after forward scan low={low} high={high}");
     loop {
       if low > high {
+        // No exact match. Use the insertion point.
         upto = low as usize;
         self.upto = Some(upto);
+        // println!("break on no match");
         break;
       }
       let mid = ((low + high) as u32 >> 1) as i32;
       let cmp = self.high_term().doc_ids[mid as usize] - target;
+      // println!("binary search low={low} high={high} doc_ids[{mid}]={}",
+      //          self.high_term().doc_ids[mid as usize]);
       if cmp < 0 {
         low = mid + 1;
       } else if cmp > 0 {
         high = mid - 1;
       } else {
+        // Found the target.
         upto = mid as usize;
         self.upto = Some(upto);
+        // println!("break on match");
         break;
       }
     }
+    // let doc_id = self.high_term().doc_ids.get(upto).copied().unwrap_or(NO_MORE_DOCS);
+    // println!("end upto={upto} doc_id={doc_id}");
     if upto == length as usize {
+      // println!("return END");
       self.doc_id = NO_MORE_DOCS;
     } else {
+      // println!("return doc_id={} upto={upto}", self.high_term().doc_ids[upto]);
       self.pos_upto = -self.pos_jump;
       self.doc_id = self.high_term().doc_ids[upto];
     }

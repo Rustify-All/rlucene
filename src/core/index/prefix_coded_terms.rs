@@ -356,6 +356,7 @@ pub type TermIteratorRef<'a> = TermIterator<&'a [u8]>;
 pub type TermIteratorRc = TermIterator<Rc<Vec<u8>>>;
 pub type TermIteratorArc = TermIterator<Arc<Vec<u8>>>;
 
+/// Iterates over the terms stored in a prefix-coded term list.
 pub struct TermIterator<B> {
   input: ByteBuffersDataInput<B>,
   pub(crate) builder: BytesRefBuilder<Vec<u8>>,

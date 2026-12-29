@@ -65,6 +65,7 @@ impl BaseDocIdSetTestCase for TestNotDocIdSet {
   where
     R: Rng + ?Sized,
   {
+    // Wrapping a FixedBitSet guarantees random access to the complemented bits.
     let bits = ds2.bits().ok_or_else(|| LuceneError::illegal_state(""))?;
     assert_eq!(num_bits, bits.length());
     for i in 0..num_bits {

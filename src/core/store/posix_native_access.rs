@@ -33,6 +33,7 @@ unsafe extern "C" {
 }
 
 #[cfg(unix)]
+/// Page advice and residency queries for POSIX memory mappings.
 #[derive(Clone, Copy)]
 pub struct PosixNativeAccess {
   page_size: usize,
@@ -52,6 +53,8 @@ impl PosixNativeAccess {
   }
 
   fn to_advice(read_advice: &ReadAdvice) -> Option<Advice> {
+    // Translate normal, random and sequential reads to the corresponding OS hints.
+    // Preloading is handled separately, so it needs no special advice here.
     match read_advice {
       ReadAdvice::Normal | ReadAdvice::RandomPreload => Some(Advice::Normal),
       ReadAdvice::Random => Some(Advice::Random),
@@ -79,6 +82,7 @@ impl NativeAccess for PosixNativeAccess {
 
   fn is_loaded(&self, segment: &Mmap, offset: usize, length: usize) -> io::Result<bool> {
     if length == 0 {
+      // An empty range needs no resident pages and may have no usable address.
       return Ok(true);
     }
 

@@ -327,6 +327,7 @@ fn test_distance_query_with_inverted_intersection() -> Result<()> {
       w.add_document(doc)?;
     }
 
+    // Add a few points outside the search radius so almost every document matches.
     for _ in 0..11 {
       let mut doc = Document::new();
       case.add_point_to_doc("field", &mut doc, 10.0, -65.227444)?;

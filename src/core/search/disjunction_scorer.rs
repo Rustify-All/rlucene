@@ -80,6 +80,7 @@ impl<S: Scorer, T> DisjunctionScorer<DisjunctionDISIApproximation<S>, T> {
         sum_match_cost += w.match_cost * cost_weight as f32;
       }
     }
+    // No child needs a separate confirmation phase.
     if !has_approximation {
       Ok(DocIdSetIteratorEnum2::A(approximation))
     } else {
@@ -338,7 +339,7 @@ impl<D: DisjunctionState, T: DisjunctionScorerBase> Scorer for DisjunctionScorer
 
 pub struct TwoPhase<S> {
   match_cost: f32,
-  // list of verified matches on the current doc
+  // Head of the linked list of verified scorer indices for the current document.
   verified_matches: Option<usize>,
   // priority queue of approximations on the current doc that have not been verified yet
   unverified_matches: PriorityQueue<usize, DisiWrapperCmp<S>>,
@@ -495,8 +496,7 @@ where
       return Ok(true);
     }
 
-    // verify subs that have an two-phase iterator
-    // least-costly ones first
+    // Verify two-phase matches in order of increasing match cost.
     while let Some(w_idx) = self.unverified_matches.pop()? {
       let w = &mut self.all_scores_mut()[w_idx];
 

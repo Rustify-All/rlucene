@@ -330,6 +330,8 @@ impl<FC> FieldsConsumer for InvertedWriteFieldsConsumer<FC>
 where
   FC: FieldsConsumer,
 {
+  // Count term statistics during flush and compare them with the final reader to verify that the
+  // postings can be visited repeatedly.
   fn write<D1, D2, F, N>(
     &mut self,
     state: &SegmentWriteState<D1>,
@@ -347,6 +349,7 @@ where
       .write(state, segment_info, fields, norms)?;
 
     let is_merge = matches!(state.context.get_context(), Context::Merge);
+    // Merges can run on other threads, but only the test thread may flush here.
     assert!(
       is_merge || std::thread::current().id() == self.state.main_thread,
       "flush must run on the test thread"
@@ -355,6 +358,7 @@ where
     // We iterate the provided TermsEnum twice, so we exercise the freedom to revisit the inverted
     // API. If `add_on_second_pass` is true, term statistics are accumulated on the second pass.
     let add_on_second_pass = self.state.random_bool();
+    // Gather reference statistics by enumerating the field's postings.
     let terms = fields
       .terms("body")?
       .expect("the indexed body field must have terms");
@@ -366,6 +370,7 @@ where
         Some(term) => term.utf8_to_string()?.to_owned(),
         None => break,
       };
+      // TODO: Also request payloads and offsets on some passes.
       let no_positions = self.state.random_bool();
       let reuse = if no_positions { docs.take() } else { None };
       docs = Some(terms_enum.postings_with_flags(
@@ -395,6 +400,7 @@ where
       }
 
       let mut term_freqs = self.state.term_freqs.lock();
+      // A merge may only encounter terms previously recorded by a flush.
       assert!(
         !is_merge || term_freqs.contains_key(&term_string),
         "merge encountered a term that was not seen during flush"
@@ -413,6 +419,7 @@ where
             .sum_total_term_freq
             .fetch_add(total_term_freq, Ordering::SeqCst);
         } else {
+          // Reserve the entry now. The second pass supplies the counts.
           term_freqs.entry(term_string).or_default();
         }
       }
@@ -428,6 +435,7 @@ where
       .collect::<Vec<_>>();
     for term in terms_to_seek {
       if terms_enum.seek_exact(&BytesRef::<Vec<u8>>::from_string(&term))? {
+        // TODO: Also request payloads and offsets on some passes.
         let no_positions = self.state.random_bool();
         let reuse = if no_positions { docs.take() } else { None };
         docs = Some(terms_enum.postings_with_flags(
@@ -494,9 +502,19 @@ where
 
 pub struct BasePostingsFormatTestCaseDefaults;
 
+/// Checks the postings format independently of the terms dictionary, covering
+/// documents, frequencies, positions, payloads and offsets. If a format passes
+/// this suite but fails another test due to its postings implementation, add
+/// the missing case here.
+///
+/// TODO: Vary the terms dictionary independently. Exercise concurrency and
+/// iterator reuse across fields or after skipping terms, including block reuse.
+/// Check that the initial document ID is `-1` before advancing, and test requests
+/// for frequencies and offsets that were never indexed.
 pub trait BasePostingsFormatTestCase:
   BaseIndexFileFormatTestCase<Defaults = BasePostingsFormatTestCaseDefaults>
 {
+  // TODO: Consider building and checking a fresh postings index in each test.
   fn create_postings<R>(&self, random: &mut R) -> &Mutex<RandomPostingsTester>
   where
     R: Rng + ?Sized;
@@ -599,6 +617,7 @@ pub trait BasePostingsFormatTestCase:
 
       let index_payloads = random.random_bool(0.5);
       let mut postings_tester = self.create_postings(random).lock();
+      // TODO: Exercise concurrent index construction as well as concurrent reads.
       let fields_producer = postings_tester.build_index(
         &self.get_codec()?,
         dir.clone(),
@@ -609,6 +628,7 @@ pub trait BasePostingsFormatTestCase:
 
       postings_tester.test_fields(&fields_producer)?;
 
+      // Readers may request fewer features than were indexed.
       let opts: HashSet<Option_> = Option_::iter().collect();
 
       postings_tester.test_terms(
@@ -672,6 +692,8 @@ pub trait BasePostingsFormatTestCase:
     TE::PostingsEnum: PostingsEnum,
   {
     let postings1 = terms_enum.postings_with_flags(None, first_flags)?;
+    // Offer the first iterator for reuse. The returned iterator need not have the same identity,
+    // especially with the direct postings format.
     let _postings2 = terms_enum.postings_with_flags(Some(postings1), second_flags)?;
     Ok(())
   }
@@ -813,10 +835,12 @@ pub trait BasePostingsFormatTestCase:
     )?);
     iw.add_document(doc)?;
     iw.force_merge(1)?;
+    // Delete the only document containing this term.
     iw.delete_documents_with_terms(vec![Term::from_text("ghostField", "something")])?;
     iw.force_merge(1)?;
     let ir = iw.get_reader(true, false)?;
     let ar = get_only_leaf_reader(ir)?;
+    // A dictionary may drop the empty field altogether or retain it with no live postings.
     assert!(ar.get_field_infos()?.size() <= 1);
     if let Some(terms) = ar.terms("ghostField")? {
       let mut terms_enum = terms.iterator()?;
@@ -856,6 +880,7 @@ pub trait BasePostingsFormatTestCase:
     for _ in 0..20000 {
       let n = random.random_range(0..10000);
       let target = BytesRef::<Vec<u8>>::from_string(&n.to_string());
+      // Check exact seeks independently of the order of the terms.
       assert!(terms_enum.seek_exact(&target)?);
       assert_eq!(terms_enum.term()?.as_bytes(), target.as_byte_slice());
       assert_eq!(SeekStatus::Found, terms_enum.seek_ceil(&target)?);
@@ -887,6 +912,7 @@ pub trait BasePostingsFormatTestCase:
     let iw = IndexWriter::new(dir.clone(), iwc)?;
 
     for i in 100000..=100400 {
+      // Index only odd numbers, leaving predictable gaps in the dictionary.
       if i % 2 == 1 {
         let mut document = Document::new();
         document.add(StringField::from_string("id", i.to_string(), No)?);
@@ -902,6 +928,7 @@ pub trait BasePostingsFormatTestCase:
       .unwrap()
       .iterator()?;
 
+    // Check both successful exact seeks and misses in the gaps.
     for i in 100000..=100400 {
       let target = BytesRef::<Vec<u8>>::from_string(&i.to_string());
       if i % 2 == 1 {
@@ -958,6 +985,7 @@ pub trait BasePostingsFormatTestCase:
     document.add(StringField::from_string("id", "0", No)?);
     document.add(StringField::from_string("suggest_field", "apples", No)?);
     iw.add_document(document)?;
+    // Keep another document alive so deletion cannot drop the whole segment.
     iw.add_document(Document::new())?;
     iw.commit()?;
 
@@ -968,8 +996,10 @@ pub trait BasePostingsFormatTestCase:
     iw.commit()?;
 
     iw.delete_documents_with_terms(vec![Term::from_text("id", "0")])?;
+    // The first merge leaves the field without any documents.
     iw.force_merge(1)?;
 
+    // After a second merge the field name can still be enumerated even though its terms are absent.
     iw.add_document(Document::new())?;
     iw.force_merge(1)?;
 
@@ -1001,6 +1031,7 @@ pub trait BasePostingsFormatTestCase:
     // it. The random stream used by the consumer is derived from the top-level test random so a
     // failing seed remains reproducible across those threads.
     let state = Arc::new(InvertedWriteState::new(random_from_seed(random.random())));
+    // Wrap the test codec so it still supplies the other formats.
     iwc.set_codec(InvertedWriteCodec::new(
       self.get_codec()?,
       Arc::clone(&state),
@@ -1094,12 +1125,14 @@ pub trait BasePostingsFormatTestCase:
 
     let reader = directory_reader::open_from_writer(&w)?;
     let leaf = get_only_leaf_reader(&reader)?;
+    // Request postings through the reader's default frequency API.
     let mut postings = leaf.postings(&Term::from_text("foo", "bar"))?.unwrap();
     assert_eq!(-1, postings.doc_id());
     assert_eq!(0, postings.next_doc()?);
     assert_eq!(1, postings.freq()?);
     assert_eq!(NO_MORE_DOCS, postings.next_doc()?);
 
+    // Repeat the frequency check through the terms iterator.
     let mut terms_enum = leaf.terms("foo")?.unwrap().iterator()?;
     assert!(terms_enum.seek_exact(&BytesRef::<Vec<u8>>::from_string("bar"))?);
     let mut postings2 = terms_enum.postings(None)?;
@@ -1108,6 +1141,7 @@ pub trait BasePostingsFormatTestCase:
     assert_eq!(1, postings2.freq()?);
     assert_eq!(NO_MORE_DOCS, postings2.next_doc()?);
 
+    // The iterator must accept every combination of requested features tested here.
     for flag in [NONE as i32, FREQS as i32, POSITIONS as i32, ALL as i32] {
       let mut p = terms_enum.postings_with_flags(None, flag)?;
       assert_eq!(-1, p.doc_id());
@@ -1116,6 +1150,7 @@ pub trait BasePostingsFormatTestCase:
         assert_eq!(1, p.freq()?);
       }
       assert_eq!(NO_MORE_DOCS, p.next_doc()?);
+      // Retry with the previous iterator offered for reuse.
       let mut p2 = terms_enum.postings_with_flags(Some(p), flag)?;
       assert_eq!(-1, p2.doc_id());
       assert_eq!(0, p2.next_doc()?);
@@ -1150,12 +1185,14 @@ pub trait BasePostingsFormatTestCase:
 
     let reader = directory_reader::open_from_writer(&w)?;
     let leaf = get_only_leaf_reader(&reader)?;
+    // Request postings through the reader's default frequency API.
     let mut postings = leaf.postings(&Term::from_text("foo", "bar"))?.unwrap();
     assert_eq!(-1, postings.doc_id());
     assert_eq!(0, postings.next_doc()?);
     assert_eq!(2, postings.freq()?);
     assert_eq!(NO_MORE_DOCS, postings.next_doc()?);
 
+    // Repeat the frequency check through the terms iterator.
     let mut terms_enum = leaf.terms("foo")?.unwrap().iterator()?;
     assert!(terms_enum.seek_exact(&BytesRef::<Vec<u8>>::from_string("bar"))?);
     let mut postings2 = terms_enum.postings(None)?;
@@ -1164,18 +1201,22 @@ pub trait BasePostingsFormatTestCase:
     assert_eq!(2, postings2.freq()?);
     assert_eq!(NO_MORE_DOCS, postings2.next_doc()?);
 
+    // Request only document IDs, even though the index also contains frequencies.
     let mut docs_only = terms_enum.postings_with_flags(None, NONE as i32)?;
     assert_eq!(-1, docs_only.doc_id());
     assert_eq!(0, docs_only.next_doc()?);
+    // Frequency was not requested. Accept the default of one or the actual frequency of two.
     assert!(docs_only.freq()? == 1 || docs_only.freq()? == 2);
     assert_eq!(NO_MORE_DOCS, docs_only.next_doc()?);
 
+    // Check the same behavior when reusing a docs-only iterator.
     let mut docs_only2 = terms_enum.postings_with_flags(Some(docs_only), NONE as i32)?;
     assert_eq!(-1, docs_only2.doc_id());
     assert_eq!(0, docs_only2.next_doc()?);
     assert!(docs_only2.freq()? == 1 || docs_only2.freq()? == 2);
     assert_eq!(NO_MORE_DOCS, docs_only2.next_doc()?);
 
+    // The iterator must accept every combination of requested features tested here.
     for flag in [NONE as i32, FREQS as i32, POSITIONS as i32, ALL as i32] {
       let mut p = terms_enum.postings_with_flags(None, flag)?;
       assert_eq!(-1, p.doc_id());
@@ -1184,6 +1225,7 @@ pub trait BasePostingsFormatTestCase:
         assert_eq!(2, p.freq()?);
       }
       assert_eq!(NO_MORE_DOCS, p.next_doc()?);
+      // Retry with the previous iterator offered for reuse.
       let mut p2 = terms_enum.postings_with_flags(Some(p), flag)?;
       assert_eq!(-1, p2.doc_id());
       assert_eq!(0, p2.next_doc()?);
@@ -1217,6 +1259,7 @@ pub trait BasePostingsFormatTestCase:
     let reader = directory_reader::open_from_writer(&w)?;
     let leaf = get_only_leaf_reader(&reader)?;
 
+    // Request postings through the reader's default frequency API.
     let mut postings = leaf.postings(&Term::from_text("foo", "bar"))?.unwrap();
     assert_eq!(-1, postings.doc_id());
     assert_eq!(0, postings.next_doc()?);
@@ -1226,24 +1269,29 @@ pub trait BasePostingsFormatTestCase:
     let mut terms_enum = leaf.terms("foo")?.unwrap().iterator()?;
     assert!(terms_enum.seek_exact(&BytesRef::<Vec<u8>>::from_string("bar"))?);
 
+    // Supply the previous postings iterator for reuse and check that its position resets.
     let mut postings2 = terms_enum.postings(Some(postings))?;
     assert_eq!(-1, postings2.doc_id());
     assert_eq!(0, postings2.next_doc()?);
     assert_eq!(2, postings2.freq()?);
     assert_eq!(NO_MORE_DOCS, postings2.next_doc()?);
 
+    // Request only document IDs, even though the index also contains frequencies.
     let mut docs_only = terms_enum.postings_with_flags(None, NONE as i32)?;
     assert_eq!(-1, docs_only.doc_id());
     assert_eq!(0, docs_only.next_doc()?);
+    // Frequency was not requested. Accept the default of one or the actual frequency of two.
     assert!(docs_only.freq()? == 1 || docs_only.freq()? == 2);
     assert_eq!(NO_MORE_DOCS, docs_only.next_doc()?);
 
+    // Check the same behavior when reusing a docs-only iterator.
     let mut docs_only2 = terms_enum.postings_with_flags(Some(docs_only), NONE as i32)?;
     assert_eq!(-1, docs_only2.doc_id());
     assert_eq!(0, docs_only2.next_doc()?);
     assert!(docs_only2.freq()? == 1 || docs_only2.freq()? == 2);
     assert_eq!(NO_MORE_DOCS, docs_only2.next_doc()?);
 
+    // Request positions explicitly.
     let mut docs_and_positions_enum = terms_enum.postings_with_flags(None, POSITIONS as i32)?;
     assert_eq!(-1, docs_and_positions_enum.doc_id());
     assert_eq!(0, docs_and_positions_enum.next_doc()?);
@@ -1258,6 +1306,7 @@ pub trait BasePostingsFormatTestCase:
     assert!(docs_and_positions_enum.get_payload()?.is_none());
     assert_eq!(NO_MORE_DOCS, docs_and_positions_enum.next_doc()?);
 
+    // Repeat with the previous positions iterator.
     let mut docs_and_positions_enum2 =
       terms_enum.postings_with_flags(Some(docs_and_positions_enum), POSITIONS as i32)?;
     assert_eq!(-1, docs_and_positions_enum2.doc_id());
@@ -1273,11 +1322,13 @@ pub trait BasePostingsFormatTestCase:
     assert!(docs_and_positions_enum2.get_payload()?.is_none());
     assert_eq!(NO_MORE_DOCS, docs_and_positions_enum2.next_doc()?);
 
+    // Requesting missing payloads must still yield usable positions.
     let mut docs_and_positions_enum = terms_enum.postings_with_flags(None, PAYLOADS as i32)?;
     assert_eq!(-1, docs_and_positions_enum.doc_id());
     assert_eq!(0, docs_and_positions_enum.next_doc()?);
     assert_eq!(2, docs_and_positions_enum.freq()?);
     assert_eq!(0, docs_and_positions_enum.next_position()?);
+    // Offsets and payloads were never indexed, so expect their missing-value markers.
     assert_eq!(-1, docs_and_positions_enum.start_offset()?);
     assert_eq!(-1, docs_and_positions_enum.end_offset()?);
     assert!(docs_and_positions_enum.get_payload()?.is_none());
@@ -1287,6 +1338,7 @@ pub trait BasePostingsFormatTestCase:
     assert!(docs_and_positions_enum.get_payload()?.is_none());
     assert_eq!(NO_MORE_DOCS, docs_and_positions_enum.next_doc()?);
 
+    // Check the same behavior with the previous iterator supplied for reuse.
     let mut docs_and_positions_enum2 =
       terms_enum.postings_with_flags(Some(docs_and_positions_enum), PAYLOADS as i32)?;
     assert_eq!(-1, docs_and_positions_enum2.doc_id());
@@ -1316,6 +1368,7 @@ pub trait BasePostingsFormatTestCase:
     assert!(docs_and_positions_enum.get_payload()?.is_none());
     assert_eq!(NO_MORE_DOCS, docs_and_positions_enum.next_doc()?);
 
+    // Check the same behavior with the previous iterator supplied for reuse.
     let mut docs_and_positions_enum2 =
       terms_enum.postings_with_flags(Some(docs_and_positions_enum), OFFSETS as i32)?;
     assert_eq!(-1, docs_and_positions_enum2.doc_id());
@@ -1386,6 +1439,7 @@ pub trait BasePostingsFormatTestCase:
     let reader = directory_reader::open_from_writer(&w)?;
     let leaf = get_only_leaf_reader(&reader)?;
 
+    // Request postings through the reader's default frequency API.
     let mut postings = leaf.postings(&Term::from_text("foo", "bar"))?.unwrap();
     assert_eq!(-1, postings.doc_id());
     assert_eq!(0, postings.next_doc()?);
@@ -1395,29 +1449,35 @@ pub trait BasePostingsFormatTestCase:
     let mut terms_enum = leaf.terms("foo")?.unwrap().iterator()?;
     assert!(terms_enum.seek_exact(&BytesRef::<Vec<u8>>::from_string("bar"))?);
 
+    // Supply the previous postings iterator for reuse and check that its position resets.
     let mut postings2 = terms_enum.postings(Some(postings))?;
     assert_eq!(-1, postings2.doc_id());
     assert_eq!(0, postings2.next_doc()?);
     assert_eq!(2, postings2.freq()?);
     assert_eq!(NO_MORE_DOCS, postings2.next_doc()?);
 
+    // Request only document IDs, even though the index also contains frequencies.
     let mut docs_only = terms_enum.postings_with_flags(None, NONE as i32)?;
     assert_eq!(-1, docs_only.doc_id());
     assert_eq!(0, docs_only.next_doc()?);
+    // Frequency was not requested. Accept the default of one or the actual frequency of two.
     assert!(docs_only.freq()? == 1 || docs_only.freq()? == 2);
     assert_eq!(NO_MORE_DOCS, docs_only.next_doc()?);
 
+    // Check the same behavior when reusing a docs-only iterator.
     let mut docs_only2 = terms_enum.postings_with_flags(Some(docs_only), NONE as i32)?;
     assert_eq!(-1, docs_only2.doc_id());
     assert_eq!(0, docs_only2.next_doc()?);
     assert!(docs_only2.freq()? == 1 || docs_only2.freq()? == 2);
     assert_eq!(NO_MORE_DOCS, docs_only2.next_doc()?);
 
+    // Request positions explicitly.
     let mut docs_and_positions_enum = terms_enum.postings_with_flags(None, POSITIONS as i32)?;
     assert_eq!(-1, docs_and_positions_enum.doc_id());
     assert_eq!(0, docs_and_positions_enum.next_doc()?);
     assert_eq!(2, docs_and_positions_enum.freq()?);
     assert_eq!(0, docs_and_positions_enum.next_position()?);
+    // Offsets were not requested. If the codec returns them, they must be correct.
     assert!(
       docs_and_positions_enum.start_offset()? == -1 || docs_and_positions_enum.start_offset()? == 0
     );
@@ -1435,12 +1495,14 @@ pub trait BasePostingsFormatTestCase:
     assert!(docs_and_positions_enum.get_payload()?.is_none());
     assert_eq!(NO_MORE_DOCS, docs_and_positions_enum.next_doc()?);
 
+    // Repeat with the previous positions iterator.
     let mut docs_and_positions_enum2 =
       terms_enum.postings_with_flags(Some(docs_and_positions_enum), POSITIONS as i32)?;
     assert_eq!(-1, docs_and_positions_enum2.doc_id());
     assert_eq!(0, docs_and_positions_enum2.next_doc()?);
     assert_eq!(2, docs_and_positions_enum2.freq()?);
     assert_eq!(0, docs_and_positions_enum2.next_position()?);
+    // Offsets were not requested. If the codec returns them, they must be correct.
     assert!(
       docs_and_positions_enum2.start_offset()? == -1
         || docs_and_positions_enum2.start_offset()? == 0
@@ -1460,11 +1522,13 @@ pub trait BasePostingsFormatTestCase:
     assert!(docs_and_positions_enum2.get_payload()?.is_none());
     assert_eq!(NO_MORE_DOCS, docs_and_positions_enum2.next_doc()?);
 
+    // Requesting missing payloads must still yield usable positions.
     let mut docs_and_positions_enum = terms_enum.postings_with_flags(None, PAYLOADS as i32)?;
     assert_eq!(-1, docs_and_positions_enum.doc_id());
     assert_eq!(0, docs_and_positions_enum.next_doc()?);
     assert_eq!(2, docs_and_positions_enum.freq()?);
     assert_eq!(0, docs_and_positions_enum.next_position()?);
+    // Offsets were not requested. If the codec returns them, they must be correct.
     assert!(
       docs_and_positions_enum.start_offset()? == -1 || docs_and_positions_enum.start_offset()? == 0
     );
@@ -1482,12 +1546,14 @@ pub trait BasePostingsFormatTestCase:
     assert!(docs_and_positions_enum.get_payload()?.is_none());
     assert_eq!(NO_MORE_DOCS, docs_and_positions_enum.next_doc()?);
 
+    // Check the same behavior with the previous iterator supplied for reuse.
     let mut docs_and_positions_enum2 =
       terms_enum.postings_with_flags(Some(docs_and_positions_enum), PAYLOADS as i32)?;
     assert_eq!(-1, docs_and_positions_enum2.doc_id());
     assert_eq!(0, docs_and_positions_enum2.next_doc()?);
     assert_eq!(2, docs_and_positions_enum2.freq()?);
     assert_eq!(0, docs_and_positions_enum2.next_position()?);
+    // Offsets were not requested. If the codec returns them, they must be correct.
     assert!(
       docs_and_positions_enum2.start_offset()? == -1
         || docs_and_positions_enum2.start_offset()? == 0
@@ -1521,6 +1587,7 @@ pub trait BasePostingsFormatTestCase:
     assert!(docs_and_positions_enum.get_payload()?.is_none());
     assert_eq!(NO_MORE_DOCS, docs_and_positions_enum.next_doc()?);
 
+    // Check the same behavior with the previous iterator supplied for reuse.
     let mut docs_and_positions_enum2 =
       terms_enum.postings_with_flags(Some(docs_and_positions_enum), OFFSETS as i32)?;
     assert_eq!(-1, docs_and_positions_enum2.doc_id());
@@ -1602,35 +1669,39 @@ pub trait BasePostingsFormatTestCase:
 
     let reader = directory_reader::open_from_writer(&w)?;
     let leaf = get_only_leaf_reader(&reader)?;
-    // sugar method (FREQS)
+    // The convenience method requests frequencies by default.
     let mut postings = leaf.postings(&Term::from_text("foo", "bar"))?.unwrap();
     assert_eq!(-1, postings.doc_id());
     assert_eq!(0, postings.next_doc()?);
     assert_eq!(2, postings.freq()?);
     assert_eq!(NO_MORE_DOCS, postings.next_doc()?);
-    // termsenum reuse (FREQS)
+    // Seek the term explicitly and offer the previous frequency iterator for reuse.
     let mut terms_enum = leaf.terms("foo")?.unwrap().iterator()?;
     assert!(terms_enum.seek_exact(&BytesRef::<Vec<u8>>::from_string("bar"))?);
 
     let mut postings2 = terms_enum.postings(Some(postings))?;
-    // and it had better work
+    // The returned iterator must start unpositioned and report both occurrences.
     assert_eq!(-1, postings2.doc_id());
     assert_eq!(0, postings2.next_doc()?);
     assert_eq!(2, postings2.freq()?);
     assert_eq!(NO_MORE_DOCS, postings2.next_doc()?);
 
+    // Request only document IDs, even though the index also contains frequencies.
     let mut docs_only = terms_enum.postings_with_flags(None, NONE as i32)?;
     assert_eq!(-1, docs_only.doc_id());
     assert_eq!(0, docs_only.next_doc()?);
+    // Frequency was not requested. Accept the default of one or the actual frequency of two.
     assert!(docs_only.freq()? == 1 || docs_only.freq()? == 2);
     assert_eq!(NO_MORE_DOCS, docs_only.next_doc()?);
 
+    // Check the same behavior when reusing a docs-only iterator.
     let mut docs_only2 = terms_enum.postings_with_flags(Some(docs_only), NONE as i32)?;
     assert_eq!(-1, docs_only2.doc_id());
     assert_eq!(0, docs_only2.next_doc()?);
     assert!(docs_only2.freq()? == 1 || docs_only2.freq()? == 2);
     assert_eq!(NO_MORE_DOCS, docs_only2.next_doc()?);
 
+    // Request positions explicitly.
     let mut docs_and_positions_enum = leaf
       .postings_with_flag(&Term::from_text("foo", "bar"), POSITIONS as i32)?
       .unwrap();
@@ -1640,6 +1711,7 @@ pub trait BasePostingsFormatTestCase:
     assert_eq!(0, docs_and_positions_enum.next_position()?);
     assert_eq!(-1, docs_and_positions_enum.start_offset()?);
     assert_eq!(-1, docs_and_positions_enum.end_offset()?);
+    // Payloads were not requested. If present, they must match the indexed bytes.
     assert!(
       docs_and_positions_enum.get_payload()?.is_none()
         || docs_and_positions_enum.get_payload()?.unwrap().as_bytes()
@@ -1655,6 +1727,7 @@ pub trait BasePostingsFormatTestCase:
     );
     assert_eq!(NO_MORE_DOCS, docs_and_positions_enum.next_doc()?);
 
+    // Repeat with the previous positions iterator.
     let mut docs_and_positions_enum2 =
       terms_enum.postings_with_flags(Some(docs_and_positions_enum), POSITIONS as i32)?;
     assert_eq!(-1, docs_and_positions_enum2.doc_id());
@@ -1663,6 +1736,7 @@ pub trait BasePostingsFormatTestCase:
     assert_eq!(0, docs_and_positions_enum2.next_position()?);
     assert_eq!(-1, docs_and_positions_enum2.start_offset()?);
     assert_eq!(-1, docs_and_positions_enum2.end_offset()?);
+    // Payloads were not requested. If present, they must match the indexed bytes.
     assert!(
       docs_and_positions_enum2.get_payload()?.is_none()
         || docs_and_positions_enum2.get_payload()?.unwrap().as_bytes()
@@ -1678,6 +1752,7 @@ pub trait BasePostingsFormatTestCase:
     );
     assert_eq!(NO_MORE_DOCS, docs_and_positions_enum2.next_doc()?);
 
+    // Request payloads explicitly and verify the bytes at both positions.
     let mut docs_and_positions_enum = leaf
       .postings_with_flag(&Term::from_text("foo", "bar"), PAYLOADS as i32)?
       .unwrap();
@@ -1701,6 +1776,7 @@ pub trait BasePostingsFormatTestCase:
     );
     assert_eq!(NO_MORE_DOCS, docs_and_positions_enum.next_doc()?);
 
+    // Check the same behavior with the previous iterator supplied for reuse.
     let mut docs_and_positions_enum2 =
       terms_enum.postings_with_flags(Some(docs_and_positions_enum), PAYLOADS as i32)?;
     assert_eq!(-1, docs_and_positions_enum2.doc_id());
@@ -1732,6 +1808,7 @@ pub trait BasePostingsFormatTestCase:
     assert_eq!(0, docs_and_positions_enum.next_position()?);
     assert_eq!(-1, docs_and_positions_enum.start_offset()?);
     assert_eq!(-1, docs_and_positions_enum.end_offset()?);
+    // Payloads were not requested. If present, they must match the indexed bytes.
     assert!(
       docs_and_positions_enum.get_payload()?.is_none()
         || docs_and_positions_enum.get_payload()?.unwrap().as_bytes()
@@ -1747,6 +1824,7 @@ pub trait BasePostingsFormatTestCase:
     );
     assert_eq!(NO_MORE_DOCS, docs_and_positions_enum.next_doc()?);
 
+    // Check the same behavior with the previous iterator supplied for reuse.
     let mut docs_and_positions_enum2 =
       terms_enum.postings_with_flags(Some(docs_and_positions_enum), OFFSETS as i32)?;
     assert_eq!(-1, docs_and_positions_enum2.doc_id());
@@ -1755,6 +1833,7 @@ pub trait BasePostingsFormatTestCase:
     assert_eq!(0, docs_and_positions_enum2.next_position()?);
     assert_eq!(-1, docs_and_positions_enum2.start_offset()?);
     assert_eq!(-1, docs_and_positions_enum2.end_offset()?);
+    // Payloads were not requested. If present, they must match the indexed bytes.
     assert!(
       docs_and_positions_enum2.get_payload()?.is_none()
         || docs_and_positions_enum2.get_payload()?.unwrap().as_bytes()
@@ -1853,6 +1932,7 @@ pub trait BasePostingsFormatTestCase:
     let reader = directory_reader::open_from_writer(&w)?;
     let leaf = get_only_leaf_reader(&reader)?;
 
+    // Request postings through the reader's default frequency API.
     let mut postings = leaf.postings(&Term::from_text("foo", "bar"))?.unwrap();
     assert_eq!(-1, postings.doc_id());
     assert_eq!(0, postings.next_doc()?);
@@ -1862,24 +1942,29 @@ pub trait BasePostingsFormatTestCase:
     let mut terms_enum = leaf.terms("foo")?.unwrap().iterator()?;
     assert!(terms_enum.seek_exact(&BytesRef::<Vec<u8>>::from_string("bar"))?);
 
+    // Supply the previous postings iterator for reuse and check that its position resets.
     let mut postings2 = terms_enum.postings(Some(postings))?;
     assert_eq!(-1, postings2.doc_id());
     assert_eq!(0, postings2.next_doc()?);
     assert_eq!(2, postings2.freq()?);
     assert_eq!(NO_MORE_DOCS, postings2.next_doc()?);
 
+    // Request only document IDs, even though the index also contains frequencies.
     let mut docs_only = terms_enum.postings_with_flags(None, NONE as i32)?;
     assert_eq!(-1, docs_only.doc_id());
     assert_eq!(0, docs_only.next_doc()?);
+    // Frequency was not requested. Accept the default of one or the actual frequency of two.
     assert!(docs_only.freq()? == 1 || docs_only.freq()? == 2);
     assert_eq!(NO_MORE_DOCS, docs_only.next_doc()?);
 
+    // Check the same behavior when reusing a docs-only iterator.
     let mut docs_only2 = terms_enum.postings_with_flags(Some(docs_only), NONE as i32)?;
     assert_eq!(-1, docs_only2.doc_id());
     assert_eq!(0, docs_only2.next_doc()?);
     assert!(docs_only2.freq()? == 1 || docs_only2.freq()? == 2);
     assert_eq!(NO_MORE_DOCS, docs_only2.next_doc()?);
 
+    // Request positions explicitly.
     let mut docs_and_positions_enum = leaf
       .postings_with_flag(&Term::from_text("foo", "bar"), POSITIONS as i32)?
       .unwrap();
@@ -1887,6 +1972,7 @@ pub trait BasePostingsFormatTestCase:
     assert_eq!(0, docs_and_positions_enum.next_doc()?);
     assert_eq!(2, docs_and_positions_enum.freq()?);
     assert_eq!(0, docs_and_positions_enum.next_position()?);
+    // Unrequested offsets and payloads may be absent, but any values returned must be correct.
     assert!(
       docs_and_positions_enum.start_offset()? == -1 || docs_and_positions_enum.start_offset()? == 0
     );
@@ -1912,12 +1998,14 @@ pub trait BasePostingsFormatTestCase:
     );
     assert_eq!(NO_MORE_DOCS, docs_and_positions_enum.next_doc()?);
 
+    // Repeat with the previous positions iterator.
     let mut docs_and_positions_enum2 =
       terms_enum.postings_with_flags(Some(docs_and_positions_enum), POSITIONS as i32)?;
     assert_eq!(-1, docs_and_positions_enum2.doc_id());
     assert_eq!(0, docs_and_positions_enum2.next_doc()?);
     assert_eq!(2, docs_and_positions_enum2.freq()?);
     assert_eq!(0, docs_and_positions_enum2.next_position()?);
+    // Unrequested offsets and payloads may be absent, but any values returned must be correct.
     assert!(
       docs_and_positions_enum2.start_offset()? == -1
         || docs_and_positions_enum2.start_offset()? == 0
@@ -1945,6 +2033,7 @@ pub trait BasePostingsFormatTestCase:
     );
     assert_eq!(NO_MORE_DOCS, docs_and_positions_enum2.next_doc()?);
 
+    // Request payloads explicitly and verify the bytes at both positions.
     let mut docs_and_positions_enum = leaf
       .postings_with_flag(&Term::from_text("foo", "bar"), PAYLOADS as i32)?
       .unwrap();
@@ -1952,6 +2041,7 @@ pub trait BasePostingsFormatTestCase:
     assert_eq!(0, docs_and_positions_enum.next_doc()?);
     assert_eq!(2, docs_and_positions_enum.freq()?);
     assert_eq!(0, docs_and_positions_enum.next_position()?);
+    // Offsets were not requested. If the codec returns them, they must be correct.
     assert!(
       docs_and_positions_enum.start_offset()? == -1 || docs_and_positions_enum.start_offset()? == 0
     );
@@ -1975,12 +2065,14 @@ pub trait BasePostingsFormatTestCase:
     );
     assert_eq!(NO_MORE_DOCS, docs_and_positions_enum.next_doc()?);
 
+    // Check the same behavior with the previous iterator supplied for reuse.
     let mut docs_and_positions_enum2 =
       terms_enum.postings_with_flags(Some(docs_and_positions_enum), PAYLOADS as i32)?;
     assert_eq!(-1, docs_and_positions_enum2.doc_id());
     assert_eq!(0, docs_and_positions_enum2.next_doc()?);
     assert_eq!(2, docs_and_positions_enum2.freq()?);
     assert_eq!(0, docs_and_positions_enum2.next_position()?);
+    // Offsets were not requested. If the codec returns them, they must be correct.
     assert!(
       docs_and_positions_enum2.start_offset()? == -1
         || docs_and_positions_enum2.start_offset()? == 0
@@ -2015,6 +2107,7 @@ pub trait BasePostingsFormatTestCase:
     assert_eq!(0, docs_and_positions_enum.next_position()?);
     assert_eq!(0, docs_and_positions_enum.start_offset()?);
     assert_eq!(3, docs_and_positions_enum.end_offset()?);
+    // Payloads were not requested. If present, they must match the indexed bytes.
     assert!(
       docs_and_positions_enum.get_payload()?.is_none()
         || docs_and_positions_enum.get_payload()?.unwrap().as_bytes()
@@ -2030,6 +2123,7 @@ pub trait BasePostingsFormatTestCase:
     );
     assert_eq!(NO_MORE_DOCS, docs_and_positions_enum.next_doc()?);
 
+    // Check the same behavior with the previous iterator supplied for reuse.
     let mut docs_and_positions_enum2 =
       terms_enum.postings_with_flags(Some(docs_and_positions_enum), OFFSETS as i32)?;
     assert_eq!(-1, docs_and_positions_enum2.doc_id());
@@ -2038,6 +2132,7 @@ pub trait BasePostingsFormatTestCase:
     assert_eq!(0, docs_and_positions_enum2.next_position()?);
     assert_eq!(0, docs_and_positions_enum2.start_offset()?);
     assert_eq!(3, docs_and_positions_enum2.end_offset()?);
+    // Payloads were not requested. If present, they must match the indexed bytes.
     assert!(
       docs_and_positions_enum2.get_payload()?.is_none()
         || docs_and_positions_enum2.get_payload()?.unwrap().as_bytes()
@@ -2105,6 +2200,7 @@ pub trait BasePostingsFormatTestCase:
   }
 
   /// Test realistic data, which is often better at uncovering real bugs.
+  // This test processes line-file documents and can take several seconds.
   #[cfg_attr(not(feature = "nightly"), allow(dead_code))]
   fn test_line_file_docs<R>(&self, random: &mut R) -> Result<()>
   where

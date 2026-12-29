@@ -75,6 +75,7 @@ fn test_reopen() -> Result<()> {
   doc = Document::new();
   doc.add(KeywordField::from_string("PK", "6", Store::No)?);
   writer.add_document(doc)?;
+  // Delete a key so the next reader exposes updated live document bits.
   writer.delete_documents_with_terms(vec![Term::from_text("PK", "1")])?;
   writer.flush()?;
 
@@ -148,6 +149,7 @@ fn test_pk_lookup_with_update() -> Result<()> {
   doc.add(KeywordField::from_string("PK", "1", Store::No)?);
   doc.add(KeywordField::from_string("version", "3", Store::No)?);
   writer.update_document_with_term(Term::from_text("PK", "1"), doc)?;
+  // Flushing both updates together should leave only the latest version of this key live.
   writer.flush()?;
   writer.close()?;
 

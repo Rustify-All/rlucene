@@ -79,6 +79,7 @@ use std::time::Duration;
 
 pub type ThreadedIndexSearcher<DR> = IndexSearcher<CompositeReaderContext<Arc<DR>>>;
 
+// TODO: Mix in forced merges, imported indexes and documents with different field layouts.
 pub struct ThreadedIndexingAndSearchingTestCaseState<D>
 where
   D: Directory,
@@ -270,8 +271,9 @@ where
       2
     };
     let total_hits = AtomicI64::new(0);
-    // Silly starting guess.
+    // Estimate the term count for sampling until a thread finishes counting.
     let total_term_count = AtomicI32::new(100);
+    // TODO: Exercise a wider range of searches while the index changes.
     let seeds = (0..num_threads)
       .map(|_| random.random::<u64>())
       .collect::<Vec<_>>();
@@ -405,6 +407,7 @@ where
       .store(true, Ordering::Relaxed);
 
     let docs = LineFileDocs::new(random)?;
+    // Start with a mock filesystem directory so test implementations can use its hooks.
     let directory = Arc::new(Self::Directory::from(new_mock_fs_directory(
       random,
       tempfile::Builder::new().prefix(test_name).tempdir()?,
@@ -572,6 +575,8 @@ where
                 if random.random_bool(0.5) {
                   // Add/update document block:
                   let deleted_sub_docs =
+                    // TODO: Exercise deletion by a different worker from the one that added the
+                    // block.
                     if !to_delete_sub_docs.is_empty() && random.random_bool(0.5) {
                       Some(
                         to_delete_sub_docs.remove(random.random_range(0..to_delete_sub_docs.len())),
@@ -579,11 +584,14 @@ where
                     } else {
                       None
                     };
+                  // Add a block or replace the selected one.
                   let pack_id = if let Some(sub_docs) = deleted_sub_docs.as_ref() {
                     let sub_docs = sub_docs.lock();
                     assert!(!sub_docs.deleted);
+                    // Reuse the previous block ID for an update.
                     sub_docs.pack_id.clone()
                   } else {
+                    // Allocate a fresh ID for a new block.
                     self
                       .state()
                       .pack_count
@@ -869,6 +877,7 @@ where
       },
       Err(payload) => resume_unwind(payload),
     }
+    // Run the final integrity check explicitly after closing the writer.
     TestUtil::check_index(random, directory.clone())?;
     directory.close()?;
     Ok(())

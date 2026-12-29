@@ -21,6 +21,9 @@ use crate::core::util::hnsw::random_vector_scorer_supplier::{
   RandomVectorScorerSupplier, RandomVectorScorerSupplierEnum2,
 };
 
+/// Supplies random-access vector scorers for a given ordinal. Close the
+/// supplier after use. A copy need only implement `RandomVectorScorerSupplier`
+/// and may have no close operation.
 pub trait CloseableRandomVectorScorerSupplier: Closeable + RandomVectorScorerSupplier {
   fn total_vector_count(&self) -> Result<i32>;
 }

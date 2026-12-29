@@ -376,7 +376,7 @@ impl ConcurrentMergeSchedulerBase for LiveMaxMergeCountConcurrentMergeScheduler 
     D: Directory + 'static,
   {
     let count = self.running_merge_count.fetch_add(1, Ordering::SeqCst) + 1;
-    // evil?
+    // Serialize the maximum update so concurrent merge starts cannot overwrite a higher count.
     {
       let _monitor = self.monitor.lock().expect("scheduler monitor poisoned");
       if count > self.max_running_merge_count.load(Ordering::SeqCst) {

@@ -27,8 +27,7 @@ use crate::core::util::packed::mutable_enum::MutableEnum;
 /// related ones only when you need random write-access. Otherwise, this
 /// structure will likely be slower and less memory-efficient.
 ///
-/// # Lucene Internal
-/// This is an internal utility for use within the Lucene system.
+/// Internal API.
 #[derive(Default)]
 pub struct PagedGrowableWriter {
   acceptable_overhead_ratio: f32,

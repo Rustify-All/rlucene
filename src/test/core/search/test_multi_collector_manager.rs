@@ -184,8 +184,7 @@ fn test_score_wrapping() -> Result<()> {
   let dummy_weight = DummyWeight::new(leaves[0].reader().clone());
   let searcher = IndexSearcher::new(leaves[0].reader().clone().get_context()?)?;
 
-  // all wrapped collector managers are TOP_SCORE score mode, so they should see a
-  // MinCompetitiveScoreAwareScorable passed in as their scorer:
+  // Both managers use TopScores, so each receives a MinCompetitiveScoreAwareScorable.
   let cm1 = collector_manager(
     ScoreMode::TopScores,
     ExpectedScorer::MinCompetitiveScoreAwareScorable,

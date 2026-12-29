@@ -33,7 +33,7 @@ use crate::test::core::document::base_xy_shape_test_case::{
 use rand::Rng;
 use std::sync::Arc;
 
-/// Base test class for XYShape doc values.
+/// Hooks for shared tests of `XYShape` doc values.
 pub trait BaseXYShapeDocValueTestCaseHook: BaseXYShapeTestCaseHook {
   fn verify_random_line_queries<IR: IndexReader>(
     &self,

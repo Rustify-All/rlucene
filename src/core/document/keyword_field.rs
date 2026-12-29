@@ -78,6 +78,14 @@ pub mod keyword {
   });
 }
 
+/// Indexes a string or [`BytesRef`] as a single term for fast filtering.
+/// Sorted-set doc values support sorting and faceting. Optionally store the
+/// value for retrieval with the top hits. Matching documents get a constant score.
+///
+/// Use [`Self::new_set_query`] with one value for an exact match or several
+/// values for a set match. Use [`Self::new_sort_field`] to sort by the field.
+/// For finer control, combine a `StringField` with a `SortedDocValuesField`
+/// or `SortedSetDocValuesField` and, if needed, a `StoredField`.
 pub struct KeywordField {
   parent_field: Field<&'static FieldType>,
   has_stored_value: bool,
@@ -106,6 +114,7 @@ impl KeywordField {
     })
   }
 
+  /// Indexes the entire string as one keyword and optionally stores it.
   pub fn from_string<T1, T2>(name: T1, value: T2, store: Store) -> Result<Self>
   where
     T1: Into<Cow<'static, str>>,

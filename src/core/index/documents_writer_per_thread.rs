@@ -76,7 +76,9 @@ where
 {
   pub(crate) directory: Arc<TrackingDirectoryWrapper<Arc<IndexWriterDir<D>>>>,
   indexing_chain: IndexingChain<Arc<TrackingDirectoryWrapper<Arc<IndexWriterDir<D>>>>>,
+  // Updates for the in-memory segment that this writer will flush next.
   pending_updates: BufferedUpdates,
+  // Metadata for the segment currently being built.
   pub(crate) segment_info: SegmentInfo<D>,
   field_infos: Builder,
   info_stream: InfoStreamMT,
@@ -101,6 +103,7 @@ pub(crate) struct State {
   pub(crate) id: Arc<str>,
   pub(crate) delete_queue: Arc<DocumentsWriterDeleteQueue>,
   has_flushed: OnceLock<bool>,
+  // Set when indexing has been aborted for this writer.
   pub(crate) aborted: AtomicBool,
 }
 impl State {
@@ -210,6 +213,8 @@ where
   pub(crate) fn is_aborted(&self) -> bool {
     self.state.is_aborted()
   }
+  /// Discards all documents buffered since the last flush and resets this
+  /// writer after a failure that could have left index files inconsistent.
   pub(crate) fn abort(&mut self) -> Result<()> {
     #[cfg(test)]
     let _execution_scope = ExecutionScope::enter(
@@ -350,6 +355,7 @@ where
 
     let max = get_actual_max_docs() as i64;
     if new_count > max {
+      // Undo this reservation before reporting that the index would exceed its document limit.
       self.pending_num_docs.fetch_sub(1, Ordering::SeqCst);
       return Err(LuceneError::illegal_argument(format!(
         "number of documents in the index cannot exceed {max}"
@@ -404,6 +410,8 @@ where
           let use_parent_field = if self.parent_field.is_some() {
             docs_iter.peek().is_none()
           } else {
+            // A sort can split a document block unless the parent field identifies block
+            // boundaries.
             if self.segment_info.index_sort.is_some()
               && docs_iter.peek().is_some()
               && self.index_major_version_created >= LUCENE_10_0_0.major
@@ -415,6 +423,8 @@ where
             false
           };
 
+          // Once assigned, this document ID still counts if processing fails and the document
+          // is marked deleted.
           self.reserve_one_doc()?;
           let doc_id = self.state.num_docs_in_ram.fetch_add(1, Ordering::SeqCst);
           let process_result =
@@ -465,16 +475,11 @@ where
   }
 
   fn finish_documents(&mut self, delete_node: Option<Arc<Node>>, doc_id_upto: i32) -> Result<i64> {
-    // here we actually finish the document in two steps 1. push the delete into
-    // the queue and update our slice. 2. increment the DWPT private document
-    // id.
-    //
-    //the updated slice we get from 1. holds all the deletes that have occurred
-    //since we updated the slice the last time.
-    //
-    // Apply delTerm only after all indexing has
-    //succeeded, but apply it only to docs prior to when
-    //this batch started:
+    // The batch already has document IDs. Append its optional delete and advance
+    // the private slice, or just refresh the slice for an insertion. The slice
+    // covers deletes since this writer last advanced it.
+    // Apply the delete only after the entire batch succeeds. The exclusive
+    // doc_id_upto limit protects the new documents from their own delete.
     let delete_slice = self
       .delete_slice
       .as_mut()
@@ -820,6 +825,7 @@ where
       .clone_caught_failure("panic from an aborting error")
       .ok_or_else(|| LuceneError::illegal_state("aborting error must contain a failure"))?;
     let abort_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.abort()));
+    // Report the original fatal error even if aborting the writer itself failed.
     flush_notifications.on_tragic_event(&event, location, writer)?;
     unwrap_caught_result!(abort_result)
   }
@@ -872,6 +878,8 @@ where
             LuceneError::illegal_state("flushed segment info must be uniquely owned while sealing")
           })?;
           let mut dir = TrackingDirectoryWrapper::new(self.directory.as_ref());
+          // As in add_indexes, cleanup of a partially written compound file belongs to
+          // create_compound_file.
           let original_files = create_compound_file(
             &self.info_stream,
             &mut dir,
@@ -883,21 +891,22 @@ where
           segment_info.set_use_compound_file(true);
         }
 
-        // Have codec write SegmentInfo.  Must do this after
-        // creating CFS so that 1) .si isn't slurped into CFS,
-        // and 2) .si reflects useCompoundFile=true change
-        // above:
+        // Write the segment metadata after building the compound file. The .si file must
+        // remain separate and must reflect the final compound-file flag.
         let segment_info = Arc::get_mut(&mut new_segment.info).ok_or_else(|| {
           LuceneError::illegal_state("flushed segment info must be uniquely owned while sealing")
         })?;
         let codec = segment_info.get_codec()?;
+        // Changes to the segment metadata after this write would be lost on reopen.
         codec
           .segment_info_format()
           .write(self.directory.as_ref(), segment_info, &context)?;
 
-        // Must write deleted docs after the CFS so we don't
-        // slurp the del file into CFS:
+        // Write live docs separately so the compound file never includes a deletion file.
         if let Some(live_docs) = &flushed_segment.live_docs {
+          // TODO: A fully deleted segment could be pruned here instead of waiting for a merge.
+          // A near-real-time reader could also take the live-docs mask directly to avoid a file
+          // round trip.
           let del_count = flushed_segment.del_count;
           debug_assert!(del_count > 0);
 
@@ -967,6 +976,7 @@ where
     res
   }
 
+  /// Borrows the metadata for the segment currently being written.
   #[allow(dead_code)]
   pub(crate) fn get_segment_info(&self) -> &SegmentInfo<D> {
     &self.segment_info

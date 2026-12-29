@@ -20,6 +20,36 @@ use crate::core::util::error::lucene_error::Result;
 
 /// This attribute is requested by `TermsHashPerField` to index the contents. It can be used to
 /// customize the final byte-slice encoding of terms.
+///
+/// Consumers call [`Self::get_bytes_ref`] once per term. For example, after
+/// resetting the stream, a consumer can retain selected terms as follows.
+///
+/// ```rust
+/// use rlucene::core::analysis::token_stream::TokenStream;
+/// use rlucene::core::index::BytesRef;
+/// use rlucene::core::util::attribute_source::AttributeSource;
+/// use rlucene::core::util::error::lucene_error::Result;
+///
+/// fn collect_terms(stream: &mut impl TokenStream) -> Result<Vec<BytesRef<Vec<u8>>>> {
+///     let mut terms = Vec::new();
+///     while stream.increment_token()? {
+///         let attributes = stream.get_attribute_source_mut();
+///         if let Some(bytes) = attributes.get_bytes_ref()? {
+///             if bytes.length > 0 {
+///                 // Advancing the stream may overwrite this buffer. Keep a copy.
+///                 terms.push(BytesRef::deep_copy_of(bytes)?);
+///             }
+///         }
+///     }
+///     Ok(terms)
+/// }
+/// ```
+///
+/// This low-level trait is intended for internal use. Prefer
+/// [`CharTermAttribute`](super::char_term_attribute::CharTermAttribute)
+/// and its implementation for UTF-8 terms. For binary terms, use
+/// [`BytesTermAttribute`](super::bytes_term_attribute::BytesTermAttribute)
+/// and its implementation.
 pub trait TermToBytesRefAttribute: Attribute {
   #[cfg(any(test, debug_assertions))]
   const ATTRIBUTE_NAME: &'static str = NAME;
@@ -27,6 +57,7 @@ pub trait TermToBytesRefAttribute: Attribute {
   /// Retrieve this attribute’s [`BytesRef`]. The bytes are updated from the current term.
   /// The returned reference stays valid only until the next call to
   /// `increment_token()`.
+  /// Implementations may reuse the existing buffer or create a new one.
   fn get_bytes_ref(&mut self) -> Result<Option<&BytesRef<Vec<u8>>>>;
 }
 

@@ -80,6 +80,7 @@ where
     StoredFieldsInts::write_ints(ints, 0, ints.len(), &mut out)?;
     len = out.get_file_pointer()?;
     if random.random_bool(0.5) {
+      // Append unrelated data so the reader cannot rely on reaching the end of the file.
       out.write_long(0)?;
     }
   }

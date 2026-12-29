@@ -69,7 +69,10 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 #[allow(dead_code)]
+/// Tests phrase queries, including the position increments covered by
+/// `test_position_increment`.
 struct TestPhraseQuery;
+/// Tolerance for comparing floating-point scores.
 pub const SCORE_COMP_THRESH: f32 = 1e-6;
 
 static CONTEXT: LazyLock<DefaultIndexSearchCR> = LazyLock::new(|| {
@@ -208,7 +211,7 @@ fn test_barely_close_enough() -> Result<()> {
 fn test_exact() -> Result<()> {
   let mut random = random();
   let searcher = &*CONTEXT;
-  // slop is zero by default
+  // Use zero slop for an exact phrase match.
   let query = PhraseQuery::from_terms(0, "field", ["four", "five"])?;
   let top_docs = searcher.search(query.clone(), 1000)?;
   let hits = top_docs.score_docs();
@@ -515,6 +518,7 @@ fn test_slop_scoring() -> Result<()> {
   let hits = top_docs.score_docs();
   assert_eq!(3, hits.len());
 
+  // Even with generous slop, the documents with closer occurrences must score higher.
   assert!((hits[0].score - 1.0).abs() <= 0.01);
   assert_eq!(0, hits[0].doc);
 
@@ -539,6 +543,7 @@ fn test_to_string() -> Result<()> {
   assert_eq!("field:\"? hi\"", q.to_string("")?);
 
   // two terms with gap
+  // Use positions 1 and 5 from "this hi this is a test is". The other positions become gaps.
   let mut builder = crate::core::search::phrase_query::Builder::new();
   builder.add(Term::from_text("field", "hi"), 1)?;
   builder.add(Term::from_text("field", "test"), 5)?;
@@ -588,6 +593,7 @@ fn test_non_existing_phrase() -> Result<()> {
   let mut random = random();
   let searcher = &*CONTEXT;
 
+  // Two documents contain "phrase exist notexist exist found".
   // phrase without repetitions that exists in 2 docs
   let query = PhraseQuery::from_terms(2, "nonexist", ["phrase", "notexist", "found"])?;
   let top_docs = searcher.search(query.clone(), 1000)?;
@@ -627,11 +633,15 @@ fn test_non_existing_phrase() -> Result<()> {
   Ok(())
 }
 #[test]
+/// Compares `one two three four five` with the palindrome `one two three two one`.
+/// The two-term phrase occurs once forward and once backward in the
+/// palindrome. With enough slop both count, regardless of query order.
+/// An exact occurrence scores the same with either matcher.
 fn test_palyndrome2() -> Result<()> {
   let mut random = random();
   let searcher = &*CONTEXT;
 
-  // search on non palyndrome, find phrase with no slop, using exact phrase scorer
+  // Use the exact scorer on a phrase that occurs in only one direction.
   let query = PhraseQuery::from_terms(0, "field", ["two", "three"])?; // to use exact phrase scorer
   let top_docs = searcher.search(query.clone(), 1000)?;
   let hits = top_docs.score_docs();
@@ -639,7 +649,7 @@ fn test_palyndrome2() -> Result<()> {
   let score0 = hits[0].score;
   QueryUtils::check_from_searcher(&mut random, query, searcher)?;
 
-  // search on non palyndrome, find phrase with slop 2, though no slop required here.
+  // Allow slop 2 even though the phrase matches exactly.
   let query = PhraseQuery::from_terms(2, "field", ["two", "three"])?; // to use sloppy scorer
   let top_docs = searcher.search(query.clone(), 1000)?;
   let hits = top_docs.score_docs();
@@ -651,14 +661,16 @@ fn test_palyndrome2() -> Result<()> {
   );
   QueryUtils::check_from_searcher(&mut random, query, searcher)?;
 
-  // search ordered in palyndrome, find it twice
+  // Check both orders without requiring a higher score for the palindrome. The efficient sloppy
+  // phrase traversal can skip some alignments (issue 736).
+  // In the palindrome, the phrase occurs in both directions.
   let query = PhraseQuery::from_terms(2, "palindrome", ["two", "three"])?; // must be at least two for both ordered and reversed to match
   let top_docs = searcher.search(query.clone(), 1000)?;
   let hits = top_docs.score_docs();
   assert_eq!(1, hits.len(), "just sloppy enough");
   QueryUtils::check_from_searcher(&mut random, query, searcher)?;
 
-  // search reveresed in palyndrome, find it twice
+  // The reverse query also matches both directions.
   let query = PhraseQuery::from_terms(2, "palindrome", ["three", "two"])?; // must be at least two for both ordered and reversed to match
   let top_docs = searcher.search(query.clone(), 1000)?;
   let hits = top_docs.score_docs();
@@ -668,11 +680,14 @@ fn test_palyndrome2() -> Result<()> {
   Ok(())
 }
 #[test]
+/// The three-term phrase occurs forward and backward in `one two three two one`.
+/// Both occurrences count with enough slop in either query order. Compare
+/// exact and sloppy scores on the exact match in `one two three four five`.
 fn test_palyndrome3() -> Result<()> {
   let mut random = random();
   let searcher = &*CONTEXT;
 
-  // search on non palyndrome, find phrase with no slop, using exact phrase scorer
+  // Use the exact scorer on a phrase that occurs in only one direction.
   // slop=0 to use exact phrase scorer
   let query = PhraseQuery::from_terms(0, "field", ["one", "two", "three"])?;
   let top_docs = searcher.search(query.clone(), 1000)?;
@@ -681,10 +696,10 @@ fn test_palyndrome3() -> Result<()> {
   let score0 = hits[0].score;
   QueryUtils::check_from_searcher(&mut random, query.clone(), searcher)?;
 
-  // just make sure no exc:
+  // Check that the searcher can explain this query successfully.
   searcher.explain(query, 0)?;
 
-  // search on non palyndrome, find phrase with slop 3, though no slop required here.
+  // Search with slop 4 even though the phrase matches exactly.
   // slop=4 to use sloppy scorer
   let query = PhraseQuery::from_terms(4, "field", ["one", "two", "three"])?;
   let top_docs = searcher.search(query.clone(), 1000)?;
@@ -697,19 +712,21 @@ fn test_palyndrome3() -> Result<()> {
   );
   QueryUtils::check_from_searcher(&mut random, query, searcher)?;
 
-  // search ordered in palyndrome, find it twice
+  // As in the two-term case, check the matches without assuming every possible alignment
+  // contributes to the sloppy score.
+  // In the palindrome, the phrase occurs in both directions.
   // slop must be at least four for both ordered and reversed to match
   let query = PhraseQuery::from_terms(4, "palindrome", ["one", "two", "three"])?;
   let top_docs = searcher.search(query.clone(), 1000)?;
   let hits = top_docs.score_docs();
 
-  // just make sure no exc:
+  // Check that the searcher can explain this query successfully.
   let _ = searcher.explain(query.clone(), 0)?;
 
   assert_eq!(1, hits.len(), "just sloppy enough");
   QueryUtils::check_from_searcher(&mut random, query, searcher)?;
 
-  // search reveresed in palyndrome, find it twice
+  // The reverse query also matches both directions.
   // must be at least four for both ordered and reversed to match
   let query = PhraseQuery::from_terms(4, "palindrome", ["three", "two", "one"])?;
   let top_docs = searcher.search(query.clone(), 1000)?;
@@ -721,6 +738,7 @@ fn test_palyndrome3() -> Result<()> {
 }
 #[test]
 fn test_empty_phrase_query() -> Result<()> {
+  // LUCENE-1280. Formatting a required empty phrase should succeed.
   let mut b = Builder::new();
   b.add(
     PhraseQuery::from_terms(0, "field", std::iter::empty::<&str>())?,
@@ -735,6 +753,7 @@ fn test_empty_phrase_query() -> Result<()> {
 fn test_rewrite() -> Result<()> {
   let searcher = &*CONTEXT;
 
+  // A phrase containing one term should rewrite to that term query.
   let pq: Query = PhraseQuery::from_terms(0, "foo", ["bar"])?.into();
   let rewritten = pq.rewrite(searcher)?;
 
@@ -742,6 +761,7 @@ fn test_rewrite() -> Result<()> {
   Ok(())
 }
 #[test]
+/// Checks that a phrase can require multiple terms at one query position.
 fn test_zero_pos_incr() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
@@ -769,14 +789,14 @@ fn test_zero_pos_incr() -> Result<()> {
   pq_builder.add(Term::from_text("field", "b"), 1)?;
   assert_eq!(1, searcher.count(pq_builder.build()?)?);
 
-  // Now with "a|aa b".
+  // Require both "a" and "aa" at position zero, followed by "b" at position one.
   let mut pq_builder = crate::core::search::phrase_query::Builder::new();
   pq_builder.add(Term::from_text("field", "a"), 0)?;
   pq_builder.add(Term::from_text("field", "aa"), 0)?;
   pq_builder.add(Term::from_text("field", "b"), 1)?;
   assert_eq!(1, searcher.count(pq_builder.build()?)?);
 
-  // Now with "a|z b" which should not match; this isn't a MultiPhraseQuery.
+  // A PhraseQuery requires every term at position zero, so the missing "z" prevents a match.
   let mut pq_builder = crate::core::search::phrase_query::Builder::new();
   pq_builder.add(Term::from_text("field", "a"), 0)?;
   pq_builder.add(Term::from_text("field", "z"), 0)?;
@@ -1030,6 +1050,7 @@ fn test_merge_impacts() -> Result<()> {
   assert_impacts_eq(
     &[
       &[Impact::new(3, 10), Impact::new(5, 12), Impact::new(8, 13)],
+      // The dummy iterator leaves the second level of the first iterator unchanged.
       &[
         Impact::new(3, 10),
         Impact::new(5, 11),
@@ -1077,7 +1098,7 @@ fn test_merge_impacts() -> Result<()> {
     &merged_impacts.get_impacts()?,
   )?;
 
-  // First level of impacts2 doesn't cover the first level of impacts1
+  // The first level covers the lead's first block, but the second level falls short.
   merged_impacts.impacts_enums.iterator_at_mut(1).reset(
     vec![
       vec![Impact::new(2, 10), Impact::new(6, 11)],
@@ -1093,6 +1114,8 @@ fn test_merge_impacts() -> Result<()> {
         Impact::new(5, 12),
         Impact::new(6, 13),
       ],
+      // The second iterator's upper bound of 900 cannot cover 945. Keep the first iterator's
+      // second level unchanged.
       &[
         Impact::new(3, 10),
         Impact::new(5, 11),
@@ -1296,6 +1319,7 @@ fn test_random_top_docs() -> Result<()> {
   let config = new_index_writer_config(&mut random)?;
   let writer = RandomIndexWriter::with_config(&mut random, dir.clone(), config);
 
+  // The larger nightly index lets some terms build skip data.
   let num_docs = if is_night_mode() {
     at_least(&mut random, 128 * 8 * 8 * 3)
   } else {
@@ -1330,6 +1354,7 @@ fn test_random_top_docs() -> Result<()> {
     for second_term in &["a", "b", "c"] {
       let query: Query = PhraseQuery::from_terms(0, "foo", [first_term, second_term])?.into();
 
+      // Compare exhaustive collection with top-score pruning on the same phrase.
       let complete_manager = TopScoreDocCollectorManager::new(10, i32::MAX as usize)?;
       let top_scores_manager = TopScoreDocCollectorManager::new(10, 10)?;
 
@@ -1343,6 +1368,7 @@ fn test_random_top_docs() -> Result<()> {
       filtered_builder.add(TermQuery::new(Term::from_text("foo", "b")), Occur::Filter)?;
       let filtered_query: Query = filtered_builder.build().into();
 
+      // Repeat the exhaustive and top-score comparison with a required filter.
       let complete_manager = TopScoreDocCollectorManager::new(10, i32::MAX as usize)?;
       let top_scores_manager = TopScoreDocCollectorManager::new(10, 10)?;
 

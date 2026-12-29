@@ -229,7 +229,8 @@ where
   where
     MC: MergeContext<D>,
   {
-    // This returns natural merges that contain segments below the minimum size
+    // Start with natural merges and keep only those whose inputs are all smaller
+    // than the full-flush merge size limit.
     let merge_spec = self.find_merges(merge_trigger, segment_infos, inner, merge_context)?;
 
     match merge_spec {
@@ -1838,31 +1839,38 @@ where
   CR: CodecReader,
 {
   hook: OneMergeHook<D, CR>,
+  // The writer tracks merges involving segments from another directory.
   pub(crate) is_external: bool,
+  // The writer uses this flag to release pooled readers when closing the merge.
   pub(crate) uses_pooled_readers: bool,
   /// Estimated size in bytes of the merged segment.
   pub estimated_merge_bytes: Arc<AtomicI64>,
   /// Total size in bytes of the input segments, set by the writer's `merge_init`.
   pub(crate) total_merge_bytes: AtomicI64,
+  // Input readers retained by the writer until the merge closes.
   merge_readers: Vec<MergeReader<CR>>,
   /// Total number of documents in segments to be merged, not accounting for deletions.
   pub(crate) total_max_doc: i32,
   #[cfg(test)]
   pub(crate) segments: Vec<SegmentDocAndID>,
   pub(crate) stat: MergeStat,
+  // The writer installs the merged segment's metadata here.
   pub info: Option<SegmentCommitInfo<D>>,
 }
 
 #[derive(Clone)]
 pub struct MergeStat {
   pub(crate) id: Identity,
+  // The writer records whether the merge has been registered.
   pub(crate) register_done: Arc<AtomicBool>,
   state: Arc<Mutex<MergeStatState>>,
   completion: Arc<MergeCompletion>,
+  /// Shared state for pausing, resuming or aborting the merge thread.
   merge_progress: Arc<OneMergeProgress>,
   /// Segments to be merged.
   /// [`SegmentInfo::name`](crate::core::index::segment_info::SegmentInfo::name) and [`SegmentInfo::id`](crate::core::index::segment_info::SegmentInfo::id).
   pub(crate) segments: Arc<Vec<Arc<str>>>,
+  // Merge generation assigned by the writer.
   pub(crate) merge_gen: i64,
 }
 impl Default for MergeStat {
@@ -1948,6 +1956,7 @@ impl MergeCompletion {
 
 #[derive(Default)]
 struct MergeStatState {
+  // Target segment count for a forced merge, or -1 for an ordinary merge.
   max_num_segments: i32,
   info_id: Option<Arc<str>>,
   name: Option<Arc<str>>,
@@ -2119,6 +2128,8 @@ where
         "segments must include at least one segment",
       ));
     }
+    // Snapshot the segment IDs because the writer's live segment list can change during the
+    // merge.
     let mut v = Vec::with_capacity(segments.len());
     let mut total_max_doc = 0;
     #[cfg(test)]
@@ -2218,6 +2229,7 @@ where
     self.total_merge_bytes.load(Ordering::SeqCst)
   }
 
+  /// Returns the document count, size estimate and other storage hints for this merge.
   pub fn get_store_merge_info(&self) -> MergeInfo {
     MergeInfo::new(
       self.total_max_doc,
@@ -2226,6 +2238,7 @@ where
       self.stat.max_num_segments(),
     )
   }
+  /// Shares the progress tracker for this merge.
   pub fn get_merge_progress(&self) -> Arc<OneMergeProgress> {
     self.stat.merge_progress.clone()
   }
@@ -2237,12 +2250,14 @@ where
   pub fn is_aborted(&self) -> bool {
     self.stat.is_aborted()
   }
+  /// Returns a merge-aborted error if cancellation has been requested.
   pub fn check_aborted(&self) -> Result<()> {
     if self.is_aborted() {
       return Err(LuceneError::merge_abort("merge is aborted"));
     }
     Ok(())
   }
+  /// Borrows the merge readers. The slice is empty before they have been initialized.
   pub fn get_merge_reader(&self) -> &[MergeReader<CR>] {
     self.merge_readers.as_slice()
   }
@@ -2327,6 +2342,7 @@ where
     )
   }
 
+  /// Closes this merge and releases its readers.
   pub(crate) fn close<F>(
     &mut self,
     inner: &mut Inner<D>,
@@ -2337,6 +2353,8 @@ where
   where
     F: FnMut(&mut Inner<D>, &MergeReader<CR>) -> Result<()>,
   {
+    // Complete the merge exactly once and keep reader cleanup outside the hook so a failing
+    // hook cannot skip it.
     if !self.stat.complete(success) {
       return Err(LuceneError::illegal_state("merge has already finished"));
     }
@@ -2513,10 +2531,13 @@ impl OneMergeDefaults {
     let mut readers = Vec::with_capacity(stat.segments.len());
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
       for seg_id in stat.segments.iter() {
+        // Keep the live readers to carry over deletes when committing the merge.
         readers.push(reader_factory(seg_id)?);
       }
       Ok(())
     }));
+    // Publish even a partial list before propagating failure so cleanup can close every reader
+    // we opened.
     *merge_readers = readers;
     unwrap_caught_result!(result)
   }
@@ -2887,6 +2908,7 @@ where
     F: FnMut(&Arc<str>) -> Result<MergeReader<CR>>;
 }
 pub type DefaultMergeSpecification<D> = MergeSpecification<D, DefaultLeafReader<D>>;
+/// Describes the individual merges requested together by a merge policy.
 pub struct MergeSpecification<D, CR>
 where
   D: Directory,
@@ -2919,6 +2941,7 @@ where
   D: Directory,
   CR: CodecReader,
 {
+  /// Adds the supplied merge to this specification.
   pub fn add(&mut self, merge: OneMerge<D, CR>) {
     self.merges.push(merge);
   }

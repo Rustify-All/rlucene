@@ -259,6 +259,7 @@ where
     }
 
     let values = DocValues::get_sorted_set(context.reader(), &query.field)?;
+    // Defer the expensive work of resolving the range to ordinals until a scorer is requested.
     Ok(Some(ScorerSupplierImpl3::new(
       self.parent_query.clone(),
       values,
@@ -456,6 +457,7 @@ where
       return Ok(QueryWeightSsScorer::<IRC, SIM>::new(v));
     }
 
+    // All documents have values and every ordinal in this segment lies in the query range.
     if let Some(ref skipper) = skipper_opt
       && skipper.doc_count() == context.reader().max_doc()?
       && skipper.min_value() >= min_ord
@@ -605,6 +607,7 @@ where
   }
 
   fn match_cost(&self) -> f32 {
+    // One comparison against each ordinal bound.
     2f32
   }
 }

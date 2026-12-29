@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Third-party contributions and new ideas.
+
 pub mod document;
 pub mod index;
 pub mod search;

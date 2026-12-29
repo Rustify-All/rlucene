@@ -100,6 +100,7 @@ pub use crate::test_framework::core::index::merge_policy::{
   MergeOnXMergePolicy, MockMergePolicy, OnlyForceMergeMergePolicy,
 };
 
+// Check the usual merge behavior as the index grows.
 #[test]
 fn test_normal_case() -> Result<()> {
   let mut random = random();
@@ -121,6 +122,7 @@ fn test_normal_case() -> Result<()> {
   Ok(())
 }
 
+// Check that the policy avoids unnecessary merges.
 #[test]
 fn test_no_over_merge() -> Result<()> {
   let mut random = random();
@@ -147,6 +149,7 @@ fn test_no_over_merge() -> Result<()> {
   Ok(())
 }
 
+// Force a flush after each document.
 #[test]
 fn test_force_flush() -> Result<()> {
   let mut random = random();
@@ -170,6 +173,7 @@ fn test_force_flush() -> Result<()> {
   Ok(())
 }
 
+// Change the merge factor while building the index.
 #[test]
 fn test_merge_factor_change() -> Result<()> {
   let mut random = random();
@@ -192,6 +196,7 @@ fn test_merge_factor_change() -> Result<()> {
     merge_policy.set_merge_factor(5);
   }
 
+  // A merge only repairs the levels it touches. Check invariants after the full batch of additions.
   for _ in 0..10 {
     add_doc(&mut random, &writer, &mut field_types)?;
   }
@@ -201,6 +206,7 @@ fn test_merge_factor_change() -> Result<()> {
   Ok(())
 }
 
+// Change both the merge factor and the number of buffered documents.
 #[cfg(feature = "nightly")]
 #[test]
 #[ignore = "nightly"]
@@ -217,6 +223,7 @@ fn test_max_buffered_docs_change() -> Result<()> {
     .set_merge_scheduler(SerialMergeScheduler::new());
   let mut writer = IndexWriter::new(dir.clone(), config)?;
 
+  // Build successively larger segments from one document on the left to a hundred on the right.
   for i in 1..=100 {
     for _ in 0..i {
       add_doc(&mut random, &writer, &mut field_types)?;
@@ -246,6 +253,7 @@ fn test_max_buffered_docs_change() -> Result<()> {
     .set_merge_scheduler(SerialMergeScheduler::new());
   writer = IndexWriter::new(dir, config)?;
 
+  // A merge only repairs the levels it touches. Check invariants after the full batch of additions.
   for _ in 0..100 {
     add_doc(&mut random, &writer, &mut field_types)?;
   }
@@ -263,6 +271,7 @@ fn test_max_buffered_docs_change() -> Result<()> {
   Ok(())
 }
 
+// Exercise a merge with no surviving documents.
 #[test]
 fn test_merge_doc_count_0() -> Result<()> {
   let mut random = random();
@@ -286,6 +295,7 @@ fn test_merge_doc_count_0() -> Result<()> {
 
   let mock = MockAnalyzer::new(&mut random);
   let mut config = new_index_writer_config_with_analyzer(&mut random, mock)?;
+  // Apply deletes without allowing a merge.
   config.set_merge_policy(NoMergePolicy::default());
   let writer = IndexWriter::new(dir.clone(), config)?;
   writer.delete_documents_with_terms(vec![Term::from_text("content", "aaa")])?;
@@ -302,6 +312,7 @@ fn test_merge_doc_count_0() -> Result<()> {
     .set_merge_scheduler(ConcurrentMergeScheduler::new());
   let writer = IndexWriter::new(dir, config)?;
 
+  // Give the new merge factor time to take effect before checking invariants.
   for _ in 0..10 {
     add_doc(&mut random, &writer, &mut field_types)?;
   }
@@ -412,6 +423,7 @@ fn test_setters() -> Result<()> {
   Ok(())
 }
 
+// Check that committing merges the five previously flushed segments into one.
 #[test]
 fn test_merge_on_commit() -> Result<()> {
   let mut random = random();
@@ -439,6 +451,7 @@ fn test_merge_on_commit() -> Result<()> {
     let first_ctx = first_reader.get_context()?;
     assert_eq!(5, first_ctx.leaves()?.len());
   }
+  // Closing the first writer should leave the segments unmerged.
   first_writer.close()?;
 
   // Second writer: MergeOnX with COMMIT trigger
@@ -453,6 +466,7 @@ fn test_merge_on_commit() -> Result<()> {
   let writer_with_merge_policy = IndexWriter::new(dir.clone(), config)?;
 
   {
+    // With no changes, the existing segments should still be visible.
     let unmerged_reader = directory_reader::open_from_writer(&writer_with_merge_policy)?;
     let unmerged_ctx = unmerged_reader.get_context()?;
     let leaf_count = unmerged_ctx.leaves()?.len();
@@ -528,6 +542,7 @@ fn test_merge_on_commit_with_event_listener() -> Result<()> {
   assert_eq!(1, writer_with_merge_policy.get_segment_count());
   assert!(event_listener.is_events_recorded());
 
+  // TODO: Extend the checks to more non-floating-point settings.
   writer_with_merge_policy.close()?;
   Ok(())
 }
@@ -575,6 +590,7 @@ fn test_carry_over_new_deletes_on_commit() -> Result<()> {
   writer.flush()?;
   writer.add_document(id_doc("2")?)?;
   let add_three_docs = random.random_bool(0.5);
+  // Occasionally keep another document alive to avoid a fully deleted segment.
   let expected_num_docs = if add_three_docs {
     writer.add_document(id_doc("3")?)?;
     3
@@ -704,6 +720,7 @@ fn abort_merge_on_x(use_get_reader: bool) -> Result<()> {
   Ok(())
 }
 
+/// Aborting a merge must release its readers so the mock directory can close every file.
 #[test]
 fn test_abort_merge_on_commit() -> Result<()> {
   abort_merge_on_x(false)
@@ -914,6 +931,7 @@ fn stress_update_same_document_with_merge_on_x(use_get_reader: bool) -> Result<(
   Ok(())
 }
 
+// Check when opening a near-real-time reader triggers merging.
 #[test]
 fn test_merge_on_get_reader() -> Result<()> {
   let mut random = random();
@@ -937,6 +955,7 @@ fn test_merge_on_get_reader() -> Result<()> {
     let first_ctx = first_reader.get_context()?;
     assert_eq!(5, first_ctx.leaves()?.len());
   }
+  // Closing the first writer should leave the segments unmerged.
   first_writer.close()?;
 
   let mock = MockAnalyzer::new(&mut random);
@@ -950,6 +969,7 @@ fn test_merge_on_get_reader() -> Result<()> {
   let writer_with_merge_policy = IndexWriter::new(dir.clone(), config)?;
 
   {
+    // Before any changes, the directory reader still sees separate segments.
     let unmerged_reader = directory_reader::open(dir.clone())?;
     let unmerged_ctx = unmerged_reader.get_context()?;
     assert_eq!(5, unmerged_ctx.leaves()?.len());
@@ -961,6 +981,7 @@ fn test_merge_on_get_reader() -> Result<()> {
     &mut field_types,
   )?;
   {
+    // Opening a reader from the writer after an addition should merge the segments.
     let merged_reader = directory_reader::open_from_writer(&writer_with_merge_policy)?;
     let merged_ctx = merged_reader.get_context()?;
     assert_eq!(1, merged_ctx.leaves()?.len());
@@ -1309,6 +1330,7 @@ fn test_force_merge_with_pending_hard_and_soft_delete_file() -> Result<()> {
   )));
 
   let mock_merge_policy = OneMergeWrappingMergePolicy::new(
+    // Permit only forced merges.
     OnlyForceMergeMergePolicy::new(TieredMergePolicy::new()),
     OneMergeUnaryOperator::custom(NewOneMergeUnaryOperator),
   );

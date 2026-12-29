@@ -18,6 +18,7 @@ use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
 use crate::core::util::error::lucene_error::Result;
 
+/// Iterates from a configurable minimum document ID up to, but excluding, `max_doc`.
 pub struct MinDocIterator {
   segment_min_doc: i32,
   max_doc: i32,

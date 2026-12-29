@@ -522,6 +522,7 @@ where
 {
   base: OffHeapQuantizedByteVectorValues<I::IndexInput, F>,
   ord_to_doc: Box<DirectMonotonicReader<I::RandomAccessSlice>>,
+  // Keep the input so a copy can construct its own sparse document iterator.
   data_in: I,
   configuration: Arc<OrdToDocDISIReaderConfiguration>,
   disi: Cell<Option<DocIndexIteratorImpl<I>>>,

@@ -40,15 +40,23 @@ use std::sync::Arc;
 /// A rectangular solid bounded by six planes at the minimum and maximum
 /// X, Y and Z coordinates. Its footprint is the part of the planet's surface
 /// lying between the three pairs of planes.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct StandardXYZSolid {
   base: BasePlanetObject,
   // Preserve the original six limits for serialization, even for the whole world.
+  /// Minimum X coordinate.
   min_x: f64,
+  /// Maximum X coordinate.
   max_x: f64,
+  /// Minimum Y coordinate.
   min_y: f64,
+  /// Maximum Y coordinate.
   max_y: f64,
+  /// Minimum Z coordinate.
   min_z: f64,
+  /// Maximum Z coordinate.
   max_z: f64,
   // Only the whole world has no bounding planes. An empty footprint still has six.
   planes: Option<Planes>,
@@ -57,35 +65,54 @@ pub struct StandardXYZSolid {
 #[derive(Clone, Debug)]
 struct Planes {
   // Each plane faces the opposite limit on the same axis.
+  /// Minimum X plane.
   min_x_plane: SidedPlane,
+  /// Maximum X plane.
   max_x_plane: SidedPlane,
+  /// Minimum Y plane.
   min_y_plane: SidedPlane,
+  /// Maximum Y plane.
   max_y_plane: SidedPlane,
+  /// Minimum Z plane.
   min_z_plane: SidedPlane,
+  /// Maximum Z plane.
   max_z_plane: SidedPlane,
   // A face intersects the globe if it has a pairwise intersection or an
   // isolated sample from its own intersection with the planet.
+  /// Whether the minimum X face meets the surface.
   min_x_plane_intersects: bool,
+  /// Whether the maximum X face meets the surface.
   max_x_plane_intersects: bool,
+  /// Whether the minimum Y face meets the surface.
   min_y_plane_intersects: bool,
+  /// Whether the maximum Y face meets the surface.
   max_y_plane_intersects: bool,
+  /// Whether the minimum Z face meets the surface.
   min_z_plane_intersects: bool,
+  /// Whether the maximum Z face meets the surface.
   max_z_plane_intersects: bool,
-  // One or more samples on each component of the boundary, from pairwise
-  // intersections first and then from individual planes.
+  /// One or more samples on each component of the boundary, from pairwise
+  /// intersections first and then from individual planes.
   edge_points: Vec<GeoPoint>,
   // Each face shares its notable points with its neighbors. The four adjacent
   // planes contribute at most two points each. Keep indices into edge_points.
+  /// Indices of shared points on the minimum X face.
   notable_min_x_points: SmallVec<u8, 8>,
+  /// Indices of shared points on the maximum X face.
   notable_max_x_points: SmallVec<u8, 8>,
+  /// Indices of shared points on the minimum Y face.
   notable_min_y_points: SmallVec<u8, 8>,
+  /// Indices of shared points on the maximum Y face.
   notable_max_y_points: SmallVec<u8, 8>,
+  /// Indices of shared points on the minimum Z face.
   notable_min_z_points: SmallVec<u8, 8>,
+  /// Indices of shared points on the maximum Z face.
   notable_max_z_points: SmallVec<u8, 8>,
 }
 
 impl StandardXYZSolid {
-  /// Constructs the solid from lower and upper limits in X, Y, Z order.
+  /// Constructs the solid on `planet_model` from the coordinate intervals
+  /// `min_x..=max_x`, `min_y..=max_y` and `min_z..=max_z`.
   ///
   /// # Errors
   ///
@@ -146,7 +173,8 @@ impl StandardXYZSolid {
 
       // Each connected component needs a sample on the planet. Two components
       // can lie on opposite sides. Check all twelve pairs of adjacent planes
-      // since each can meet the surface at zero, one or two points.
+      // since each can meet the surface at zero, one or two points. This
+      // typically requires twelve square roots.
       let min_x_min_y = min_x_plane
         .find_intersections(
           planet_model,
@@ -280,6 +308,9 @@ impl StandardXYZSolid {
       let notable_min_z_points = notable([&min_x_min_z, &max_x_min_z, &min_y_min_z, &max_y_min_z]);
       let notable_max_z_points = notable([&min_x_max_z, &max_x_max_z, &min_y_max_z, &max_y_max_z]);
 
+      // eprintln!("X samples {notable_min_x_points:?} {notable_max_x_points:?}");
+      // eprintln!("Y samples {notable_min_y_points:?} {notable_max_y_points:?}");
+      // eprintln!("Z samples {notable_min_z_points:?} {notable_max_z_points:?}");
       // A face may cut the planet in an ellipse that meets no other plane.
       // Each such boundary needs its own sample in addition to the pairwise
       // intersections. Check all eight corners to identify faces with all
@@ -293,6 +324,10 @@ impl StandardXYZSolid {
       let max_x_max_y_min_z = planet_model.point_outside_xyz(max_x, max_y, min_z);
       let max_x_max_y_max_z = planet_model.point_outside_xyz(max_x, max_y, max_z);
 
+      // eprintln!("Outside at min X: {min_x_min_y_min_z} {min_x_min_y_max_z} \
+      //   {min_x_max_y_min_z} {min_x_max_y_max_z}");
+      // eprintln!("Outside at max X: {max_x_min_y_min_z} {max_x_min_y_max_z} \
+      //   {max_x_max_y_min_z} {max_x_max_y_max_z}");
       // A single face can meet the surface only within the planet's bounds
       // on that axis. The other two intervals must straddle the origin.
       let min_x_edges = if min_x - world_min_x >= -Vector::MINIMUM_RESOLUTION
@@ -306,6 +341,7 @@ impl StandardXYZSolid {
         && min_x_max_y_min_z
         && min_x_max_y_max_z
       {
+        // A perpendicular plane through the origin gives a sample, or None if they miss.
         // Sample the minX plane with the vertical plane containing the X axis.
         min_x_plane.get_sample_intersection_point(planet_model, &X_VERTICAL_PLANE)?
       } else {
@@ -386,6 +422,7 @@ impl StandardXYZSolid {
         && max_x_min_y_max_z
         && max_x_max_y_max_z
       {
+        // Any vertical orientation through the origin works for a horizontal face.
         // Sample the maxZ plane with the vertical plane containing the X axis.
         max_z_plane.get_sample_intersection_point(planet_model, &X_VERTICAL_PLANE)?
       } else {
@@ -398,6 +435,9 @@ impl StandardXYZSolid {
       let min_z_plane_intersects = !notable_min_z_points.is_empty() || min_z_edges.is_some();
       let max_z_plane_intersects = !notable_max_z_points.is_empty() || max_z_edges.is_some();
 
+      // eprintln!("X edges {min_x_edges:?} {max_x_edges:?}");
+      // eprintln!("Y edges {min_y_edges:?} {max_y_edges:?}");
+      // eprintln!("Z edges {min_z_edges:?} {max_z_edges:?}");
       // The complete set of samples need not be minimal. Preserve the order
       // of all pairwise intersections, followed by the single-plane samples.
       let mut edge_points = glue_together(intersections);
@@ -447,7 +487,7 @@ impl StandardXYZSolid {
     })
   }
 
-  /// Reads all six coordinate limits before constructing the solid.
+  /// Reads all six limits from `input` before constructing the solid on `planet_model`.
   pub fn read<R: Read + ?Sized>(planet_model: Arc<PlanetModel>, input: &mut R) -> Result<Self> {
     Self::new(
       planet_model,
@@ -518,16 +558,32 @@ impl GeoArea for StandardXYZSolid {
       }
       return Ok(OVERLAPS);
     };
+    // for point in self.get_edge_points() {
+    //   eprintln!("Edge point {point}, in shape? {}", path.is_within_vector(point)?);
+    // }
+    // for point in path.get_edge_points().iter() {
+    //   let values = [
+    //     planes.min_x_plane.evaluate(point), planes.max_x_plane.evaluate(point),
+    //     planes.min_y_plane.evaluate(point), planes.max_y_plane.evaluate(point),
+    //     planes.min_z_plane.evaluate(point), planes.max_z_plane.evaluate(point),
+    //   ];
+    //   eprintln!("Shape point {point}, in solid? {}, planes={values:?}",
+    //     self.is_within_vector(point)?);
+    // }
+    // eprintln!("{self} relationship with shape {:p}", path);
     let inside_rectangle = base_xyz_solid::is_shape_inside_area(self, path)?;
     if inside_rectangle == SOME_INSIDE {
+      // eprintln!("Some shape points inside the solid");
       return Ok(OVERLAPS);
     }
     // Check the reverse containment using the solid's own samples.
     let inside_shape = base_xyz_solid::is_area_inside_shape(self, path)?;
     if inside_shape == SOME_INSIDE {
+      // eprintln!("Some solid points inside the shape");
       return Ok(OVERLAPS);
     }
     if inside_rectangle == ALL_INSIDE && inside_shape == ALL_INSIDE {
+      // eprintln!("All samples inside each other");
       return Ok(OVERLAPS);
     }
     // Only gather references to a face's shared points when testing that face.
@@ -610,14 +666,18 @@ impl GeoArea for StandardXYZSolid {
           ],
         )?)
     {
+      // eprintln!("Edges intersect");
       return Ok(OVERLAPS);
     }
     if inside_rectangle == ALL_INSIDE {
+      // eprintln!("All shape samples inside the solid");
       return Ok(WITHIN);
     }
     if inside_shape == ALL_INSIDE {
+      // eprintln!("Shape contains all solid samples");
       return Ok(CONTAINS);
     }
+    // eprintln!("Disjoint");
     Ok(DISJOINT)
   }
 }

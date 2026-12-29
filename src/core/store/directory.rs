@@ -67,43 +67,31 @@ use std::collections::HashSet;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
-/// A [`Directory`] provides an abstraction layer for storing a list of files.
-/// A directory contains only files (no subfolder hierarchy).
+/// Stores files in a flat namespace with no subdirectory hierarchy.
 ///
-/// # Implementation Notes
-/// Implementing types must comply with the following:
-/// - A file in a directory can be created `create_output`, appended to, and
-///   then closed. A file open for writing may not be available for read access
-///   until the corresponding [`IndexOutput`] is closed.
-/// - Once a file is created, it must only be opened for input `open_input` or
-///   deleted `delete_file`. Calling `create_output` on an existing file must
-///   return an [`std::io::Error`] with [`std::io::ErrorKind::AlreadyExists`].
+/// Create a file with [`Self::create_output`], append data and close the
+/// [`IndexOutput`]. The file may remain unreadable until the output closes.
+/// Once written, it can be opened with [`Self::open_input`] or deleted with
+/// [`Self::delete_file`]. Creating an output for an existing file must fail.
+/// Call `close` to close the directory itself.
 ///
-/// # Note
-/// If your application requires external synchronization,
-/// you should **not** synchronize on the [`Directory`] implementation instance
-/// as this may cause deadlock.
-/// Instead, use your own synchronization primitives.
+/// To avoid deadlocks when coordinating directory operations, use a separate
+/// application lock.
 ///
 /// # See Also
 /// [`FSDirectory`]
 /// [`ByteBuffersDirectory`](crate::core::store::byte_buffers_directory::ByteBuffersDirectory)
-/// [`FilterDirectory`](crate::core::store::filter_directory::FilterDirectory)
 pub trait Directory: Display + CloseableRef + HasIdentity + Send + Sync {
   /// Returns the names of all files stored in this directory. The output must
   /// be sorted in UTF-8 order (using `str::cmp` for comparison).
   ///
   /// # Errors
-  /// Returns an `std::io::Error` in case of an I/O error.
+  /// Propagates I/O errors encountered while listing the directory.
   fn list_all(&self) -> Result<Vec<String>>;
   /// Removes an existing file in the directory.
   ///
   /// # Errors
-  /// This method must return an error if `name` points to a non-existing
-  /// file:
-  /// - [`std::io::ErrorKind::NotFound`] for non-existing files.
-  ///
-  /// Returns an `std::io::Error` in case of other I/O errors.
+  /// Returns an error if `name` does not exist or removal fails.
   ///
   /// # Arguments
   /// * `name` - The name of an existing file to be removed.
@@ -112,39 +100,26 @@ pub trait Directory: Display + CloseableRef + HasIdentity + Send + Sync {
   /// Returns the byte length of a file in the directory.
   ///
   /// # Errors
-  /// This method must return an error if `name` points to a non-existing
-  /// file:
-  /// - [`std::io::ErrorKind::NotFound`] for non-existing files.
-  ///
-  /// Returns an `std::io::Error` in case of other I/O errors.
+  /// Returns an error if `name` does not exist or its length cannot be read.
   ///
   /// # Arguments
   /// * `name` - The name of an existing file.
   fn file_length(&self, name: &str) -> Result<usize>;
   /// Creates a new, empty file in the directory and returns an [`IndexOutput`]
-  /// instance for appending data to this file.
+  /// for appending data to it.
   ///
   /// # Errors
-  /// This method must return an error if the file already exists:
-  /// - [`std::io::ErrorKind::AlreadyExists`] for existing files.
-  ///
-  /// Returns an `std::io::Error` in case of other I/O errors.
+  /// Fails if the file already exists or another I/O error occurs during creation.
   ///
   /// # Arguments
   /// * `name` - The name of the file to create.
   fn create_output(&self, name: &str, context: &IOContext) -> Result<Self::IndexOutput>;
 
-  /// Creates a new, empty, temporary file in the directory and returns an
-  /// [`IndexOutput`] instance for appending data to this file.
-  ///
-  /// The temporary file name (accessible via [`IndexOutput::get_name`]) will
-  /// start with `prefix`, end with `suffix`, and have a reserved file
-  /// extension `.tmp`.
-  ///
-  /// # Arguments
-  /// * `prefix` - The prefix for the temporary file name.
-  /// * `suffix` - The suffix for the temporary file name.
+  /// The output returned for new and temporary files.
   type IndexOutput: IndexOutput;
+  /// Creates an empty temporary file for appending data. Its name, available
+  /// from [`IndexOutput::get_name`], starts with `prefix`, incorporates
+  /// `suffix` and ends in the reserved extension `.tmp`.
   fn create_temp_output(
     &self,
     prefix: &str,
@@ -183,33 +158,18 @@ pub trait Directory: Display + CloseableRef + HasIdentity + Send + Sync {
   /// * `dest` - The new name for the file.
   fn rename(&self, source: &str, dest: &str) -> Result<()>;
 
-  /// Opens a stream for reading an existing file.
-  ///
-  /// # Errors
-  /// This method must return an error if `name` points to a non-existing
-  /// file:
-  /// - [`std::io::ErrorKind::NotFound`] for non-existing files.
-  ///
-  /// Returns an `std::io::Error` in case of other I/O errors.
-  ///
-  /// # Arguments
-  /// * `name` - The name of an existing file.
+  /// The input returned when opening an existing file.
   type IndexInput: IndexInput<IndexInput = Self::IndexInput, RandomAccessSlice: Send + Sync>
     + Send
     + Sync;
+  /// Opens `name` for reading using `context` to describe the expected access pattern.
+  /// Returns an error if the file does not exist or cannot be opened.
   fn open_input(&self, name: &str, context: &IOContext) -> Result<Self::IndexInput>;
 
   /// Opens a checksum-computing stream for reading an existing file.
   ///
   /// # Errors
-  /// This method must return an error if `name` points to a non-existing
-  /// file:
-  /// - [`std::io::ErrorKind::NotFound`] for non-existing files.
-  ///
-  /// Returns an `std::io::Error` in case of other I/O errors.
-  ///
-  /// # Arguments
-  /// * `name` - The name of an existing file.
+  /// Returns an error if `name` does not exist or cannot be opened.
   fn open_checksum_input(
     &self,
     name: &str,
@@ -223,10 +183,8 @@ pub trait Directory: Display + CloseableRef + HasIdentity + Send + Sync {
   /// Acquires and returns a [`Lock`] for a file with the given name.
   ///
   /// # Errors
-  /// - Returns a [`LockObtainFailedError`](crate::core::util::error::LockObtainFailedError) (optional specific error) if
-  ///   the lock could not be obtained because it is currently held elsewhere.
-  /// - Returns an `std::io::Error` if any I/O error occurs attempting to gain
-  ///   the lock.
+  /// May return `LockObtainFailed` if the lock is held elsewhere.
+  /// Propagates I/O errors encountered while acquiring it.
   ///
   /// # Arguments
   /// * `name` - The name of the lock file.
@@ -298,18 +256,16 @@ pub trait Directory: Display + CloseableRef + HasIdentity + Send + Sync {
   fn is_fs_directory(&self) -> bool {
     false
   }
+  /// Checks that this directory is open. Implementations that track closure
+  /// should return `AlreadyClosed` once closed. The default does nothing.
   fn ensure_open(&self) -> Result<()> {
     Ok(())
   }
 }
 
-/// Creates a file name for a temporary file. The name will start with `prefix`,
-/// end with `suffix`, and have a reserved file extension `.tmp`.
-///
-/// # See Also
-/// [`create_temp_output`](Directory)
+/// Builds a temporary name from `prefix`, `suffix` and a base-36 `counter`,
+/// followed by the reserved `.tmp` extension. See [`Directory::create_temp_output`].
 pub fn get_temp_file_name(prefix: &str, suffix: &str, counter: u64) -> String {
-  //base-36
   let counter_str = BigInt::from(counter).to_str_radix(36);
   format!("{prefix}_{suffix}_{counter_str}.tmp")
 }

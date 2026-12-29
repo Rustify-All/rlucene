@@ -40,31 +40,35 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 type CacheDirectory = ByteBuffersDirectory<SingleInstanceLockFactory>;
 
-/// Wraps a RAM-resident directory around any provided delegate directory, to
-/// be used during NRT search.
+/// Caches small index segments in RAM over a delegate directory for near-real-time
+/// search. Frequent reopens at a modest indexing rate can produce many tiny files.
+/// Keeping them and their small merges in memory avoids unnecessary disk I/O.
 ///
-/// This struct is likely only useful in a near-real-time context, where the
-/// indexing rate is lowish but the reopen rate is highish, resulting in many
-/// tiny files being written. This directory keeps such segments (as well as
-/// the segments produced by merging them, as long as they are small enough)
-/// in RAM.
-///
-/// This is safe to use: when an application calls [`TwoPhaseCommit::commit`](crate::core::index::two_phase_commit::TwoPhaseCommit::commit), all
-/// cached files will be flushed from the cache and synced.
+/// Committing the index flushes cached files to the delegate and synchronizes them.
 ///
 /// # Example
 ///
-/// ```ignore
-/// let fs_dir = NIOFSDirectory::new("/path/to/index")?;
-/// let cached_fs_dir = Arc::new(NRTCachingDirectory::new(fs_dir, 5.0, 60.0));
-/// let config = IndexWriterConfig::new(analyzer)?;
-/// let writer = IndexWriter::new(cached_fs_dir, config)?;
+/// ```no_run
+/// use rlucene::core::analysis::standard::standard_analyzer::StandardAnalyzer;
+/// use rlucene::core::index::{index_writer::IndexWriter, index_writer_config::IndexWriterConfig};
+/// use rlucene::core::store::{nio_fs_directory::NIOFSDirectory,
+///     nrt_caching_directory::NRTCachingDirectory};
+/// use rlucene::core::util::error::lucene_error::Result;
+/// use std::sync::Arc;
+///
+/// fn main() -> Result<()> {
+///     let fs_dir = NIOFSDirectory::new("/path/to/index")?;
+///     let cached_fs_dir = Arc::new(NRTCachingDirectory::new(fs_dir, 5.0, 60.0));
+///     let config = IndexWriterConfig::with_analyzer(StandardAnalyzer::new())?;
+///     let writer = IndexWriter::new(cached_fs_dir, config)?;
+///     writer.close()?;
+///     Ok(())
+/// }
 /// ```
 ///
-/// This caches all newly flushed segments and all merges whose expected
-/// segment size is at most `max_merge_size_mb`, unless the net cached bytes
-/// exceeds `max_cached_mb`. At that point, writes are not cached until the net
-/// cached bytes falls below the limit.
+/// This caches flushes and merges estimated at up to 5 MiB when the total
+/// including that estimate fits within 60 MiB. Larger writes go to the delegate.
+/// Caching resumes as space becomes available.
 ///
 /// This API is experimental.
 pub struct NRTCachingDirectory<D> {
@@ -82,16 +86,16 @@ pub struct NRTCachingDirectory<D> {
   max_cached_bytes: i64,
 
   delegate: D,
-  // Match Java's synchronized methods: delegates may reenter this directory.
+  // Delegates may reenter this directory, so calls need a reentrant lock.
   lock: ReentrantMutex<()>,
   hook: NRTCachingDirectoryHook,
   id: Identity,
 }
 
 impl<D> NRTCachingDirectory<D> {
-  /// We will cache a newly created output if 1) it is a flush or a merge and
-  /// the estimated size of the merged segment is at most `max_merge_size_mb`,
-  /// and 2) the total cached bytes is at most `max_cached_mb`.
+  /// Wraps `delegate` and caches a flush or merge when its estimated size is
+  /// at most `max_merge_size_mb` and the current cache size plus that estimate
+  /// is at most `max_cached_mb`. Both limits are in MiB.
   pub fn new(delegate: D, max_merge_size_mb: f64, max_cached_mb: f64) -> Self {
     Self::with_hook(
       delegate,
@@ -347,8 +351,7 @@ where
   ) -> Result<Self::IndexOutput> {
     let mut to_delete = HashSet::new();
 
-    // This is very ugly/messy/dangerous (in some disastrous case it may create
-    // too many temp files), but I don't know of a cleaner way.
+    // A long run of name collisions can leave many temporary files to clean up.
     let mut success = false;
 
     let (first, second) = if self.do_cache_write(prefix, context) {
@@ -413,12 +416,11 @@ where
   }
 }
 
-/// Close this directory, flushing any cached files to the delegate and then
-/// closing the delegate.
 impl<D> CloseableRef for NRTCachingDirectory<D>
 where
   D: Directory,
 {
+  /// Flushes cached files to the delegate, then closes the cache and the delegate.
   fn close(&self) -> Result<()> {
     // Technically IndexWriter should already have synced all files, but do this
     // defensively and for applications that create outputs directly.
@@ -473,6 +475,7 @@ impl NRTCachingDirectoryDefaults {
       return false;
     };
 
+    // println!("{:?} cache check for {_name}, estimated bytes={bytes}", std::thread::current().name());
     bytes <= directory.max_merge_size_bytes
       && bytes.wrapping_add(directory.cache_size.load(Ordering::SeqCst))
         <= directory.max_cached_bytes

@@ -238,6 +238,8 @@ fn test_value_clone() -> Result<()> {
     })
     .collect();
 
+  // The set query takes ownership of its input. Pass a clone and compare the caller's retained
+  // values with the original snapshot.
   let expected = values.clone();
   KeywordField::new_set_query("f", values.clone())?;
   assert_eq!(expected, values);

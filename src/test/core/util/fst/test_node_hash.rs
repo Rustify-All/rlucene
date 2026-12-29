@@ -28,6 +28,7 @@ struct TestNodeHash;
 #[test]
 fn test_copy_fallback_node_bytes() -> Result<()> {
   let mut random = random();
+  // Exercise byte copying directly on the two hash tables without building an FST.
   // Create primary and fallback hash tables
   let mut primary_hash_table: PagedGrowableHash<Arc<i64>> = PagedGrowableHash::new()?;
   let mut fallback_hash_table = PagedGrowableHash::new()?;

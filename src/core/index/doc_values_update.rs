@@ -26,9 +26,9 @@ pub struct DocValuesUpdate {
   pub(crate) doc_values_type: DocValuesType,
   pub term: Option<Arc<Term>>,
   pub field: String,
-  // used in BufferedDeletes to apply this update only to a slice of docs.
-  // It's initialized to BufferedUpdates.MAX_INT
-  // since it's safe and most often used this way we save object creations.
+  // Exclusive document ID limit for buffered updates. Using i32::MAX for
+  // the common unrestricted case lets prepare_for_apply reuse the update
+  // when the requested limit is unchanged.
   pub doc_id_upto: i32,
   pub has_value: bool,
   pub sub_update: DocValuesUpdateEnum,
@@ -152,6 +152,7 @@ impl DocValuesUpdateBase for BinaryDocValuesUpdate {
     DocValuesUpdateEnum::Binary(BinaryDocValuesUpdate::new(self.value.clone()))
   }
 }
+/// An in-place update to a numeric doc values field.
 #[derive(Clone)]
 pub struct NumericDocValuesUpdate {
   value: Option<i64>,

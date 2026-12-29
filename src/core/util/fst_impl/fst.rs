@@ -33,10 +33,23 @@ use std::fs::File;
 use std::path::Path;
 use std::rc::Rc;
 
+/// A finite-state transducer stored in a compact byte encoding similar to
+/// that of [Morfologik](https://github.com/morfologik/morfologik-stemming).
+/// See the module documentation for examples.
+///
+/// The format can represent a non-final dead end (`NON_FINAL_END_NODE`),
+/// but enumeration and lookup helpers assume that every path can reach a
+/// final state.
+///
+/// This API is experimental.
 pub struct FST<O, F>
 where
   O: Outputs,
 {
+  // TODO: For prefix tries, consider storing a suffix with no further branching as a
+  // single sequence of labels.
+  // The compiler writes nodes. Read-only traversal uses the reader type parameter to
+  // support different storage layouts.
   pub metadata: FSTMetadata<O>,
   pub outputs: O,
   /// Storage is prepared before the FST becomes readable. Each lookup owns its cursor.
@@ -62,7 +75,7 @@ impl<O, F> FST<O, F>
 where
   O: Outputs,
 {
-  /// Create the FST with a metadata object and a reader.
+  /// Creates the FST from its metadata and a reader.
   pub fn new(metadata: FSTMetadata<O>, fst_reader: F) -> Self {
     Self {
       outputs: metadata.outputs.clone(),
@@ -74,6 +87,8 @@ where
   /// Create an FST from metadata and reader. Returns `None` if the metadata
   /// is `None`.
   pub fn from_fst_reader(metadata: FSTMetadata<O>, fst_reader: F) -> Option<Self> {
+    // An FST that accepts no inputs yields no metadata during compilation. By this point
+    // the caller has already supplied metadata.
     Some(Self::new(metadata, fst_reader))
   }
 
@@ -142,6 +157,8 @@ where
     let input_type = self.metadata.input_type;
     let version = self.metadata.version;
 
+    // Widen one- and two-byte labels as unsigned values. Older two-byte labels use
+    // big-endian order.
     let v = match input_type {
       InputType::Byte1 => input.read_byte()? as i32,
       InputType::Byte2 => {
@@ -277,6 +294,8 @@ where
 
       // Linear scan through variable-length arcs
       while !arc.is_last() {
+        // Skip the label, optional outputs and any explicit target address to reach the next
+        // flags byte.
         self.read_label(input)?;
         if arc.flag(BIT_ARC_HAS_OUTPUT) {
           self.outputs.skip_output(input)?;
@@ -328,6 +347,8 @@ where
           arc.flags = BIT_LAST_ARC;
         } else {
           arc.flags = 0;
+          // After the synthetic end label, next_arc names the node whose first real arc
+          // follows.
           arc.next_arc = follow_target;
         }
         arc.output = follow.unwrap_or(arc).next_final_output();
@@ -343,12 +364,14 @@ where
       return Ok(None);
     }
 
+    // TODO: Consider caching selected transitions in a table, as in a compiled automaton.
     input.set_position(follow_target);
 
     let flags = input.read_byte()?;
     arc.node_flags = flags;
 
     if flags == ARCS_FOR_DIRECT_ADDRESSING {
+      // For direct addressing this count spans the label range, including holes.
       arc.num_arcs = input.read_vint()?;
       arc.bytes_per_arc = input.read_vint()?;
       self.read_presence_bytes(arc, input)?;
@@ -373,6 +396,7 @@ where
       let mut high = arc.num_arcs - 1;
       while low <= high {
         let mid = (low + high) >> 1;
+        // Skip the flags byte to compare just the label at the midpoint.
         input.set_position(arc.pos_arcs_start - (arc.bytes_per_arc * mid + 1) as i64);
         let mid_label = self.read_label(input)?;
         match mid_label.cmp(&label_to_match) {
@@ -398,6 +422,8 @@ where
       return self.read_next_real_arc(arc, input).map(Some);
     }
 
+    // Variable-width arcs have no index. Scan labels in order until the target is found or
+    // passed.
     self.read_first_arc_info(follow_target, arc, input)?;
     input.set_position(arc.next_arc);
     loop {
@@ -465,6 +491,7 @@ where
       if follow_target <= 0 {
         arc.flags |= BIT_LAST_ARC;
       } else {
+        // Resume at the target node itself after returning the synthetic final arc.
         arc.next_arc = follow_target;
       }
 
@@ -612,10 +639,9 @@ where
           return Ok(arc.first_label() + arc.arc_idx() + 1);
         },
         _ => {
-          // Variable length arcs - linear search.
+          // A variable-width arc records the position of its successor.
           debug_assert_eq!(arc.bytes_per_arc(), 0);
-          // Arcs have variable length.
-          // Position to next arc, -1 to skip flags.
+          // Skip the successor's flags to read just its label.
           input.set_position(arc.next_arc() - 1);
         },
       }
@@ -753,6 +779,8 @@ where
   where
     T: BytesReader,
   {
+    // This also decodes the first arc after the node header, so the previous flags cannot be
+    // used to assert that another arc exists.
     match arc.node_flags {
       ARCS_FOR_BINARY_SEARCH | ARCS_FOR_CONTINUOUS => {
         debug_assert!(arc.bytes_per_arc > 0);
@@ -824,10 +852,14 @@ where
       };
       arc.next_arc = reader.get_position();
     } else if arc.flag(BIT_TARGET_NEXT) {
+      // Remember the next list entry before locating the implicit target. Variable-width
+      // lists require scanning the remaining arcs. A fixed-width node can skip their
+      // encoded size.
       arc.next_arc = reader.get_position();
 
       if !arc.flag(BIT_LAST_ARC) {
         if arc.bytes_per_arc() == 0 {
+          // TODO: Defer this scan when the caller only needs the labels.
           self.seek_to_next_node(reader)?;
         } else {
           let num_arcs = if arc.node_flags == ARCS_FOR_DIRECT_ADDRESSING {
@@ -938,17 +970,15 @@ pub struct Arc<T> {
   next_arc: i64,
   node_flags: u8,
 
-  // *** Fields for arcs belonging to a node with fixed length arcs.
-  // So only valid when bytes_per_arc != 0.
-  // node_flags == ARCS_FOR_BINARY_SEARCH || node_flags ==
-  // ARCS_FOR_DIRECT_ADDRESSING.
+  // When bytes_per_arc is nonzero, these fields describe a fixed-width node using binary search,
+  // direct addressing or continuous labels.
   bytes_per_arc: i32,
   pos_arcs_start: i64,
   arc_idx: i32,
   num_arcs: i32,
 
-  // *** Fields for a direct addressing node. node_flags ==
-  // ARCS_FOR_DIRECT_ADDRESSING.
+  // Direct addressing uses a presence table and a cached presence index. Continuous nodes also use
+  // first_label, but every label in their range is present.
   /// Start position in the [`BytesReader`] of the presence bits for a direct
   /// addressing node, aka the bit-table
   bit_table_start: i64,
@@ -1129,6 +1159,8 @@ impl<T: Display> Display for Arc<T> {
     Ok(())
   }
 }
+/// Reads the presence bit table of a direct-addressing node. Only use with
+/// arcs whose node flags indicate `ARCS_FOR_DIRECT_ADDRESSING`.
 pub(crate) struct BitTable;
 impl BitTable {
   /// See [`BitTableUtil::is_bit_set`].
@@ -1270,6 +1302,9 @@ impl<O: Outputs> FSTMetadata<O> {
     CodecUtil::write_header(meta_out, FILE_FORMAT_NAME, VERSION_CURRENT)?;
 
     if let Some(ref empty_output) = self.empty_output {
+      // The empty input has no incoming arc on which to store its final output, so the
+      // header carries it separately.
+      // TODO: Consider encoding this output on an incoming arc to the root.
       // Accepts empty string
       meta_out.write_byte(1)?;
 
@@ -1307,6 +1342,7 @@ impl<O: Outputs> FSTMetadata<O> {
 /// Specifies the allowed range of each `i32` input label for this FST.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum InputType {
+  // TODO: Consider a four-bit format for labels from 0 through 15.
   #[default]
   Byte1,
   Byte2,
@@ -1420,6 +1456,7 @@ pub(crate) const BIT_FINAL_ARC: u8 = 1 << 0;
 pub(crate) const BIT_LAST_ARC: u8 = 1 << 1;
 pub(crate) const BIT_TARGET_NEXT: u8 = 1 << 2;
 
+// TODO: An implicit stop-node encoding could free this flag bit.
 pub(crate) const BIT_STOP_NODE: u8 = 1 << 3;
 
 /// This flag is set if the arc has an output.
@@ -1428,6 +1465,7 @@ pub(crate) const BIT_ARC_HAS_FINAL_OUTPUT: u8 = 1 << 5;
 
 /// Value of the arc flags to declare a node with fixed length (sparse) arcs
 /// designed for binary search.
+// An isolated final-output flag is invalid on an arc, so it can mark a binary-search node.
 pub const ARCS_FOR_BINARY_SEARCH: u8 = BIT_ARC_HAS_FINAL_OUTPUT;
 
 /// Value of the arc flags to declare a node with fixed length dense arcs
@@ -1453,6 +1491,7 @@ const VERSION_LITTLE_ENDIAN: i32 = 8;
 /// Version that started storing continuous arcs.
 pub const VERSION_CONTINUOUS_ARCS: i32 = 9;
 
+// Bump the format version when changing the serialized layout.
 /// Current format version.
 pub const VERSION_CURRENT: i32 = VERSION_CONTINUOUS_ARCS;
 
@@ -1508,8 +1547,8 @@ where
   let mut empty_output: Option<Option<O::V>> = None;
 
   if meta_in.read_byte()? == 1 {
-    // Accepts empty string
-    // 1 KB blocks:
+    // The FST accepts the empty string. Use 1 KiB blocks for the temporary writer when the encoded
+    // output cannot be read directly into its final buffer.
     let mut empty_bytes = get_on_heap_reader_writer(10)?;
     let num_bytes = meta_in.read_vint()?;
     if num_bytes <= 0 || num_bytes > crate::core::store::data_output::COPY_BUFFER_SIZE as i32 {
@@ -1529,8 +1568,7 @@ where
     empty_bytes.freeze()?;
     // De-serialize empty-string output:
     let mut reader = empty_bytes.get_reverse_bytes_reader()?;
-    // NoOutputs uses 0 bytes when writing its output,
-    // so we have to check here else BytesStore gets angry:
+    // NoOutputs writes zero bytes. Only seek to the last byte when there is one.
     if num_bytes > 0 {
       reader.set_position((num_bytes - 1) as i64);
     }

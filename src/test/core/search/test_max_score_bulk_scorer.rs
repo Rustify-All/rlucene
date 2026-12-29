@@ -71,6 +71,8 @@ where
 
   let writer = IndexWriter::new(dir, iwc)?;
 
+  // Each array entry starts a new inner window. The numbered entries correspond to document IDs
+  // that are multiples of INNER_WINDOW_SIZE.
   let docs: [&[&str]; 6] = [
     &["A", "B"],      // 0
     &["A"],           // 1
@@ -96,6 +98,7 @@ where
   Ok(())
 }
 
+// These basic disjunction cases overlap the WAND scorer tests.
 #[test]
 fn test_basics_with_two_disjunction_clauses() -> Result<()> {
   let mut random = random();
@@ -438,6 +441,8 @@ fn test_deletes() -> Result<()> {
 
   let live_docs = BitsImpl::new();
 
+  // These thresholds respectively leave three, two and one essential clauses, then make two
+  // clauses required.
   for &min_competitive_score in &[0.0f32, 1.0, 1.2, 2.0] {
     let context = &searcher.get_leaf_contexts()?[0];
     let mut bulk_scorer = weight
@@ -456,6 +461,7 @@ fn test_deletes() -> Result<()> {
 #[test]
 fn test_partition() -> Result<()> {
   let mut random = random();
+  // Simulate collecting "the quick fox" as the minimum competitive score rises.
   let mut the = FakeScorer::new("the");
   the.cost = 9000;
   the.max_score = 0.1;
@@ -479,14 +485,16 @@ fn test_partition() -> Result<()> {
   scorer.all_scorers_idx.shuffle(&mut random);
   scorer.update_max_window_scores(4, 100)?;
   assert!(scorer.partition_scorers()?);
+  // Initially every clause is essential and none is required.
   assert_eq!(0, scorer.first_essential_scorer);
   assert_eq!(3, scorer.first_required_scorer);
 
-  // less than the minimum score of every clause
+  // Below every individual maximum score.
   scorer.scorable.min_competitive_score = 0.09;
   scorer.all_scorers_idx.shuffle(&mut random);
   scorer.update_max_window_scores(4, 100)?;
   assert!(scorer.partition_scorers()?);
+  // Each term can still meet the threshold alone, so all remain essential.
   assert_eq!(0, scorer.first_essential_scorer);
   assert_eq!(3, scorer.first_required_scorer);
 
@@ -495,14 +503,16 @@ fn test_partition() -> Result<()> {
   scorer.all_scorers_idx.shuffle(&mut random);
   scorer.update_max_window_scores(4, 100)?;
   assert!(scorer.partition_scorers()?);
+  // Equality keeps even the weakest term essential. No clause is required yet.
   assert_eq!(0, scorer.first_essential_scorer);
   assert_eq!(3, scorer.first_required_scorer);
 
-  // gt than the minimum score of `the`
+  // Greater than the maximum score of "the".
   scorer.scorable.min_competitive_score = 0.11;
   scorer.all_scorers_idx.shuffle(&mut random);
   scorer.update_max_window_scores(4, 100)?;
   assert!(scorer.partition_scorers()?);
+  // Only "the" becomes nonessential, and no term is required.
   assert_eq!(1, scorer.first_essential_scorer);
   assert_eq!(3, scorer.first_required_scorer);
   assert_eq!(0, scorer.all_scorers_idx[0]); // the
@@ -512,6 +522,7 @@ fn test_partition() -> Result<()> {
   scorer.all_scorers_idx.shuffle(&mut random);
   scorer.update_max_window_scores(4, 100)?;
   assert!(scorer.partition_scorers()?);
+  // The two weaker terms together can still reach the threshold, so "fox" is optional.
   assert_eq!(1, scorer.first_essential_scorer);
   assert_eq!(3, scorer.first_required_scorer);
   assert_eq!(0, scorer.all_scorers_idx[0]); // the
@@ -521,6 +532,7 @@ fn test_partition() -> Result<()> {
   scorer.all_scorers_idx.shuffle(&mut random);
   scorer.update_max_window_scores(4, 100)?;
   assert!(scorer.partition_scorers()?);
+  // "the" and "quick" are nonessential. Only "fox" is essential and it must match.
   assert_eq!(2, scorer.first_essential_scorer);
   assert_eq!(2, scorer.first_required_scorer);
   assert_eq!(0, scorer.all_scorers_idx[0]); // the
@@ -532,6 +544,7 @@ fn test_partition() -> Result<()> {
   scorer.all_scorers_idx.shuffle(&mut random);
   scorer.update_max_window_scores(4, 100)?;
   assert!(scorer.partition_scorers()?);
+  // "the" and "fox" can still reach the threshold without "quick", leaving only "fox" required.
   assert_eq!(2, scorer.first_essential_scorer);
   assert_eq!(2, scorer.first_required_scorer);
   assert_eq!(0, scorer.all_scorers_idx[0]);
@@ -543,6 +556,7 @@ fn test_partition() -> Result<()> {
   scorer.all_scorers_idx.shuffle(&mut random);
   scorer.update_max_window_scores(4, 100)?;
   assert!(scorer.partition_scorers()?);
+  // "fox" still leads alone, but both "quick" and "fox" must now match.
   assert_eq!(2, scorer.first_essential_scorer);
   assert_eq!(1, scorer.first_required_scorer);
   assert_eq!(0, scorer.all_scorers_idx[0]);
@@ -554,6 +568,7 @@ fn test_partition() -> Result<()> {
   scorer.all_scorers_idx.shuffle(&mut random);
   scorer.update_max_window_scores(4, 100)?;
   assert!(scorer.partition_scorers()?);
+  // "quick" and "fox" together suffice, so "the" remains optional.
   assert_eq!(2, scorer.first_essential_scorer);
   assert_eq!(1, scorer.first_required_scorer);
   assert_eq!(0, scorer.all_scorers_idx[0]);
@@ -565,6 +580,7 @@ fn test_partition() -> Result<()> {
   scorer.all_scorers_idx.shuffle(&mut random);
   scorer.update_max_window_scores(4, 100)?;
   assert!(scorer.partition_scorers()?);
+  // Only "fox" is essential, yet all three terms must match.
   assert_eq!(2, scorer.first_essential_scorer);
   assert_eq!(0, scorer.first_required_scorer);
   assert_eq!(0, scorer.all_scorers_idx[0]);
@@ -576,6 +592,7 @@ fn test_partition() -> Result<()> {
   scorer.all_scorers_idx.shuffle(&mut random);
   scorer.update_max_window_scores(4, 100)?;
   assert!(scorer.partition_scorers()?);
+  // All three are still required and their combined bound is just competitive enough.
   assert_eq!(2, scorer.first_essential_scorer);
   assert_eq!(0, scorer.first_required_scorer);
   assert_eq!(0, scorer.all_scorers_idx[0]);
@@ -585,6 +602,7 @@ fn test_partition() -> Result<()> {
   // greater than the sum of the max scores of all terms
   scorer.scorable.min_competitive_score = 2.21;
   scorer.update_max_window_scores(4, 100)?;
+  // Even the combined maximum falls short, so skip the entire window.
   assert!(!scorer.partition_scorers()?);
 
   Ok(())
@@ -607,6 +625,7 @@ impl Display for FakeScorer {
 impl FakeScorer {
   fn new(to_string: &'static str) -> Self {
     let cost = 10;
+    // Use an all-docs iterator to expose the chosen initial iteration cost.
     let disi = AllDISI::new(cost);
     Self {
       to_string,
@@ -943,6 +962,7 @@ impl LeafCollector for LeafCollectorImpl4 {
       1 => {
         assert_eq!(4096, doc);
         assert_eq!(2.0, scorer.score()?);
+        // Simulate top-two collection. Later hits must beat the weaker of the two scores.
         scorer.set_min_competitive_score(2.0f32.next_up())?;
       },
       2 => {
@@ -1055,6 +1075,7 @@ impl LeafCollector for LeafCollectorImpl6 {
       1 => {
         assert_eq!(4096, doc);
         assert_eq!(2.0, scorer.score()?);
+        // The top two are now full. Raise the threshold just above the lower score.
         scorer.set_min_competitive_score(2.0f32.next_up())?;
       },
       2 => {

@@ -36,6 +36,7 @@ impl SpoonFeedMaxCharsReaderWrapper {
 }
 
 impl Reader for SpoonFeedMaxCharsReaderWrapper {
+  /// Reads up to the configured number of characters when available.
   fn read_range(&mut self, buf: &mut [char], off: usize, len: usize) -> Result<i32> {
     self.input.read_range(buf, off, self.max_chars.min(len))
   }

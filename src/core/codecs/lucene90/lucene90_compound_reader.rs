@@ -60,6 +60,7 @@ impl<I> Lucene90CompoundReader<I>
 where
   I: IndexInput,
 {
+  /// Opens a read-only directory over the compound file and its entries for `si`.
   pub fn new<D>(directory: &D, si: &SegmentInfo<D>) -> Result<Self>
   where
     D: Directory<IndexInput = I>,
@@ -87,6 +88,8 @@ where
       },
     )?;
 
+    // Because there can be padding between files, the largest end offset gives the start of the
+    // footer.
     let expected_length = entries
       .values()
       .map(|e| e.offset + e.length)
@@ -215,11 +218,14 @@ where
 {
   /// Returns an array of strings, one for each file in the directory.
   fn list_all(&self) -> Result<Vec<String>> {
+    // TODO: Consider storing complete file names when reading the entries to avoid rebuilding
+    // them on every listing.
     Ok(
       self
         .entries
         .keys()
         .map(|entry| {
+          // Entry keys omit the segment name. Restore it for the directory listing.
           let mut name = String::with_capacity(self.segment_name.len() + entry.len());
           name.push_str(&self.segment_name);
           name.push_str(entry);
@@ -229,6 +235,7 @@ where
     )
   }
 
+  /// Deleting an entry in a read-only compound file is unsupported.
   fn delete_file(&self, _name: &str) -> Result<()> {
     Err(LuceneError::unsupported_operation("delete_file"))
   }
@@ -243,11 +250,13 @@ where
     Ok(entry.length)
   }
 
+  /// Creating an output in a compound reader is unsupported.
   fn create_output(&self, _name: &str, _context: &IOContext) -> Result<Self::IndexOutput> {
     Err(LuceneError::unsupported_operation("create_output"))
   }
 
   type IndexOutput = DummyIndexOutput;
+  /// A compound reader cannot create temporary files.
   fn create_temp_output(
     &self,
     _prefix: &str,
@@ -257,14 +266,17 @@ where
     Err(LuceneError::unsupported_operation("create_temp_output"))
   }
 
+  /// A compound reader has no writable files to synchronize.
   fn sync(&self, _names: &[String]) -> Result<()> {
     Err(LuceneError::unsupported_operation("sync"))
   }
 
+  /// There is no pending metadata in a read-only compound file.
   fn sync_metadata(&self) -> Result<()> {
     Ok(())
   }
 
+  /// Renaming an entry in a read-only compound file is unsupported.
   fn rename(&self, _source: &str, _dest: &str) -> Result<()> {
     Err(LuceneError::unsupported_operation("rename"))
   }
@@ -301,10 +313,12 @@ where
 
   type Lock = DummyLock;
 
+  /// A compound reader cannot acquire file locks.
   fn obtain_lock(&self, _name: &str) -> Result<Self::Lock> {
     Err(LuceneError::unsupported_operation("obtain_lock"))
   }
 
+  /// Returns an empty set because the directory cannot delete files.
   fn get_pending_deletions(&self) -> Result<HashSet<String>> {
     Ok(HashSet::new())
   }

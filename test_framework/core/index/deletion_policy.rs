@@ -104,6 +104,7 @@ where
   }
 }
 
+/// Useful when appending to a large index known to have no active readers.
 #[derive(Clone)]
 pub struct KeepNoneOnInitDeletionPolicy {
   num_on_init: Arc<AtomicUsize>,
@@ -140,6 +141,7 @@ where
   fn on_init(&self, commits: &[IC]) -> Result<()> {
     verify_commit_order(commits);
     self.num_on_init.fetch_add(1, Ordering::SeqCst);
+    // Discard all existing commits when the writer opens.
     for commit in commits {
       commit.delete()?;
       assert!(commit.is_deleted());
@@ -150,6 +152,7 @@ where
   fn on_commit(&self, commits: &[IC]) -> Result<()> {
     verify_commit_order(commits);
     let size = commits.len();
+    // Keep only the newest commit.
     for commit in commits.iter().take(size.saturating_sub(1)) {
       commit.delete()?;
     }
@@ -194,6 +197,7 @@ impl KeepLastNDeletionPolicy {
   where
     IC: IndexCommit,
   {
+    // Reject duplicate notifications for the same commit point.
     if is_commit {
       let file_name = commits.last().unwrap().get_segments_file_name().to_string();
       let mut seen = self.seen.lock().unwrap();
@@ -228,6 +232,7 @@ where
   fn on_init(&self, commits: &[IC]) -> Result<()> {
     verify_commit_order(commits);
     self.num_on_init.fetch_add(1, Ordering::SeqCst);
+    // Enforce the retention limit at startup without counting a new commit.
     self.do_deletes(commits, false)
   }
 
@@ -291,11 +296,13 @@ where
     self.on_commit(commits)
   }
 
+  // Measure a commit's age relative to the latest commit.
   fn on_commit(&self, commits: &[IC]) -> Result<()> {
     verify_commit_order(commits);
 
     let last_commit = commits.last().unwrap();
 
+    // Expire commits older than the retention window.
     let expire_time = get_commit_time(last_commit)? as f64 / 1000.0 - self.expiration_time_seconds;
 
     for commit in commits {
@@ -309,6 +316,7 @@ where
   }
 }
 
+// Discard commits later than the selected rollback point.
 #[derive(Clone)]
 pub struct RollbackDeletionPolicy {
   rollback_point: i32,
@@ -334,6 +342,8 @@ where
     for commit in commits {
       let user_data = commit.get_user_data();
       if !user_data.is_empty() {
+        // A label such as "Records 1-30" ends in the last record ID. Discard the commit if that ID
+        // is beyond the rollback point.
         let index = user_data.get("index").unwrap();
         let last = index.rsplit('-').next().unwrap().parse::<i32>()?;
         if last > self.rollback_point {
@@ -371,6 +381,7 @@ where
   }
 }
 
+// Keep every commit while building the rollback fixture.
 #[derive(Clone)]
 pub struct KeepAllTransactionDeletionPolicy;
 

@@ -28,6 +28,7 @@ pub struct BufferedChecksum<T> {
 impl<T: Checksum> BufferedChecksum<T> {
   /// Default buffer size: 1024
   pub const DEFAULT_BUFFER_SIZE: usize = 1024;
+  /// Wraps `checksum` with a buffer of [`Self::DEFAULT_BUFFER_SIZE`] bytes.
   pub fn new(checksum: T) -> Self {
     Self::with_buffer_size(checksum, Self::DEFAULT_BUFFER_SIZE)
   }

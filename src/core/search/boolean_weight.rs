@@ -36,6 +36,7 @@ use crate::core::search::weight::Weight;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::collections::HashMap;
 
+/// Scores and explains a [`BooleanQuery`] using a weight for each clause.
 pub struct BooleanWeight<
   IRC: IndexReaderContext + 'static,
   SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,
@@ -116,8 +117,8 @@ where
       let count = weighted_clause.weight.count(context, searcher)?;
 
       if count == -1 {
-        // If one clause has a number of matches that is unknown, let's be more aggressive to
-        // check whether remain clauses could match all docs.
+        // Keep looking after an unknown count. A later clause matching all documents
+        // would still determine the count of the disjunction.
         unknown_count = true;
         continue;
       } else if count == num_docs {
@@ -339,6 +340,7 @@ where
       }
     }
     // scorer simplifications:
+    // If every remaining optional clause must match, treat each one as required.
     if (should.len() as i32) == min_should_match {
       if must.is_empty() {
         must = std::mem::take(&mut should);
@@ -348,12 +350,15 @@ where
       min_should_match = 0;
     }
 
+    // A match needs a positive clause and enough optional scorers to meet the minimum.
     if (filter.is_empty() && must.is_empty() && should.is_empty())
       || (should.len() as i32) < min_should_match
     {
       return Ok(None);
     }
 
+    // With required clauses and no scoring, optional clauses cannot affect the result unless a
+    // minimum number must match.
     if !self.score_mode.needs_scores() && min_should_match == 0 && (must.len() + filter.len()) > 0 {
       should.clear();
     }

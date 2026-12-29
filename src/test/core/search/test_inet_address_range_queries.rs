@@ -33,6 +33,7 @@ struct TestInetAddressRangeQueries;
 const FIELD_NAME: &str = "ipRangeField";
 
 impl TestInetAddressRangeQueries {
+  /// Generates a random IPv4 or IPv6 address, including boundary cases.
   fn next_inet_address<R>(&self, random: &mut R) -> IpAddr
   where
     R: Rng + ?Sized,
@@ -63,22 +64,27 @@ impl BaseRangeFieldQueryTestCase for TestInetAddressRangeQueries {
   type Range = IpRange;
   type RangeField = InetAddressRange;
 
+  /// Builds a field from a generated IP address range.
   fn new_range_field(&self, r: &Self::Range) -> Result<Self::RangeField> {
     InetAddressRange::new(FIELD_NAME, r.min_address, r.max_address)
   }
 
+  /// Searches for indexed ranges that intersect the generated range.
   fn new_intersects_query(&self, r: &Self::Range) -> Result<Query> {
     Ok(InetAddressRange::new_intersects_query(FIELD_NAME, r.min_address, r.max_address)?.into())
   }
 
+  /// Searches for indexed ranges containing the generated range.
   fn new_contains_query(&self, r: &Self::Range) -> Result<Query> {
     Ok(InetAddressRange::new_contains_query(FIELD_NAME, r.min_address, r.max_address)?.into())
   }
 
+  /// Searches for indexed ranges within the generated range.
   fn new_within_query(&self, r: &Self::Range) -> Result<Query> {
     Ok(InetAddressRange::new_within_query(FIELD_NAME, r.min_address, r.max_address)?.into())
   }
 
+  /// Searches for indexed ranges crossing the generated range.
   fn new_crosses_query(&self, r: &Self::Range) -> Result<Query> {
     Ok(InetAddressRange::new_crosses_query(FIELD_NAME, r.min_address, r.max_address)?.into())
   }
@@ -109,6 +115,7 @@ where
 }
 
 #[derive(Clone)]
+/// Stores an IP address range for independent verification of query results.
 pub(crate) struct IpRange {
   pub(crate) base: RangeBase,
   pub(crate) min_address: IpAddr,

@@ -69,6 +69,7 @@ use crate::test_framework::core::codecs::asserting_codec::{
   AssertingCodecPostingsFormat,
 };
 
+/// General utilities for Lucene unit tests.
 pub struct TestUtil;
 
 /// The concrete codec returned by [`TestUtil::get_default_codec`].
@@ -158,6 +159,8 @@ impl TestUtil {
   where
     T: Into<AssertingCodecPostingsFormat>,
   {
+    // TODO: Have forced postings, doc values and vector formats report their names and
+    // parameters to the info stream during flushes and merges.
     AssertingCodec::with_postings_format(format)
   }
 
@@ -262,6 +265,8 @@ impl TestUtil {
     if range <= BigInt::from(i32::MAX) {
       start + random.random_range(0..range.to_i32().unwrap()) as i64
     } else {
+      // Scaling a random f64 may bias very wide ranges, which is acceptable for these
+      // tests.
       let augend = BigInt::from_f64(range.to_f64().unwrap() * random.random::<f64>()).unwrap();
       let result = BigInt::from(start) + augend;
       let result = result.to_i64().unwrap();
@@ -295,6 +300,7 @@ impl TestUtil {
     R: Rng + ?Sized,
   {
     let end = random.random_range(min_length..=max_length);
+    // Allow the empty string when the requested range includes zero.
     if end == 0 {
       return String::new();
     }
@@ -360,6 +366,7 @@ impl TestUtil {
     drop(merge_policy);
     let merge_scheduler = w.get_config()?.get_merge_scheduler();
     if let MergeSchedulerEnum::Concurrent(cms) = merge_scheduler {
+      // TODO: Revisit whether allowing two merge threads best limits the number of open files.
       cms.set_max_merges_and_threads(3, 2)?;
     }
     Ok(())
@@ -465,6 +472,10 @@ impl TestUtil {
     };
     let output = output.unwrap_or(&mut default_output);
 
+    // Some tests, especially those injecting failures, need to inspect an index while the
+    // writer remains open. Bypass the directory lock here.
+    // TODO: Use the directory lock by default and give tests that need an open writer a
+    // separate entry point.
     let mut checker = CheckIndex::with_lock(dir, NoLock);
     checker.set_level(level)?;
     checker.set_fail_fast(fail_fast);
@@ -537,7 +548,7 @@ impl TestUtil {
       println!("{}", String::from_utf8_lossy(&output));
     }
 
-    // FieldInfos should be cached at the reader and always return the same instance
+    // The reader should cache FieldInfos and return the same Arc allocation.
     if !Arc::ptr_eq(&reader.get_field_infos()?, &reader.get_field_infos()?) {
       return Err(LuceneError::illegal_state(format!(
         "getFieldInfos() returned different instances for reader: {reader}"
@@ -619,6 +630,7 @@ impl TestUtil {
     R: Rng + ?Sized,
   {
     use std::fmt::Write;
+    // Zero elements is a valid empty input.
     let end = random.random_range(0..=num_elements);
     if end == 0 {
       return String::new();
@@ -739,6 +751,7 @@ impl TestUtil {
     }
     sb
   }
+  /// Copies the source directory into a directory backed by memory.
   pub fn ram_copy_of<R, D>(
     _random: &mut R,
     dir: &D,
@@ -760,6 +773,7 @@ impl TestUtil {
     }
     Ok(ram)
   }
+  /// Randomly uppercases, lowercases or preserves each code point in the string.
   pub fn randomly_recase_codepoints<R>(random: &mut R, s: &str) -> String
   where
     R: Rng + ?Sized,
@@ -827,6 +841,7 @@ impl TestUtil {
   where
     R: Rng + ?Sized,
   {
+    // Include zero-length strings as well as the maximum length.
     let end = random.random_range(0..=max_length);
     if end == 0 {
       return "".to_string();
@@ -836,6 +851,8 @@ impl TestUtil {
     Self::random_fixed_length_unicode_string(random, buffer, 0, end);
     String::from_utf16_lossy(buffer)
   }
+  /// Fills `length` UTF-16 code units starting at `offset` with a valid random
+  /// Unicode sequence.
   pub fn random_fixed_length_unicode_string<R>(
     random: &mut R,
     chars: &mut [u16],
@@ -850,6 +867,7 @@ impl TestUtil {
     while i < end {
       let t = random.random_range(0..5);
       if t == 0 && i < length - 1 {
+        // Use two adjacent UTF-16 slots for a high surrogate followed by a low surrogate.
         chars[i] = random.random_range(0xd800..=0xdbff);
         chars[i + 1] = random.random_range(0xdc00..=0xdfff);
         i += 2;
@@ -900,6 +918,8 @@ impl TestUtil {
         result.push(char::from_u32(random.random_range(0xe000..=0xffff)).unwrap());
         bytes -= 3;
       } else if t == 4 {
+        // Combine a high and low surrogate into one supplementary scalar, which consumes
+        // four UTF-8 bytes.
         let high = random.random_range(0xd800..=0xdbff);
         let low = random.random_range(0xdc00..=0xdfff);
         let codepoint = 0x10000 + ((high - 0xd800) << 10) + (low - 0xdc00);
@@ -920,6 +940,8 @@ impl TestUtil {
   {
     Self::random_regexpish_string_with_len(random, 20)
   }
+  /// Upper bound in the finite repetitions that replace `+` and `*` in
+  /// `random_regexpish_string_with_len`.
   const MAX_RECURSION_BOUND: usize = 5;
 
   /// Returns a string that's "regexpish" — it contains many characters
@@ -1041,11 +1063,13 @@ impl TestUtil {
         match evilness {
           0..=9 => sb.push_str(&Self::random_simple_string_with_len(random, word_len)),
           10..=14 => {
+            // This branch supplies the whole requested word in one call.
             assert!(sb.is_empty());
             sb.push_str(&Self::random_realistic_unicode_string_range(
               random, word_len, word_len,
             ));
           },
+          // HTML-like fragments introduce plenty of punctuation.
           16 => sb.push_str(&Self::random_htmlish_string(random, word_len)),
           17 => sb.push_str(&Self::random_regexpish_string_with_len(random, word_len)),
           _ => sb.push_str(&Self::random_unicode_string_with_len(random, word_len)),
@@ -1069,6 +1093,7 @@ impl TestUtil {
       s = s.chars().take(word_len - 1).collect();
     }
 
+    // Occasionally vary the case of individual code points.
     if random.random_range(0..17) == 0 {
       Self::randomly_recase_codepoints(random, &s)
     } else {
@@ -1110,6 +1135,8 @@ impl TestUtil {
     TE: TermsEnum,
     R: Rng + ?Sized,
   {
+    // Sometimes request extra postings features to test richer enumerators. TODO: Consider
+    // choosing only between the requested flags and ALL.
     if random.random_bool(0.5) {
       if random.random_bool(0.5) {
         let pos_flags = match random.random_range(0..4) {
@@ -1127,6 +1154,7 @@ impl TestUtil {
     terms_enum.postings_with_flags(reuse, flags)
   }
 }
+/// Operators used to generate random regular-expression-like strings.
 static OPS: LazyLock<[Cow<'static, str>; 10]> = LazyLock::new(|| {
   [
     Cow::Borrowed("."),

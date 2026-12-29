@@ -105,8 +105,7 @@ fn test_full_merge_add_docs() -> Result<()> {
   let mut random = random();
   let target = new_directory_shared(&mut random)?;
   let writer = create_writer(&mut random, target.clone())?;
-  // with maxBufferedDocs=2, this results in two segments, so that forceMerge
-  // actually does something.
+  // Flush every two documents so the four documents give force_merge two segments to combine.
   for _ in 0..4 {
     writer.add_document(create_doc()?)?;
   }

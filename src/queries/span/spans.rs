@@ -20,56 +20,46 @@ use crate::core::search::two_phase_iterator::TwoPhaseIterator;
 use crate::core::util::error::lucene_error::Result;
 use crate::queries::span::span_collector::SpanCollector;
 
-/// Iterates through combinations of start/end positions per-doc.
-/// Each start/end position represents a range of term positions within
-/// the current document. These are enumerated in order, by increasing
-/// document number, within that by increasing start position and finally
-/// by increasing end position.
+/// Iterates over ranges of term positions in each document. Each span
+/// has a start position and an exclusive end position. Spans are ordered
+/// by increasing document ID, then start position, then end position.
 pub trait Spans: DocIdSetIterator + TwoPhaseIterator {
-  /// Returns the next start position for the current doc.
-  /// There is always at least one start/end position per doc.
-  /// After the last start/end position at the current doc this returns
+  /// Returns the next start position in the current document. Every matching
+  /// document has at least one span. After the last span, this returns
   /// [`NO_MORE_POSITIONS`].
   fn next_start_position(&mut self) -> Result<i32>;
 
-  /// Returns the start position in the current doc, or -1 when
-  /// [`next_start_position`](Spans::next_start_position) was not yet
-  /// called on the current doc. After the last start/end position at the
-  /// current doc this returns
-  /// [`NO_MORE_POSITIONS`].
+  /// Returns the current start position, `-1` before the first call to
+  /// [`Self::next_start_position`] on this document, or [`NO_MORE_POSITIONS`]
+  /// after the last span.
   fn start_position(&self) -> i32;
 
-  /// Returns the end position for the current start position, or -1 when
-  /// [`next_start_position`](Spans::next_start_position) was not yet
-  /// called on the current doc. After the last start/end position at the
-  /// current doc this returns
-  /// [`NO_MORE_POSITIONS`].
+  /// Returns the end position for the current start position, `-1` before
+  /// the first call to [`Self::next_start_position`] on this document, or
+  /// [`NO_MORE_POSITIONS`] after the last span.
   fn end_position(&self) -> i32;
 
-  /// Return the width of the match, which is typically used to sloppy
-  /// freq. It is only legal to call this method when the iterator is on a
-  /// valid doc ID and positioned. The return value must be positive, and
-  /// lower values means that the match is better.
+  /// Returns the match width used to calculate sloppy frequency. Call this
+  /// only on a valid document while positioned on a match. Smaller widths
+  /// indicate better matches. The width must be nonnegative. A single term
+  /// or an exact ordered match can have width zero.
   fn width(&self) -> i32;
 
-  /// Collect postings data from the leaves of the current Spans.
+  /// Collects postings data from the leaves of the current spans into
+  /// the supplied [`SpanCollector`], `collector`.
   ///
   /// This method should only be called after
   /// [`next_start_position`](Spans::next_start_position), and before
   /// [`NO_MORE_POSITIONS`] has been reached.
-  ///
-  /// * `collector` the [`SpanCollector`] receiving the postings data
   ///
   /// This API is experimental.
   fn collect<V>(&mut self, collector: &mut V) -> Result<()>
   where
     V: SpanCollector;
 
-  /// Return an estimation of the cost of using the positions of this
-  /// [`Spans`] for any single document, but only after
-  /// [`as_two_phase_iterator`](Spans::as_two_phase_iterator) returned
-  /// `None`. Otherwise this method should not be called. The returned
-  /// value is independent of the current document.
+  /// Estimates the cost of using these spans' positions for one document.
+  /// Call this only after [`Self::as_two_phase_iterator`] has returned `None`.
+  /// The estimate is independent of the current document.
   ///
   /// This API is experimental.
   fn positions_cost(&self) -> f32;
@@ -94,7 +84,7 @@ pub trait Spans: DocIdSetIterator + TwoPhaseIterator {
     false
   }
 
-  /// Called before the current doc's frequency is calculated
+  /// Called before the current document's frequency is calculated.
   fn do_start_current_doc(&mut self) -> Result<()> {
     Ok(())
   }

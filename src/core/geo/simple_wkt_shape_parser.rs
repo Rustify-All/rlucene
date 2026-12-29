@@ -402,6 +402,7 @@ impl SimpleWKTShapeParser {
     )
   }
 
+  /// Reads the next token and rejects trailing text after a complete shape.
   fn check_eof(stream: &mut StreamTokenizer<'_>) -> Result<()> {
     if !matches!(stream.next_token(), Token::Eof) {
       return Err(

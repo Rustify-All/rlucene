@@ -30,6 +30,8 @@ use std::fmt;
 /// coordinates, while an extremum along one axis can be recorded on its own. The box
 /// must enclose the boundary of the shape even when computing an extremum introduces
 /// rounding error. Coordinates therefore contribute a small margin on both sides.
+///
+/// This API is experimental.
 #[derive(Clone, Debug, Default)]
 pub struct XYZBounds {
   /// Lower X limit, including any margin applied when adding coordinates.

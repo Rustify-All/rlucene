@@ -53,6 +53,8 @@ use std::sync::Arc;
 /// `john` on two fields: `first_name` and `last_name`. You might not want to give a higher weight
 /// to matches on the field where `john` is rarer, in which case [`BlendedTermQuery`] would help as
 /// well.
+///
+/// This API is experimental.
 #[derive(Clone)]
 pub struct BlendedTermQuery {
   terms: Vec<Arc<Term>>,
@@ -71,6 +73,8 @@ impl BlendedTermQuery {
     debug_assert!(terms.len() == boosts.len());
     debug_assert!(terms.len() == contexts.len());
     let len = terms.len();
+    // Sort the terms together with their boosts and states so equality and hashing are
+    // independent of insertion order.
     let sub = InPlaceMergeSorterImpl::new(terms.as_mut(), boosts.as_mut(), contexts.as_mut());
     let mut sorter = InPlaceMergeSorter::new(sub);
     sorter.sort(0, len)?;
@@ -273,6 +277,7 @@ impl<'a> Sorter for InPlaceMergeSorterImpl<'a> {
   }
 }
 
+/// Builds a [`BlendedTermQuery`] from terms, boosts and optional term states.
 pub struct Builder {
   num_terms: usize,
   terms: Vec<Arc<Term>>,
@@ -288,6 +293,7 @@ impl Default for Builder {
 }
 
 impl Builder {
+  /// Creates an empty builder using [`DisjunctionMaxRewrite`] with a tie breaker of 0.01.
   pub fn new() -> Self {
     Self {
       num_terms: 0,
@@ -334,8 +340,8 @@ impl Builder {
     self.add_with_term_states(term, boost, None)
   }
 
-  /// Expert: Add a [`Term`] with the provided boost and context. This method is useful if you
-  /// already have a [`TermStates`] object constructed for the given term.
+  /// Adds a [`Term`] with the supplied boost and optional context.
+  /// Pass existing [`TermStates`] to reuse the states collected for this term.
   pub fn add_with_term_states<TermInput>(
     &mut self,
     term: TermInput,
@@ -368,6 +374,7 @@ impl Builder {
 pub struct DisjunctionMaxRewrite {
   tie_breaker_multiplier: f32,
 }
+/// Uses a tie-break multiplier of `0.01`.
 impl Default for DisjunctionMaxRewrite {
   fn default() -> Self {
     DisjunctionMaxRewrite::new(0.01)
@@ -415,7 +422,7 @@ impl RewriteMethod for DisjunctionMaxRewrite {
 /// - [`BooleanRewrite`]
 /// - [`DisjunctionMaxRewrite`]
 pub trait RewriteMethod {
-  /// Merge the provided sub queries into a single [`Query`] object.
+  /// Merges the supplied subqueries into a single [`Query`].
   fn rewrite(&self, sub_queries: Vec<Query>) -> Result<Query>;
 }
 #[derive(Clone)]

@@ -34,6 +34,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::{Arc, Mutex};
 
+/// Simplified document-count policy for testing interactions with the index writer.
 #[derive(Clone)]
 pub struct MockMergePolicy {
   base: MergePolicyBase,
@@ -102,6 +103,7 @@ where
     let mut start = 0;
     while start + merge_factor <= segments.len() {
       let start_doc_count = segments[start].info.max_doc()?;
+      // Find the rightmost segment whose size permits a merge with the first.
       let mut end = start + 1;
       for i in (start + 1..segments.len()).rev() {
         let doc_count = segments[i].info.max_doc()?;
@@ -113,6 +115,7 @@ where
         }
       }
 
+      // Schedule a merge only if the range holds a full group.
       if start + merge_factor <= end {
         let merge_spec = spec.get_or_insert_with(DefaultMergeSpecification::new);
         let mut merge_segments = Vec::with_capacity(merge_factor);
@@ -165,6 +168,7 @@ where
   }
 }
 
+/// On the selected full-flush trigger, combine the segments that are not already merging.
 pub struct MergeOnXMergePolicy<D>
 where
   D: Directory,
@@ -284,6 +288,7 @@ where
   where
     MC: MergeContext<D>,
   {
+    // Merge down to one segment on commit.
     if merge_trigger == self.trigger && segment_infos.iter().len() > 1 {
       let merging = merge_context.get_merging_segments(inner);
       let mut non_merging_segments = Vec::new();
@@ -326,6 +331,7 @@ where
   }
 }
 
+/// Suppresses ordinary background merges and delegates forced merges to the wrapped policy.
 #[derive(Clone)]
 pub struct OnlyForceMergeMergePolicy {
   base: TieredMergePolicy,
@@ -496,6 +502,7 @@ where
     self.base.seg_string(merge_context, infos)
   }
 
+  /// Writes a debug message to the merge context’s information stream.
   fn message<MC>(&self, message: &str, merge_context: &MC) -> Result<()>
   where
     MC: MergeContext<D>,
@@ -503,6 +510,7 @@ where
     self.base.message(message, merge_context)
   }
 
+  /// Checks whether the information stream accepts verbose merge messages.
   fn verbose<MC>(&self, merge_context: &MC) -> bool
   where
     MC: MergeContext<D>,
@@ -511,6 +519,7 @@ where
   }
 }
 
+/// Controls whether the writer should retain segments with no live documents.
 pub struct KeepFullyDeletedSegmentsMergePolicy<D>
 where
   D: Directory,
@@ -767,6 +776,7 @@ where
   }
 }
 
+/// Schedules a single merge for the segment range requested by the test.
 pub struct RangeMergePolicy {
   base: MergePolicyBase,
   state: Mutex<RangeMergePolicyState>,

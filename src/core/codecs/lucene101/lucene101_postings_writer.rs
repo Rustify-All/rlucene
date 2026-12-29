@@ -130,6 +130,7 @@ where
       .ok_or_else(|| LuceneError::illegal_state("payload output is missing"))
   }
 
+  /// Creates a Lucene 10.1 postings writer for the supplied segment.
   pub fn new<D1, D2>(state: &SegmentWriteState<D1>, segment_info: &SegmentInfo<D2>) -> Result<Self>
   where
     D1: Directory<IndexOutput = O>,
@@ -345,10 +346,8 @@ where
           .pfor_util
           .encode(&mut self.doc_freq_buffers[1], &mut self.level0_output)?;
       }
-      // `doc_id - last_block_doc_id` is at least 128, so it can never fit a
-      // single byte with a vint Even if we subtracted 128,
-      // only extremely dense blocks would be eligible to a single byte
-      // so let's go with 2 bytes right away
+      // A full block advances by at least 128 document IDs, so a one-byte VInt cannot
+      // hold the delta. Subtracting 128 would help only very dense blocks. Start with two bytes.
       write_vint15(
         &mut self.scratch_output,
         self.doc_id - self.level0_last_doc_id,
@@ -426,10 +425,10 @@ where
         2 * BitUtil::SHORT_BYTES + self.scratch_output.size() + self.level1_output.size();
       self.doc_out.write_vlong(level1_len as i64)?;
       level1_end = self.doc_out.get_file_pointer()? + level1_len;
-      // There are at most 128 impacts, that require at most 2 bytes each
+      // The scratch buffer includes the encoded impacts and any position or payload offsets.
+      // Its length bounds the impact byte count written as a signed 16-bit value.
       debug_assert!(self.scratch_output.size() <= i16::MAX as usize);
-      // Like impacts plus a few vlongs, still way under the max short
-      // value
+      // The enclosing length must also fit after adding the impact length field.
       debug_assert!((self.scratch_output.size() + BitUtil::SHORT_BYTES) <= i16::MAX as usize);
       self
         .doc_out
@@ -466,6 +465,7 @@ where
     self.position_buffers[idx] = position - self.last_position;
     if !SIMPLE_POSITIONS && options.write_payloads {
       if let Some(p) = payload.as_ref() {
+        // An empty payload uses the same zero length as an absent payload.
         if p.length == 0 {
           self.position_buffers[Lucene101PostingsFormat::BLOCK_SIZE + idx] = 0;
         } else {
@@ -633,6 +633,8 @@ where
       return Ok(());
     }
 
+    // TODO: Consider separating footer and metadata finalization from resource cleanup in the
+    // postings and doc values writers.
     let mut success = false;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
       CodecUtil::write_footer(&mut self.doc_out)?;
@@ -717,14 +719,19 @@ where
     Ok(())
   }
 
+  /// Finalizes the term state after all documents for the term have been written.
   fn finish_term(
     &mut self,
     state: &mut Self::TermState,
     options: &FieldWriteOptions,
   ) -> Result<()> {
     debug_assert!(state.base.doc_freq > 0);
+    // TODO: Consider avoiding the duplicate document count. The term state and the postings
+    // writer must agree.
     debug_assert_eq!(state.base.doc_freq, self.doc_count);
 
+    // Store a singleton document ID in the terms dictionary, saving a postings
+    // pointer. Its frequency is already known from the total term frequency.
     let singleton_doc_id = if state.base.doc_freq == 1 {
       self.doc_freq_buffers[0][0] - 1
     } else {
@@ -744,6 +751,10 @@ where
       };
       if self.pos_buffer_upto > 0 {
         debug_assert!(self.pos_buffer_upto < Lucene101PostingsFormat::BLOCK_SIZE);
+        // Encode remaining positions, payloads and offsets as variable-length
+        // values in the positions stream. A separate payload pointer would cost
+        // extra space for the many terms that never fill a block.
+        // Initialize both lengths to -1 to force the first lengths to be written.
         let mut last_payload_length = -1;
         let mut last_offset_length = -1;
         let mut payload_bytes_read_upto: usize = 0;
@@ -852,6 +863,9 @@ where
       let norm = if self.field_has_norms {
         let norms = norms.ok_or_else(|| LuceneError::illegal_state("norms should not be None"))?;
         let found = norms.advance_exact(doc_id)?;
+        // Indexing may have failed after adding the posting but before
+        // buffering its norm. Such a document is marked deleted and drops
+        // out at the first merge.
         if !found {
           1
         } else {
@@ -984,8 +998,8 @@ where
     let freq_delta = impact.freq - previous.freq - 1;
     let norm_delta = impact.norm.wrapping_sub(previous.norm).wrapping_sub(1);
     if norm_delta == 0 {
-      // most of time, norm only increases by 1, so we can fold
-      // everything in a single byte
+      // A norm increment of one needs no separate delta. A clear low bit signals this
+      // common case, so a small frequency delta fits in one byte.
       out.write_vint(freq_delta << 1)?;
     } else {
       out.write_vint((freq_delta << 1) | 1)?;

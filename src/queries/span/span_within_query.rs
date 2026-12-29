@@ -48,7 +48,8 @@ pub struct SpanWithinQuery {
 
 impl SpanWithinQuery {
   /// Matches spans from `little` that are inside `big`.
-  /// Both clauses must match the same field.
+  /// Both clauses must match the same field. This query uses the same
+  /// boost as `little`. Weight creation passes that boost to both clauses.
   pub fn new(big: SpanQueryEnum, little: SpanQueryEnum) -> Result<Self> {
     let containment = SpanContainQuery::new(big, little)?;
     Ok(Self {
@@ -186,8 +187,9 @@ impl<SIM: Similarity> SpanWeightBase for SpanWithinWeight<SIM> {
     self.containment.extract_term_states(contexts);
   }
 
-  /// Returns positions and widths from the contained `little` spans.
-  /// Collection delegates to both clauses through `ContainSpans`.
+  /// Returns the positions and widths of the contained `little` spans.
+  /// Their payloads are available during collection. `ContainSpans` also
+  /// forwards the other clause's postings to the collector.
   fn get_spans<LR: LeafReader>(
     &self,
     context: &LeafReaderContext<LR>,

@@ -37,15 +37,14 @@ use std::borrow::Cow;
 use std::fmt::{Debug, Formatter};
 use std::hash::Hash;
 
-/// A fast regular expression query based on the [`Automaton`] package.
+/// A fast regular expression query based on [`Automaton`].
 ///
 /// - Comparisons are [fast](http://tusker.org/regex/regex_benchmark.html)
 /// - The term dictionary is enumerated in an intelligent way, to avoid comparisons. See
 ///   [`AutomatonQuery`] for more details.
 ///
-/// The supported syntax is documented by [`RegExp`]. Note this might differ
-/// than other regular expression implementations. For some alternatives with different syntax, look
-/// under the sandbox.
+/// [`RegExp`] documents the supported syntax, which may differ from that
+/// of other regular expression engines.
 ///
 /// Note this query can be slow, as it needs to iterate over many terms. In order to prevent
 /// extremely slow RegexpQueries, a Regexp term should not start with the expression `.*`
@@ -61,10 +60,10 @@ impl RegexpQuery {
     self.base.get_rewrite_method()
   }
 
-  /// A provider that provides no named automata
   /// Constructs a query for terms matching `term`.
   ///
-  /// By default, all regular expression features are enabled.
+  /// By default, all regular expression features are enabled and the
+  /// provider supplies no named automata.
   pub fn new<TermInput>(term: TermInput) -> Result<Self>
   where
     TermInput: Into<Term>,
@@ -218,13 +217,12 @@ impl RegexpQuery {
   ///   Use [`Operations::DEFAULT_DETERMINIZE_WORK_LIMIT`] as a decent default if you don't
   ///   otherwise know what to specify.
   /// - `rewrite_method`: the rewrite method to use to build the final query
-  /// - `do_determinization`: whether do determinization to force the query to use DFA as
-  ///   run_automaton, if false, the query will not try to determinize the generated automaton from
-  ///   regexp such that it might or might not be a DFA. In case it is an NFA, the query will
-  ///   eventually use [`NFARunAutomaton`](crate::core::util::automation::nfa_run_automaton::NFARunAutomaton) to execute. Notice
-  ///   that [`NFARunAutomaton`](crate::core::util::automation::nfa_run_automaton::NFARunAutomaton) is not thread-safe, so better
-  ///   to avoid rewritten method like [`ConstantScoreBlendedRewrite`] when searcher is
-  ///   configured with an executor service
+  /// - `do_determinization` controls whether to force a deterministic automaton
+  ///   (DFA). With `false`, the expression may already yield a DFA. Otherwise
+  ///   execution uses [`NFARunAutomaton`](crate::core::util::automation::nfa_run_automaton::NFARunAutomaton).
+  ///   Its transition cache is mutable. Parallel rewrites such as
+  ///   [`ConstantScoreBlendedRewrite`] must keep this mutable state local
+  ///   to each worker.
   pub fn with_all_and_determinization<R, T, TermInput>(
     term: TermInput,
     syntax_flags: i32,
@@ -254,6 +252,7 @@ impl QueryBase for RegexpQuery {
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
+  /// Formats the regular expression relative to the supplied field.
   fn to_string(&self, field: &str) -> Result<String> {
     let mut buffer = String::new();
 

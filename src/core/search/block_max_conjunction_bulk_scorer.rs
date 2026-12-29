@@ -215,6 +215,7 @@ where
       self.scorable.score = current_score as f32;
       collector.collect(doc, &mut self.scorable)?;
 
+      // Collecting the last hit may have raised the minimum competitive score.
       if max_window_score < self.scorable.min_competitive_score {
         // no more hits are competitive
         return Ok(());

@@ -72,6 +72,9 @@ use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_index_writer_config_with_analyzer, new_searcher, new_text_field, random,
 };
 
+/// Shared tests for query parser implementations.
+// TODO: Separate the classic parser's specific tests so the flexible
+// parser can reuse the independent parts.
 #[allow(dead_code)] // for quick search
 struct QueryParserTestBase;
 
@@ -159,6 +162,7 @@ impl<T: TokenStream<Attrs = Attributes>> TokenStream for QpTestFilter<T> {
 
 impl<T: TokenStream<Attrs = Attributes>> TokenFilter for QpTestFilter<T> {}
 
+/// Filters a mock tokenizer with the test stop-word and phrase filter.
 pub(in crate::test::queryparser) struct QpTestAnalyzer {
   stored_value: AnalyzerStoredValue,
 }
@@ -215,7 +219,9 @@ fn assert_query_equals_with_analyzer(
 
 fn assert_match_no_docs_query(query: &Query) {
   let matches_no_docs = match query {
+    // An explicit match-none query is valid.
     Query::MatchNoDocs(_) => true,
+    // An empty Boolean query also matches no documents.
     Query::Boolean(query) => query.clauses().is_empty(),
     _ => false,
   };
@@ -250,13 +256,13 @@ fn assert_query_equals_doa(query: &str, expected: &str) -> Result<()> {
 #[test]
 fn test_cjk() -> Result<()> {
   // An ideographic space is as wide as a CJK character cell.
-  // 用語 is Japanese for "term".
+  // The original test used Google Translate for the Japanese word 用語 ("term").
   assert_query_equals_with_analyzer("term\u{3000}term\u{3000}term", None, "term term term")?;
   assert_query_equals_with_analyzer("用語\u{3000}用語\u{3000}用語", None, "用語 用語 用語")?;
   Ok(())
 }
 
-/// Emits each character as its own token.
+/// Emits each character as its own token, like StandardAnalyzer for CJK ideographs.
 pub(in crate::test::queryparser) struct SimpleCjkTokenizer {
   base: TokenizerBase,
 }
@@ -337,6 +343,7 @@ crate::impl_analyzer_close!(SimpleCjkAnalyzer);
 
 #[test]
 fn test_cjk_term() -> Result<()> {
+  // Use each CJK character as a separate term.
   let analyzer = SimpleCjkAnalyzer::default();
 
   let mut expected = BooleanQueryBuilder::new();
@@ -350,6 +357,7 @@ fn test_cjk_term() -> Result<()> {
 
 #[test]
 fn test_cjk_boosted_term() -> Result<()> {
+  // Use each CJK character as a separate term.
   let analyzer = SimpleCjkAnalyzer::default();
 
   let mut expected_b = BooleanQueryBuilder::new();
@@ -364,6 +372,7 @@ fn test_cjk_boosted_term() -> Result<()> {
 
 #[test]
 fn test_cjk_phrase() -> Result<()> {
+  // Use each CJK character as a separate term.
   let analyzer = SimpleCjkAnalyzer::default();
   let expected = Query::from(PhraseQuery::from_terms_no_slop(FIELD, ["中", "国"])?);
 
@@ -374,6 +383,7 @@ fn test_cjk_phrase() -> Result<()> {
 
 #[test]
 fn test_cjk_boosted_phrase() -> Result<()> {
+  // Use each CJK character as a separate term.
   let analyzer = SimpleCjkAnalyzer::default();
   let expected = PhraseQuery::from_terms_no_slop(FIELD, ["中", "国"])?;
   let expected = Query::from(BoostQuery::new(expected, 0.5)?);
@@ -385,6 +395,7 @@ fn test_cjk_boosted_phrase() -> Result<()> {
 
 #[test]
 fn test_cjk_sloppy_phrase() -> Result<()> {
+  // Use each CJK character as a separate term.
   let analyzer = SimpleCjkAnalyzer::default();
   let expected = Query::from(PhraseQuery::from_terms(3, FIELD, ["中", "国"])?);
 
@@ -395,10 +406,12 @@ fn test_cjk_sloppy_phrase() -> Result<()> {
 
 #[test]
 fn test_auto_generate_phrase_queries_on() -> Result<()> {
+  // Use each CJK character as a separate term.
   let analyzer = SimpleCjkAnalyzer::default();
   let expected = Query::from(PhraseQuery::from_terms_no_slop(FIELD, ["中", "国"])?);
 
   let mut qp = get_parser(Some(Arc::new(analyzer)))?;
+  // Automatic phrase generation in the classic parser requires whitespace splitting.
   qp.set_split_on_whitespace(true)?; // LUCENE-7533
   qp.set_auto_generate_phrase_queries(true)?;
   assert_eq!(expected, qp.parse("中国")?);
@@ -419,6 +432,10 @@ fn test_simple() -> Result<()> {
     "ümlaut",
   )?;
 
+  // FIXME: Extend MockAnalyzer to support these disabled KeywordAnalyzer cases.
+  // assert_query_equals_with_analyzer("\"\"", Some(keyword.clone()), "")?;
+  // assert_query_equals_with_analyzer("foo:\"\"", Some(keyword), "foo:")?;
+
   assert_query_equals_with_analyzer("a AND b", None, "+a +b")?;
   assert_query_equals_with_analyzer("(a AND b)", None, "+a +b")?;
   assert_query_equals_with_analyzer("c OR (a AND b)", None, "c (+a +b)")?;
@@ -426,10 +443,12 @@ fn test_simple() -> Result<()> {
   assert_query_equals_with_analyzer("a AND -b", None, "+a -b")?;
   assert_query_equals_with_analyzer("a AND !b", None, "+a -b")?;
   assert_query_equals_with_analyzer("a && b", None, "+a +b")?;
+  // assert_query_equals_with_analyzer("a && ! b", None, "+a -b")?;
 
   assert_query_equals_with_analyzer("a OR b", None, "a b")?;
   assert_query_equals_with_analyzer("a || b", None, "a b")?;
   assert_query_equals_with_analyzer("a OR !b", None, "a -b")?;
+  // assert_query_equals_with_analyzer("a OR ! b", None, "a -b")?;
   assert_query_equals_with_analyzer("a OR -b", None, "a -b")?;
 
   assert_query_equals_with_analyzer("+term -term term", None, "+term -term term")?;
@@ -487,7 +506,8 @@ fn test_default_operator() {}
 
 #[test]
 fn test_operator_vs_whitespace() -> Result<()> {
-  // +, -, and ! act as operators when directly adjacent to the operand.
+  // LUCENE-2566. +, -, and ! act as operators only when directly adjacent
+  // to the operand, with no intervening whitespace.
   #[derive(Default)]
   struct OperatorWhitespaceAnalyzer {
     stored_value: AnalyzerStoredValue,
@@ -605,7 +625,7 @@ fn test_wildcard() -> Result<()> {
   assert_eq!(2, fq.get_max_edits());
   assert_eq!(FuzzyQuery::DEFAULT_PREFIX_LENGTH, fq.get_prefix_length());
 
-  assert_parse_exception("term~1.1")?; // Similarity above 1 is invalid.
+  assert_parse_exception("term~1.1")?; // Above 1, fractional edit distances are invalid.
 
   assert!(matches!(
     get_parser(None)?.parse("term*germ")?,
@@ -613,12 +633,16 @@ fn test_wildcard() -> Result<()> {
   ));
 
   // Check lowercasing with wildcard parser configuration, first for prefix queries.
+  // Default behavior converts the term to lowercase.
   assert_wildcard_query_equals("Term*", "term*", false)?;
+  // Check the explicit lowercase result for each spelling.
   assert_wildcard_query_equals("term*", "term*", false)?;
   assert_wildcard_query_equals("Term*", "term*", false)?;
   assert_wildcard_query_equals("TERM*", "term*", false)?;
   // Full wildcard queries.
+  // Default behavior converts the term to lowercase.
   assert_wildcard_query_equals("Te?m", "te?m", false)?;
+  // Check the explicit lowercase result for each spelling.
   assert_wildcard_query_equals("te?m", "te?m", false)?;
   assert_wildcard_query_equals("Te?m", "te?m", false)?;
   assert_wildcard_query_equals("TE?M", "te?m", false)?;
@@ -663,6 +687,10 @@ fn test_leading_wildcard_type() -> Result<()> {
 }
 
 // Overridden by the classic TestQueryParser.
+// TODO: Re-enable the shared multi-word synonym checks when the flexible
+// standard parser supports them. With QpTestAnalyzer, "term phrase term"
+// should produce "term phrase1 phrase2 term" under the default OR operator.
+// With AND and the default field "field", expect "+term +phrase1 +phrase2 +term".
 #[test]
 fn test_qpa() {}
 
@@ -797,7 +825,9 @@ fn escape_date_string(date: &str) -> String {
   }
 }
 
+/// Converts a localized short date to test DateTools support.
 fn get_date(date: &str, resolution: Resolution) -> Result<String> {
+  // Use the same short-date pattern as the parser configuration below.
   let date = NaiveDate::parse_from_str(date, SHORT_DATE_FORMAT).expect("valid short test date");
   let midnight = date.and_hms_opt(0, 0, 0).expect("valid midnight");
   let local_date = Local
@@ -807,8 +837,9 @@ fn get_date(date: &str, resolution: Resolution) -> Result<String> {
   DateTools::date_to_string(local_date.to_utc(), resolution)
 }
 
+/// Formats a date for the DateTools tests.
 fn get_localized_date(year: i32, month: u32, day: u32) -> String {
-  // Java Calendar numbers months from zero.
+  // The test data numbers months from zero. NaiveDate starts at one.
   NaiveDate::from_ymd_opt(year, month + 1, day)
     .expect("valid test date")
     .format(SHORT_DATE_FORMAT)
@@ -817,6 +848,7 @@ fn get_localized_date(year: i32, month: u32, day: u32) -> String {
 
 #[test]
 fn test_date_range() -> Result<()> {
+  // Use the same short-date pattern and local time zone for both endpoints.
   let start_date = get_localized_date(2002, 1, 1);
   let end_date = get_localized_date(2002, 1, 4);
   let end_date_expected = NaiveDate::from_ymd_opt(2002, 2, 4)
@@ -920,6 +952,30 @@ fn test_escaped() -> Result<()> {
     WHITESPACE.clone(),
     false,
   ));
+
+  // These escape cases are disabled in Lucene's shared parser tests.
+  // assert_query_equals_with_analyzer("\\[brackets", Some(a.clone()), "\\[brackets")?;
+  // assert_query_equals_with_analyzer("\\[brackets", None, "brackets")?;
+  // assert_query_equals_with_analyzer("\\\\", Some(a.clone()), "\\\\")?;
+  // assert_query_equals_with_analyzer("\\+blah", Some(a.clone()), "\\+blah")?;
+  // assert_query_equals_with_analyzer("\\(blah", Some(a.clone()), "\\(blah")?;
+  // assert_query_equals_with_analyzer("\\-blah", Some(a.clone()), "\\-blah")?;
+  // assert_query_equals_with_analyzer("\\!blah", Some(a.clone()), "\\!blah")?;
+  // assert_query_equals_with_analyzer("\\{blah", Some(a.clone()), "\\{blah")?;
+  // assert_query_equals_with_analyzer("\\}blah", Some(a.clone()), "\\}blah")?;
+  // assert_query_equals_with_analyzer("\\:blah", Some(a.clone()), "\\:blah")?;
+  // assert_query_equals_with_analyzer("\\^blah", Some(a.clone()), "\\^blah")?;
+  // assert_query_equals_with_analyzer("\\[blah", Some(a.clone()), "\\[blah")?;
+  // assert_query_equals_with_analyzer("\\]blah", Some(a.clone()), "\\]blah")?;
+  // assert_query_equals_with_analyzer("\\\"blah", Some(a.clone()), "\\\"blah")?;
+  // assert_query_equals_with_analyzer("\\(blah", Some(a.clone()), "\\(blah")?;
+  // assert_query_equals_with_analyzer("\\)blah", Some(a.clone()), "\\)blah")?;
+  // assert_query_equals_with_analyzer("\\~blah", Some(a.clone()), "\\~blah")?;
+  // assert_query_equals_with_analyzer("\\*blah", Some(a.clone()), "\\*blah")?;
+  // assert_query_equals_with_analyzer("\\?blah", Some(a.clone()), "\\?blah")?;
+  // assert_query_equals_with_analyzer("foo \\&\\& bar", Some(a.clone()), "foo \\&\\& bar")?;
+  // assert_query_equals_with_analyzer("foo \\|| bar", Some(a.clone()), "foo \\|| bar")?;
+  // assert_query_equals_with_analyzer("foo \\AND bar", Some(a.clone()), "foo \\AND bar")?;
 
   assert_query_equals_with_analyzer("\\a", Some(a.clone()), "a")?;
 
@@ -1113,7 +1169,7 @@ fn test_boost() -> Result<()> {
   ));
   let qp2 = get_parser(Some(a2))?;
   let q = qp2.parse("the^3")?;
-  // "the" is a stop word, so the result is an empty query.
+  // Removing the stop word "the" leaves a query that matches no documents, with no boost wrapper.
   assert_match_no_docs_query(&q);
   assert!(!matches!(q, Query::Boost(_)));
   Ok(())
@@ -1162,7 +1218,7 @@ fn test_boolean_query() -> Result<()> {
   Ok(())
 }
 
-// This test differs from TestPrecedenceQueryParser.
+/// This test differs from TestPrecedenceQueryParser.
 #[test]
 fn test_precedence() -> Result<()> {
   let qp = get_parser(Some(Arc::new(MockAnalyzer::with_automaton(
@@ -1175,6 +1231,25 @@ fn test_precedence() -> Result<()> {
   assert_eq!(query1, query2);
   Ok(())
 }
+
+// TODO: Convert the disabled local date format test from DateField to DateUtil.
+// In a temporary directory, open an IndexWriter with a case-sensitive
+// whitespace MockAnalyzer. Add these two documents, then close the writer.
+//   add_date_doc("a", 2005, 12, 2, 10, 15, 33, &writer)
+//   add_date_doc("b", 2005, 12, 4, 22, 15, 0, &writer)
+// With a read-only searcher on the directory, check these hit counts.
+//   assert_hits(1, "[12/1/2005 TO 12/3/2005]", &searcher)
+//   assert_hits(2, "[12/1/2005 TO 12/4/2005]", &searcher)
+//   assert_hits(1, "[12/3/2005 TO 12/4/2005]", &searcher)
+//   assert_hits(1, "{12/1/2005 TO 12/3/2005}", &searcher)
+//   assert_hits(1, "{12/1/2005 TO 12/4/2005}", &searcher)
+//   assert_hits(0, "{12/3/2005 TO 12/4/2005}", &searcher)
+// Close the searcher and directory.
+//
+// The add_date_doc helper stores the analyzed content in "f". It uses an
+// English calendar with year, month - 1, day, hour, minute and second to
+// build the timestamp. Store the DateField string in "date" as an
+// untokenized field and add the document to the writer.
 
 #[test]
 fn test_parses_brackets_if_quoted() -> Result<()> {
@@ -1392,13 +1467,17 @@ fn test_position_increment() -> Result<()> {
   ))))?;
   qp.base_mut().set_enable_position_increments(true);
   let qtxt = "\"the words in poisitions pos02578 are stopped in this phrasequery\"";
+  // Stop words occupy positions 0, 2, 5, 7 and 8.
   let expected_positions = [1, 3, 4, 6, 9];
   let Query::Phrase(pq) = qp.parse(qtxt)? else {
     panic!("expected a PhraseQuery");
   };
+  // println!("Query text: {qtxt}");
+  // println!("Result: {pq}");
   let terms = pq.get_terms();
   let positions = pq.get_positions();
   for (i, term) in terms.iter().enumerate() {
+    // println!("{i}. {term}  pos: {}", positions[i]);
     assert_eq!(
       expected_positions[i], positions[i],
       "term {i} = {term} has wrong term-position!"
@@ -1427,7 +1506,9 @@ fn test_match_all_docs() -> Result<()> {
   Ok(())
 }
 
-// LUCENE-2002 checks that the analyzer and parser preserve the same stopword positions.
+// LUCENE-2002. StandardAnalyzer's stop-word position increments and the
+// query parser's position increments must agree by default. Exercise
+// the same behavior with a mock analyzer using the English stop set.
 #[test]
 fn test_position_increments() -> Result<()> {
   let mut random = random();

@@ -405,6 +405,8 @@ where
     Self: Sized,
   {
     let vector_data_offset = self.vector_data.align_file_pointer(BitUtil::FLOAT_BYTES)?;
+    // This merge does not need to score the merged vectors. Stream them straight to the final
+    // output.
     let docs_with_field = match field_info.get_vector_encoding() {
       VectorEncoding::BYTE(_) => {
         let mut merged_bytes = merge_byte_vector_values(field_info.as_ref(), merge_state)?;
@@ -676,6 +678,8 @@ where
     Make: FnOnce(&F, D2::IndexInput, usize) -> Result<SS>,
   {
     let vector_data_offset = self.vector_data.align_file_pointer(BitUtil::FLOAT_BYTES)?;
+    // Stage the merged vectors so the graph builder can read them while the final output is
+    // still open.
     let mut temp_vector_data = segment_write_state.directory.create_temp_output(
       self.vector_data.get_name(),
       "temp",
@@ -702,6 +706,7 @@ where
         let random_context = segment_write_state
           .context
           .with_read_advice_self(ReadAdvice::Random)?;
+        // Scoring during graph construction requires random access to the temporary vectors.
         vector_data_input = Some(
           segment_write_state
             .directory
@@ -710,6 +715,7 @@ where
         let vector_data_input_ref = vector_data_input
           .as_mut()
           .ok_or_else(|| LuceneError::illegal_state("temporary vector data input is missing"))?;
+        // Copy the vector data but leave the temporary file's footer behind.
         let copy_len = vector_data_input_ref.length()? - CodecUtil::footer_length();
         self
           .vector_data
@@ -813,6 +819,7 @@ where
       break;
     }
     let ord: usize = iter.index()?.try_convert()?;
+    // Write the byte vector for this document's ordinal.
     iter.with_vector_value(ord, |value| {
       debug_assert_eq!(value.len(), dim);
       output.write_bytes_range(&value, 0, value.len())
@@ -847,6 +854,7 @@ where
       break;
     }
     let ord: usize = iter.index()?.try_convert()?;
+    // Write the floating-point vector for this ordinal in little-endian order.
     iter.with_vector_value(ord, |value| {
       #[cfg(target_endian = "little")]
       let bytes: &[u8] = {

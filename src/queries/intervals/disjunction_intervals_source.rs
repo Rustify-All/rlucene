@@ -147,7 +147,7 @@ impl IntervalsSource for DisjunctionIntervalsSource {
     Ok(vec![IntervalsSourceEnum::Or(self.clone())])
   }
 }
-// Java uses Set equality, ignoring the rewrite option.
+// Compare the clauses as a set, ignoring the rewrite option.
 impl PartialEq for DisjunctionIntervalsSource {
   fn eq(&self, other: &Self) -> bool {
     self.sub_sources.len() == other.sub_sources.len()

@@ -232,7 +232,7 @@ where
 {
   let dir = new_directory_shared(random)?;
   let mut iwc = new_index_writer_config(random)?;
-  // else seeds may not to reproduce:
+  // Serialize merges to make the randomized run reproducible from its seed.
   iwc.set_merge_scheduler(SerialMergeScheduler::new());
   let writer = RandomIndexWriter::with_config(random, dir.clone(), iwc);
 

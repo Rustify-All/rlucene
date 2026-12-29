@@ -66,7 +66,10 @@ use std::fmt::{self, Debug, Formatter};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Modifies the score of a span query using the payloads collected at its matches.
+/// Uses a [`PayloadFunction`] to modify the score of a wrapped [`SpanQuery`].
+/// Payloads are indexed at term positions, so a span query supplies both the
+/// matching positions and their payloads. See
+/// [`PAYLOADS`](crate::core::index::postings_enum::PAYLOADS).
 #[derive(Clone)]
 pub struct PayloadScoreQuery {
   id: Identity,
@@ -79,7 +82,7 @@ pub struct PayloadScoreQuery {
 impl PayloadScoreQuery {
   /// Scores the payloads collected by `wrapped_query`.
   ///
-  /// The decoder converts each payload to a score, and the function combines
+  /// The `decoder` converts each payload to a float, and `function` combines
   /// the payload scores. When `include_span_score` is set, the query multiplies
   /// that result by the underlying span score.
   pub fn with_span_score<F: Into<PayloadFunctionEnum>>(
@@ -97,7 +100,8 @@ impl PayloadScoreQuery {
     }
   }
 
-  /// Creates a payload score query that includes the underlying span score.
+  /// Wraps `wrapped_query` and includes its span score. The `decoder` converts
+  /// payloads to floats for `function` to combine into the payload score.
   pub fn new<F: Into<PayloadFunctionEnum>>(
     wrapped_query: SpanQueryEnum,
     function: F,

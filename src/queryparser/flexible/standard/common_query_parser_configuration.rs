@@ -28,7 +28,7 @@ pub struct Locale(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TimeZone(pub String);
 
-/// Configuration options common across queryparser implementations.
+/// Configuration options shared by query parser implementations.
 pub trait CommonQueryParserConfiguration {
   /// Set to `true` to allow leading wildcard characters.
   ///
@@ -36,33 +36,36 @@ pub trait CommonQueryParserConfiguration {
   /// and wildcard query. Note that this can produce very slow queries on big
   /// indexes.
   ///
-  /// Default: `false`.
+  /// Leading wildcards are disabled by default.
   fn set_allow_leading_wildcard(&mut self, allow_leading_wildcard: bool);
 
-  /// Set to `true` to enable position increments in result query.
+  /// Set to `true` to enable position increments in the resulting query.
   ///
   /// When set, result phrase and multi-phrase queries will be aware of position
   /// increments. This is useful when, for example, a stop filter increases the
   /// position increment of the token that follows an omitted token.
   ///
-  /// Default: `false`.
+  /// The classic parser's query builder enables position increments by default.
   fn set_enable_position_increments(&mut self, enabled: bool);
 
-  /// Returns whether position increments are enabled in result query.
+  /// Returns whether position increments are enabled in the resulting query.
   ///
   /// See [`set_enable_position_increments`](Self::set_enable_position_increments).
   fn get_enable_position_increments(&self) -> bool;
 
   /// Sets the rewrite method used when creating multi-term queries.
   ///
-  /// By default query parsers use a constant-score blended rewrite method when
-  /// creating prefix, wildcard or term range queries. This implementation is
-  /// generally preferable because it runs faster, does not have the scarcity of
-  /// terms unduly influence score, and avoids too-many-clauses errors.
+  /// By default, parsers use
+  /// [`ConstantScoreBlendedRewrite`](crate::core::search::multi_term_query::ConstantScoreBlendedRewrite)
+  /// for prefix, wildcard and term range queries. This generally runs faster,
+  /// prevents rare terms from having undue influence on the score and avoids
+  /// too-many-clauses errors.
   ///
-  /// Applications that need boolean expansion rewriting can change the rewrite
-  /// method through this setting. As another alternative, all terms can be
-  /// rewritten as a filter up-front with a constant-score rewrite.
+  /// Applications that need expansion into a Boolean query can select that
+  /// rewrite here. To rewrite all terms as a filter up front, use
+  /// [`ConstantScoreRewrite`](crate::core::search::multi_term_query::ConstantScoreRewrite).
+  /// See [`MultiTermQuery`](crate::core::search::multi_term_query::MultiTermQuery)
+  /// for details on the available methods.
   fn set_multi_term_rewrite_method<R>(&mut self, method: R)
   where
     R: Into<RewriteMethodEnum>;
@@ -80,7 +83,7 @@ pub trait CommonQueryParserConfiguration {
   /// Set locale used by date range parsing.
   fn set_locale(&mut self, locale: Locale);
 
-  /// Returns the configured locale, if present.
+  /// Gives specialized parsers access to the configured locale, if present.
   fn get_locale(&self) -> Option<&Locale>;
 
   fn set_time_zone(&mut self, time_zone: TimeZone);
@@ -110,11 +113,11 @@ pub trait CommonQueryParserConfiguration {
 
   /// Set the minimum similarity for fuzzy queries.
   ///
-  /// Default is defined by fuzzy query defaults.
+  /// The default is [`FuzzyQuery::DEFAULT_MAX_EDITS`](crate::core::search::fuzzy_query::FuzzyQuery::DEFAULT_MAX_EDITS).
   fn set_fuzzy_min_sim(&mut self, fuzzy_min_sim: f32);
 
-  /// Sets the default [`Resolution`] used for certain field when no
-  /// [`Resolution`] is defined for this field.
+  /// Sets the default [`Resolution`] for fields without a field-specific
+  /// date resolution.
   ///
   /// Passing `None` clears the default resolution.
   fn set_date_resolution<R>(&mut self, date_resolution: R)

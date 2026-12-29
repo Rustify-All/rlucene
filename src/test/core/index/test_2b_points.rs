@@ -59,7 +59,7 @@ fn test_1d() -> Result<()> {
   merge_scheduler.set_max_merges_and_threads(6, 3)?;
   let mut merge_policy = new_log_merge_policy_with_merge_factor_cfs(&mut random, false, 10)?;
   if let MergePolicyEnum::LogBytesSize(policy) = &mut merge_policy {
-    // 1 petabyte:
+    // Allow merges up to one pebibyte.
     policy.set_max_merge_mb(1024.0 * 1024.0 * 1024.0);
   }
   iwc
@@ -118,7 +118,7 @@ fn test_2d() -> Result<()> {
   merge_scheduler.set_max_merges_and_threads(6, 3)?;
   let mut merge_policy = new_log_merge_policy_with_merge_factor_cfs(&mut random, false, 10)?;
   if let MergePolicyEnum::LogBytesSize(policy) = &mut merge_policy {
-    // 1 petabyte:
+    // Allow merges up to one pebibyte.
     policy.set_max_merge_mb(1024.0 * 1024.0 * 1024.0);
   }
   iwc

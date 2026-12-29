@@ -73,18 +73,21 @@ fn test() -> Result<()> {
 fn test_merge() -> Result<()> {
   let mut random = random();
   let merged_segment = "test";
+  // Build the first input segment.
   let mut doc1 = Document::new();
   DocHelper::setup_doc(&mut doc1);
   let dir = new_directory_shared(&mut random)?;
   let info1 = DocHelper::write_doc(&mut random, dir, &mut doc1)?;
   let reader1 = SegmentReader::new(&info1, LATEST.major, &new_io_context(&mut random)?)?;
 
+  // Build the second input independently.
   let mut doc2 = Document::new();
   DocHelper::setup_doc(&mut doc2);
   let dir = new_directory_shared(&mut random)?;
   let info2 = DocHelper::write_doc(&mut random, dir, &mut doc2)?;
   let reader2 = SegmentReader::new(&info2, LATEST.major, &new_io_context(&mut random)?)?;
 
+  // Set up the output segment in a separate directory.
   let merged_dir = new_directory_shared(&mut random)?;
   #[allow(clippy::vec_init_then_push)]
   let mut si = SegmentInfo::new(
@@ -130,6 +133,7 @@ fn test_merge() -> Result<()> {
   assert_eq!(2, merged_reader.num_docs()?);
 
   let new_doc1 = merged_reader.stored_fields()?.document(0)?;
+  // The two unstored fields should be absent from the merged document.
   assert_eq!(
     DocHelper::num_fields(&new_doc1),
     DocHelper::num_fields(&doc1) - DATA.unstored.len()
@@ -207,6 +211,7 @@ fn test_build_doc_map() -> Result<()> {
   let doc_map = remove_deletes(max_doc as i32, &live_docs)?;
 
   let mut del = 0;
+  // The mapping should assign consecutive IDs without gaps.
   for i in 0..max_doc {
     if !live_docs.get(i)? {
       del += 1;

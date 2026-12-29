@@ -132,7 +132,7 @@ where
     };
     action(rc)
   }
-  /// If the file is not yet recorded, this method will create a new RefCount object with count 0
+  /// Initializes the file’s reference count to zero if it is not yet recorded.
   pub fn init_ref_count(&mut self, file_name: &str) {
     if !self.ref_counts.contains_key(file_name) {
       self
@@ -160,6 +160,7 @@ where
     self.ref_counts.keys()
   }
 
+  /// Returns true only for a tracked file with a positive reference count.
   pub fn exists(&self, file_name: &str) -> bool {
     self
       .ref_counts
@@ -267,9 +268,8 @@ where
       )?;
     }
 
-    // First pass: delete any segments_N files.  We do these first to be certain stale commit points
-    // are removed
-    // before we remove any files they reference, in case we crash right now:
+    // Delete stale segments_N files first. A crash during the second pass must not leave a commit
+    // pointing to files we already removed.
     for file_name in files
       .iter()
       .filter(|f| f.starts_with(IndexFileNames::SEGMENTS))
@@ -278,8 +278,8 @@ where
       self.delete_file(file_name)?;
     }
 
-    // Only delete other files if we were able to remove the segments_N files; this way we never
-    // leave a corrupt commit in the index even in the presense of virus checkers:
+    // Only remove the other files after all stale commits are gone. A file held open by a virus
+    // scanner, for example, can prevent a commit from being deleted.
     for file_name in files
       .iter()
       .filter(|f| !f.starts_with(IndexFileNames::SEGMENTS))
@@ -295,6 +295,8 @@ where
     match self.directory.delete_file(file_name) {
       Ok(_) => Ok(()),
       Err(e) => {
+        // TODO: Check whether the Windows-specific tolerance for an already missing file
+        // belongs in the directory implementation.
         if cfg!(target_os = "windows") {
           if matches!(e.kind(), LuceneErrorKind::Io { source, .. }
                   if source.kind() == std::io::ErrorKind::NotFound)
@@ -387,6 +389,7 @@ pub trait Messenger {
     self.accept(msg_type, &message.to_string())
   }
 }
+/// Distinguishes reference count notifications from file operation notifications.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MsgType {
   Ref,

@@ -21,10 +21,9 @@ use std::time::{Duration, Instant};
 
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Base trait for rate-limiting I/O. Implementations are typically shared across multiple
-/// IndexInputs or IndexOutputs (for example those involved all merging). Those IndexInputs and
-/// IndexOutputs would call [`RateLimiter::pause`] whenever the have read or written more than
-/// [`RateLimiter::get_min_pause_check_bytes`] bytes.
+/// Limits the I/O rate. Inputs and outputs involved in a merge typically share
+/// one limiter. Each calls [`RateLimiter::pause`] after reading or writing more
+/// than [`RateLimiter::get_min_pause_check_bytes`] bytes.
 pub trait RateLimiter: Send + Sync {
   /// Sets an updated MB-per-second rate limit. An implementation may dynamically update
   /// the rate limit during use.
@@ -131,24 +130,20 @@ impl RateLimiter for SimpleRateLimiter {
 
     let target_ns;
 
-    // Sync'd to read + write last_ns:
+    // Hold the lock while both reading and updating last_ns.
     {
       let mut last = self
         .last_ns
         .lock()
         .map_err(|_| LuceneError::illegal_state("rate limiter state lock is poisoned"))?;
 
-      // Time we should sleep until; this is purely instantaneous
-      // rate (just adds seconds onto the last time we had paused to);
-      // maybe we should also offer decayed recent history one?
+      // Add this batch's time to the previous deadline to enforce the instantaneous
+      // limit. A possible alternative would weight recent history more heavily.
       target_ns = last.wrapping_add((1_000_000_000.0 * seconds_to_pause) as i64);
 
       if start_ns >= target_ns {
-        // OK, current time is already beyond the target sleep time,
-        // no pausing to do.
-
-        // Set to start, not target, to enforce the instant rate, not
-        // the "averaaged over all history" rate:
+        // The deadline has passed. Start the next interval now so idle time
+        // cannot build up credit against the instantaneous rate limit.
         *last = start_ns;
         return Ok(0);
       }
@@ -163,9 +158,8 @@ impl RateLimiter for SimpleRateLimiter {
     loop {
       let pause_ns = target_ns.wrapping_sub(cur_ns);
       if pause_ns > 0 {
-        // The minimum practical sleep duration on a general-purpose runtime
-        // is 1 msec; if you pass just 1 nsec the default impl rounds
-        // this up to 1 msec:
+        // The OS may round even a nanosecond request up to a scheduling tick.
+        // Use the full nanosecond duration so long waits need no narrow conversion.
         thread::sleep(Duration::from_nanos(pause_ns as u64));
         cur_ns = (self.time_origin.elapsed().as_nanos() as i64).wrapping_add(1);
         continue;

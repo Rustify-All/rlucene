@@ -135,6 +135,7 @@ pub struct Inner {
   cached_field: Option<Arc<FieldInfo>>,
   cache_is_norms: bool,
   cached_object: Option<CachedObject>,
+  // Used by assertions to catch unexpected repeat creation of cached values.
   cache_stats: HashMap<String, i32>,
   sort: Option<Arc<Sort>>,
 }
@@ -993,6 +994,7 @@ where
   type DocValuesSkipper = DummyDocValuesSkipper;
 
   fn get_skipper(&self, _field: &Arc<FieldInfo>) -> Result<Option<Self::DocValuesSkipper>> {
+    // The original per-block minima and maxima no longer describe these reordered documents.
     Ok(None)
   }
 
@@ -2076,7 +2078,8 @@ where
   Ok(NumericDVs::new(values, Some(docs_with_field)))
 }
 fn assert_created_only_once(field: &str, norms: bool, inner: &mut MutexGuard<'_, Inner>) -> bool {
-  // this is mainly there to make sure we change anything in the way we merge we realize it early
+  // Count cache fills per field and value kind so the assertions catch changes
+  // in how often a merge requests the same data.
   let key = format!("{}N:{}", field, norms);
 
   let times_cached = {
@@ -2091,8 +2094,8 @@ fn assert_created_only_once(field: &str, norms: bool, inner: &mut MutexGuard<'_,
 
     let mut is_sort_field = false;
 
-    // For things that aren't sort fields, it's possible for sort to be None here
-    // In the event that we accidentally cache twice, its better not to return an NPE
+    // With no configured sort, leave this flag false so the assertion below diagnoses
+    // an unexpected second cache entry without assuming a sort is present.
     if let Some(ref sort) = inner.sort {
       for sf in sort.get_sort() {
         if Some(field) == sf.get_field() {
@@ -2882,7 +2885,7 @@ where
     DM: DocMap,
   {
     let iterator_supplier = iterator_supplier(&mut delegate, doc_map)?;
-    // SortingValuesIterator consumes the iterator and records the docs and ord mapping
+    // Reuse the sorted document IDs and original byte-vector ordinals collected by the supplier.
     Ok(Self {
       delegate,
       iterator_supplier,
@@ -2938,6 +2941,7 @@ where
     Self: 'v;
 
   fn vector_value(&self, ord: usize) -> Result<Self::VectorValue<'_>> {
+    // Sorting remaps document IDs, but vector ordinals still refer to the delegate.
     self.delegate.vector_value(ord)
   }
 
@@ -2963,7 +2967,7 @@ where
     DM: DocMap,
   {
     let iterator_supplier = iterator_supplier(&mut delegate, doc_map)?;
-    // SortingValuesIterator consumes the iterator and records the docs and ord mapping
+    // Reuse the sorted document IDs and original float-vector ordinals collected by the supplier.
     Ok(Self {
       delegate,
       iterator_supplier,
@@ -3019,6 +3023,7 @@ where
     Self: 'v;
 
   fn vector_value(&self, ord: usize) -> Result<Self::VectorValue<'_>> {
+    // Sorting remaps document IDs, but vector ordinals still refer to the delegate.
     self.delegate.vector_value(ord)
   }
 
@@ -3835,6 +3840,7 @@ where
 {
   type CacheHelper = DummyCacheHelper;
 
+  // The sorted view cannot share cache entries keyed by the original document order.
   fn get_core_cache_helper(&self) -> Result<Option<Self::CacheHelper>> {
     Ok(None)
   }
@@ -4081,6 +4087,7 @@ where
       Some(Arc::new(sorter.sort)),
     )?)),
     None => {
+      // Documents are already sorted. Advertise the sort in the metadata without remapping IDs.
       let meta_data = reader.get_metadata()?;
       let new_meta_data = LeafMetaData::new(
         meta_data.get_created_version_major(),
@@ -4542,6 +4549,8 @@ where
 
   Ok(SortingIteratorSupplier::new(doc_bits, doc_to_ord, count))
 }
+/// Iterates over vectors in the reordered document space. Original vector
+/// ordinals returned by `index` can jump backward as document IDs advance.
 pub struct SortingValuesIterator {
   docs_with_values: BitSetIterator<Arc<FixedBitSet>>,
   doc_to_ord: Arc<Vec<i32>>,
@@ -4593,6 +4602,8 @@ impl DocIndexIterator for SortingValuesIterator {
     Ok(self.doc_to_ord[doc_index])
   }
 }
+/// Creates fresh vector iterators without recomputing the document ordering
+/// or its mapping to vector ordinals.
 pub struct SortingIteratorSupplier {
   doc_bits: Arc<FixedBitSet>,
   doc_to_ord: Arc<Vec<i32>>,

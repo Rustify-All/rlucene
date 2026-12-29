@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+/// Document count and estimated segment size for a flush `IOContext`.
+/// These estimates can differ from the values of the finished segment.
 #[derive(Debug, PartialEq, Eq, Clone, Hash)]
 pub struct FlushInfo {
   num_docs: i32,

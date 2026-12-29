@@ -180,12 +180,13 @@ where
   for context in leaves {
     let terms = context.reader().terms(terms_factory.field())?;
     let Some(terms) = terms else {
+      // The field is absent from this leaf.
       continue;
     };
 
     let mut terms_enum = terms_factory.open(&terms)?;
 
-    // TODO IMPORTANT 这里要判断是否为 EMPTY
+    // TODO: Skip collector setup when the term iterator is known to be empty.
     hooks.set_reader_context(context)?;
     hooks.set_next_enum(&mut terms_enum)?;
     loop {
@@ -194,7 +195,9 @@ where
         None => break,
       };
 
+      // A collector that stops here also ends collection on all remaining leaves.
       if !hooks.collect(bytes, &mut terms_enum)? {
+        // Stop the entire collection, including all remaining leaves.
         return Ok(());
       }
     }

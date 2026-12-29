@@ -77,8 +77,7 @@ fn test_empty_index() -> Result<()> {
     directory_reader::open(rd2.clone())?,
   ])?;
 
-  // When unpatched, Lucene crashes here with a NoSuchElementException (caused by
-  // ParallelTermEnum).
+  // Regression check for parallel term enumeration trying to read past the last term.
   let context = (&cpr).get_context()?;
   let mut leaves = Vec::new();
   for leaf in context.leaves()? {
@@ -200,8 +199,7 @@ fn test_empty_index_with_vectors() -> Result<()> {
     ],
   )?;
 
-  // When unpatched, Lucene crashes here with an ArrayIndexOutOfBoundsException (caused by
-  // TermVectorsWriter).
+  // Regression check for the term vectors writer indexing beyond the end of its buffer.
   iw_out
     .add_indexes_from_codec_readers(vec![SlowCodecReaderWrapper::wrap_leaf_reader(pr.clone())])?;
 

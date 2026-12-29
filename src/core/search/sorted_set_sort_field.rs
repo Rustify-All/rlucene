@@ -138,6 +138,8 @@ impl Display for SortedSetSortField {
   }
 }
 impl SortFiledBase for SortedSetSortField {
+  /// Sets where to sort documents with an empty set of values. Only
+  /// `MissingValueEnum::StringFirst` and `MissingValueEnum::StringLast` are valid.
   fn set_missing_value<T>(&mut self, missing_value: T) -> Result<()>
   where
     T: Into<MissingValueEnum>,
@@ -231,6 +233,7 @@ impl Hash for SortedSetSortField {
   }
 }
 
+/// Reads and writes the sort configuration for [`SortedSetSortField`].
 pub struct SetProvider;
 impl SetProvider {
   /// The name this Provider is registered under.

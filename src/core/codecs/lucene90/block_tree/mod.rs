@@ -14,6 +14,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! BlockTree terms dictionary.
+//!
+//! Terms with a common prefix are grouped into blocks with enough terms per
+//! block. An in-memory finite state transducer (FST) indexes the prefix trie.
+//! A custom [`PostingsWriterBase`](crate::core::codecs::postings_writer_base::PostingsWriterBase)
+//! implementation can supply the postings.
+//!
+//! See [`Lucene90BlockTreeTermsWriter`](lucene90_block_tree_terms_writer::Lucene90BlockTreeTermsWriter)
+//! for the file format.
+
 mod compression_algorithm;
 pub mod field_reader;
 pub(crate) mod floor_data;

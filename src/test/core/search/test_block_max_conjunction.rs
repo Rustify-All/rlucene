@@ -85,6 +85,7 @@ fn test_random() -> Result<()> {
 
   let may_be_wrap = random.random_bool(0.5);
   let wrap_with_assertions = random.random_bool(0.5);
+  // The assertions need a single segment searched without concurrent partitions.
   let searcher = new_searcher_with_threads(
     &mut random,
     reader,

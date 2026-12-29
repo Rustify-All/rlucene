@@ -213,7 +213,7 @@ fn test_nested_ordered_near_query() -> Result<()> {
   let mut rng = random();
   let test = TestIntervalQuery::set_up(&mut rng)?;
 
-  // onear/1(w1, onear/2(w2, w3))
+  // Require w1 before the ordered pair w2, w3. Only the inner pair has a width limit of three.
   let q = IntervalQuery::new(
     FIELD,
     Intervals::ordered([
@@ -737,7 +737,7 @@ fn test_scoring() -> Result<()> {
     assert_eq!(td.score_docs[i].score * 2.0, boost_td.score_docs[i].score);
   }
 
-  // Change the pivot - order should remain the same.
+  // Changing the pivot should preserve the ranking.
   let q1 = IntervalQuery::with_pivot(FIELD, source.clone(), 2.0)?;
   let td1 = test.searcher.search(q1, 10)?;
   assert_eq!(5, td1.total_hits.value());
@@ -746,7 +746,8 @@ fn test_scoring() -> Result<()> {
     assert_eq!(td.score_docs[i].doc, td1.score_docs[i].doc);
   }
 
-  // Increase the exp, docs higher than pivot should get a higher score, and vice versa.
+  // Increasing the exponent raises scores for documents with sloppy frequency
+  // above the pivot and lowers scores for those below it.
   let q2 = IntervalQuery::with_pivot_and_exponent(FIELD, source.clone(), 1.2, 2.0)?;
   let td2 = test.searcher.search(q2, 10)?;
   assert_eq!(5, td2.total_hits.value());
@@ -759,7 +760,7 @@ fn test_scoring() -> Result<()> {
     }
   }
 
-  // Check valid bounds.
+  // Reject negative values for both the pivot and the exponent.
   let e = IntervalQuery::with_pivot(FIELD, source.clone(), -1.0).unwrap_err();
   assert!(matches!(e.kind(), LuceneErrorKind::IllegalArgument(_)));
   let e = IntervalQuery::with_pivot_and_exponent(FIELD, source, 1.0, -1.0).unwrap_err();

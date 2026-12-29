@@ -50,6 +50,8 @@ where
   bottom_term: Option<BytesRef<Vec<u8>>>,
   queued_bottom: BytesRef<Vec<u8>>,
   bottom_queued: bool,
+  // As the queue fills, tighten the edit limit and switch the underlying enumeration to a
+  // narrower automaton.
   max_edits: usize,
 }
 impl<T> FuzzyTermsEnum<T>
@@ -196,13 +198,14 @@ where
     bottom_term: &Option<BytesRef<Vec<u8>>>,
     last_term: Option<&BytesRef<Vec<u8>>>,
   ) {
+    // Once enumeration reaches the bottom term, a later term cannot win on a tied boost.
     let term_after = match (bottom_term, last_term) {
       (None, _) => true,
       (Some(bottom_term), Some(last_term)) => last_term.cmp(bottom_term).to_int() >= 0,
       (Some(_), None) => false,
     };
-    // as long as the max non-competitive boost is >= the max boost
-    // for some edit distance, keep dropping the max edit distance.
+    // Drop edit distances whose best boost cannot beat the cutoff. Keep a tied
+    // distance while a later term can still win the lexical tie-break.
     while *max_edits > 0 {
       let max_boost = 1.0 - (*max_edits as f32 / term_length as f32);
       if bottom < max_boost || (bottom == max_boost && !term_after) {
@@ -212,6 +215,9 @@ where
     }
   }
 
+  /// Intersects the dictionary with the automaton for `edit_distance`.
+  /// When switching automata, resume from the greatest accepted term no
+  /// later than `last_term`, if one exists.
   fn get_automaton_enum(
     terms: &T,
     attrs: &mut FuzzyTermsEnumAttributeSource,
@@ -280,6 +286,8 @@ where
     };
 
     let term_ref = term.as_bytes_ref();
+    // The outer automaton already accepts this term. Try smaller distances to find its exact edit
+    // count.
     let mut ed = self.max_edits;
     while ed > 0 {
       if Self::matches(&mut self.attrs, &self.term, &term_ref, ed - 1)? {
@@ -289,6 +297,7 @@ where
       }
     }
 
+    // An exact match receives the full boost.
     if ed == 0 {
       self.attrs.set_boost(1.0)?;
     } else {
@@ -318,8 +327,7 @@ where
       } else {
         self.bottom_term = bottom_term.cloned();
       }
-      // clone the term before potentially doing something with it
-      // this is a rare but wonderful occurrence anyway
+      // Copy the current term's bytes before the next call can switch automata.
 
       // Delay `bottom_changed` until the next call to `next` to preserve `doc_freq`,
       // etc., for the current term:
@@ -375,6 +383,7 @@ where
     self.actual_enum.seek_exact_with_state(term, state)
   }
 
+  // Delegate term metadata to the currently active enumeration.
   fn term(&self) -> Result<Self::Value<'_>> {
     self.actual_enum.term()
   }
@@ -413,14 +422,11 @@ where
 }
 
 pub struct FuzzyTermsEnumAttributeSource {
-  // We use this to communicate the score (boost) of the current matched term we are on back to
-  // MultiTermQuery.TopTermsBlendedFreqScoringRewrite that is collecting the best (default 50)
-  // matched terms:
+  // Report the current term's boost to TopTermsBlendedFreqScoringRewrite, which
+  // collects the best matches (50 by default).
   boost_att: BoostAttributeImpl,
-  // MultiTermQuery.TopTermsBlendedFreqScoringRewrite tells us the worst boost still in its queue
-  // using this att,
-  // which we use to know when we can reduce the automaton from ed=2 to ed=1, or ed=0 if only single
-  // top term is collected:
+  // The rewrite reports the weakest retained boost through this attribute. A higher
+  // cutoff can reduce the permitted edit distance from two to one, or even zero.
   max_boost_att: MaxNonCompetitiveBoostAttributeImpl,
   automaton_att: AutomatonAttributeImpl,
 }
@@ -442,10 +448,13 @@ impl AttributeSource for FuzzyTermsEnumAttributeSource {
     Ok(())
   }
 
+  /// Returns the boost for the current term.
   fn get_boost(&self) -> Result<f32> {
     Ok(BoostAttribute::get_boost(&self.boost_att))
   }
 
+  /// Sets the maximum noncompetitive boost. This may let enumeration switch
+  /// to an automaton with a smaller maximum edit distance.
   fn set_max_non_competitive_boost(&mut self, _max_non_competitive_boost: f32) -> Result<()> {
     self
       .max_boost_att

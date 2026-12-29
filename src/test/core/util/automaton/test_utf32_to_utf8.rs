@@ -63,25 +63,32 @@ fn test_one<R>(
 where
   R: Rng + ?Sized,
 {
+  // Sample in-range values that can be represented as Rust chars and verify acceptance of
+  // their UTF-8 encodings.
   let sur_start = UnicodeUtil::UNI_SUR_HIGH_START;
   let sur_end = UnicodeUtil::UNI_SUR_LOW_END;
 
   let (non_surrogate_count, ov_sur_start) = if end_code < sur_start || start_code > sur_end {
+    // No overlap with the surrogate block.
     (end_code - start_code + 1, false)
   } else if is_surrogate(start_code) {
+    // The lower endpoint lies among the surrogates. Remove the invalid prefix.
     (
       end_code - start_code + 1 - (sur_end - start_code + 1),
       false,
     )
   } else if is_surrogate(end_code) {
+    // The upper endpoint lies among the surrogates. Remove the invalid suffix.
     (end_code - start_code + 1 - (end_code - sur_start + 1), true)
   } else {
+    // The interval contains the entire surrogate block.
     (end_code - start_code + 1 - (sur_end - sur_start + 1), true)
   };
 
   assert!(non_surrogate_count > 0);
 
   for _ in 0..iters {
+    // Sample an offset in the valid portion and skip the surrogate block if necessary.
     let mut code = start_code + random.random_range(0..non_surrogate_count);
     if is_surrogate(code) {
       if ov_sur_start {
@@ -139,6 +146,8 @@ fn get_code_start<R>(random: &mut R) -> i32
 where
   R: Rng + ?Sized,
 {
+  // Choose one of the four UTF-8 lengths uniformly before choosing a code point within its
+  // range.
   match random.random_range(0..4) {
     0 => random.random_range(0..128),
     1 => random.random_range(128..2048),
@@ -216,6 +225,8 @@ fn test_special_case2() -> Result<()> {
   assert!(cra.run_str(&input)?);
 
   let bytes = input.as_bytes();
+  // Regression case where the byte runner failed to match an input accepted by the
+  // character runner.
   assert!(bra.run(bytes, 0, bytes.len())?);
 
   Ok(())

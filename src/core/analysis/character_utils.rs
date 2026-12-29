@@ -20,14 +20,19 @@ use crate::core::analysis::reader::Reader;
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 
+/// Internal utilities for writing tokenizers and token filters.
 pub struct CharacterUtils;
 impl CharacterUtils {
+  /// Allocates a new [`CharacterBuffer`] of `buffer_size` characters. The size
+  /// must be positive, or at least two for fills measured in UTF-16 units.
   pub fn new_character_buffer(buffer_size: usize) -> Result<CharacterBuffer> {
     if buffer_size == 0 {
       return Err(LuceneError::illegal_argument("buffer_size must be > 0"));
     }
     Ok(CharacterBuffer::new(vec!['\0'; buffer_size], 0, 0))
   }
+  /// Lowercases each Unicode code point in `buffer[offset..limit]` in place,
+  /// keeping one output character per input character.
   pub fn convert_to_lower_case(buffer: &mut [char], offset: usize, limit: usize) {
     debug_assert!(buffer.len() >= limit);
     debug_assert!(offset <= buffer.len());
@@ -58,6 +63,8 @@ impl CharacterUtils {
       }
     }
   }
+  /// Uppercases each Unicode code point in `buffer[offset..limit]` in place,
+  /// keeping one output character per input character.
   pub fn get_upper_case(buffer: &mut [char], offset: usize, limit: usize) {
     debug_assert!(buffer.len() >= limit);
     debug_assert!(offset <= buffer.len());
@@ -67,6 +74,7 @@ impl CharacterUtils {
     }
   }
   /// Copies Rust `char` values into an integer code point buffer.
+  /// Returns the number of code points written to the destination.
   #[doc(alias = "toCodePoints")]
   pub fn get_code_points(
     src: &[char],
@@ -94,6 +102,7 @@ impl CharacterUtils {
     Ok(count)
   }
   /// Converts integer Unicode scalar values to Rust `char` values.
+  /// Returns the number of characters written to the destination.
   #[doc(alias = "toChars")]
   pub fn get_chars(
     src: &[i32],
@@ -114,6 +123,12 @@ impl CharacterUtils {
 
     Ok(written)
   }
+  /// Reads up to `num_chars` Rust characters from `reader`, starting at buffer
+  /// offset zero. A Rust `char` always holds a complete Unicode scalar value.
+  ///
+  /// Returns `false` exactly when a read reaches EOF during the fill. Check
+  /// [`CharacterBuffer::get_length`] for data even when the result is `false`.
+  /// Propagates I/O errors from the reader.
   pub fn fill_with_num<R>(
     buffer: &mut CharacterBuffer,
     reader: &mut R,
@@ -134,9 +149,17 @@ impl CharacterUtils {
     Ok(read == num_chars)
   }
 
-  /// Fills a buffer using the UTF-16 unit count of Java's `CharacterUtils.fill`.
-  /// The unit budget preserves which characters are buffered at each fill.
-  /// Reader input and buffer contents are Rust `char` values.
+  /// Fills a buffer using a budget of UTF-16 code units. This determines
+  /// which characters are buffered at each fill even though both the reader
+  /// and the buffer use `char` values.
+  ///
+  /// Starting at offset zero, read up to `num_chars` UTF-16 units. A supplementary
+  /// code point that would straddle the boundary is saved for the next fill,
+  /// so the current fill may contain only `num_chars - 1` units even with input
+  /// remaining. This preserves surrogate pairs across buffer boundaries.
+  ///
+  /// Returns `false` only when a read reaches EOF. The final buffer can still
+  /// contain data. I/O errors propagate from the reader.
   pub(crate) fn fill_with_utf16_num<R: Reader>(
     buffer: &mut CharacterBuffer,
     reader: &mut R,
@@ -160,6 +183,7 @@ impl CharacterUtils {
     while units_left > 0 {
       let to_read = (units_left / 2).max(1);
       let count = reader.read_range(&mut buffer.buffer, length, to_read)?;
+      // The reader is exhausted. Keep all complete characters in the partial fill.
       if count == -1 {
         buffer.length = length;
         return Ok(false);
@@ -179,6 +203,7 @@ impl CharacterUtils {
     buffer.length = length;
     Ok(true)
   }
+  /// Calls [`Self::fill_with_num`] with the full buffer length.
   pub fn fill<R>(buffer: &mut CharacterBuffer, reader: &mut R) -> Result<bool>
   where
     R: Reader,
@@ -206,6 +231,7 @@ impl CharacterUtils {
   }
 }
 
+/// An I/O buffer for use with [`CharacterUtils::fill`].
 pub struct CharacterBuffer {
   pub(crate) buffer: Vec<char>,
   pub(crate) offset: usize,

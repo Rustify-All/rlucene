@@ -24,6 +24,7 @@ use crate::core::store::nrt_caching_directory::{
 #[allow(dead_code)] // for quick search
 struct TestNRTCachingDirectory;
 
+/// Checks the default caching decision against the expectation for a test write.
 pub(crate) struct AssertCacheWriteNRTCachingDirectory {
   expected: bool,
 }

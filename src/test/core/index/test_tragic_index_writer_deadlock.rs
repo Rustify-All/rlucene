@@ -162,13 +162,13 @@ fn do_test_deadlock_stalled_merges(merge_on_flush: bool, random: &mut StdRng) ->
 
   w.add_document(Document::new())?;
   w.add_document(Document::new())?;
-  // w writes first segment
+  // The first two documents have filled one segment.
   w.add_document(Document::new())?;
   w.add_document(Document::new())?;
-  // w writes second segment, and kicks off merge, that takes forever (done.await)
+  // The second segment starts a merge that waits on the latch.
   w.add_document(Document::new())?;
   w.add_document(Document::new())?;
-  // w writes third segment
+  // The third segment is full. Leave one more document buffered for commit.
   w.add_document(Document::new())?;
   let error = w.commit().expect_err("commit should fail after a tragedy");
   assert!(error.is_illegal_state_error(), "{error}");
@@ -178,7 +178,8 @@ fn do_test_deadlock_stalled_merges(merge_on_flush: bool, random: &mut StdRng) ->
       .starts_with("this writer hit an unrecoverable error"),
     "{error}"
   );
-  // w writes fourth segment, and commit flushes and kicks off merge that stalls
+  // Flushing the fourth segment at commit triggers a second merge while the first is stalled. The
+  // failed commit must still allow the writer to close.
   w.close()?;
   dir.close()?;
   Ok(())

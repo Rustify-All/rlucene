@@ -59,9 +59,11 @@ use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
+/// Tests writing term vectors.
 #[allow(dead_code)]
 struct TestTermVectorsWriter;
 
+// Guard against counting term-vector offsets twice (LUCENE-1442).
 #[test]
 fn test_double_offset_counting() -> Result<()> {
   let mut random = random();
@@ -116,6 +118,7 @@ fn test_double_offset_counting() -> Result<()> {
   assert!(terms_enum.next()?.is_some());
   assert_eq!("", terms_enum.term()?.utf8_to_string()?);
 
+  // The empty token occurs once.
   assert_eq!(1, terms_enum.total_term_freq()?);
 
   let mut dp_enum = terms_enum.postings_with_flags(None, ALL as i32)?;
@@ -129,6 +132,7 @@ fn test_double_offset_counting() -> Result<()> {
 
   let next = terms_enum.next()?;
   assert!(next.is_some());
+  // The token "abcd" occurs three times.
   assert_eq!(b"abcd", next.unwrap().as_bytes());
 
   let mut dp_enum = terms_enum.postings_with_flags(Some(dp_enum), ALL as i32)?;
@@ -157,6 +161,7 @@ fn test_double_offset_counting() -> Result<()> {
   Ok(())
 }
 
+// Guard against counting term-vector offsets twice (LUCENE-1442).
 #[test]
 fn test_double_offset_counting2() -> Result<()> {
   let mut random = random();
@@ -218,6 +223,7 @@ fn test_double_offset_counting2() -> Result<()> {
   Ok(())
 }
 
+// Check final offsets and positions when indexing multiple values (LUCENE-1448).
 #[test]
 fn test_end_offset_position_char_analyzer() -> Result<()> {
   let mut random = random();
@@ -396,6 +402,7 @@ impl<T: Closeable> Closeable for SharedFieldTokenStream<T> {
     }
   }
 }
+// Check final offsets and positions when indexing multiple values (LUCENE-1448).
 #[test]
 fn test_end_offset_position_stop_filter() -> Result<()> {
   let mut random = random();
@@ -463,6 +470,7 @@ fn test_end_offset_position_stop_filter() -> Result<()> {
   dir.close()?;
   Ok(())
 }
+// Check final offsets and positions when indexing multiple values (LUCENE-1448).
 #[test]
 fn test_end_offset_position_standard() -> Result<()> {
   let mut random = random();
@@ -536,6 +544,7 @@ fn test_end_offset_position_standard() -> Result<()> {
   dir.close()?;
   Ok(())
 }
+// Check final offsets and positions when indexing multiple values (LUCENE-1448).
 #[test]
 fn test_end_offset_position_standard_empty_field() -> Result<()> {
   let mut random = random();
@@ -599,6 +608,7 @@ fn test_end_offset_position_standard_empty_field() -> Result<()> {
   dir.close()?;
   Ok(())
 }
+// Check final offsets and positions when indexing multiple values (LUCENE-1448).
 #[test]
 fn test_end_offset_position_standard_empty_field2() -> Result<()> {
   let mut random = random();
@@ -676,6 +686,7 @@ fn test_end_offset_position_standard_empty_field2() -> Result<()> {
   dir.close()?;
   Ok(())
 }
+// Check for corruption of term vectors (LUCENE-1168).
 #[test]
 fn test_term_vector_corruption() -> Result<()> {
   let mut random = random();
@@ -756,6 +767,7 @@ fn test_term_vector_corruption() -> Result<()> {
   dir.close()?;
   Ok(())
 }
+// Check for corruption of term vectors (LUCENE-1168).
 #[test]
 fn test_term_vector_corruption2() -> Result<()> {
   let mut random = random();
@@ -830,6 +842,7 @@ fn test_term_vector_corruption2() -> Result<()> {
   dir.close()?;
   Ok(())
 }
+// Check for corruption of term vectors (LUCENE-1168).
 #[test]
 fn test_term_vector_corruption3() -> Result<()> {
   let mut random = random();
@@ -906,6 +919,7 @@ fn test_term_vector_corruption3() -> Result<()> {
   dir.close()?;
   Ok(())
 }
+// Exercise a document without vectors after one that stores them (LUCENE-1008).
 #[test]
 fn test_no_term_vector_after_term_vector() -> Result<()> {
   let mut random = random();
@@ -941,6 +955,7 @@ fn test_no_term_vector_after_term_vector() -> Result<()> {
   )?);
   iw.add_document(document)?;
 
+  // Commit the first segment.
   iw.commit()?;
 
   let mut custom_type = FieldType::from_ref(&*crate::core::document::text_field::TYPE_NOT_STORED)?;
@@ -956,6 +971,7 @@ fn test_no_term_vector_after_term_vector() -> Result<()> {
   )?);
   iw.add_document(document)?;
 
+  // Commit the second segment separately.
   iw.commit()?;
 
   iw.force_merge(1)?;
@@ -964,6 +980,7 @@ fn test_no_term_vector_after_term_vector() -> Result<()> {
   dir.close()?;
   Ok(())
 }
+// Check the same transition across a merge (LUCENE-1010).
 #[test]
 fn test_no_term_vector_after_term_vector_merge() -> Result<()> {
   let mut random = random();
@@ -1018,6 +1035,7 @@ fn test_no_term_vector_after_term_vector_merge() -> Result<()> {
   dir.close()?;
   Ok(())
 }
+/// Mixes term vector options for occurrences of one field within a single document.
 #[test]
 fn test_inconsistent_term_vector_options() -> Result<()> {
   let mut random = random();
@@ -1076,6 +1094,7 @@ where
   let iw = RandomIndexWriter::new(random, dir.clone())?;
 
   let mut field_types = HashMap::new();
+  // Add three valid documents.
   for i in 0..3 {
     let mut doc = Document::new();
     doc.add(new_string_field(
@@ -1088,6 +1107,7 @@ where
     iw.add_document(random, doc)?;
   }
 
+  // Attempt to index a malformed document.
   let mut doc = Document::new();
   doc.add(Field::new("field", "value1", ft1.clone()));
   doc.add(Field::new("field", "value1", ft2.clone()));
@@ -1107,6 +1127,7 @@ where
     },
     _ => unreachable!("unexpected error type: {:?}", err),
   }
+  // Confirm that the earlier documents are still readable.
   let ir = iw.get_reader(random)?;
   assert_eq!(3, ir.num_docs()?);
   ir.close()?;
@@ -1114,6 +1135,7 @@ where
   dir.close()?;
   Ok(())
 }
+// Bad term-vector settings should reject the document without aborting the segment (LUCENE-5611).
 #[test]
 fn test_no_abort_on_bad_tv_settings() -> Result<()> {
   let mut random = random();
@@ -1139,7 +1161,7 @@ fn test_no_abort_on_bad_tv_settings() -> Result<()> {
   }
 
   let reader = directory_reader::open_from_writer(&iw)?;
-  // Make sure the exc didn't lose our first document:
+  // The error must leave the first document intact.
   assert_eq!(1, reader.num_docs()?);
 
   iw.close()?;

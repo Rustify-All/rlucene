@@ -79,8 +79,11 @@ impl AbstractBlockPackedWriterBase for BlockPackedWriter {
 
     let mut min_adjusted = min;
     if bits_required == 64 {
+      // Full-width values gain nothing from delta encoding.
       min_adjusted = 0;
     } else if min > 0 {
+      // Choose the smallest nonnegative base that keeps every delta within this width. A
+      // smaller base can save bytes in the VLong header.
       min_adjusted = (max - PackedInts::max_value(bits_required)).max(0);
     }
 

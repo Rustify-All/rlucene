@@ -49,6 +49,7 @@ use std::thread;
 #[allow(dead_code)] // for quick search
 pub struct TestIndexWriterMerging;
 
+/// Checks that adding indexes from directories preserves document order across merges.
 #[test]
 fn test_lucene() -> Result<()> {
   let mut random = random();
@@ -91,6 +92,7 @@ where
     let temp = stored_fields.document(i)?;
     let field = temp.get_field("count").expect("count field should exist");
     let value = field.string_value()?.expect("count should be stored");
+    // Compare the stored number with the expected number at this position.
     if value.as_ref() != (i + start_at).to_string() {
       fail = true;
       println!(
@@ -137,6 +139,7 @@ where
   Ok(())
 }
 
+// Expunge deletes requiring two separate merges (LUCENE-325).
 #[test]
 fn test_force_merge_deletes() -> Result<()> {
   let mut random = random();
@@ -210,6 +213,7 @@ fn test_force_merge_deletes() -> Result<()> {
   Ok(())
 }
 
+// Expunge deletes requiring many adjacent merges (LUCENE-325).
 #[test]
 fn test_force_merge_deletes2() -> Result<()> {
   let mut random = random();
@@ -284,6 +288,7 @@ fn test_force_merge_deletes2() -> Result<()> {
   Ok(())
 }
 
+// Start many adjacent merges to expunge deletes without waiting for completion (LUCENE-325).
 #[test]
 fn test_force_merge_deletes3() -> Result<()> {
   let mut random = random();
@@ -357,6 +362,7 @@ fn test_force_merge_deletes3() -> Result<()> {
   Ok(())
 }
 
+// Check the maximum merge document count (LUCENE-1013).
 #[test]
 fn test_set_max_merge_docs() -> Result<()> {
   let mut random = random();
@@ -454,6 +460,7 @@ fn test_no_wait_close() -> Result<()> {
       }
 
       writer.commit()?;
+      // Start several merge threads so closing the writer has to abort active merges.
       match &mut *writer.get_config()?.get_merge_policy_mut() {
         crate::core::index::merge_policy::MergePolicyEnum::LogDoc(mp) => mp.set_merge_factor(2)?,
         crate::core::index::merge_policy::MergePolicyEnum::LogBytesSize(mp) => {
@@ -501,10 +508,12 @@ fn test_no_wait_close() -> Result<()> {
         return Err(e.into());
       }
 
+      // Check that the resulting index is readable.
       let reader = directory_reader::open(directory.clone())?;
       reader.close()?;
 
       let analyzer = MockAnalyzer::new(&mut random);
+      // Reopen the writer in append mode.
       let mut conf = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
       conf.set_open_mode(OpenMode::Append);
       conf.set_merge_policy(new_log_merge_policy(&mut random)?);

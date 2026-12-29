@@ -59,7 +59,7 @@ fn test_equals() -> Result<()> {
   let wq2 = WildcardQuery::new(Term::from_text("field", "b*a"))?;
   let wq3 = WildcardQuery::new(Term::from_text("field", "b*a"))?;
 
-  // reflexive?
+  // Check symmetry by comparing the two queries in both directions.
   assert_eq!(wq1, wq2);
   assert_eq!(wq2, wq1);
 
@@ -75,6 +75,8 @@ fn test_equals() -> Result<()> {
   Ok(())
 }
 #[test]
+/// A literal pattern rewrites to a single term with a scoring Boolean
+/// rewrite. Each constant-score rewrite must preserve its scoring behavior.
 fn test_term_without_wildcard() -> Result<()> {
   let mut random = random();
 
@@ -119,6 +121,7 @@ fn test_term_without_wildcard() -> Result<()> {
   Ok(())
 }
 #[test]
+/// The empty pattern matches no indexed term and rewrites to `MatchNoDocs`.
 fn test_empty_term() -> Result<()> {
   let mut random = random();
 
@@ -140,6 +143,7 @@ fn test_empty_term() -> Result<()> {
   Ok(())
 }
 #[test]
+/// Checks a trailing `*` as a prefix match and a lone `*` against every term.
 fn test_prefix_term() -> Result<()> {
   let mut random = random();
 
@@ -163,6 +167,7 @@ fn test_prefix_term() -> Result<()> {
   Ok(())
 }
 #[test]
+/// Checks wildcard matching with an asterisk.
 fn test_asterisk() -> Result<()> {
   let mut random = random();
 
@@ -185,6 +190,7 @@ fn test_asterisk() -> Result<()> {
   builder7.add(query5.clone(), Occur::Should)?;
   let query7: Query = builder7.build().into();
 
+  // Wildcard queries preserve case. An uppercase M does not match a lowercase indexed term.
   let query8: Query = WildcardQuery::new(Term::from_text("body", "M*tal*"))?.into_query();
 
   assert_matches(&searcher, query1, 1)?;
@@ -214,6 +220,7 @@ fn test_asterisk() -> Result<()> {
   Ok(())
 }
 #[test]
+/// Checks wildcard matching with a question mark. Propagates I/O errors.
 fn test_questionmark() -> Result<()> {
   let mut random = random();
 
@@ -230,6 +237,7 @@ fn test_questionmark() -> Result<()> {
   let query3 = WildcardQuery::new(Term::from_text("body", "metals?"))?;
   let query4 = WildcardQuery::new(Term::from_text("body", "m?t?ls"))?;
   let query5 = WildcardQuery::new(Term::from_text("body", "M?t?ls"))?;
+  // Two single-character wildcards match metals but leave metal one character short.
   let query6 = WildcardQuery::new(Term::from_text("body", "meta??"))?;
 
   assert_matches(&searcher, query1, 1)?;
@@ -242,6 +250,7 @@ fn test_questionmark() -> Result<()> {
   Ok(())
 }
 #[test]
+/// Checks escaping of wildcard characters.
 fn test_escapes() -> Result<()> {
   let mut random = random();
 
@@ -320,6 +329,8 @@ where
   Ok(())
 }
 #[test]
+/// Checks the search behavior of wildcard and prefix patterns separately,
+/// including patterns that match every document, one document or none.
 fn test_parsing_and_searching() -> Result<()> {
   let mut random = random();
   let field = "content";
@@ -368,6 +379,7 @@ fn test_parsing_and_searching() -> Result<()> {
   ];
 
   let match_one_doc_wild = [
+    // Only document 0 contains the term abcdefg1 matched by these patterns.
     vec![
       WildcardQuery::new(Term::from_text(field, "*a*"))?,
       WildcardQuery::new(Term::from_text(field, "*ab*"))?,
@@ -376,6 +388,7 @@ fn test_parsing_and_searching() -> Result<()> {
       WildcardQuery::new(Term::from_text(field, "*g?"))?,
       WildcardQuery::new(Term::from_text(field, "*f?1"))?,
     ],
+    // Only document 1 contains the term hijklmn1 matched by these patterns.
     vec![
       WildcardQuery::new(Term::from_text(field, "*h*"))?,
       WildcardQuery::new(Term::from_text(field, "*hi*"))?,
@@ -385,6 +398,7 @@ fn test_parsing_and_searching() -> Result<()> {
       WildcardQuery::new(Term::from_text(field, "*m?1"))?,
       WildcardQuery::new(Term::from_text(field, "hij**"))?,
     ],
+    // Only document 2 contains the term opqrstu1 matched by these patterns.
     vec![
       WildcardQuery::new(Term::from_text(field, "*o*"))?,
       WildcardQuery::new(Term::from_text(field, "*op*"))?,
@@ -453,6 +467,7 @@ fn test_parsing_and_searching() -> Result<()> {
   Ok(())
 }
 #[test]
+/// Checks large wildcard queries.
 fn test_large() -> Result<()> {
   let mut random = random();
 
@@ -534,12 +549,14 @@ fn test_cost_estimate() -> Result<()> {
   let rewritten = searcher.rewrite(query)?;
   let weight = rewritten.create_weight(&searcher, &ScoreMode::CompleteNoScores, 1.0)?;
   let mut supplier = weight.scorer_supplier(lrc, &searcher)?.unwrap();
+  // With few expansions, estimate cost by summing their document frequencies.
   assert_eq!(2000, supplier.cost(lrc, &searcher)?);
 
   let query: Query = WildcardQuery::new(Term::from_text("body", "bar*"))?.into_query();
   let rewritten = searcher.rewrite(query)?;
   let weight = rewritten.create_weight(&searcher, &ScoreMode::CompleteNoScores, 1.0)?;
   let mut supplier = weight.scorer_supplier(lrc, &searcher)?.unwrap();
+  // For too many expansions, use the worst case in which every document matches.
   assert_eq!(3000, supplier.cost(lrc, &searcher)?);
 
   Ok(())

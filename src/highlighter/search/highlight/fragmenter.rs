@@ -17,7 +17,8 @@
 use crate::core::analysis::token_stream::{TokenStream, TokenStreamAttributes};
 use crate::core::util::error::lucene_error::Result;
 
-/// The policy for breaking text into fragments for the highlighter to consider.
+/// The policy for breaking text into fragments for the [`Highlighter`](super::highlighter::Highlighter)
+/// to consider.
 /// A sophisticated implementation might detect sentence boundaries.
 pub trait Fragmenter<S = ()> {
   /// Initializes the fragmenter with the original text and the stream to be
@@ -25,7 +26,9 @@ pub trait Fragmenter<S = ()> {
   /// [`is_new_fragment`](Self::is_new_fragment).
   fn start<TS: TokenStream + ?Sized>(&mut self, original_text: &str, token_stream: &mut TS);
 
-  /// Tests whether the current token should start a new text fragment.
+  /// Tests whether the current token should start a new
+  /// [`TextFragment`](super::text_fragment::TextFragment). The stream passed to
+  /// [`start`](Self::start) has advanced to a new token before each call.
   /// Borrow the current attributes and the highlighter's scorer for this call.
   /// The span fragmenter needs the terms populated by the scorer's initialization.
   fn is_new_fragment<A: TokenStreamAttributes + ?Sized>(

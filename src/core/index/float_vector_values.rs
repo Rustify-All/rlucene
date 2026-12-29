@@ -117,7 +117,8 @@ impl From<FloatVectorValue<'_>> for VectorValueEnum {
   }
 }
 
-/// This trait provides access to per-document floating point vector values indexed as [`KnnFloatVectorField`](crate::core::document::knn_float_vector_field::KnnFloatVectorField).
+/// Experimental access to per-document floating-point vectors indexed with
+/// [`KnnFloatVectorField`](crate::core::document::knn_float_vector_field::KnnFloatVectorField).
 pub trait FloatVectorValues: KnnVectorValues {
   /// Opt in only if get_vectors exposes the same immutable rows as vector_value.
   /// Providers with reusable read buffers must keep the default.
@@ -129,11 +130,9 @@ pub trait FloatVectorValues: KnnVectorValues {
   where
     Self: 'v;
 
-  /// Returns the vector value for an ordinal in `0..size()`.
-  /// Returns an out-of-bounds error for an invalid ordinal. The returned array may be shared across calls.
-  ///
-  /// # Returns
-  /// A floating-point slice view; vector encoding is already resolved by this interface.
+  /// Returns a floating-point slice view for an ordinal in `0..size()`.
+  /// Providers can reuse a buffer across calls. An invalid ordinal may cause
+  /// an error or a panic, as the in-memory implementation indexes directly.
   ///
   /// The returned view may hold the reader's buffer lock. Drop it before reading,
   /// copying or otherwise accessing the same instance again. Use independent
@@ -182,16 +181,16 @@ pub trait FloatVectorValues: KnnVectorValues {
   /// time, in order to avoid overwriting the underlying vector buffer returned by
   /// a single instance.
   ///
-  /// Returning `Some(...)` means that a new independent object was created.
-  ///
-  /// Returning `None` means that no new object was created, and callers should
-  /// continue using `self` directly. In this case the instance must support
-  /// simultaneous vector views without locking a shared reusable buffer.
+  /// `Ok(Some(copy))` supplies an independent reader. With `Ok(None)`, use
+  /// `self` directly. The provider must then support simultaneous views
+  /// without locking a shared reusable buffer.
   fn float_copy(&self) -> Result<Option<Self::FloatVectorValues>> {
     Err(LuceneError::unsupported_operation(""))
   }
 
   type VectorScorer: VectorScorer;
+  /// Returns a scorer for the query vector, or `Ok(None)` if there is no
+  /// scorer. The default implementation returns an unsupported-operation error.
   fn scorer<'a, TV>(&self, _target: TV) -> Result<Option<Self::VectorScorer>>
   where
     TV: Into<std::borrow::Cow<'a, [f32]>>,
@@ -215,7 +214,9 @@ pub trait FloatVectorValues: KnnVectorValues {
   }
 }
 
-/// Checks the Vector Encoding of a field
+/// Checks the field's floating-point vector encoding. Returns an `IllegalState`
+/// error if the field has vectors with a different encoding. A missing field
+/// or one without vectors passes this internal check.
 pub fn check_field<LR>(reader: &LR, field: &str) -> Result<()>
 where
   LR: LeafReader,
@@ -234,14 +235,8 @@ where
   Ok(())
 }
 
-/// Creates a [`FloatVectorValues`] from a list of float arrays.
-///
-/// # Arguments
-/// * `vectors` - the list of float arrays
-/// * `dim` - the dimension of the vectors
-///
-/// # Returns
-/// a [`FloatVectorValues`] instance
+/// Creates empty in-memory storage for floating-point vectors of dimension `dim`.
+/// Populate it through [`FloatVectorValues::get_vectors_mut`].
 pub fn from_floats(dim: usize) -> FloatVectorValuesImpl {
   FloatVectorValuesImpl::new(dim)
 }
@@ -263,6 +258,7 @@ impl TryClone for FloatVectorValuesImpl {
   }
 }
 impl FloatVectorValuesImpl {
+  /// Creates an empty collection for vectors of dimension `dim`.
   pub(crate) fn new(dim: usize) -> Self {
     Self {
       vectors: Vec::new(),

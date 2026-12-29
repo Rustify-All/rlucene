@@ -124,6 +124,7 @@ fn test_single_filter_clause() -> Result<()> {
 
   let mut query1 = Builder::new();
   query1.add(TermQuery::new(Term::from_text("field", "a")), Occur::Filter)?;
+  // A single scoring clause rewrites to its term query.
   let rewritten1 = query1.build().rewrite(&searcher)?;
   match rewritten1 {
     Some(Query::Boost(bq)) => {
@@ -334,6 +335,8 @@ fn test_deduplicate_must_and_filter() -> Result<()> {
 fn test_convert_should_and_filter_to_must() -> Result<()> {
   let searcher = new_searcher_with_reader(MultiReader::empty()?)?;
 
+  // With no minimum, a clause that is both optional and a filter becomes a single required
+  // scoring clause.
   let mut bq = Builder::new();
   bq.add(TermQuery::new(Term::from_text("foo", "bar")), Occur::Should)?
     .add(TermQuery::new(Term::from_text("foo", "bar")), Occur::Filter)?;
@@ -344,6 +347,7 @@ fn test_convert_should_and_filter_to_must() -> Result<()> {
     searcher.rewrite(bq)?
   );
 
+  // Promoting one optional clause to required reduces the minimum from two to one.
   let mut bq = Builder::new();
   bq.add(TermQuery::new(Term::from_text("foo", "bar")), Occur::Should)?
     .add(TermQuery::new(Term::from_text("foo", "bar")), Occur::Filter)?
@@ -369,6 +373,7 @@ fn test_convert_should_and_filter_to_must() -> Result<()> {
 fn test_duplicate_must_or_filter_with_must_not() -> Result<()> {
   let searcher = new_searcher_with_reader(MultiReader::empty()?)?;
 
+  // Requiring and excluding the same term rules out all hits, even with other clauses present.
   let mut bq = Builder::new();
   bq.add(TermQuery::new(Term::from_text("foo", "bar")), Occur::Must)?
     .add(TermQuery::new(Term::from_text("foo", "baz")), Occur::Must)?
@@ -381,6 +386,7 @@ fn test_duplicate_must_or_filter_with_must_not() -> Result<()> {
 
   assert_eq!(Query::from(MatchNoDocsQuery::new()), searcher.rewrite(bq)?);
 
+  // A filter also contradicts an exclusion on the same term.
   let mut bq2 = Builder::new();
   bq2
     .add(TermQuery::new(Term::from_text("foo", "bar")), Occur::Filter)?
@@ -401,6 +407,7 @@ fn test_duplicate_must_or_filter_with_must_not() -> Result<()> {
 fn test_match_all_must_not() -> Result<()> {
   let searcher = new_searcher_with_reader(MultiReader::empty()?)?;
 
+  // Excluding all documents makes the required clause unsatisfiable.
   let mut bq = Builder::new();
   bq.add(TermQuery::new(Term::from_text("foo", "bar")), Occur::Must)?
     .add(TermQuery::new(Term::from_text("foo", "baz")), Occur::Filter)?
@@ -413,6 +420,7 @@ fn test_match_all_must_not() -> Result<()> {
 
   assert_eq!(Query::from(MatchNoDocsQuery::new()), searcher.rewrite(bq)?);
 
+  // Additional exclusions cannot change that result.
   let mut bq2 = Builder::new();
   bq2
     .add(TermQuery::new(Term::from_text("foo", "bar")), Occur::Must)?
@@ -795,6 +803,7 @@ fn assert_equals(td1: &TopDocs<ScoreDoc>, td2: &TopDocs<ScoreDoc>) {
   for score_doc in &td2.score_docs {
     let expected_score = expected_scores[&score_doc.doc];
     let actual_score = score_doc.score;
+    // Allow at most one percent relative error.
     let tolerance = expected_score / 100.0;
     assert!((expected_score - actual_score).abs() <= tolerance,);
   }
@@ -1467,7 +1476,7 @@ fn test_simplify_non_scoring_should_clauses() -> Result<()> {
 fn test_should_clauses_less_than_or_equal_to_minimum_number_should_match() -> Result<()> {
   let searcher = new_searcher_with_reader(MultiReader::empty()?)?;
 
-  // The only one SHOULD clause is MatchNoDocsQuery
+  // The only SHOULD clause is an empty phrase that rewrites to MatchNoDocs.
   let mut b = Builder::new();
   b.add(
     PhraseQuery::from_terms(0, "field", std::iter::empty::<&str>())?,
@@ -1526,7 +1535,7 @@ fn test_should_clauses_less_than_or_equal_to_minimum_number_should_match() -> Re
 
   assert_eq!(expected, searcher.rewrite(query)?);
 
-  // Invalid Inner query get removed after rewrite
+  // Rewriting removes the inner query when it can no longer meet its minimum.
   let mut ib = Builder::new();
   ib.add(
     PhraseQuery::from_terms(0, "field", std::iter::empty::<&str>())?,

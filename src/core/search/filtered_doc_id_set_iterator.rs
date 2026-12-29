@@ -90,6 +90,7 @@ pub struct FilteredDocIdSetIteratorBase<D> {
   pub(crate) inner_iter: D,
 }
 impl<D> FilteredDocIdSetIteratorBase<D> {
+  /// Wraps `inner_iter`, initially positioned before the first document.
   pub(crate) fn new(inner_iter: D) -> FilteredDocIdSetIteratorBase<D> {
     FilteredDocIdSetIteratorBase {
       doc: -1,

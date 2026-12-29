@@ -177,8 +177,10 @@ impl LatLonPointDistanceWeight {
   fn new(query: LatLonPointDistanceQuery, score_mode: ScoreMode, boost: f32) -> Result<Self> {
     let box_ =
       Rectangle::from_point_distance(query.latitude, query.longitude, query.radius_meters)?;
+    // Compare encoded coordinates against the bounding box before computing distances.
     let min_lat = GeoEncodingUtils::encode_latitude(box_.min_lat)?;
     let max_lat = GeoEncodingUtils::encode_latitude(box_.max_lat)?;
+    // Across the dateline, accept longitudes up to max_lon or from min_lon2 onwards.
     let (min_lon, max_lon, min_lon2) = if box_.crosses_dateline() {
       (
         i32::MIN,
@@ -189,9 +191,12 @@ impl LatLonPointDistanceWeight {
       (
         GeoEncodingUtils::encode_longitude(box_.min_lon)?,
         GeoEncodingUtils::encode_longitude(box_.max_lon)?,
+        // Use the highest encoded longitude as the second interval's threshold for an ordinary
+        // box.
         i32::MAX,
       )
     };
+    // Compare haversine sort keys so point tests need no inverse sine.
     let sort_key = GeoUtils::distance_query_sort_key(query.radius_meters);
     let axis_lat = Rectangle::axis_lat(query.latitude, query.radius_meters);
     Ok(Self {
@@ -209,6 +214,7 @@ impl LatLonPointDistanceWeight {
     })
   }
 
+  /// Creates a visitor that collects documents within the distance limit.
   fn get_intersect_visitor(&self, result: DocIdSetBuilder) -> LatLonDistanceIntersectVisitor {
     LatLonDistanceIntersectVisitor::new(result, self.distance_context())
   }
@@ -274,7 +280,7 @@ where
     let reader = context.reader();
     let values = match reader.get_point_values(&self.query.field)? {
       Some(values) => values,
-      // No docs in this segment had any points fields
+      // This field has no point values in the segment.
       None => return Ok(None),
     };
     let field_infos = reader.get_field_infos()?;
@@ -283,6 +289,7 @@ where
       return Ok(None);
     };
     LatLonPoint::check_compatible(field_info)?;
+    // Collect the matching document IDs for this leaf.
     let result = DocIdSetBuilder::from_point_values(reader.max_doc()?, &values, &self.query.field)?;
     let visitor = self.get_intersect_visitor(result);
     Ok(Some(ScorerSupplierImpl::new(
@@ -311,6 +318,8 @@ struct LatLonDistanceContext {
 impl LatLonDistanceContext {
   fn matches(&self, packed_value: &[u8]) -> Result<bool> {
     let lat = NumericUtils::sortable_bytes_to_int(packed_value, 0);
+    // Reject points outside the encoded latitude and longitude bounds before computing a
+    // distance.
     if lat > self.max_lat || lat < self.min_lat {
       return Ok(false);
     }
@@ -332,22 +341,22 @@ impl LatLonDistanceContext {
       .map_err(Clone::clone)?;
     Ok(predicate.test(lat, lon))
   }
-  // algorithm: we create a bounding box (two bounding boxes if we cross the dateline).
-  // 1. check our bounding box(es) first. if the subtree is entirely outside of those, bail.
-  // 2. check if the subtree is disjoint. it may cross the bounding box but not intersect with
-  // circle
-  // 3. see if the subtree is fully contained. if the subtree is enormous along the x axis,
-  // wrapping half way around the world, etc: then this can't work, just go to step 4.
-  // 4. recurse naively (subtrees crossing over circle edge)
+  // Reject cells outside the circle's bounding box, using two longitude intervals
+  // when it crosses the dateline. A box overlap alone does not imply a circle hit.
+  // GeoUtils::relate checks for disjointness and full containment. For very wide
+  // cells it may be unable to prove containment, so the visitor descends into
+  // those cells as well as cells crossing the circle boundary.
   fn relate(&self, min_packed_value: &[u8], max_packed_value: &[u8]) -> Result<Relation> {
     let lat_lower_bound = NumericUtils::sortable_bytes_to_int(min_packed_value, 0);
     let lat_upper_bound = NumericUtils::sortable_bytes_to_int(max_packed_value, 0);
+    // Reject cells outside the latitude interval first.
     if lat_lower_bound > self.max_lat || lat_upper_bound < self.min_lat {
       return Ok(Relation::CellOutsideQuery);
     }
 
     let lon_lower_bound = NumericUtils::sortable_bytes_to_int(min_packed_value, LatLonPoint::BYTES);
     let lon_upper_bound = NumericUtils::sortable_bytes_to_int(max_packed_value, LatLonPoint::BYTES);
+    // Both longitude intervals must miss the cell before we can discard it.
     if (lon_lower_bound > self.max_lon || lon_upper_bound < self.min_lon)
       && lon_upper_bound < self.min_lon2
     {
@@ -413,6 +422,8 @@ where
   {
     let reader = context.reader();
     let size = self.values.size()?;
+    // With exactly one point per document, clearing nonmatches is safe. It is cheaper when more
+    // than half the documents are expected to match.
     if self.values.get_doc_count()? == reader.max_doc()?
       && self.values.get_doc_count()? as usize == size
       && self.cost(context, searcher)? > reader.max_doc()? as i64 / 2
@@ -574,6 +585,8 @@ impl IntersectVisitor for LatLonDistanceInverseIntersectVisitor<'_> {
 
   fn compare(&self, min_packed_value: &[u8], max_packed_value: &[u8]) -> Result<Relation> {
     Ok(match self.ctx.relate(min_packed_value, max_packed_value)? {
+      // The inverse visitor clears misses. Skip fully matching cells and clear every document
+      // in cells entirely outside the query.
       Relation::CellInsideQuery => Relation::CellOutsideQuery,
       Relation::CellOutsideQuery => Relation::CellInsideQuery,
       Relation::CellCrossesQuery => Relation::CellCrossesQuery,

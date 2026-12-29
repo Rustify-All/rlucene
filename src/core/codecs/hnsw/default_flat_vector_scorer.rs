@@ -524,6 +524,7 @@ fn score_byte_vectors<BV: ByteVectorValues, Sim: VectorSimilarity>(
   similarity.compare_u8(ord_vector.as_ref(), node_vector.as_ref())
 }
 
+/// Scores floating-point vectors by ordinal against a query vector.
 pub struct FloatVectorScorer<FV, Sim: VectorSimilarity = VectorSimilarityFunction> {
   values: FV,
   query: Box<[f32]>,
@@ -600,6 +601,7 @@ where
     Ok(self.values.get_accept_ords(accept_docs))
   }
 }
+/// Scores byte vectors by ordinal against a query vector.
 pub struct ByteVectorScorer<BV, Sim: VectorSimilarity = VectorSimilarityFunction> {
   values: BV,
   query: Box<[u8]>,

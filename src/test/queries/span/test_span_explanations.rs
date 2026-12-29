@@ -47,7 +47,7 @@ use crate::test_framework::core::util::lucene_test_case::{
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
-/// Span query explanation tests.
+/// Applies the shared explanation test cases to span queries.
 struct TestSpanExplanations;
 
 impl BaseExplanationTestCase for TestSpanExplanations {}
@@ -408,7 +408,7 @@ pub(super) trait SpanExplanations: BaseSpanExplanationTestCase {
   }
 }
 
-// Register the inherited tests separately for each Java test class.
+// Register the shared tests separately for the matching and non-matching fixtures.
 macro_rules! span_explanation_tests {
   ($case:ident) => {
     span_explanation_tests!(

@@ -65,6 +65,7 @@ use std::thread;
 #[allow(dead_code)] // for quick search
 pub struct TestPayloads;
 
+// Check basic payload behavior.
 #[test]
 fn test_payload() -> Result<()> {
   let payload: BytesRef<Vec<u8>> = BytesRef::from_string("This is a test!");
@@ -81,13 +82,13 @@ fn test_payload() -> Result<()> {
 
   Ok(())
 }
-// Tests whether the DocumentWriter and SegmentMerger correctly enable the
-// payload bit in the FieldInfo
+// Check the payload flag in each field's metadata, first for one field and then for two.
 #[test]
 fn test_payload_field_bit() -> Result<()> {
   let mut random = random();
   let ram = new_directory_shared(&mut random)?;
   let analyzer = PayloadAnalyzer::new();
+  // Supply payload data only for f2 in the first index.
   analyzer.set_payload_data("f2", "somedata".as_bytes().to_vec(), 0, 1);
   let writer = IndexWriter::new(
     ram.clone(),
@@ -95,6 +96,7 @@ fn test_payload_field_bit() -> Result<()> {
   )?;
 
   let mut d = Document::new();
+  // This field never receives payloads.
   d.add(TextField::from_string(
     "f1",
     "This field has no payloads",
@@ -113,15 +115,14 @@ fn test_payload_field_bit() -> Result<()> {
     "This field has payloads in all docs NO PAYLOAD",
     Store::No,
   )?);
-  // this field is used to verify if the SegmentMerger enables payloads for a field if it has
-  // payloads
-  // enabled in only some documents
+  // The first index has no payloads for this field.
   d.add(TextField::from_string(
     "f3",
     "This field has payloads in some docs",
     Store::No,
   )?);
   writer.add_document(d)?;
+  // Flush the remaining documents on close.
   writer.close()?;
   drop(writer);
 
@@ -146,6 +147,8 @@ fn test_payload_field_bit() -> Result<()> {
       .has_payloads()
   );
 
+  // Use a fresh analyzer to clear the previous payload state. This time both f2 and f3 should have
+  // the payload flag.
   let analyzer = PayloadAnalyzer::new();
   analyzer.set_payload_data("f2", "somedata".as_bytes().to_vec(), 0, 1);
   analyzer.set_payload_data("f3", "somedata".as_bytes().to_vec(), 0, 3);
@@ -174,7 +177,9 @@ fn test_payload_field_bit() -> Result<()> {
     Store::No,
   )?);
   writer.add_document(d)?;
+  // Force a single segment before checking the flags.
   writer.force_merge(1)?;
+  // Finish writing before reopening the directory.
   writer.close()?;
 
   let reader = directory_reader::open(ram)?;
@@ -200,6 +205,7 @@ fn test_payload_field_bit() -> Result<()> {
   Ok(())
 }
 
+// Verify that payloads round-trip through the postings format.
 #[test]
 fn test_payloads_encoding() -> Result<()> {
   let mut random = random();
@@ -207,6 +213,7 @@ fn test_payloads_encoding() -> Result<()> {
   perform_test(dir)
 }
 
+// Build an index with payloads and check the encoding across skip points.
 fn perform_test<D>(dir: Arc<D>) -> Result<()>
 where
   D: Directory + 'static,
@@ -218,10 +225,12 @@ where
   iwc.set_merge_policy(new_log_merge_policy(&mut random)?);
   let writer = IndexWriter::new(dir.clone(), iwc)?;
 
+  // Use a fixed interval to place changes in payload length near skip points.
   let skip_interval = 16;
   let num_terms = 5;
   let field_name = "f1";
   let num_docs = skip_interval + 1;
+  // Build the document text from a small set of terms.
   let terms = generate_terms(field_name, num_terms);
   let mut content = String::new();
   for term in &terms {
@@ -234,6 +243,7 @@ where
 
   let mut d = Document::new();
   d.add(TextField::from_string(field_name, &content, Store::No)?);
+  // Repeat the document with fixed-length payloads across two skip intervals.
   let mut offset = 0;
   for _ in 0..2 * num_docs {
     analyzer.set_payload_data(field_name, payload_data.clone(), offset, 1);
@@ -241,8 +251,10 @@ where
     writer.add_document(&mut d)?;
   }
 
+  // Commit this batch separately to exercise segment merging.
   writer.commit()?;
 
+  // Vary payload lengths around the next skip point.
   for i in 0..num_docs {
     analyzer.set_payload_data(field_name, payload_data.clone(), offset, i);
     offset += i * num_terms;
@@ -250,8 +262,10 @@ where
   }
 
   writer.force_merge(1)?;
+  // Flush the remaining documents on close.
   writer.close()?;
 
+  // First check every stored payload against the source bytes.
   let reader = directory_reader::open(dir.clone())?;
 
   let mut verify_payload_data = vec![0; payload_data_length];
@@ -285,11 +299,14 @@ where
   }
   assert_byte_array_equals(payload_data.as_ref(), verify_payload_data.as_ref());
 
+  // Exercise lazy skipping of unread payloads.
   let mut tp =
     get_term_postings_enum_with_flag(&reader, terms[0].field(), terms[0].bytes(), PAYLOADS as i32)?
       .ok_or_else(|| LuceneError::illegal_state("term postings not found"))?;
+  // Position the iterator on the first document before requesting a position.
   tp.next_doc()?;
   tp.next_position()?;
+  // Move on without reading the first payload.
   tp.next_doc()?;
   tp.next_position()?;
   let payload = tp
@@ -301,6 +318,7 @@ where
   tp.next_doc()?;
   tp.next_position()?;
 
+  // Leave another payload unread and jump to a later document.
   tp.advance(5)?;
   tp.next_position()?;
   let payload = tp
@@ -310,6 +328,7 @@ where
   assert_eq!(1, payload.length);
   assert_eq!(payload.bytes[payload.offset], payload_data[5 * num_terms]);
 
+  // Check payload length changes at skip points.
   let mut tp =
     get_term_postings_enum_with_flag(&reader, terms[1].field(), terms[1].bytes(), PAYLOADS as i32)?
       .ok_or_else(|| LuceneError::illegal_state("term postings not found"))?;
@@ -329,6 +348,7 @@ where
     tp.get_payload()?.unwrap().as_bytes_ref().length
   );
 
+  // Exercise long payloads.
   let analyzer = PayloadAnalyzer::new();
   let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer.clone())?;
   iwc.set_open_mode(OpenMode::Create);
@@ -337,11 +357,13 @@ where
 
   let mut d = Document::new();
   d.add(TextField::from_string(field_name, single_term, Store::No)?);
+  // Choose a payload longer than the output buffer.
   payload_data = generate_random_data_with_len(&mut random, 2000);
   analyzer.set_payload_data(field_name, payload_data.clone(), 100, 1500);
   writer.add_document(d)?;
 
   writer.force_merge(1)?;
+  // Flush the remaining documents on close.
   writer.close()?;
 
   let reader = directory_reader::open(dir)?;
@@ -368,6 +390,7 @@ fn generate_random_data<R>(random: &mut R, data: &mut [u8])
 where
   R: Rng + ?Sized,
 {
+  // The random bytes used here must encode valid Unicode.
   let s = TestUtil::random_fixed_byte_length_unicode_string(random, data.len());
   let b = s.as_bytes();
 
@@ -454,6 +477,7 @@ impl PayloadData {
   }
 }
 
+/// Combines a mock tokenizer with a filter that supplies token payloads.
 struct PayloadAnalyzer {
   field_to_data: Arc<Mutex<HashMap<String, PayloadData>>>,
   stored_value: AnalyzerStoredValue,
@@ -515,6 +539,7 @@ impl From<PayloadAnalyzer> for AnalyzerEnum {
     AnalyzerEnum::Custom(Box::new(analyzer))
   }
 }
+/// Attaches payloads to the tokens it emits.
 struct PayloadFilter<TS>
 where
   TS: TokenStream,
@@ -573,6 +598,7 @@ where
     let len = attr.length()?;
     let term = &attr.buffer()?[..len];
 
+    // Give only some values of the same field a payload.
     if self.offset + payload_data.length <= payload_data.data.len()
       && !term.ends_with(&['N', 'O', ' ', 'P', 'A', 'Y', 'L', 'O', 'A', 'D'])
     {

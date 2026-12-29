@@ -48,6 +48,8 @@ fn test_against_simple() -> Result<()> {
     let a0 = AutomatonTestUtil::random_automaton(&mut random)?;
     let a = AutomatonTestUtil::determinize_simple(&a0)?;
     let b = Operations::determinize(&a, usize::MAX)?;
+    // TODO: Check more than language equivalence when re-determinizing the result of the
+    // simple subset construction.
     assert!(AutomatonTestUtil::same_language(&a, &b)?);
   }
 

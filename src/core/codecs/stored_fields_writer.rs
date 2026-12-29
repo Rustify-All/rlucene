@@ -247,6 +247,7 @@ impl<'a> MergeVisitor<'a> {
     merge_field_infos: &'a FieldInfos,
     reader_field_infos: &FieldInfos,
   ) -> Result<Self> {
+    // Matching field numbers let the merge bypass a name lookup for every stored value.
     for fi in reader_field_infos {
       match merge_field_infos.field_info_by_number(fi.number)? {
         Some(other) if other.name == fi.name => {},
@@ -303,6 +304,7 @@ impl StoredFieldVisitor for MergeVisitor<'_> {
   {
     let writer =
       writer.ok_or_else(|| LuceneError::illegal_state("StoredFieldsWriter is required"))?;
+    // Borrow the field bytes when constructing the view so the merge does not copy the value.
     writer.write_field_bytes(
       self.remap(field_info)?,
       &BytesRef {

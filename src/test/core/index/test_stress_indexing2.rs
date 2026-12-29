@@ -89,6 +89,7 @@ fn test_random_iw_reader() -> Result<()> {
     MAX_BUFFERED_DOCS,
     SEED,
   )?;
+  // Compare a reader opened from the writer with the directory view after commit.
   let reader = directory_reader::open_with_writer_deletes(&dw.writer, true, false)?;
   dw.writer.commit()?;
   verify_equals(&mut r, &reader, dir.clone(), "id")?;
@@ -128,8 +129,10 @@ fn test_random() -> Result<()> {
 fn test_multi_config() -> Result<()> {
   let mut r = random();
   let field_types = Mutex::new(HashMap::new());
+  // Combine many small indexing runs with different parameters.
   let num = at_least(&mut r, 3);
   let mut seed = SEED;
+  // More iterations increase the variety of interleavings.
   for _ in 0..num {
     let same_field_order = r.random_bool(0.5);
     let merge_factor = r.random_range(0..3) + 2;
@@ -198,6 +201,8 @@ where
   let w = RandomIndexWriter::mock_index_writer(dir.clone(), config, &mut *random)?;
   w.commit()?;
 
+  // Let the writer synchronize concurrent indexing. Extra coordination between workers could hide
+  // races.
   let thread_results = thread::scope(|scope| {
     let mut handles = Vec::new();
     for i in 0..n_threads {
@@ -295,10 +300,12 @@ where
   let analyzer = MockAnalyzer::new(random);
   let mut config = new_index_writer_config_with_analyzer(random, analyzer)?;
   config.set_merge_policy(new_log_merge_policy(random)?);
+  // Build the reference index in a single thread.
   let w = IndexWriter::new(dir, config)?;
 
   for (_, d) in docs {
     let mut fields: Vec<DocumentFields> = d.into_iter().collect();
+    // Keep the field order deterministic.
     fields.sort_by(|a, b| a.name().cmp(b.name()));
 
     let mut d1 = Document::new();
@@ -370,6 +377,7 @@ where
   assert_eq!(r1.num_docs()?, r2.num_docs()?);
   let has_deletes = !(r1.max_doc()? == r2.max_doc()? && r1.num_docs()? == r1.max_doc()?);
 
+  // Map reader 2's document IDs into reader 1's ID space.
   let mut r2r1 = vec![0; r2.max_doc()? as usize];
   let mut indexed_fields1: Vec<_> = field_infos::get_indexed_fields(r1)?.into_iter().collect();
   if indexed_fields1.is_empty() {
@@ -382,12 +390,14 @@ where
     assert!(multi_terms::get_terms(r2, id_field)?.is_none());
     return Ok(());
   };
+  // Match documents by their shared ID field.
   let mut terms_enum = terms1.iterator()?;
 
   let live_docs1 = multi_bits::get_live_docs(r1)?;
   let live_docs2 = multi_bits::get_live_docs(r2)?;
   let terms2 = multi_terms::get_terms(r2, id_field)?;
   if terms2.is_none() {
+    // Reader 2 has no IDs. Any postings left in reader 1 must belong to deleted documents.
     let mut docs = None;
     while terms_enum.next()?.is_some() {
       docs = Some(TestUtil::docs(
@@ -429,6 +439,7 @@ where
       None
     };
 
+    // This ID was deleted without a replacement.
     if next_non_deleted_doc(term_docs1.as_mut().unwrap(), live_docs1.as_ref())? == NO_MORE_DOCS {
       assert!(
         term_docs2.is_none()
@@ -456,10 +467,12 @@ where
     );
 
     r2r1[id2 as usize] = id1;
+    // Compare stored fields for the matched documents.
     verify_equals_document(
       &stored_fields1.document(id1)?,
       &stored_fields2.document(id2)?,
     )?;
+    // Compare their term vectors as well.
     verify_equals_fields(
       &mut *random,
       term_vectors1.get(id1)?,
@@ -467,6 +480,7 @@ where
     )?;
   }
 
+  // Verify postings in field and term order.
   let mut fields1_enum = indexed_fields1.into_iter();
   let mut indexed_fields2: Vec<_> = field_infos::get_indexed_fields(r2)?.into_iter().collect();
   indexed_fields2.sort();
@@ -481,7 +495,9 @@ where
     let mut term1 = None;
     let mut term2 = None;
 
+    // Pack the document ID and frequency into one sortable integer per posting.
     let mut info1 = Vec::new();
+    // Skip terms until one has live documents.
     loop {
       info1.clear();
       if terms_enum1.is_none() {
@@ -497,6 +513,7 @@ where
       }
       let terms_enum1_ref = terms_enum1.as_mut().unwrap();
       term1 = terms_enum1_ref.next()?.map(|term| term.into_owned());
+      // This field is exhausted. Advance to the next one.
       if term1.is_none() {
         terms_enum1 = None;
         continue;
@@ -526,6 +543,7 @@ where
     }
 
     let mut info2 = Vec::new();
+    // Find the next term with live postings in reader 2.
     loop {
       info2.clear();
       if terms_enum2.is_none() {
@@ -541,6 +559,7 @@ where
       }
       let terms_enum2_ref = terms_enum2.as_mut().unwrap();
       term2 = terms_enum2_ref.next()?.map(|term| term.into_owned());
+      // Move to the next field when this dictionary is exhausted.
       if term2.is_none() {
         terms_enum2 = None;
         continue;
@@ -571,6 +590,7 @@ where
     }
 
     assert_eq!(info1.len(), info2.len());
+    // Neither index has any terms with live postings left.
     if info1.is_empty() {
       break;
     }
@@ -585,7 +605,9 @@ where
     }
 
     assert_eq!(term1, term2);
+    // Restore document order after mapping the IDs into reader 1's space.
     info2.sort();
+    // Compare the ordered document and frequency pairs.
     for (left, right) in info1.iter().zip(info2.iter()) {
       assert_eq!(
         left,
@@ -666,6 +688,7 @@ where
         assert!(terms2.has_positions());
         let mut dp_enum1 = terms_enum1.postings_with_flags(None, ALL as i32)?;
         let mut dp_enum2 = terms_enum2.postings_with_flags(None, ALL as i32)?;
+        // Advance both iterators. Corresponding documents can have different local IDs.
         let doc_id1 = dp_enum1.next_doc()?;
         dp_enum2.next_doc()?;
         assert_ne!(NO_MORE_DOCS, doc_id1);
@@ -699,6 +722,7 @@ where
         )?);
         let d_enum1 = d_enum1.as_mut().unwrap();
         let d_enum2 = d_enum2.as_mut().unwrap();
+        // Advance both iterators. Corresponding documents can have different local IDs.
         let doc_id1 = d_enum1.next_doc()?;
         d_enum2.next_doc()?;
         assert_ne!(NO_MORE_DOCS, doc_id1);
@@ -745,6 +769,7 @@ impl IndexingThread {
     r.random_range(0..lim)
   }
 
+  // The lower bound is inclusive and the upper bound is exclusive.
   fn next_int_range<R>(r: &mut R, start: i32, end: i32) -> i32
   where
     R: rand::Rng + ?Sized,
@@ -760,9 +785,11 @@ impl IndexingThread {
     for _ in 0..len {
       let t = Self::next_int(r, 5);
       let codepoint = match t {
+        // Generate a supplementary Unicode scalar directly.
         0 => Self::next_int_range(r, 0x10000, 0x10ffff),
         1 => Self::next_int(r, 0x80),
         2 => Self::next_int_range(r, 0x80, 0x800),
+        // Skip the surrogate range when sampling the remaining three-byte characters.
         3 => Self::next_int_range(r, 0x800, 0xd800),
         _ => Self::next_int_range(r, 0xe000, 0xffff),
       } as u32;
@@ -781,10 +808,12 @@ impl IndexingThread {
       n_tokens = TestUtil::next_usize(r, 1, 4);
     }
 
+    // Generate random UTF-8 about half the time.
     if r.random_bool(0.5) {
       return self.get_utf8_string(r, n_tokens);
     }
 
+    // Build the string locally without synchronizing workers.
     let mut s = String::with_capacity(n_tokens * 2);
     for _ in 0..n_tokens {
       s.push((b'A' + Self::next_int(r, 10) as u8) as char);
@@ -833,6 +862,7 @@ impl IndexingThread {
     let n_fields = Self::next_int(r, MAX_FIELDS);
     for _ in 0..n_fields {
       let field_name = format!("f{}", Self::next_int(r, 100));
+      // Reuse the type already selected for this field.
       let field_type = {
         let mut field_types = field_types.lock().unwrap();
         if let Some(field_type) = field_types.get(&field_name) {
@@ -891,6 +921,7 @@ impl IndexingThread {
     if self.same_field_order {
       fields.sort_by(|a: &DocumentFields, b| a.name().cmp(b.name()));
     } else {
+      // Randomize the ID field's position too.
       let pos = TestUtil::next_usize(r, 0, fields.len() - 1);
       fields.swap(pos, 0);
     }

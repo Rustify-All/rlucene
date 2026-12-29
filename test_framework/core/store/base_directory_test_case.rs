@@ -51,9 +51,12 @@ use crate::test_framework::array_equals_f32;
 use crate::test_framework::core::util::test_util::TestUtil;
 
 pub const EXTRA_FILE_NAME: &str = "extra0";
+/// Shared behavior tests for `Directory` implementations.
 pub trait BaseDirectoryTestCase {
   type Directory: Directory<IndexInput = Self::Output> + Send + Sync + 'static;
   type Output: IndexInput<IndexInput = Self::Output> + Send + Sync + 'static;
+  /// Creates the directory under test. Filesystem implementations must use `path`.
+  /// In-memory directories may ignore it.
   fn get_directory<R>(&self, path: PathBuf, random: &mut R) -> Result<Self::Directory>
   where
     R: Rng + ?Sized;
@@ -753,6 +756,7 @@ pub trait BaseDirectoryTestCase {
     {
       let mut input = dir.open_input("stringset", &io_context)?;
 
+      // Keep each returned set immutable while checking the empty, singleton and larger cases.
       let set1 = input.read_set_of_strings()?;
       assert!(
         set1.len() == 2 && set1.contains("test1") && set1.contains("test2"),
@@ -804,7 +808,7 @@ pub trait BaseDirectoryTestCase {
       let map1 = input.read_map_of_strings()?;
       assert_eq!(map1, map);
 
-      // Attempt to mutate the map to ensure it's immutable in context
+      // Modify only independent copies so the decoded maps stay unchanged.
       let mut map1_clone = map1.clone(); // Rust enforces immutability by default
       map1_clone.insert("bogus1".to_string(), "bogus2".to_string()); // This will not affect the original `map1`
 
@@ -829,6 +833,7 @@ pub trait BaseDirectoryTestCase {
 
     dir.close()
   }
+  // TODO: Bring additional `IndexInput` tests into the shared directory suite.
   fn test_checksum<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -884,6 +889,7 @@ pub trait BaseDirectoryTestCase {
   where
     R: Rng + ?Sized,
   {
+    // Exercise creating, listing and opening ordinary files without building an index.
     let temp_dir = Builder::new().prefix("testThreadSafety").tempdir()?;
     let dir = Arc::new(Mutex::new(
       self.get_directory(temp_dir.path().to_path_buf(), random)?,
@@ -903,6 +909,7 @@ pub trait BaseDirectoryTestCase {
           let file_name = format!("file-{}", i);
           let dir = dir_writer.lock();
           let mut output = dir.create_output(&file_name, &new_io_context(&mut rng)?)?;
+          // Give the reader thread a chance to run between writer operations.
           thread::yield_now();
           output.close()?;
           assert!(slow_file_exists(&*dir, &file_name)?);
@@ -929,6 +936,7 @@ pub trait BaseDirectoryTestCase {
           dir
             .list_all()?
             .into_iter()
+            // Ignore the extra entry created by the test filesystem.
             .filter(|name| !name.eq(EXTRA_FILE_NAME))
             .collect()
         };
@@ -936,6 +944,7 @@ pub trait BaseDirectoryTestCase {
         if !files.is_empty() {
           loop {
             let file = files[rng.random_range(0..files.len())].as_str();
+            // Just open the file and close it again without reading data.
             match (dir_reader
               .lock()
               .open_input(file, &new_io_context(&mut rng)?))
@@ -945,10 +954,12 @@ pub trait BaseDirectoryTestCase {
                 thread::sleep(Duration::from_millis(1));
                 CloseableRef::close(&input)?;
               },
+              // The listing and open are separate operations. A writer can still have the selected
+              // file open when the reader tries to access it.
               Err(LuceneErrorKind::IoWithPath { source, .. })
                 if source.kind() == ErrorKind::PermissionDenied =>
               {
-                // ignore
+                // A directory may deny access while a file is still open for writing.
               },
               Err(e) => {
                 return Err(
@@ -962,6 +973,7 @@ pub trait BaseDirectoryTestCase {
                 );
               },
             }
+            // Occasionally refresh the listing before opening another file.
             if rng.random_range(0..3) == 0 {
               break;
             }
@@ -998,6 +1010,7 @@ pub trait BaseDirectoryTestCase {
     dir.lock().close()
   }
 
+  /// LUCENE-1468. A newly created output must appear in the directory listing.
   fn test_file_exists_in_list_after_created<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1031,6 +1044,7 @@ pub trait BaseDirectoryTestCase {
     dir.close()
   }
 
+  // LUCENE-2852. Seek to EOF and then back into a previously visited buffer.
   fn test_seek_to_eof_then_back<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1064,6 +1078,7 @@ pub trait BaseDirectoryTestCase {
     dir.close()
   }
 
+  // LUCENE-1196. Seeking exactly to EOF is legal.
   fn test_illegal_eof<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1113,8 +1128,10 @@ pub trait BaseDirectoryTestCase {
       Err(LuceneErrorKind::Eof(_))
     ));
 
+    // Seeking to the exact end must succeed.
     input.seek(len)?;
 
+    // Both single-byte and bulk reads from that position must report EOF.
     assert!(matches!(
       (DataInput::read_byte(&mut input))
         .as_ref()
@@ -1171,6 +1188,7 @@ pub trait BaseDirectoryTestCase {
     dir.close()
   }
 
+  // LUCENE-3382. Opening a reader on a missing directory must report a missing file or index.
   fn test_no_dir<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1222,6 +1240,7 @@ pub trait BaseDirectoryTestCase {
     }
     assert_eq!(size, dir.file_length("test")?);
 
+    // Copy `test` to `test2` using a mixture of single-byte and bulk operations.
     {
       let mut input = dir.open_input("test", &io_context)?;
       let mut output = dir.create_output("test2", &io_context)?;
@@ -1242,6 +1261,7 @@ pub trait BaseDirectoryTestCase {
       CloseableRef::close(&input)?;
     }
 
+    // Verify the copy byte for byte.
     {
       let mut input2 = dir.open_input("test2", &io_context)?;
       upto = 0;
@@ -1272,6 +1292,7 @@ pub trait BaseDirectoryTestCase {
     ((idx % 256) * (1 + (idx / 256))) as u8
   }
 
+  // LUCENE-3541. Cloned inputs must be able to copy the same range concurrently.
   fn test_copy_bytes_with_threads<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1297,6 +1318,7 @@ pub trait BaseDirectoryTestCase {
     output_header.copy_bytes(&mut input, header_len)?;
     output_header.close()?;
 
+    // Give each thread a clone at the end of the header to copy the remaining bytes.
     let threads = 10;
     {
       let barrier = Arc::new(Barrier::new(threads));
@@ -1358,13 +1380,14 @@ pub trait BaseDirectoryTestCase {
 
     let fsdir = self.get_directory(path.clone(), random)?;
 
-    // Ensure the directory is an FSDirectory implementation.
+    // This test bypasses `Directory` to remove a file directly from the filesystem.
     if !fsdir.is_fs_directory() {
-      // This test only applies to FSDirectory-like implementations
+      // TODO: Find a way to exercise this behavior without requiring an FSDirectory.
       return fsdir.close();
     }
     let io_context = new_io_context(random)?;
 
+    // Create the file through the directory first.
     {
       let mut out = fsdir.create_output("afile", &io_context)?;
       out.write_string("boo")?;
@@ -1376,6 +1399,7 @@ pub trait BaseDirectoryTestCase {
 
     let file_count_before = fsdir.list_all()?.len();
 
+    // Syncing a missing file must fail without recreating it.
     let sync_files = vec!["afile".to_string()];
     let result = fsdir.sync(&sync_files);
     assert!(
@@ -1389,6 +1413,7 @@ pub trait BaseDirectoryTestCase {
 
     fsdir.close()
   }
+  // Exercise the random access APIs on full inputs and slices.
   fn test_random_long<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1704,6 +1729,7 @@ pub trait BaseDirectoryTestCase {
 
     Ok(())
   }
+  /// Stress nested slices at different offsets and lengths.
   fn test_slice_of_slice<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1802,8 +1828,7 @@ pub trait BaseDirectoryTestCase {
     output.close()?;
     dir.close()
   }
-  /// This test verifies that the `to_string` implementation of `IndexOutput`
-  /// contains the file name.
+  /// LUCENE-6084. The string representation of an `IndexOutput` must include its file name.
   fn test_index_output_to_string<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1887,6 +1912,7 @@ pub trait BaseDirectoryTestCase {
       CloseableRef::close(&input)?;
     }
 
+    // Exclude the extra entry created by the test filesystem.
     let files: HashSet<String> = dir
       .list_all()?
       .into_iter()
@@ -2009,6 +2035,7 @@ pub trait BaseDirectoryTestCase {
 
     let mut names_len = names.len();
     while names_len < count {
+      // Generate segment-style names to avoid reserved Windows filenames such as CON and COM1.
       let name = IndexFileNames::segment_file_name(
         &TestUtil::random_simple_string_range(random, 1, 6),
         &TestUtil::random_simple_string(random),
@@ -2100,9 +2127,7 @@ pub trait BaseDirectoryTestCase {
       }
     }
 
-    // a smaller limit value covers the default implementation of
-    // read_group_vints, and a bigger limit value covers the faster
-    // implementation.
+    // Small limits exercise the default group decoder. Larger ones reach the fast path.
     let values_len = values.len();
     let limit = random.random_range(1..size);
     let io_context = IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?;
@@ -2134,16 +2159,15 @@ pub trait BaseDirectoryTestCase {
     let temp_dir = Builder::new().prefix("testGroupVInt").tempdir()?;
     let dir = self.get_directory(temp_dir.path().to_path_buf(), random)?;
 
-    // Test fallback to default implementation of readGroupVInt
+    // Exercise the fallback to the default `read_group_vint` implementation.
     Self::do_test_group_vint(&dir, random, 5, 1, 6, 8)?;
 
-    // Use more iterations to cover all bpv
+    // Use more iterations to cover all bit widths.
     let iterations = at_least_usize(random, 100);
     Self::do_test_group_vint(&dir, random, iterations, 1, 31, 128)?;
 
-    // BaseChunkedDirectoryTestCase::test_group_vint_multi_blocks covers multiple
-    // blocks This part might be covered in another test or
-    // implementation
+    // `BaseChunkedDirectoryTestCase::test_group_vint_multi_blocks` covers reads across
+    // blocks in `ByteBuffersDataInput` and `MMapDirectory`.
     dir.close()
   }
   fn do_test_group_vint<R, D>(
@@ -2263,7 +2287,7 @@ pub trait BaseDirectoryTestCase {
       assert_eq!(arr[offset], DataInput::read_byte(&mut input)?);
     }
 
-    // Updating readAdvice in the middle
+    // Change the read advice partway through the reads.
     for _ in 0..10_000 {
       let offset = TestUtil::next_usize(random, 0, input_length - 1);
       input.seek(offset)?;
@@ -2401,9 +2425,9 @@ pub trait BaseDirectoryTestCase {
           let loaded = IndexInput::is_loaded(&input)?;
 
           if cfg!(windows) {
-            // On Windows, we temporarily don't care until this is fixed: #14050
+            // Skip the residency assertion on Windows pending Lucene issue #14050.
           } else if is_mmap_directory {
-            // direct IO wraps MMap but does not support isLoaded
+            // Only require residency information from directories that support preloading.
             assert!(loaded.is_some());
             assert!(loaded.unwrap());
           }

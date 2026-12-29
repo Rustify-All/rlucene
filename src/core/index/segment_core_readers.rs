@@ -51,6 +51,7 @@ where
   I: IndexInput<IndexInput = I> + Send + Sync,
   I::RandomAccessSlice: Send + Sync,
 {
+  // Count readers sharing these core resources across reopens.
   pub(crate) ref_: AtomicI32,
   pub(crate) fields: Option<Arc<CodecFieldsProducer<I>>>,
   pub(crate) norms_producer: Option<Arc<CodecNormsProducer<I>>>,
@@ -95,6 +96,8 @@ where
         None
       };
 
+      // For a compound segment the codec reads from the compound file view. Otherwise it reads
+      // the original directory.
       let cfs_dir = match cfs_reader.as_ref() {
         Some(reader) => CompoundDirectoryEnum::A(reader),
         None => CompoundDirectoryEnum::B(dir),
@@ -114,6 +117,7 @@ where
         context,
       )?);
 
+      // Only open term vector files for segments that store them.
       term_vectors_reader_orig = if core_field_infos.has_term_vectors() {
         Some(codec.term_vectors_format().vectors_reader(
           &cfs_dir,
@@ -127,6 +131,7 @@ where
 
       let read_state = SegmentReadState::new(&cfs_dir, core_field_infos.clone(), context);
 
+      // Ask the codec for a postings reader only if this segment has indexed terms.
       fields = if core_field_infos.has_postings() {
         Some(Arc::new(
           codec
@@ -137,6 +142,8 @@ where
         None
       };
 
+      // No norms file is written for a segment without norms. Avoid asking the codec to open
+      // one.
       norms_producer = if core_field_infos.has_norms() {
         Some(Arc::new(
           codec.norms_format().norms_producer(&read_state, &si.info)?,

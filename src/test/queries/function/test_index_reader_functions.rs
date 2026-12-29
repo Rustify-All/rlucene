@@ -53,7 +53,8 @@ static SEARCHER: LazyLock<DefaultIndexSearchCR> = LazyLock::new(|| {
 });
 
 const DOCUMENTS: [[&str; 13]; 2] = [
-  // id, double, float, int, long, string, text, double MV (x3), int MV (x3)
+  // id, double, float, int, long, string, text, double MV (x3), int MV (x3).
+  // This index uses just the id, string and text columns.
   [
     "0",
     "3.63",

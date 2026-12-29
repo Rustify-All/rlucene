@@ -135,6 +135,7 @@ impl FieldComparator for FloatComparator {
     self.base.set_single_sort();
   }
 }
+/// Compares `f32` values for one leaf and skips noncompetitive documents.
 pub struct FloatLeafComparator<LR, D = NumericLeafComparatorDocValues<LR>>
 where
   LR: LeafReader,

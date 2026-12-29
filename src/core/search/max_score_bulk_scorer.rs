@@ -32,7 +32,8 @@ pub(crate) const INNER_WINDOW_SIZE: i32 = 1 << 12;
 pub struct MaxScoreBulkScorer<S1, S2> {
   max_doc: i32,
   all_scorers: Box<[DisiWrapper<S1>]>,
-  // All scorers, sorted by increasing max score.
+  // Scorer indices partitioned by competitiveness for the current window. The
+  // scratch array is sorted by maximum score per unit cost before partitioning.
   pub(crate) all_scorers_idx: smallvec::SmallVec<usize, 4>,
   scratch: smallvec::SmallVec<usize, 4>,
   // A competitive match must match at least one scorer in this queue.
@@ -40,6 +41,7 @@ pub struct MaxScoreBulkScorer<S1, S2> {
   // Index of the first essential scorer. The `essential_queue` contains the scorers at or
   // above this index in `all_scorers_idx`. Earlier scorers are nonessential.
   pub(crate) first_essential_scorer: usize,
+  // A competitive document must match this scorer and all later scorers in the partition.
   pub(crate) first_required_scorer: usize,
   // The smallest competitive score threshold that would produce a more favorable partitioning.
   pub(crate) next_min_competitive_score: f32,
@@ -141,6 +143,8 @@ where
           let top = &self.all_scorers[top_index];
           let top2 = &self.all_scorers[top2_index];
 
+          // If the second scorer cannot contribute in the first half-window, process the lead
+          // alone up to the next candidate.
           if top2.doc - (INNER_WINDOW_SIZE / 2) >= top.doc {
             self.score_inner_window_single_essential_clause(
               collector,
@@ -170,6 +174,8 @@ where
     max: i32,
     filter: &mut DisiWrapper<S2>,
   ) -> Result<()> {
+    // TODO: Consider materializing the filter as accept_docs when that enables a faster scoring
+    // path.
     let mut top_index = self
       .essential_queue
       .top()
@@ -188,11 +194,13 @@ where
       }
     }
 
+    // Score one inner window before checking whether the competitive threshold changed.
     let inner_window_min = self.all_scorers[top_index].doc;
     let inner_window_max =
       (max as i64).min(inner_window_min as i64 + INNER_WINDOW_SIZE as i64) as i32;
     while self.all_scorers[top_index].doc < inner_window_max {
       let top_doc = self.all_scorers[top_index].doc;
+      // The filter must never be ahead of the earliest essential scorer here.
       debug_assert!(filter.doc <= top_doc);
 
       if filter.doc < top_doc {
@@ -339,6 +347,7 @@ where
       }
       (
         self.all_scorers[leader1_idx].doc,
+        // Upper bound for the combined contribution of all scorers except the lead.
         self.max_score_sums[all_scorers_len - 2],
       )
     };
@@ -359,6 +368,8 @@ where
 
         let mut score = lead1.scorer.score()? as f64;
 
+        // Specialize the second lead for speed. Skip the candidate if even the best possible
+        // remaining contribution cannot make it competitive.
         if (MathUtil::sum_upper_bound(score + max_score_sum_at_lead2, all_scorers_len as i32)
           as f32)
           < self.scorable.min_competitive_score
@@ -387,6 +398,7 @@ where
 
         if self.all_scorers_idx.len() >= 3 {
           for j in (self.first_required_scorer..=self.all_scorers_idx.len() - 3).rev() {
+            // Apply the same upper-bound check before advancing each remaining required scorer.
             if (MathUtil::sum_upper_bound(score + self.max_score_sums[j], all_scorers_len as i32)
               as f32)
               < self.scorable.min_competitive_score
@@ -614,6 +626,7 @@ where
       self.scratch[i] = self.all_scorers_idx[i];
     }
 
+    // Compare scorer indices directly to avoid allocating temporary sort keys.
     self.scratch.sort_by(|&i1, &i2| {
       let w1 = &self.all_scorers[i1];
       let w2 = &self.all_scorers[i2];
@@ -685,8 +698,8 @@ where
         if (max_possible_score_without_previous as f32) >= self.scorable.min_competitive_score {
           break;
         }
-        // The sum of maximum scores ignoring the previous clause is less than the minimum
-        // competitive
+        // Without the previous scorer the upper bound falls below the threshold,
+        // so every competitive document must also match that scorer.
         self.first_required_scorer -= 1;
         max_required_score += self.all_scorers[self.all_scorers_idx[self.first_required_scorer]]
           .max_window_score as f64;
@@ -731,9 +744,9 @@ where
     // This scorer computes outer windows based on impacts that are stored in the index. These outer
     // windows should be small enough to provide good upper bounds of scores, and big enough to make
     // sure we spend more time collecting docs than recomputing windows.
-    // Then within these outer windows, it creates inner windows of size WINDOW_SIZE that help
-    // collect matches into a bitset and save the overhead of rebalancing the priority queue on
-    // every match.
+    // Within each outer window, inner windows of up to INNER_WINDOW_SIZE documents
+    // let us accumulate matches in a bit set without rebalancing the priority queue
+    // for every hit.
 
     let mut outer_window_min = min;
 
@@ -745,20 +758,15 @@ where
         self.update_max_window_scores(outer_window_min, outer_window_max)?;
 
         if !self.partition_scorers()? {
-          // No matches in this window
+          // No document in this window can reach the minimum competitive score.
           outer_window_min = outer_window_max;
           continue 'outer;
         }
 
-        // There is a dependency between windows and maximum scores, as we compute windows based on
-        // maximum scores and maximum scores based on windows.
-        // So the approach consists of starting by computing a window based on the set of essential
-        // scorers from the _previous_ window and then iteratively recompute maximum scores and
-        // windows as long as the window size decreases.
-        // In general the set of essential scorers is rather stable over time so this would exit
-        // after a single iteration, but there is a change that some scorers got swapped between the
-        // set of essential and non-essential scorers, in which case there may be multiple
-        // iterations of this loop.
+        // The window determines the maximum scores, which in turn determine the essential
+        // scorers and their block boundaries. Start with the previous window's essential
+        // scorers. If partitioning shrinks the window, recompute its bounds and repeat.
+        // The essential set usually stays stable, so one pass often suffices.
 
         let new_outer_window_max = self.compute_outer_window_max(outer_window_min)?;
         if new_outer_window_max >= outer_window_max {

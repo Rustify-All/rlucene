@@ -112,18 +112,15 @@ impl PendingDeletes {
     Ok(v)
   }
   pub(crate) fn new<D>(info: &SegmentCommitInfo<D>) -> Result<Self> {
+    // Without existing deletions, all documents are live and no reader is needed
+    // to apply deletes carried over to a new merge output. Published segments
+    // have a reader opened when their state is collected for buffered updates.
     Ok(PendingDeletes::with(
       Arc::clone(&info.info.id_key),
       None,
       !info.has_deletions(),
       info.info.max_doc()?,
     ))
-    // if we don't have deletions we can mark it as initialized since we might receive deletes on a
-    // segment
-    // without having a reader opened on it ie. after a merge when we apply the deletes that IW
-    // received while merging.
-    // For segments that were published we enforce a reader in the
-    // BufferedUpdatesStream.SegmentState ctor
   }
 
   pub(crate) fn with(
@@ -146,6 +143,8 @@ impl PendingDeletes {
       self.live_docs_initialized,
       "can't delete if liveDocs are not initialized",
     );
+    // Copy on the first write so readers sharing the old live docs keep their snapshot. Later
+    // deletes can reuse the writable bits.
     let writable_live_docs = match self.live_docs.as_ref() {
       Some(LiveDocsState::ReadOnly(bits)) => Some(bits.copy_of()?),
       Some(LiveDocsState::Writable(_)) => None,
@@ -265,9 +264,8 @@ impl PendingDeletesBase for PendingDeletes {
     if !self.live_docs_initialized {
       debug_assert!(!matches!(&self.live_docs, Some(LiveDocsState::Writable(_))));
       if reader.has_deletions()? {
-        // we only initialize this once either in the ctor or here
-        // if we use the live docs from a reader it has to be in a situation where we don't
-        // have any existing live docs
+        // Initialize from the first reader only if the constructor left live docs unresolved.
+        // No in-memory deletes may precede this initial snapshot.
         debug_assert_eq!(
           self.pending_delete_count, 0,
           "pendingDeleteCount: {}",
@@ -335,8 +333,7 @@ impl PendingDeletesBase for PendingDeletes {
     }));
 
     if !success {
-      // Advance only the nextWriteDelGen so that a 2nd
-      // attempt to write will write to a new file
+      // Use a fresh file name on retry without changing the current live-docs generation.
       info.advance_next_write_del_gen();
       // Delete any partially created file(s):
       IOUtils::delete_files_ignoring_exceptions(
@@ -345,9 +342,8 @@ impl PendingDeletesBase for PendingDeletes {
       );
     }
     unwrap_caught_result!(write_res)?;
-    // If we hit an exc in the line above (eg disk full)
-    // then info's delGen remains pointing to the previous
-    // (successfully written) del docs:
+    // Advance the visible generation only after the write succeeds, so a failed
+    // write leaves the previous live-docs file in use.
     info.advance_del_gen();
     let new_del_count = info.get_del_count() + self.pending_delete_count;
     info.set_del_count(new_del_count)?;

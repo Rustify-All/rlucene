@@ -20,28 +20,20 @@ use crate::core::store::NativeFSLockFactory;
 use crate::core::store::lock_factory::LockFactory;
 use crate::core::util::error::lucene_error::Result;
 
-/// Base trait for file-system-based locking implementations.
-///
-/// The [`LockFactory`] API receives a filesystem path directly.
+/// Filesystem locking operations for a directory identified by its path.
 pub trait FSLockFactory: LockFactory {
-  /// Returns the default locking implementation for this platform.
-  ///
-  /// This method always returns
-  /// [`native_fs_lock_factory`](NativeFSLockFactory).
+  /// Acquires `lock_name` through this factory's filesystem locking mechanism.
   fn obtain_lock(&self, directory: &Path, lock_name: &str) -> Result<Self::Lock> {
     self.obtain_fs_lock(directory, lock_name)
   }
 
-  /// Gets a lock for a `fs_directory` instance.
+  /// Acquires the lock named `lock_name` in `directory`.
   ///
-  /// # Errors
-  /// Returns an `io::Error` if the lock could not be obtained.
-  ///
-  /// # Note
-  /// Implement this method to define how the lock should be acquired.
+  /// Returns an error if the lock cannot be obtained.
   fn obtain_fs_lock(&self, directory: &Path, lock_name: &str) -> Result<Self::Lock>;
 }
 
+/// Returns the default filesystem locking implementation, [`NativeFSLockFactory`].
 pub(crate) fn get_default() -> NativeFSLockFactory {
   NativeFSLockFactory::new()
 }

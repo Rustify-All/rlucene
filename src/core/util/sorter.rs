@@ -194,6 +194,8 @@ pub trait Sorter {
 
   fn do_rotate(&mut self, mut lo: usize, mut mid: usize, hi: usize) -> Result<()> {
     if mid + mid == hi + lo {
+      // Equal halves can trade places directly, saving roughly half the range length in
+      // swaps compared with three reversals.
       while mid < hi {
         self.swap(lo, mid)?;
         lo += 1;

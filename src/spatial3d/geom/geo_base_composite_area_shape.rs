@@ -42,6 +42,10 @@ use std::sync::Arc;
 ///
 /// Each component contributes its own edges. A point is inside the composite
 /// if it is inside any of the components.
+///
+/// The type `T` determines which areas the composite can hold.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct GeoBaseCompositeAreaShape<T: GeoAreaShape> {
   /// Membership and outside distances for the same set of areas.
@@ -63,7 +67,7 @@ impl<T: GeoAreaShape> GeoBaseCompositeAreaShape<T> {
     }
   }
 
-  /// Reads the areas using the shared planet model and the member type `T`.
+  /// Reads the areas from `input_stream` using the shared planet model and the member type `T`.
   pub fn read<R: Read + ?Sized>(
     planet_model: Arc<PlanetModel>,
     input_stream: &mut R,

@@ -84,6 +84,10 @@ impl<D, B> ConjunctionDISIWithBitSet<D, B> {
   }
 }
 
+/// Iterates over document IDs present in every input. All sub-iterators
+/// must start on the same document and are aligned at each match.
+///
+/// This API is for internal use.
 pub struct ConjunctionDISI<D> {
   lead1: usize,
   lead2: usize,
@@ -95,6 +99,8 @@ where
   S: Scorer,
 {
   pub(crate) fn from_scorer(scorers: Vec<S>) -> Result<ConjunctionDISIEnum<ScorerDisi<S>>> {
+    // ScorerDisi drives the approximation, which is the scorer's own iteration for single-phase
+    // inputs. Keep the input scorers intact so two-phase checks can be run separately.
     let iters = scorers.into_iter().map(ScorerDisi::new).collect();
     Self::create_conjunction(iters)
   }
@@ -107,6 +113,7 @@ where
   /// Minimum-cost bit sets remain eligible to lead iteration.
   pub(crate) fn create_conjunction(iterators: Vec<D>) -> Result<ConjunctionDISIEnum<D>> {
     debug_assert!(iterators.len() >= 2);
+    // Conjunction construction requires all iterators to start on the same document.
     let cur_doc = iterators[0].doc_id();
     let mut min_cost = i64::MAX;
     for iterator in &iterators {
@@ -174,6 +181,7 @@ where
       cost.push(idx);
     }
     let cmp = DisiCmp::new(iterators.as_ref());
+    // Let the least frequent iterators drive the intersection.
     CollectionUtil::tim_sort_with_comparator(&mut cost, cmp)?;
     let lead1 = cost[0];
     let lead2 = cost[1];
@@ -215,11 +223,13 @@ where
           if next > doc {
             // If lead1 lands on next, this iterator is already aligned on retry.
             others_behind = false;
+            // The lagging iterator overshot. Restart from the new highest document ID.
             doc = self.all_disi[self.lead1].advance(next)?;
             continue 'advance_head;
           }
         }
       }
+      // All iterators agree on this document.
       return Ok(doc);
     }
   }
@@ -272,6 +282,7 @@ where
   }
 
   fn cost(&self) -> Result<i64> {
+    // The lead's cost is an upper bound since the other iterators can only remove matches.
     self.all_disi[self.lead1].cost()
   }
 }
@@ -323,6 +334,7 @@ where
       cost.push(idx);
     }
     let cmp = BitSetIteratorCmp::new(bit_set_iterators.as_ref());
+    // Check the cheapest bit sets first to reject nonmatches early.
     ArrayUtil::tim_sort_with_comparator(&mut cost, cmp)?;
 
     let mut sorted_indices: SmallVec<usize, 8> =
@@ -533,6 +545,8 @@ where
     );
     let (two_phase_iterator_idx, total_match_cost) = {
       let mut two_phase_iterator_idx = Vec::with_capacity(approximation.iterator_count());
+      // Summing the costs assumes every check runs. Cheaper checks run first and can
+      // short-circuit the rest, so a better estimate could give them more weight.
       let mut total_match_cost = 0.0;
       for idx in 0..approximation.iterator_count() {
         let scorer = approximation.iterator_at(idx);
@@ -544,6 +558,7 @@ where
       let cmp = TwoPhaseIteratorCmp {
         approximation: &approximation,
       };
+      // Try the cheapest two-phase checks first.
       ArrayUtil::tim_sort_with_comparator(&mut two_phase_iterator_idx, cmp)?;
       (two_phase_iterator_idx, total_match_cost)
     };

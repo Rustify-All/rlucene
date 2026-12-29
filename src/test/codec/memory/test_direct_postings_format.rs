@@ -42,6 +42,7 @@ static POSTINGS_TESTER: LazyLock<Mutex<RandomPostingsTester>> = LazyLock::new(||
 impl TestDirectPostingsFormat {
   fn new() -> Self {
     Self {
+      // TODO: Randomize the postings format parameters.
       codec: TestUtil::always_postings_format(DirectPostingsFormat::new()).into(),
     }
   }

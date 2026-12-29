@@ -22,18 +22,21 @@ use crate::test_framework::core::util::lucene_test_case::random;
 #[allow(dead_code)] // for quick search
 struct TestXYPolygon;
 
+// Lucene rejects a missing x array when constructing a polygon.
 #[test]
 #[ignore = "Java-only: Rust coordinate vectors cannot be null"]
 fn test_polygon_null_poly_lats() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+// Lucene rejects a missing y array when constructing a polygon.
 #[test]
 #[ignore = "Java-only: Rust coordinate vectors cannot be null"]
 fn test_polygon_null_poly_lons() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
+/// Even a closed ring needs at least four points, including the repeated endpoint.
 #[test]
 fn test_polygon_line() {
   let err = XYPolygon::new(vec![18.0, 18.0, 18.0], vec![-66.0, -65.0, -66.0], vec![]);
@@ -46,6 +49,7 @@ fn test_polygon_line() {
   }
 }
 
+/// Rejects coordinate vectors of different lengths.
 #[test]
 fn test_polygon_bogus() {
   let err = XYPolygon::new(
@@ -62,6 +66,7 @@ fn test_polygon_bogus() {
   }
 }
 
+/// Rejects a polygon whose last vertex does not close the ring.
 #[test]
 fn test_polygon_not_closed() {
   let err = XYPolygon::new(
@@ -78,6 +83,7 @@ fn test_polygon_not_closed() {
   }
 }
 
+/// Rejects NaN coordinates.
 #[test]
 fn test_polygon_nan() {
   let err = XYPolygon::new(
@@ -94,6 +100,7 @@ fn test_polygon_nan() {
   }
 }
 
+/// Rejects positive infinite coordinates.
 #[test]
 fn test_polygon_positive_infinite() {
   let err = XYPolygon::new(
@@ -110,6 +117,7 @@ fn test_polygon_positive_infinite() {
   }
 }
 
+/// Rejects negative infinite coordinates.
 #[test]
 fn test_polygon_negative_infinite() {
   let err = XYPolygon::new(
@@ -126,6 +134,7 @@ fn test_polygon_negative_infinite() {
   }
 }
 
+/// Checks equality and hash consistency for copies and distinct geometries.
 #[test]
 fn test_equals_and_hash_code() -> Result<()> {
   let mut rng = random();

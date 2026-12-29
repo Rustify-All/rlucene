@@ -52,6 +52,8 @@ impl PagedBytes {
       block_bits > 0 && block_bits <= 31,
       "blockBits: {block_bits}"
     );
+    // TODO: Consider sharing the shift and mask calculations with other paged storage such as
+    // ByteBlockPool.
     let block_size = 1 << block_bits;
     let block_mask = block_size - 1;
     let upto = block_size;
@@ -128,6 +130,8 @@ impl PagedBytes {
         self.add_block(block)?;
         self.did_skip_bytes = true;
       }
+      // A borrowed slice must fit in one block. Supporting larger slices here would require
+      // variable-sized blocks or another way to keep the bytes contiguous.
       self.current_block = Some(vec![0u8; self.block_size]);
       self.upto = 0;
       debug_assert!(bytes.length <= self.block_size);
@@ -627,6 +631,8 @@ impl DataInput for PagedBytesDataInput {
         self.next_block();
         offset += block_left;
       } else {
+        // The remainder fits in this last block. Leave the cursor just past the bytes
+        // read.
         let source = &block[self.current_block_upto..self.current_block_upto + left];
         b[offset..offset + left].copy_from_slice(source);
         self.current_block_upto += left;
@@ -654,6 +660,7 @@ impl DataInput for PagedBytesDataInput {
 
 impl DataInputExt for PagedBytesDataInput {}
 
+/// An output that advances to a new page whenever the current page fills.
 pub struct PagedBytesDataOutput {
   pub paged_bytes: PagedBytes,
 }
@@ -740,6 +747,8 @@ impl DataOutput for PagedBytesDataOutput {
         self.paged_bytes.upto = 0;
         offset += block_left;
       } else {
+        // The remainder fits in this last block, which stays current for subsequent
+        // writes.
         let copy_source = &b[offset..offset + left];
         current_block[self.paged_bytes.upto..][..copy_source.len()].copy_from_slice(copy_source);
         self.paged_bytes.upto += left;
@@ -750,7 +759,7 @@ impl DataOutput for PagedBytesDataOutput {
   }
 }
 
-/// Returns a DataInput to read values from this PagedBytes instance.
+/// Returns a `DataInput` for reading frozen pages. Fails if the pages are still writable.
 pub fn get_data_input(paged_bytes: &PagedBytes) -> Result<PagedBytesDataInput> {
   if !paged_bytes.frozen {
     return Err(LuceneError::illegal_state(
@@ -760,9 +769,9 @@ pub fn get_data_input(paged_bytes: &PagedBytes) -> Result<PagedBytesDataInput> {
 
   PagedBytesDataInput::new(paged_bytes)
 }
-/// Returns a DataOutput that you may use to write into this PagedBytes
-/// instance. If you do this,  you should not call the other writing methods
-/// (eg, copy); results are undefined.
+/// Takes ownership of the pages and returns a `DataOutput` for writing to them.
+/// Do not mix writes through this output with other writing methods such as
+/// `copy`. Returns an error if the pages are already frozen.
 pub fn get_data_output(paged_bytes: PagedBytes) -> Result<PagedBytesDataOutput> {
   if paged_bytes.frozen {
     return Err(LuceneError::illegal_state(

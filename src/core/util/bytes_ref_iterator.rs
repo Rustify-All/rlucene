@@ -18,6 +18,7 @@
 use crate::core::index::{BytesRef, BytesRefValue};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
+/// Iterates a sequence of [`BytesRef`] values.
 pub trait BytesRefIterator {
   type Value<'a>: BytesRefValue<'a>
   where
@@ -69,6 +70,7 @@ impl BytesRefIterator for EmptyBytesRefIterator {
 }
 
 impl EmptyBytesRefIterator {
+  /// An empty iterator that never yields a `BytesRef`.
   pub const EMPTY: Self = EmptyBytesRefIterator;
 }
 

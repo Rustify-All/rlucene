@@ -14,5 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Basic, general-purpose analysis components.
+
 pub mod whitespace_analyzer;
 pub mod whitespace_tokenizer;

@@ -63,7 +63,8 @@ use std::vec;
 
 #[allow(dead_code)] // for quick search
 struct TestPointValues;
-// Suddenly add points to an existing field:
+// Reopen the index and prepare a binary point named dim, the name of an existing string field. The
+// writer closes without indexing this second document.
 #[test]
 fn test_upgrade_field_to_points() -> Result<()> {
   let mut random = random();
@@ -100,6 +101,7 @@ fn test_upgrade_field_to_points() -> Result<()> {
   dir.close()?;
   Ok(())
 }
+// Reject incompatible point schemas.
 #[test]
 fn test_illegal_dim_change_one_doc() -> Result<()> {
   let mut random = random();
@@ -903,6 +905,7 @@ fn test_sparse_points() -> Result<()> {
 
         if random.random_range(0..10) == 5 {
           let v2 = random.random();
+          // Add another value for the same point field in this document.
           doc.add(IntPoint::new(field_name.clone(), vec![v2])?);
           field_sizes[field] += 1;
         }

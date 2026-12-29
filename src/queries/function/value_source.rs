@@ -95,7 +95,9 @@ use std::hash::Hash;
 use std::sync::Arc;
 
 /// Instantiates [`FunctionValues`] for a particular reader.
-/// Often used when creating a `FunctionQuery`.
+/// Often used when creating a [`FunctionQuery`](super::function_query::FunctionQuery).
+///
+/// Each weight owns its source and borrows the searcher when opening a leaf.
 pub trait ValueSource: Display + Eq + Hash {
   type Values<LR: LeafReader>: FunctionValues;
 
@@ -112,7 +114,9 @@ pub trait ValueSource: Display + Eq + Hash {
   /// [`Display`] should use the same description.
   fn description(&self) -> String;
 
-  /// Prepare this weight's private copy of the source and its children.
+  /// Prepares this weight's private copy of the source. Implementations should
+  /// propagate the call to child sources so they can store information for
+  /// later calls to [`Self::get_values`].
   /// Reader-dependent statistics belong to the weight and are excluded from query equality.
   fn create_weight<IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &mut self,
@@ -131,8 +135,10 @@ pub trait ValueSource: Display + Eq + Hash {
     }
   }
 
-  /// Gets a sort field populated by this source's function values.
+  /// Gets a sort field populated using [`Self::get_values`].
   /// Set `reverse` to sort in descending order.
+  ///
+  /// This API is experimental and subject to change.
   fn get_sort_field(&self, reverse: bool) -> Result<ValueSourceSortField>
   where
     Self: Clone + Into<ValueSourceEnum>,
@@ -451,8 +457,8 @@ impl Display for ValueSourceEnum {
   }
 }
 
-// Java keeps the scores in the context. Borrow them only for the current
-// evaluation, keeping the cached score on the leaf across calls.
+// Borrow the scorer only for the current evaluation, keeping the cached
+// score on the leaf across calls.
 struct ScorableView<'a, 's> {
   scores: Option<&'s mut dyn DoubleValues>,
   doc_id: i32,
@@ -484,7 +490,7 @@ impl Scorable for ScorableView<'_, '_> {
   }
 }
 
-/// The searcher in Java's rewritten source is borrowed when opening a leaf.
+/// The rewritten source borrows the searcher when opening a leaf.
 /// The query never retains a reference to the searcher.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct WrappedDoubleValuesSource<S = ValueSourceEnum> {
@@ -506,7 +512,7 @@ impl<S: ValueSource> WrappedDoubleValuesSource<S> {
   }
 
   pub fn needs_scores(&self) -> bool {
-    true // be on the safe side
+    true // The wrapped value source may depend on the score.
   }
 
   pub fn explain<IRC: IndexReaderContext + 'static, SIM: Similarity>(
@@ -549,6 +555,8 @@ impl<S: Into<ValueSourceEnum>> WrappedDoubleValuesSource<S> {
     DoubleValuesSourceEnum::from(self.clone()).get_sort_field(reverse)
   }
 
+  /// Exposes the wrapped value source as a `LongValuesSource` by converting
+  /// the double values produced by this adapter.
   pub fn to_long_values_source(self) -> LongDoubleValuesSource<DoubleValuesSourceEnum> {
     DoubleValuesSourceEnum::from(self).to_long_values_source()
   }
@@ -703,7 +711,8 @@ impl Display for ValueSourceComparatorSource {
   }
 }
 
-/// Compares sort slots using the `f64` values of a function.
+/// Compares sort slots using the `f64` values from a source's [`FunctionValues`].
+/// This comparator reads the function directly, avoiding a field cache lookup.
 pub struct ValueSourceComparator {
   values: Vec<f64>,
   bottom: f64,
@@ -767,8 +776,8 @@ impl FieldComparator for ValueSourceComparator {
   }
 }
 
-// Java's ValueSourceComparator keeps docVals on the comparator itself. In Rust
-// its type depends on the leaf reader, while the sort slots span all leaves.
+// The type of the function values depends on the leaf reader, while the
+// sort slots span all leaves.
 pub struct ValueSourceLeafComparator<V> {
   doc_vals: V,
 }

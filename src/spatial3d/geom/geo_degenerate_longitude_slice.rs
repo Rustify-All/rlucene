@@ -51,6 +51,8 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 
 /// A single meridian running from the north pole to the south pole.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct GeoDegenerateLongitudeSlice {
   base: BasePlanetObject,

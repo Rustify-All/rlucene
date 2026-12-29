@@ -186,6 +186,7 @@ impl Component2D for Line2D {
     _b_x: f64,
     _b_y: f64,
   ) -> bool {
+    // TODO: Could a more precise test recognize a segment lying entirely on this line?
     false
   }
 
@@ -253,6 +254,8 @@ impl Component2D for Line2D {
       return Ok(WithinRelation::Disjoint);
     }
 
+    // A crossing of the original shape boundary rules out containment. Crossing an internal
+    // tessellation edge only makes this a candidate.
     let mut relation = WithinRelation::Disjoint;
 
     if self
@@ -288,10 +291,12 @@ impl Component2D for Line2D {
       }
     }
 
+    // We checked every edge because a boundary crossing takes precedence over a candidate.
     if relation == WithinRelation::Candidate {
       return Ok(WithinRelation::Candidate);
     }
 
+    // With no crossings, one endpoint suffices to test whether the line lies in the triangle.
     if point_in_triangle(
       min_x,
       max_x,

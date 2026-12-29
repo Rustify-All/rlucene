@@ -41,7 +41,7 @@ pub trait QueryVisitor {
     Ok(())
   }
 
-  /// Called by leaf queries that match on a class of terms.
+  /// Called by leaf queries that match a set of terms described by an automaton.
   ///
   /// # Parameters
   ///
@@ -82,8 +82,7 @@ pub trait QueryVisitor {
 
   /// Checks a query field that can be absent, such as the field of an empty SpanOrQuery.
   ///
-  /// `None` corresponds to Java passing `null` to `acceptField`. The default accepts
-  /// an absent field and uses [`Self::accept_field`] for named fields.
+  /// The default accepts `None` and uses [`Self::accept_field`] for named fields.
   fn accept_optional_field(&self, field: Option<&str>) -> bool {
     field.is_none_or(|field| self.accept_field(field))
   }

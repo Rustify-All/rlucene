@@ -44,6 +44,7 @@ impl GeoUtils {
   /// Maximum latitude value in radians.
   pub const MAX_LAT_RADIANS: f64 = Self::MAX_LAT_INCL * PI / 180.0;
 
+  // The WGS84 mean radius comes from NGA Technical Report 8350.2.
   /// Mean earth axis in meters (WGS84).
   pub const EARTH_MEAN_RADIUS_METERS: f64 = 6_371_008.771_4;
 
@@ -82,6 +83,8 @@ impl GeoUtils {
   /// This intentionally mirrors Lucene's `sloppySin`, including its approximation
   /// behavior.
   pub fn sloppy_sin(a: f64) -> f64 {
+    // TODO: Revisit the approximate sine and remove it if the performance benefit does not
+    // justify the approximation.
     SloppyMath::cos(a - Self::PIO2)
   }
 
@@ -91,10 +94,12 @@ impl GeoUtils {
     let max_sort_key = f64::MAX;
     let max_haversin = SloppyMath::haversin_meters_from_sort_key(max_sort_key);
 
+    // A radius this large covers every distance the haversine calculation can produce.
     if radius >= max_haversin {
       return max_haversin;
     }
 
+    // Nonnegative finite floats have the same ordering as their unsigned bit patterns.
     let mut lo: u64 = 0;
     let mut hi: u64 = f64::MAX.to_bits();
 
@@ -115,6 +120,8 @@ impl GeoUtils {
       }
     }
 
+    // An arbitrary radius need not have an exact key. Use the first key above it so rounding
+    // never excludes a point on the boundary.
     let ceil = f64::from_bits(lo);
     debug_assert!(SloppyMath::haversin_meters_from_sort_key(ceil) > radius);
     ceil
@@ -141,7 +148,8 @@ impl GeoUtils {
       && (axis_lat + Rectangle::AXISLAT_ERROR < min_lat
         || axis_lat - Rectangle::AXISLAT_ERROR > max_lat)
     {
-      // circle not fully inside / crossing axis
+      // The center meridian misses the box and the axis latitude is outside even after accounting
+      // for rounding. Check the four corners to rule out any overlap.
       if SloppyMath::haversin_sort_key(lat, lon, min_lat, min_lon) > distance_sort_key
         && SloppyMath::haversin_sort_key(lat, lon, min_lat, max_lon) > distance_sort_key
         && SloppyMath::haversin_sort_key(lat, lon, max_lat, min_lon) > distance_sort_key
@@ -179,6 +187,8 @@ impl GeoUtils {
   /// Returns a positive value if points a, b, and c are arranged in counter-clockwise order,
   /// negative if clockwise, zero if collinear.
   pub fn orient(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> i32 {
+    // Compare the two products in the Orient2D determinant to distinguish left turns, right
+    // turns and collinear points.
     let v1 = (bx - ax) * (cy - ay);
     let v2 = (cx - ax) * (by - ay);
     if v1 > v2 {

@@ -155,9 +155,11 @@ where
   let mut upto: i32 = -1;
   while upto < expected_len {
     let doc_id = if random.random_range(0..4) == 1 || upto == expected_len - 1 {
+      // Exercise a single sequential step.
       upto += 1;
       docs.next_doc()?
     } else {
+      // Jump directly to a later expected document.
       let inc = TestUtil::next_int(random, 1, expected_len - 1 - upto);
       upto += inc;
       docs.advance(expected[upto as usize])?

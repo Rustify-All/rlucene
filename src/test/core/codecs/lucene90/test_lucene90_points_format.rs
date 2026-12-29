@@ -48,10 +48,10 @@ impl TestLucene90PointsFormat {
   where
     R: Rng + ?Sized,
   {
-    // standard issue
+    // Start from the default codec.
     let default_codec = TestUtil::get_default_codec();
     if random.random_bool(0.5) {
-      // randomize parameters
+      // Vary the leaf capacity and the memory budget for sorting points.
       let max_points_in_leaf_node = TestUtil::next_usize(random, 50, 500);
       let max_mb_sort_in_heap = 3.0 + (3.0 * random.random::<f64>());
       if cfg!(feature = "test_log_verbose") {
@@ -61,7 +61,8 @@ impl TestLucene90PointsFormat {
         );
       }
 
-      // sneaky impersonation!
+      // Keep the default codec name while substituting a points writer with the chosen
+      // parameters.
       Self {
         codec: TestLucene90PointsFormatCodec::new(
           default_codec,
@@ -72,7 +73,7 @@ impl TestLucene90PointsFormat {
         max_points_in_leaf_node,
       }
     } else {
-      // standard issue
+      // Use the ordinary points format and its default leaf capacity.
       Self {
         codec: default_codec.into(),
         max_points_in_leaf_node: BKDConfig::DEFAULT_MAX_POINTS_IN_LEAF_NODE,
@@ -97,6 +98,7 @@ impl TestLucene90PointsFormat {
     let mut unique_point_value = [0u8; 3];
     random.fill_bytes(&mut unique_point_value);
     let num_docs = if is_night_mode() {
+      // Ensure nightly inputs span several leaves.
       at_least(random, 10_000)
     } else {
       at_least(random, 500)
@@ -148,12 +150,16 @@ impl TestLucene90PointsFormat {
       points.estimate_doc_count(&all_points_visitor)?
     );
 
+    // A visitor excluding every cell must estimate zero points and zero documents.
     let no_points_visitor = NoPointsVisitor;
     assert_eq!(0, points.estimate_point_count(&no_points_visitor)?);
     assert_eq!(0, points.estimate_doc_count(&no_points_visitor)?);
 
     let one_point_match_visitor = OnePointMatchVisitor { unique_point_value };
     let point_count = points.estimate_point_count(&one_point_match_visitor)?;
+    // A cell containing the unique point contributes half its leaf size, rounded up. A
+    // split value can touch two leaves, one of which may be the partially filled final
+    // leaf.
     let last_node_point_count = total_values % self.max_points_in_leaf_node;
     assert!(
       point_count == (self.max_points_in_leaf_node as i64 + 1) / 2
@@ -166,6 +172,8 @@ impl TestLucene90PointsFormat {
     );
 
     let doc_count = points.estimate_doc_count(&one_point_match_visitor)?;
+    // TODO: Simplify the estimate for documents with multiple points so that the integer
+    // divisions and conversions are easier to check.
     if multi_values {
       assert_eq!(
         doc_count,
@@ -189,11 +197,14 @@ impl TestLucene90PointsFormat {
     let iwc = new_index_writer_config(random)?;
     let w = IndexWriter::new(dir.clone(), iwc)?;
 
+    // In two dimensions, account for a balanced tree with partially populated leaves and
+    // splits along either axis.
     let mut point_value = [[0u8; 3]; 2];
     let mut unique_point_value = [[0u8; 3]; 2];
     random.fill_bytes(&mut unique_point_value[0]);
     random.fill_bytes(&mut unique_point_value[1]);
     let num_docs = if is_night_mode() {
+      // Exercise multiple leaves in nightly runs.
       at_least(random, 10_000)
     } else {
       at_least(random, 1_000)
@@ -246,6 +257,7 @@ impl TestLucene90PointsFormat {
       points.estimate_doc_count(&all_points_visitor)?
     );
 
+    // A fully disjoint query has zero estimated points and documents.
     let no_points_visitor = NoPointsVisitor;
     assert_eq!(0, points.estimate_point_count(&no_points_visitor)?);
     assert_eq!(0, points.estimate_doc_count(&no_points_visitor)?);
@@ -253,8 +265,11 @@ impl TestLucene90PointsFormat {
     let one_point_match_visitor = OnePointMatchVisitor2Dims { unique_point_value };
     let point_count = points.estimate_point_count(&one_point_match_visitor)?;
     let last_node_point_count = total_values % self.max_points_in_leaf_node;
+    // Use half a full leaf or half the partial leaf, rounding up in both cases.
     let common = (self.max_points_in_leaf_node as i64 + 1) / 2;
     let last = (last_node_point_count as i64 + 1) / 2;
+    // A split on one axis can touch two leaves. A point on both split boundaries can touch
+    // four.
     assert!(
       point_count == common
         || point_count == last

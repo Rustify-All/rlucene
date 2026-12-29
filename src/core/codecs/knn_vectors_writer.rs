@@ -52,6 +52,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+/// Writes vectors to an index.
 pub trait KnnVectorsWriter<O>: Accountable + Closeable
 where
   O: IndexOutput,
@@ -77,6 +78,7 @@ where
     Err(LuceneError::unsupported_operation(""))
   }
 
+  /// Writes one merged field in document order using its byte or float encoding.
   fn merge_one_field<D1, D2, CR>(
     &mut self,
     field_info: &Arc<FieldInfo>,
@@ -126,10 +128,15 @@ where
     Ok(())
   }
 
+  /// Called once after the last field and before closing the writer.
   fn finish(&mut self) -> Result<()> {
     Err(LuceneError::unsupported_operation(""))
   }
 
+  /// Merges vectors for every field and returns the merged segment's document count.
+  /// The default implementation checks each input reader and delegates vector
+  /// fields to [`Self::merge_one_field`]. The merged iterators combine segment
+  /// values in document order and skip deleted documents.
   fn merge<D1, D2, CR>(
     &mut self,
     merge_state: &MergeState<'_, D1, CR>,
@@ -310,15 +317,15 @@ where
   }
 }
 
-/// Given old doc ids and an id mapping, maps old ordinal to new ordinal. Note: this method return
-/// nothing and output are written to parameters
+/// Remaps vector ordinals after document sorting. Provide at least one output.
+/// Each supplied ordinal slice must have one entry per original vector.
 ///
 /// # Arguments
-/// * `old_doc_ids` - the old or current document ordinals.
-/// * `sort_map` - the document sorting map for how to make the new ordinals. Must not be None.
+/// * `old_doc_ids` - the original document IDs that have vectors.
+/// * `sort_map` - maps original document IDs to their sorted positions.
 /// * `old2new_ord` - maps from old ord to new ord
 /// * `new2old_ord` - maps from new ord to old ord
-/// * `new_docs_with_field` - set of new doc ids which has the value
+/// * `new_docs_with_field` - receives sorted document IDs that have vectors.
 pub fn map_old_ord_to_new_ord<DM>(
   old_doc_ids: &DocsWithFieldSet,
   sort_map: &DM,
@@ -349,6 +356,7 @@ where
 
   let mut iterator = old_doc_ids.iterator()?;
   // Both document IDs and their field-local ordinals fit in 32 bits.
+  // TODO: Look for common ordinal remapping logic with the incremental HNSW graph merger.
   let mut remapped = vec![(0i32, 0i32); value_count];
   let mut old_ord = 0i32;
 
@@ -386,6 +394,8 @@ where
   Ok(())
 }
 
+/// Tracks the floating-point vector values and document mapping of one
+/// source reader during a merge.
 pub struct FloatVectorValuesSub<F, DM>
 where
   F: FloatVectorValues,
@@ -428,6 +438,8 @@ where
     Ok(&self.doc_map)
   }
 }
+/// Tracks the byte vector values and document mapping of one source reader
+/// during a merge.
 pub struct ByteVectorValuesSub<B, DM>
 where
   B: ByteVectorValues,
@@ -487,6 +499,8 @@ pub(crate) fn validate_field_encoding(
   Ok(())
 }
 
+/// Returns whether the segment's field metadata records vector values
+/// for `field_name`.
 pub(crate) fn has_vector_values(field_infos: &FieldInfos, field_name: &str) -> Result<bool> {
   if !field_infos.has_vector_values() {
     return Ok(false);
@@ -509,6 +523,8 @@ where
   doc_id_merger: DocIDMergerEnum<FloatVectorValuesSub<F, DM>>,
 }
 
+/// An iterator-based view of floating-point vectors across segments, ordered
+/// by the document ID merger.
 pub struct MergedFloat32VectorValues<F, DM>
 where
   F: FloatVectorValues,
@@ -760,6 +776,8 @@ where
   doc_id_merger: DocIDMergerEnum<ByteVectorValuesSub<B, DM>>,
 }
 
+/// An iterator-based view of byte vectors across segments, ordered by the
+/// document ID merger.
 pub struct MergedByteVectorValues<B, DM>
 where
   B: ByteVectorValues,
@@ -1022,6 +1040,7 @@ where
   Ok(subs)
 }
 
+/// Returns a merged view of floating-point vector values from the source segments.
 #[allow(clippy::type_complexity)]
 pub(crate) fn merge_float_vector_values<D, CR>(
   field_info: &FieldInfo,
@@ -1047,6 +1066,7 @@ where
   )
 }
 
+/// Returns a merged view of byte vector values from the source segments.
 #[allow(clippy::type_complexity)]
 pub(crate) fn merge_byte_vector_values<D, CR>(
   field_info: &FieldInfo,

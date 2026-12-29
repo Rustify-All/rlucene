@@ -407,6 +407,7 @@ where
   }
 
   fn match_cost(&self) -> f32 {
+    // Two bound checks followed by a possible lookup in the set.
     5f32
   }
 }

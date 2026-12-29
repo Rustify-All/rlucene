@@ -225,6 +225,7 @@ impl IndexableField for Triangle {
   }
 }
 
+/// The spatial relation an indexed shape must have to the query geometry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum QueryRelation {
   /// used for INTERSECT Queries
@@ -403,6 +404,7 @@ pub fn encode_triangle(
 /// Decode a triangle encoded by [`encode_triangle`].
 pub fn decode_triangle(t: &[u8], triangle: &mut DecodedTriangle) -> Result<()> {
   let bits = NumericUtils::sortable_bytes_to_int(t, 6 * ShapeField::BYTES);
+  // Extract the triangle reconstruction code from the low three bits.
   let t_code = ((1 << 3) - 1) & bits;
 
   let (a_y, a_x, b_y, b_x, c_y, c_x) = match t_code {

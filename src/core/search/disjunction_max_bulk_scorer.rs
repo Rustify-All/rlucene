@@ -28,6 +28,7 @@ use crate::core::util::fixed_bit_set::FixedBitSet;
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use std::fmt::{Display, Formatter};
 
+// Match the window size used by BooleanScorer.
 const WINDOW_SIZE: usize = 4096;
 /// Bulk scorer for DisjunctionMaxQuery when the tie-break multiplier is zero.
 pub struct DisjunctionMaxBulkScorer<BS> {
@@ -60,6 +61,7 @@ where
     }
 
     Ok(Self {
+      // The extra bit allows a final scan starting just past the window.
       window_matches: FixedBitSet::new(WINDOW_SIZE + 1),
       window_scores: Box::new([0.0; WINDOW_SIZE]),
       scorers: queue,
@@ -94,6 +96,7 @@ where
         (window_min, window_max)
       };
 
+      // Accumulate matches and their maximum scores within the window.
       let mut top;
       loop {
         {
@@ -122,6 +125,7 @@ where
         }
       }
 
+      // Replay the accumulated hits in document order.
       collector.set_scorer(&mut self.top_level_scorable)?;
 
       let mut score_end = 0;
@@ -135,6 +139,7 @@ where
       }
 
       self.window_matches.clear()?;
+      // Reset only the prefix of the score array touched by this window.
       self.window_scores[..score_end].fill(0.0);
     }
 

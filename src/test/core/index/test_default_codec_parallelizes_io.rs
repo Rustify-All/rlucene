@@ -66,8 +66,8 @@ impl TestDefaultCodecParallelizesIO {
     let mut docs = LineFileDocs::new(random)?;
     let writer = match (|| -> Result<_> {
       let mut config = IndexWriterConfig::new()?;
-      // Disable CFS, this test needs to know about files that are open with the
-      // RANDOM_PRELOAD advice, which CFS doesn't allow us to detect.
+      // Keep files separate so the counting directory can distinguish files opened for preloading
+      // from those that need explicit reads.
       config
         .set_use_compound_file(false)
         .set_merge_policy(new_log_merge_policy_with_cfs(random, false)?);

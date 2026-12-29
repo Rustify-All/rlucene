@@ -54,6 +54,7 @@ impl<D: DocIdSetIterator> ConstantScoreScorer<DisiState<D>> {
   /// Selects the ordinary or competitive iterator mode at construction.
   pub fn from_disi(score: f32, score_mode: ScoreMode, disi: D) -> ConstantScoreDisiScorer<D> {
     match score_mode {
+      // TODO: Limit the competitive iterator wrapper to top-level scoring clauses.
       ScoreMode::TopScores => ScorerEnum2::B(ConstantScoreScorer {
         score,
         state: TopDisiState(DocIdSetIteratorWrapper::new(DisiDelegate::Disi(disi))),
@@ -70,6 +71,7 @@ impl<T: TwoPhaseIterator> ConstantScoreScorer<TpiState<T>> {
     iterator: T,
   ) -> ConstantScoreTwoPhaseScorer<T> {
     match score_mode {
+      // TODO: Apply the same top-level restriction to two-phase approximations.
       ScoreMode::TopScores => ScorerEnum2::B(ConstantScoreScorer {
         score,
         state: TopTpiState(TwoPhaseIteratorAsDocIdSetIterator::new(

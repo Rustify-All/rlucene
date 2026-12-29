@@ -43,6 +43,7 @@ fn test_zero_sized_queue() -> Result<()> {
   assert_eq!(1, pq.insert_with_overflow(1)?.expect("not fail"));
   assert_eq!(0, pq.size());
 
+  // Unlike bounded insertion, add can still populate the top of a zero-capacity queue.
   pq.add(1)?;
   match random.random_bool(0.5) {
     true => assert_eq!(
@@ -86,6 +87,7 @@ impl Compare<ObjectCompare> for ObjectCompare {
 #[test]
 fn test_no_extra_work_on_equal_elements() -> Result<()> {
   let mut pq = PriorityQueue::new(5, ObjectCompare::default())?;
+  // Give all entries equal priority and record insertion order in a separate index.
   for i in 0..100 {
     pq.insert_with_overflow(ObjectCompare::new(i, 0))?;
   }
@@ -96,6 +98,7 @@ fn test_no_extra_work_on_equal_elements() -> Result<()> {
     for e in iter {
       indexes.push(e.index)
     }
+    // Ties should leave the first five entries in their original slots.
     assert_eq!(indexes, [0, 1, 2, 3, 4]);
   }
   // ownership
@@ -181,7 +184,9 @@ fn test_insert_with_overflow() -> Result<()> {
   assert_eq!(pq.insert_with_overflow(i2)?, None);
   assert_eq!(pq.insert_with_overflow(i3)?, None);
   assert_eq!(pq.insert_with_overflow(i4)?, None);
+  // The larger i5 displaces i3, the old minimum.
   assert_eq!(pq.insert_with_overflow(i5)?.expect("not fail"), i3);
+  // The smaller i6 is returned without entering the queue.
   assert_eq!(pq.insert_with_overflow(i6)?.expect("not fail"), i6);
   assert_eq!(size, pq.size());
   let mut random = random();
@@ -239,6 +244,7 @@ fn test_add_all_to_partially_filled_queue() -> Result<()> {
   pq.add_all(bulk_added)?;
   check_validity(&pq);
 
+  // Combine the individual and bulk inputs to obtain the reference contents.
   one_by_one.append(&mut bulk_added2);
   assert_ordered_when_drained(&mut pq, one_by_one);
   Ok(())
@@ -300,8 +306,8 @@ fn test_removals_and_insertions() -> Result<()> {
     }
     last_least = Some(new_least);
   }
-  // Try many random additions to existing entries - we should always see
-  // increasing scores in the lowest entry in the PQ
+  // Repeatedly remove a random entry and insert a replacement, checking the heap after each
+  // operation.
   for _i in 0..500000 {
     let element = (random.random::<f32>() * ((sds.len() - 1) as f32)) as usize;
     let object_to_remove = sds[element];
@@ -322,10 +328,8 @@ fn test_removals_and_insertions() -> Result<()> {
       && object_to_remove != last
       && new_least != new_entry
     {
-      // If there has been a change of least entry and it wasn't our
-      // new addition or the loss of our randomly
-      // removed entry we expect the
-      // scores to increase
+      // If the old minimum survived removal and the replacement is not the new minimum, the
+      // minimum must not decrease.
       assert!(new_least <= new_entry);
       assert!(new_least >= last);
     }

@@ -160,6 +160,7 @@ pub struct IncrementalHnswGraphMerger<S> {
 }
 
 impl<S> IncrementalHnswGraphMerger<S> {
+  /// Creates a merger for the vector field described by `field_info`.
   pub fn new(field_info: Arc<FieldInfo>, scorer_supplier: S, m: usize, beam_width: usize) -> Self {
     Self {
       field_info,

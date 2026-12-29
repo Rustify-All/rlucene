@@ -134,17 +134,22 @@ fn test_boolean_queries() -> Result<()> {
   for _ in 0..3 {
     searcher.count(bq.clone())?;
   }
+  // Neither the Boolean query nor its children have reached their cache thresholds.
   assert_eq!(0, cache.get_cache_size());
 
   searcher.count(bq.clone())?;
+  // Only the enclosing Boolean query is cached.
   assert_eq!(1, cache.get_cache_size());
 
   for _ in 0..10 {
     searcher.count(bq.clone())?;
   }
+  // Serving the parent from cache avoids requesting its children's scorers, so neither child gets
+  // cached.
   assert_eq!(1, cache.get_cache_size());
 
   searcher.count(q1)?;
+  // Using the first child independently now makes it eligible for caching.
   assert_eq!(2, cache.get_cache_size());
 
   Ok(())

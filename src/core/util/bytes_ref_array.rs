@@ -235,7 +235,7 @@ impl BytesRefArray {
     IndexedBytesRefIteratorImpl::new(None, self)
   }
   /// Returns an [`IndexedBytesRefIteratorImpl`] with point-in-time semantics.
-  /// The iterator provides access to all [`BytesRef`] instances appended so
+  /// The iterator provides access to all [`BytesRef`] values appended so
   /// far.
   ///
   /// # Parameters
@@ -267,6 +267,7 @@ impl BytesRefArray {
 ///
 /// [`BytesRefArray`]
 impl<'a> SortableBytesRefArray<'a> for BytesRefArray {
+  /// Appends a copy of `bytes` and returns its index in the array.
   fn append<AV: ByteSource>(&mut self, bytes: &BytesRef<AV>) -> Result<usize> {
     let view = bytes.as_byte_slice();
     if self.offsets.len() == self.offsets.capacity() {
@@ -318,22 +319,26 @@ impl<'a> SortableBytesRefArray<'a> for BytesRefArray {
     Ok(self.last_element - 1)
   }
 
+  /// Clears all byte sequences from the array.
   fn clear(&mut self) {
     self.last_element = 0;
     self.current_offset = 0;
+    // Clearing retains the capacity of the offsets vector.
     self.offsets.clear();
     match &mut self.storage {
       ByteStorage::Compact(bytes) => bytes.clear(),
+      // Subsequent writes replace the used bytes, so skip zero-filling the blocks.
       ByteStorage::Blocks(pool) => pool.reset(false, true),
     }
   }
 
+  /// Returns the current number of byte sequences in the array.
   fn size(&self) -> usize {
     self.last_element
   }
 
   /// Returns an [`IndexedBytesRefIterator`] with point-in-time semantics. The
-  /// iterator provides access to all [`BytesRef`] instances appended so
+  /// iterator provides access to all [`BytesRef`] values appended so
   /// far.
   ///
   /// # Parameters
@@ -354,6 +359,7 @@ impl<'a> SortableBytesRefArray<'a> for BytesRefArray {
   }
 }
 
+/// Records the order in which to iterate the elements of a byte sequence array.
 #[derive(Clone, Debug)]
 pub struct SortState {
   pub(crate) indices: Option<smallvec::SmallVec<usize, 4>>,
@@ -479,6 +485,7 @@ impl<S: Borrow<SortState>> IndexedBytesRefIterator for IndexedBytesRefIteratorIm
   }
 }
 
+/// Iterates byte sequences and exposes the array index of the current element.
 pub trait IndexedBytesRefIterator {
   /// Returns the next ordinal and value, borrowing a pool block when contiguous.
   fn next(&mut self) -> Result<Option<(usize, BytesRefValueEnum<'_>)>>;

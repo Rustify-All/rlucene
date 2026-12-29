@@ -38,6 +38,8 @@ use std::sync::Arc;
 
 /// A set of membership shapes treated as a single shape. A point belongs to
 /// the composite if it belongs to at least one member.
+///
+/// This API is experimental.
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct GeoCompositeMembershipShape {
   membership: GeoBaseCompositeMembershipShape<GeoMembershipShapeEnum>,
@@ -51,7 +53,7 @@ impl GeoCompositeMembershipShape {
     }
   }
 
-  /// Reads the members in stream order, checking that each implements
+  /// Reads members in order from `input_stream`, checking that each implements
   /// [`GeoMembershipShape`] and using the supplied model for all of them.
   pub fn read<R: Read + ?Sized>(
     planet_model: Arc<PlanetModel>,

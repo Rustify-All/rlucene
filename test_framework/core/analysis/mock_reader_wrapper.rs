@@ -22,7 +22,8 @@ use std::io;
 
 const EVIL_EXCEPTION: &str = "fake exception now!";
 
-/// Wraps a string reader, can inject a failure, and may return fewer characters than requested.
+/// Wraps a string reader to inject failures at a fixed or randomly chosen
+/// position and to supply shorter reads than the consumer requested.
 #[derive(Clone, Debug)]
 pub struct MockReaderWrapper {
   input: StringReader,
@@ -43,6 +44,7 @@ impl MockReaderWrapper {
 
   /// Injects a failure after reading this many Unicode scalars.
   pub(crate) fn throw_exc_after_char(&mut self, char_upto: usize) {
+    // Configure the failure only during initialization, before the first read.
     assert_eq!(self.read_so_far, 0);
     self.exc_at_char = Some(char_upto);
   }

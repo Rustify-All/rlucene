@@ -88,15 +88,19 @@ where
       .index
       .as_ref()
       .ok_or_else(|| LuceneError::illegal_state("terms index was not loaded"))?;
+    // TODO: For small automata consider seeking through the terms index, or using a general
+    // automaton iterator, to reduce the cost of loading frames.
     let fst_reader = fr_index.get_bytes_reader()?;
 
     // get first arc
     let first_arc_idx = 0;
     let mut arcs = Vec::with_capacity(5);
     arcs.push(fr_index.get_first_arc_owned());
+    // The empty prefix must identify the root block in the index.
     debug_assert!(arcs[first_arc_idx].is_final());
 
     {
+      // Initialize the root directly since it has no parent frame to supply a prefix.
       let f = &mut stack[0];
       f.fp = fr.root_block_fp as usize;
       f.fp_orig = fr.root_block_fp as usize;
@@ -219,6 +223,8 @@ where
 
       debug_assert!(arc_idx < next_idx);
       let (follow_arcs, next_arcs) = self.arcs.split_at_mut(next_idx);
+      // TODO: When advancing in sorted order, consider resuming the target lookup from the last
+      // arc instead of starting over.
       let v = fr_index.find_target_arc(target, &follow_arcs[arc_idx], &mut next_arcs[0], reader)?;
       debug_assert!(v.is_some());
       arc_idx = next_idx;
@@ -323,6 +329,7 @@ where
           if cmp < 0 {
             if self.stack[frame_idx].next_ent == self.stack[frame_idx].ent_count {
               if !self.stack[frame_idx].is_last_in_floor {
+                // The target lies beyond this floor block. Continue in the next one.
                 IntersectTermsEnumFrame::load_next_floor_block(self, frame_idx)?;
                 continue;
               } else {
@@ -493,7 +500,10 @@ where
           let frame = &mut self.stack[self.current_frame];
           if !is_sub_block {
             let term_len = frame.prefix + frame.suffix;
+            // TODO: A known minimum accepted length could rule out additional candidates. A
+            // literal prefix and suffix of three bytes each require at least six bytes.
             if term_len < common_suffix.length {
+              // This term is too short to end with the common suffix.
               is_sub_block = self.pop_push_next()?;
               continue 'next_term;
             }
@@ -539,6 +549,8 @@ where
 
         let suffix_bytes = frame.suffixes_reader.bytes.as_slice();
         let end = frame.start_byte_pos + frame.suffix;
+        // The first suffix byte already matched the current transition. Resume at its
+        // destination with the second byte.
         let mut idx = frame.start_byte_pos + 1;
         macro_rules! scan_suffix {
           ($step:expr) => {
@@ -546,6 +558,7 @@ where
               last_state = state;
               state = $step;
               if state == -1 {
+                // No transition accepts this byte. Skip the rest of the suffix.
                 is_sub_block = self.pop_push_next()?;
                 continue 'next_term;
               }
@@ -553,6 +566,8 @@ where
             }
           };
         }
+        // TODO: Consider scanning linearly up to a known limit when the automaton temporarily
+        // accepts every continuation.
         match &mut self.automaton {
           AutomatonEnum::Byte(automaton) => {
             let sink_state = automaton.base.tables.sink_state;
@@ -577,6 +592,7 @@ where
       }
 
       if is_sub_block {
+        // Continue from the matching prefix in the child block.
         self.copy_term()?;
         let new_ord = self.push_frame(state)?;
         self.current_frame = new_ord;
@@ -593,6 +609,7 @@ where
         return Ok(Some(&self.term));
       }
 
+      // A non-accepting prefix may still lead to accepted terms in its sub-block.
       is_sub_block = self.pop_push_next()?;
     }
   }
@@ -633,6 +650,7 @@ where
       Ok(Some(v)) => Ok(Some(v)),
       Ok(None) => Ok(None),
       Err(e) => match e.kind() {
+        // The internal end-of-terms signal ends iteration. Propagate other failures.
         LuceneErrorKind::NoMoreTerms(_) => Ok(None),
         _ => Err(e),
       },

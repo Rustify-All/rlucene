@@ -22,7 +22,7 @@ use crate::core::util::bits::{Bits, BitsEnum2};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::{HasIdentity, TryIntoInt};
 
-/// This struct abstracts addressing of document vector values indexed as
+/// Experimental trait for addressing per-document vectors indexed with
 /// [`KnnFloatVectorField`](crate::core::document::knn_float_vector_field::KnnFloatVectorField) or [`KnnByteVectorField`](crate::core::document::knn_byte_vector_field::KnnByteVectorField).
 pub trait KnnVectorValues {
   /// Return the dimension of the vectors
@@ -45,8 +45,8 @@ pub trait KnnVectorValues {
   fn copy(&self) -> Result<Self::KnnVectorValues> {
     Err(LuceneError::unsupported_operation(""))
   }
-  /// Returns the vector byte length, defaults to dimension multiplied by
-  /// float byte size
+  /// Returns the size of a vector in bytes. The default multiplies the
+  /// dimension by the number of bytes per component for this encoding.
   fn get_vector_byte_length(&self) -> usize {
     self.dimension() * self.get_encoding().byte_size()
   }
@@ -57,11 +57,14 @@ pub trait KnnVectorValues {
   where
     B: Bits,
     Self: 'a;
-  /// Returns a Bits accepting docs accepted by the argument and having a
-  /// vector value
+  /// Maps a document filter to vector ordinals. An ordinal is accepted
+  /// when its document is accepted. With no filter, the default returns
+  /// `None` and all ordinals are eligible.
   fn get_accept_ords<'a, B>(&'a self, accept_docs: Option<B>) -> Option<Self::Bits<'a, B>>
   where
     B: Bits;
+  // TODO: Dense vector fields could use the accepted document mask directly and leave ordinal
+  // translation to sparse fields.
   fn default_get_accept_ords<B>(&self, accept_docs: Option<B>) -> Option<BitsImpl<B, &Self>>
   where
     B: Bits,
@@ -71,7 +74,7 @@ pub trait KnnVectorValues {
   }
 
   type DocIndexIterator: DocIndexIterator;
-  ///  Create an iterator for this instance.
+  /// Creates an iterator over documents with vectors and their ordinals.
   fn iterator(&self) -> Result<Self::DocIndexIterator> {
     Err(LuceneError::unsupported_operation(""))
   }
@@ -424,12 +427,13 @@ pub trait OrdToDoc {
   fn ord_to_doc(&self, ord: usize) -> i32;
 }
 
+/// Creates an iterator for dense vectors, where the ordinal equals the document ID.
 pub(crate) fn create_dense_iterator(size: i32) -> DenseDocIndexIterator {
   DenseDocIndexIterator::new(size)
 }
 
-/// creates an iterator from a docidsetiterator indicating which docs have
-/// values, and for which ordinals increase monotonically with docid.
+/// Creates an iterator from the documents that have values. Vector ordinals
+/// increase monotonically with document IDs.
 pub fn from_disi<D>(disi: D) -> DocIndexIteratorImpl2<D>
 where
   D: DocIdSetIterator,
@@ -437,8 +441,8 @@ where
   DocIndexIteratorImpl2::new(disi)
 }
 
-///  Creates an iterator from this instance's ordinal-to-docid mapping which
-/// must be monotonic (docid increases when ordinal does).
+/// Creates an iterator from a monotonic ordinal-to-document mapping.
+/// Document IDs must increase as ordinals increase.
 pub fn create_sparse_iterator<T>(size: usize, map: T) -> SparseDocIndexIterator<T>
 where
   T: OrdToDoc,

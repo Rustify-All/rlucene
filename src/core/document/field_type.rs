@@ -113,6 +113,7 @@ impl FieldType {
       store_term_vector_payloads: ref_field.store_term_vector_payloads(),
       omit_norms: ref_field.omit_norms(),
       index_options: *ref_field.index_options(),
+      // A copy must remain editable even if its source was frozen.
       frozen: false,
       doc_values_type: *ref_field.doc_values_type(),
       doc_values_skip_index: *ref_field.doc_values_skip_index_type(),

@@ -268,8 +268,8 @@ fn test_check_index_all_valid() -> Result<()> {
     assert!(output.contains("test: terms, freq, prox"));
     assert!(term_index_status.error.is_none());
 
-    // confirm stored field testing status
-    // add storedField from tombstone doc
+    // Include the tombstone's stored field when checking the number of documents with stored
+    // fields.
     let stored_field_status = seg_status
       .stored_field_status
       .as_ref()

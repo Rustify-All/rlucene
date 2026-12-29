@@ -89,6 +89,7 @@ impl DateTools {
   /// Returns the date with all values more precise than `resolution` set to `0`
   /// or `1`, expressed as milliseconds since January 1, 1970, 00:00:00 UTC.
   pub fn round(time: i64, resolution: Resolution) -> Result<i64> {
+    // Milliseconds are already the finest resolution represented by the input.
     if resolution == Resolution::Millisecond {
       return Ok(time);
     }
@@ -101,6 +102,7 @@ impl DateTools {
     let minute = date.minute();
     let second = date.second();
 
+    // Reset every component finer than the requested resolution to its first valid value.
     let rounded = match resolution {
       Resolution::Year => date_time(year, 1, 1, 0, 0, 0, 0)?,
       Resolution::Month => date_time(year, month, 1, 0, 0, 0, 0)?,

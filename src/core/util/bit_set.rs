@@ -44,6 +44,8 @@ pub trait BitSet: Bits + Accountable + BitSetExtensions {
   /// Depending on the implementation, this may be significantly faster than
   /// `clear(0, length)`.
   fn clear(&mut self) -> Result<()> {
+    // The range operation supplies a default for implementations without a specialized
+    // clear.
     self.clear_range(0, self.length())
   }
 
@@ -80,6 +82,8 @@ pub trait BitSet: Bits + Accountable + BitSetExtensions {
   /// Returns the index of the first set bit starting at the index specified.
   /// [`DocIdSetIterator::NO_MORE_DOCS`](NO_MORE_DOCS) is returned if there are no more set bits.
   fn next_set_bit(&self, index: usize) -> usize {
+    // Implementations can specialize this full-length search when they can avoid checking
+    // the upper bound.
     self.next_set_bit_range(index, self.length())
   }
 

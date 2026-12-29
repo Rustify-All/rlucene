@@ -80,9 +80,11 @@ fn test_random_string_sort_for_type(type_: SortFieldType) -> Result<()> {
 
   let mut num_docs_indexed = 0usize;
   let mut doc_values: Vec<Option<BytesRef<Vec<u8>>>> = Vec::with_capacity(num_docs);
+  // TODO: Include deletions in this randomized sort test.
   while num_docs_indexed < num_docs {
     let mut doc = Document::new();
 
+    // Leave the sort value missing about ten percent of the time.
     let br = if random.random_range(0..10) != 7 {
       let s = if random.random_bool(0.5) {
         TestUtil::random_simple_string_with_len(&mut random, max_length)
@@ -108,6 +110,7 @@ fn test_random_string_sort_for_type(type_: SortFieldType) -> Result<()> {
     num_docs_indexed += 1;
 
     if random.random_range(0..40) == 17 {
+      // Opening a reader forces a flush.
       drop(writer.get_reader(&mut random)?);
     }
   }
@@ -140,6 +143,7 @@ fn test_random_string_sort_for_type(type_: SortFieldType) -> Result<()> {
     let filter = RandomQuery::new(seed, density, doc_values.clone());
     let hits = searcher.search_with_sort_score(filter.clone(), hit_count, sort, false)?;
 
+    // Sort the values recorded by the filter to build an independent reference order.
     let mut expected = std::mem::take(&mut *filter.match_values.lock());
     expected.sort_by(|a, b| compare_optional_bytes_ref(a.as_ref(), b.as_ref(), sort_missing_last));
     if reverse {

@@ -111,7 +111,8 @@ impl Display for MatchOperation {
 }
 
 impl SpanPayloadCheckQuery {
-  /// Checks the payloads collected from `match_query` for byte equality.
+  /// Compares the payloads collected from `match_query` with `payload_to_match`
+  /// for byte equality at each position.
   /// An expected `None` matches an absent payload at that position.
   pub fn new(match_query: SpanQueryEnum, payload_to_match: Vec<Option<BytesRef<Vec<u8>>>>) -> Self {
     Self::with_operation(
@@ -123,8 +124,9 @@ impl SpanPayloadCheckQuery {
   }
 
   /// Checks the payloads collected from `match_query` against `payload_to_match`.
-  /// `payload_type` controls decoding for the selected `operation`. Equality
-  /// compares bytes regardless of the payload type.
+  /// [`PayloadType`] selects string, integer, or float decoding for the
+  /// [`MatchOperation`] (`Lt`, `Lte`, `Gt`, `Gte`, or `Eq`). The default
+  /// operation in [`Self::new`] is equality, which compares bytes for all types.
   pub fn with_operation(
     match_query: SpanQueryEnum,
     payload_to_match: Vec<Option<BytesRef<Vec<u8>>>>,
@@ -229,7 +231,7 @@ impl QueryBase for SpanPayloadCheckQuery {
   }
 }
 
-/// Creates spans filtered by a payload checker.
+/// Weight that obtains spans through a `PayloadChecker` acting as a span collector.
 pub struct SpanPayloadCheckWeight<SIM: Similarity> {
   weight: SpanWeight<SpanPayloadCheckWeightBase<SIM>, SIM>,
 }
@@ -465,6 +467,7 @@ impl<S: Spans> SpanAcceptor<S> for PayloadChecker {
 }
 
 impl PartialEq for SpanPayloadCheckQuery {
+  // Both operands have the same type. Compare only the query settings.
   fn eq(&self, other: &Self) -> bool {
     self.payload_to_match == other.payload_to_match
       && self.match_query == other.match_query

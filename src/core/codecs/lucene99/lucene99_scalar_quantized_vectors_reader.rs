@@ -577,7 +577,7 @@ impl FieldEntry {
     let compress;
     if size > 0 {
       if version_meta < VERSION_ADD_BITS {
-        let float_bits = input.read_int()?; // confidenceInterval, unused
+        let float_bits = input.read_int()?; // Check and discard the legacy confidence interval.
         if float_bits == -1 {
           // Indicates a missing confidence interval.
           return Err(LuceneError::corrupt_index(

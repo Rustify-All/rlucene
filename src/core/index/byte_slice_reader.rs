@@ -109,6 +109,7 @@ impl<'a> ByteSliceReader<'a> {
     while len > 0 {
       let num_left = self.limit - self.upto;
       if num_left < len {
+        // Consume the entire remainder of this slice before following its forwarding address.
         consume(&self.buffer[self.upto..self.upto + num_left]);
         len -= num_left;
         self.next_slice()?;

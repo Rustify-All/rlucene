@@ -83,7 +83,7 @@ where
   ref_count: AtomicI32, // starts at 1
   // the major version this index was created with
   pub(crate) index_created_version_major: i32,
-  // Only set if there are doc values updates against this segment, and the index is sorted:
+  // Map updates from the original document IDs to the sorted segment's IDs when needed.
   pub(crate) sort_map: Option<Arc<DocMapImpl>>,
   pub(crate) ram_bytes_used: AtomicI64,
   pub(crate) inner: Mutex<Inner<D>>,
@@ -94,17 +94,12 @@ pub(crate) struct Inner<D>
 where
   D: Directory,
 {
-  // Set once (None, and then maybe set, and never set again):
+  // Open the pooled reader on demand and replace it when its view becomes stale.
   pub(crate) reader: Option<DefaultLeafReader<D>>,
-  // How many further deletions we've done against
-  // liveDocs vs when we loaded it or last wrote it:
+  // Track live docs and deletions accumulated since they were loaded or last written.
   pub(crate) pending_deletes: PendingDeletesEnum,
-  // Indicates whether this segment is currently being merged. While a segment
-  // is merging, all field updates are also registered in the
-  // merging_dv_updates map. Also, calls to write_field_updates merge the
-  // updates with merging_dv_updates.
-  // That way, when the segment is done merging, IndexWriter can apply the
-  // updates on the merged segment too.
+  // While merging, record resolved updates in both maps. The merge can then
+  // carry them to its output even if they have since been written to this segment.
   is_merging: bool,
   // Holds resolved (to docIDs) doc values updates that have not yet been
   // written to the index
@@ -283,6 +278,7 @@ where
     if let Some(reader) = inner.reader.take() {
       reader.dec_ref()?;
     }
+    // Release the caller's reference to this entry as well.
     self.dec_ref();
     Ok(())
   }
@@ -400,9 +396,8 @@ where
     inner.pending_deletes.drop_changes();
     self.drop_merging_updates(Some(&mut inner));
   }
-  // Commit live docs (writes new _X_N.del files) and field updates (writes new
-  // _X_N updates files) to the directory; returns true if it wrote any file
-  // and false if there were no new deletes or updates to write:
+  // Return whether a live-docs file was written. Field updates are persisted
+  // separately by write_field_updates.
   pub fn write_live_docs<D1>(&self, dir: &D1, info: &mut SegmentCommitInfo<D>) -> Result<bool>
   where
     D: Directory,
@@ -480,6 +475,7 @@ where
 
       let field_infos = Arc::new(FieldInfos::new(vec![field_info.clone()])?);
 
+      // Track the files written for this field's DocValues generation separately.
       let tracking_dir = TrackingDirectoryWrapper::new(&dir);
 
       let state = SegmentWriteState::with_suffix(
@@ -507,6 +503,7 @@ where
               fields_consumer.add_binary_field(&state, &info.info, field_info, &v)?
             } else {
               let v = DocValuesProducerNumeric::new(update_supplier, field, reader, field_info);
+              // Write numeric updates to a new generation of DocValues files.
               fields_consumer.add_numeric_field(&state, &info.info, field_info, &v)?;
             }
             Ok(())
@@ -602,6 +599,7 @@ where
       let reader = if let Some(reader) = inner.reader.as_ref() {
         Arc::clone(reader)
       } else {
+        // A newly merged segment may not have a pooled reader yet.
         let reader = Arc::new(SegmentReader::new(
           info,
           self.index_created_version_major,
@@ -619,10 +617,8 @@ where
         let mut updated_infos = Vec::with_capacity(reader_field_infos.size());
 
         for fi in reader_field_infos.iter() {
-          // cannot use builder.add(fi) because it does not preserve
-          // the local field number. Field numbers can be different from
-          // the global ones if the segment was created externally (and added to
-          // this index with `IndexWriter::add_indexes(Directory)`.)
+          // Preserve the segment-local field number when cloning. Imported segments can
+          // use different numbers from those in the index-wide field map.
           updated_infos.push(Arc::new(clone_field_info(fi, fi.number)?));
           max_field_number = max_field_number.max(fi.number);
         }
@@ -635,8 +631,8 @@ where
               // the field already exists in this segment
               debug_assert_eq!(*fi.get_doc_values_type(), update.type_);
             } else {
-              // the field is not present in this segment so we clone the global field
-              // (which is guaranteed to exist) and remaps its field number locally.
+              // Create metadata for this missing field from the global schema, assigning
+              // the next available number in this segment.
               let fi = field_numbers.lock().construct_field_info(
                 field,
                 update.type_,
@@ -692,6 +688,8 @@ where
     }));
 
     if !success {
+      // Advance only the next write generations. A retry must use fresh files while readers
+      // still see the last successful generation.
       info.advance_next_write_field_infos_gen();
       info.advance_next_write_doc_values_gen();
       IOUtils::delete_files_ignoring_exceptions(&dir, tracking_dir.take_created_files());
@@ -703,6 +701,8 @@ where
       let mut upto = 0;
       for read in 0..updates.len() {
         if updates[read].del_gen > max_del_gen {
+          // Compact updates from later generations into the prefix. They have not been applied
+          // yet.
           updates.swap(upto, read);
           upto += 1;
         } else {
@@ -753,6 +753,8 @@ where
 
   pub(crate) fn set_is_merging(&self) {
     let mut inner = self.inner.lock();
+    // Keep track of DocValues updates resolved during the merge so they can be replayed on its
+    // output.
     if !inner.is_merging {
       inner.is_merging = true;
       debug_assert!(inner.merging_dv_updates.is_empty());
@@ -803,7 +805,7 @@ where
     if inner.pending_deletes.needs_refresh(reader.as_ref(), info)?
       || reader.get_segment_info().get_del_gen() != info.get_del_gen()
     {
-      // beware of zombies:
+      // Refresh live docs so the merge cannot restore documents deleted since the reader opened.
       debug_assert!(inner.pending_deletes.get_live_docs().is_some());
       reader = Arc::new(create_new_reader_with_latest_live_docs(
         &mut inner,
@@ -834,8 +836,8 @@ where
     inner.is_merging = false;
   }
   pub fn get_merging_dv_updates(&self) -> HashMap<Arc<str>, DocValuesUpdateList> {
-    // We must atomically (in single sync'd block) clear is_merging when we return the DV updates
-    // otherwise we can lose updates:
+    // Clear the merging flag and copy the updates under one lock so a concurrent
+    // update cannot be lost between those steps.
     let mut inner = self.inner.lock();
     inner.is_merging = false;
     inner.merging_dv_updates.clone()
@@ -902,8 +904,7 @@ where
       )?
       .dec_ref()?;
     }
-    // we should take the reader out of the struct temporarily, cause borrow check
-    // it is safe take reader under lock because we put it back right away
+    // Borrow the current reader only for the refresh check.
     let needs_refresh = {
       let reader = inner
         .reader
@@ -912,11 +913,10 @@ where
       inner.pending_deletes.needs_refresh(reader, info)?
     };
     if needs_refresh {
-      // we have a reader but its live-docs are out of sync. let's create a temporary one that we
-      // never share
+      // Replace the pooled reader so the returned clone sees the latest live docs.
       swap_new_reader_with_latest_live_docs(inner, info)?;
     }
-    // put reader back and return a clone
+    // Share the current reader with the caller.
     let reader = inner
       .reader
       .as_ref()
@@ -1341,6 +1341,7 @@ where
         ));
       },
     };
+    // Merge the original binary values and their updates in document ID order.
     let merged_doc_values = MergedDocValues::new(
       self.reader.get_binary_doc_values(self.field)?,
       DocIdSetIteratorEnum2::A(BinaryDocValuesDVFU::new(iterator)),

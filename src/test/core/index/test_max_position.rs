@@ -34,6 +34,7 @@ use rand::RngExt;
 #[allow(dead_code)] // for quick search
 pub struct TestMaxPosition;
 
+// Check the upper limit on token positions (LUCENE-6382).
 #[test]
 fn test_too_big_position() -> Result<()> {
   let mut random = random();

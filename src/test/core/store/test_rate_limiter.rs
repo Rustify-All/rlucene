@@ -23,7 +23,7 @@ use std::time::Instant;
 use crate::core::store::rate_limiter::{RateLimiter, SimpleRateLimiter};
 use crate::core::util::error::lucene_error::Result;
 
-/// Simple testcase for RateLimiter.SimpleRateLimiter
+/// Tests `SimpleRateLimiter`.
 #[allow(dead_code)] // for quick search
 struct TestRateLimiter;
 
@@ -79,8 +79,8 @@ fn test_threads() -> Result<()> {
 
   let ratio = actual_mb_per_sec / target_mb_per_sec;
 
-  // Only enforce that it wasn't too fast; if machine is bogged down (can't schedule threads /
-  // sleep properly) then it may falsely be too slow:
+  // Only enforce the upper bound. Scheduling delays on a busy machine can
+  // lower the observed rate even when the limiter sleeps for the right duration.
   if ratio < 0.9 {
     return Ok(());
   }

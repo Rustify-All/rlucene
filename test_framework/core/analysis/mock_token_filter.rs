@@ -92,6 +92,7 @@ where
   /// Create a new `MockTokenFilter`.
   ///
   /// `filter` is a DFA representing the terms that should be removed.
+  /// The filter consumes the supplied `input` stream.
   pub fn new(input: TS, filter: CharacterRunAutomaton) -> Self {
     Self {
       filter,
@@ -124,6 +125,9 @@ where
 
   fn increment_token(&mut self) -> Result<bool> {
     self.skipped_positions = 0;
+    // TODO: As in FilteringTokenFilter, guard against emitting an initial
+    // token with zero increment when position increments are disabled.
+    // Return the first token that is not a stop word.
     while self.token_filter_base.input.increment_token()? {
       if !self.is_filtered(self.token_filter_base.input.get_attribute_source())? {
         let attr = self.token_filter_base.input.get_attribute_source_mut();
@@ -134,6 +138,7 @@ where
       let attr = self.token_filter_base.input.get_attribute_source();
       self.skipped_positions += attr.get_position_increment()?;
     }
+    // End of stream reached.
     Ok(false)
   }
 

@@ -56,6 +56,9 @@ use crate::core::util::ram_usage_estimator::size_of_array_capacity;
 // NUMERIC_DOUBLE is a fixed non-negative identifier, so use bits_required's shared calculation.
 pub(crate) const TYPE_BITS: i32 = PackedInts::unsigned_bits_required(NUMERIC_DOUBLE as i64);
 pub(crate) const TYPE_MASK: i64 = PackedInts::max_value(TYPE_BITS);
+/// Writes stored fields in the Lucene 9.0 compressed stored fields format.
+///
+/// This API is experimental.
 pub struct Lucene90CompressingStoredFieldsWriter<D>
 where
   D: Directory,
@@ -69,12 +72,16 @@ where
   chunk_size: i32,
   max_docs_per_chunk: i32,
   buffered_docs: ByteBuffersDataOutput,
+  // Parallel counts and byte lengths for the documents buffered in this chunk.
   num_stored_fields: smallvec::SmallVec<i32, 8>,
   lengths: smallvec::SmallVec<i32, 8>,
   last_end_offset: i32,
+  // The first document ID in this chunk plus num_buffered_docs gives the next document ID.
   doc_base: usize,
   num_buffered_docs: usize,
   num_chunks: i64,
+  // Track incomplete chunks and the number of documents they contain for the bulk merge
+  // decision.
   num_dirty_chunks: i64,
   num_dirty_docs: i64,
   num_stored_fields_in_doc: i32,
@@ -224,6 +231,7 @@ where
     let sliced_bit = if sliced { 1 } else { 0 };
     let dirty_bit = if dirty_chunk { 2 } else { 0 };
 
+    // Store the first document ID and pack the buffered count above the sliced and dirty flags.
     self.fields_stream.write_vint(self.doc_base as i32)?;
     self
       .fields_stream
@@ -243,6 +251,7 @@ where
     Ok(())
   }
   fn trigger_flush(&self) -> bool {
+    // Flush when either the byte budget or the document limit is reached.
     self.buffered_docs.size() as i32 >= self.chunk_size
       || self.num_buffered_docs as i32 >= self.max_docs_per_chunk
   }
@@ -251,6 +260,7 @@ where
 
     self.num_chunks += 1;
     if force {
+      // A forced flush writes an incomplete chunk even though neither limit was reached.
       self.num_dirty_chunks += 1;
       self.num_dirty_docs += self.num_buffered_docs as i64;
     }
@@ -266,6 +276,7 @@ where
     self.write_header(sliced, dirty_chunk)?;
     let mut byte_buffers = self.buffered_docs.get_data_input_ref()?;
     // compress stored fields to fields_stream.
+    // Compress a large chunk in slices, borrowing each window from the input to avoid a copy.
     if sliced {
       let capacity = byte_buffers.length();
       let mut compressed = 0;
@@ -377,6 +388,7 @@ where
         raw_docs.seek(from_pointer)?;
       }
 
+      // Copy the complete chunks in this range without decompressing them.
       while from_pointer < to_pointer {
         let (code, buffered_docs) = {
           let raw_docs = reader.get_fields_stream();
@@ -393,6 +405,7 @@ where
           self
             .index_writer
             .write_index(buffered_docs, self.fields_stream.get_file_pointer()?)?;
+          // Rebase the chunk on the next document ID in the merged segment.
           self.fields_stream.write_vint(self.doc_base as i32)?;
           self.fields_stream.write_vint(code)?;
           doc_id += buffered_docs;
@@ -448,8 +461,8 @@ where
   where
     I: IndexInput,
   {
-    // A segment is considered dirty only if it has enough dirty docs to
-    // make a full block AND more than 1% blocks are dirty.
+    // Recompress only when dirty documents exceed one full chunk and more than
+    // one percent of all chunks are dirty.
     Ok(
       candidate.get_num_dirty_docs()? > self.max_docs_per_chunk as i64
         && candidate.get_num_dirty_chunks()? * 100 > candidate.get_num_chunks()?,
@@ -487,6 +500,8 @@ where
     if reader.get_version() != VERSION_CURRENT {
       return Ok(MergeStrategy::Visitor);
     }
+    // Copy entire chunks only when the formats agree and no deletions require filtering
+    // individual documents.
     if *BULK_MERGE_ENABLED
       && discriminant(reader.get_compression_mode()) == discriminant(&self.compression_mode)
       && reader.get_chunk_size() == self.chunk_size
@@ -499,6 +514,8 @@ where
     }
   }
 }
+// Copying compressed chunks has caused corruption in the past. Keep a switch that lets both
+// stored fields and term vectors fall back to rewriting them.
 pub static BULK_MERGE_ENABLED_SYSPROP: &str =
   "lucene90.compressing.stored.fields.writer.enableBulkMerge";
 
@@ -553,6 +570,7 @@ where
     let end_offset = self.buffered_docs.size().try_convert()?;
     self.num_stored_fields.push(self.num_stored_fields_in_doc);
     self.num_stored_fields_in_doc = 0;
+    // Convert successive end offsets to lengths as each document finishes.
     let length = end_offset - self.last_end_offset;
     debug_assert!(length >= 0);
     self.lengths.push(length);

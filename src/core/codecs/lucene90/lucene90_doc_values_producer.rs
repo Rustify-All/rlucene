@@ -77,6 +77,7 @@ use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+/// Reads per-document values encoded by the Lucene 9.0 doc values format.
 pub struct Lucene90DocValuesProducer<I> {
   entries: Arc<DocValuesEntries>,
   data: Arc<I>,
@@ -182,6 +183,7 @@ where
               segment_info.get_id(),
               &state.segment_suffix,
             )?;
+            // Read the per-field entries from the metadata input.
             Self::read_fields(
               &mut input,
               &state.field_infos,
@@ -204,8 +206,7 @@ where
       IOUtils::use_or_suppress_caught_result(result, close_result)?;
     }
 
-    // Doc-values have a forward-only access pattern, so pass
-    // ReadAdvice.NORMAL to perform readahead.
+    // Use ReadAdvice::Normal to allow read-ahead during forward DocValues iteration.
     let mut data = Some(
       state.with_file_name(&segment_info.name, data_extension, |name| {
         state.directory.open_input(
@@ -495,6 +496,7 @@ where
     let mut entry = SortedSetEntry::default();
     match multi_valued {
       0 => {
+        // A single-valued sorted set uses the ordinary sorted format.
         entry.single_value_entry = Some(Box::new(Self::read_sorted(meta)?));
         return Ok(entry);
       },
@@ -505,6 +507,7 @@ where
         )));
       },
     };
+    // Multiple values per document require ordinal lists and their addresses.
     let mut ords_entry = SortedNumericEntry::default();
     Self::read_sorted_numeric_with_entry(meta, &mut ords_entry)?;
     let mut terms_dict_entry = TermsDictEntry::default();
@@ -597,6 +600,7 @@ where
           slice.prefetch(0, 1)?
         }
         if entry.block_shift >= 0 {
+          // Every document has a value, but each block can use a different bit width.
           DenseNumericDocValuesSubEnum::Dense1(DenseNumericDocValuesBaseImpl1 {
             vbpv_reader: VaryingBPVReader::new(entry, slice, self.data.as_ref(), self.merging)?,
           })
@@ -616,6 +620,8 @@ where
               })
             },
             None => {
+              // Ordinals usually need neither a scale nor an offset, so the packed value can be
+              // returned directly.
               if entry.gcd == 1 && entry.min_value == 0 {
                 DenseNumericDocValuesSubEnum::Dense3(DenseNumericDocValuesBaseImpl3 { values })
               } else {
@@ -656,6 +662,7 @@ where
         if slice.length()? > 0 {
           slice.prefetch(0, 1)?
         }
+        // Sparse values can still use different bit widths in different blocks.
         if entry.block_shift >= 0 {
           SparseNumericDocValuesSubEnum::Sparse1(SparseNumericDocValuesBaseImpl1 {
             vbpv_reader: VaryingBPVReader::new(entry, slice, self.data.as_ref(), self.merging)?,
@@ -709,6 +716,7 @@ where
       let slice = self
         .data
         .random_access_slice(entry.values_offset, entry.values_length)?;
+      // Prefetch the first page of numeric values and leave later pages to read-ahead.
       if slice.length()? > 0 {
         slice.prefetch(0, 1)?
       }
@@ -771,6 +779,8 @@ where
   fn get_sorted(&self, entry: &SortedEntry) -> Result<BaseSortedDocValues<I>> {
     let ords_entry = &entry.ords_entry;
 
+    // Specialize a single packed block with more than one possible ordinal. A constant ordinal
+    // would need zero bits.
     if ords_entry.block_shift < 0 && ords_entry.bits_per_value > 0 {
       if ords_entry.gcd != 1 || ords_entry.min_value != 0 || ords_entry.table.is_some() {
         return Err(LuceneError::illegal_state(
@@ -781,6 +791,7 @@ where
       let slice = self
         .data
         .random_access_slice(ords_entry.values_offset, ords_entry.values_length)?;
+      // Prefetch the first page of ordinals. Read-ahead can supply the following pages.
       if slice.length()? > 0 {
         slice.prefetch(0, 1)?;
       }
@@ -797,6 +808,7 @@ where
         //dense
         BaseSortedDocValuesEnum::Dense(DenseBaseSortedDocValues::new(self.max_doc, values))
       } else if ords_entry.docs_with_field_offset >= 0 {
+        // A nonnegative offset identifies a nonempty sparse set of documents with ordinals.
         let disi = IndexedDISIImpl::new(
           self.data.as_ref(),
           ords_entry.docs_with_field_offset as usize,
@@ -917,6 +929,7 @@ where
     }
     let max_length = entry.max_length as usize;
     if entry.docs_with_field_offset == -1 {
+      // Every document has a binary value, so the document ID is its index.
       let dense = if entry.min_length == entry.max_length {
         // fixed length
         let base = DenseBinaryDocValuesBaseImpl {
@@ -925,6 +938,7 @@ where
         };
         DenseBinaryDocValuesBaseEnum::Dense(base)
       } else {
+        // Variable-length values use adjacent addresses to delimit each document's bytes.
         let addresses_data = self
           .data
           .random_access_slice(entry.addresses_offset, entry.addresses_length)?;
@@ -948,6 +962,7 @@ where
         DenseBinaryDocValues::new(dense, self.max_doc),
       ))
     } else {
+      // Map each document with a binary value to its position in the sparse stream.
       let disi = IndexedDISIImpl::new(
         self.data.as_ref(),
         entry.docs_with_field_offset as usize,
@@ -968,6 +983,7 @@ where
         let addresses_data = self
           .data
           .random_access_slice(entry.addresses_offset, entry.addresses_length)?;
+        // Prefetch the first page of sparse binary addresses and rely on read-ahead for the rest.
         if addresses_data.length()? > 0 {
           addresses_data.prefetch(0, 1)?;
         }
@@ -1044,6 +1060,7 @@ where
       let addresses_input = self
         .data
         .random_access_slice(ords_entry.addresses_offset, ords_entry.addresses_length)?;
+      // Prefetch the first page of ordinal list addresses. Read-ahead handles later pages.
       if addresses_input.length()? > 0 {
         addresses_input.prefetch(0, 1)?;
       }
@@ -1056,12 +1073,14 @@ where
       let slice = self
         .data
         .random_access_slice(ords_entry.base.values_offset, ords_entry.base.values_length)?;
+      // Prefetch the first page of packed ordinals and leave subsequent pages to read-ahead.
       if slice.length()? > 0 {
         slice.prefetch(0, 1)?;
       }
       let values = DirectReader::get_instance(slice, ords_entry.base.bits_per_value as i32)?;
 
       let sub = if ords_entry.base.docs_with_field_offset == -1 {
+        // Dense ordinal lists have an address for every document.
         BaseSortedSetDocValuesEnum::Dense(DenseBaseSortedSetDocValues::new(
           self.max_doc,
           values,
@@ -1109,6 +1128,7 @@ where
       entry.length as usize,
     )?;
 
+    // Prefetch the first page of skip intervals. Later pages can use read-ahead.
     if input.length()? > 0 {
       input.prefetch(0, 1)?;
     }
@@ -1124,6 +1144,7 @@ where
   where
     Self: Sized,
   {
+    // Clone the metadata for the merge reader and give it a separate view of the data input.
     Ok(Some(Lucene90DocValuesProducer::with_merging(
       self.entries.clone(),
       self.data.as_ref(),
@@ -1585,6 +1606,7 @@ where
     } else {
       let offset = entry.value_jump_table_offset as usize;
       let slice = data.random_access_slice(offset, data.length()? - offset)?;
+      // Prefetch the first jump table page and let read-ahead fetch the rest.
       if slice.length()? > 0 {
         slice.prefetch(0, 1)?;
       }
@@ -1636,6 +1658,8 @@ where
   fn load_block(&mut self, block: usize) -> Result<()> {
     let mut bits_per_value;
     loop {
+      // The previous block's end already points at the next header. Consult the jump table only
+      // for a nonsequential request.
       if let Some(ref rank_slice) = self.rank_slice
         && block != self.block.map_or(0, |block| block + 1)
       {
@@ -1683,6 +1707,8 @@ where
 }
 
 pub struct DocValuesSkipperImpl<I> {
+  // TODO: Consider storing the actual maximum skip level for the segment so the skipper can
+  // size its state accordingly.
   min_doc_id: [i32; Lucene90DocValuesFormat::SKIP_INDEX_MAX_LEVEL],
   max_doc_id: [i32; Lucene90DocValuesFormat::SKIP_INDEX_MAX_LEVEL],
   min_value: [i64; Lucene90DocValuesFormat::SKIP_INDEX_MAX_LEVEL],
@@ -1742,6 +1768,8 @@ where
           let max_doc = self.input.read_int()?;
           self.max_doc_id[level] = max_doc;
           if max_doc < target {
+            // The target lies beyond this interval. Jump over the remaining data covered by
+            // this level.
             IndexInput::skip_bytes(&mut self.input, jump_lengths[level])?;
             valid = false;
             break;

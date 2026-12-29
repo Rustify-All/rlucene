@@ -139,6 +139,7 @@ where
   }
 }
 
+/// Weight used to score and explain phrase matches.
 pub struct PhraseWeight<
   S,
   SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,
@@ -159,6 +160,8 @@ where
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
   {
+    // The implementation can supply a placeholder scorer if there are no terms or scoring is
+    // unnecessary.
     let stats = sub.get_stats(searcher)?;
     Ok(Self { stats, sub })
   }
@@ -343,9 +346,8 @@ pub trait PhraseWeightBase<
 
   /// The default field passed to the query formatter in `explain`.
   ///
-  /// Java's `PhraseWeight.explain` calls `Query.toString()` with no argument,
-  /// which uses an empty default field. `PhraseWildcardQuery` selects that
-  /// format here. The other Rust phrase weights use their indexed field.
+  /// `PhraseWildcardQuery` uses an empty default field so the formatted
+  /// query includes its field name. Other phrase weights use the indexed field.
   fn explanation_query_field(&self) -> &str {
     &self.base().field
   }

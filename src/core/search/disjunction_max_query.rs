@@ -63,7 +63,9 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct DisjunctionMaxQuery {
   disjuncts: HashMap<Query, usize>,
+  // Add this fraction of the non-maximum scores to break ties.
   tie_breaker_multiplier: f32,
+  // Preserve insertion order for display even though the map groups equal queries.
   ordered_queries: Arc<Vec<Query>>,
   id: Identity,
 }
@@ -77,7 +79,7 @@ impl DisjunctionMaxQuery {
   ///   by this weight and added into the final score. If non-zero, the value should be small, on
   ///   the order of 0.1, which says that 10 occurrences of word in a lower-scored field that is
   ///   also in a higher scored field is just as good as a unique word in the lower scored field
-  ///   (i.e., one that is not in any higher scored field.
+  ///   (one that appears in no higher-scoring field).
   #[cfg_attr(test, allow(clippy::mutable_key_type))]
   pub fn new<I>(disjuncts: I, tie_breaker_multiplier: f32) -> Result<Self>
   where
@@ -109,10 +111,12 @@ impl DisjunctionMaxQuery {
       id: Identity::new(),
     })
   }
+  /// Returns each disjunct and its multiplicity in the query.
   #[cfg_attr(test, allow(clippy::mutable_key_type))]
   pub fn get_disjuncts(&self) -> &HashMap<Query, usize> {
     &self.disjuncts
   }
+  /// Returns the weight applied to matching scores other than the maximum.
   pub fn get_tie_breaker_multiplier(&self) -> f32 {
     self.tie_breaker_multiplier
   }
@@ -131,6 +135,8 @@ impl QueryBase for DisjunctionMaxQuery {
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
+  /// Formats the disjuncts relative to `field` as `(a | b | c)`, followed
+  /// by `~` and the tie breaker when it is nonzero.
   fn to_string(&self, field: &str) -> Result<String> {
     let mut result = String::from("(");
 
@@ -138,6 +144,7 @@ impl QueryBase for DisjunctionMaxQuery {
       if index > 0 {
         result.push_str(" | ");
       }
+      // Keep Boolean subqueries grouped in the generated expression.
       if matches!(subquery, Query::Boolean(_)) {
         let text = subquery.to_string(field)?;
         result.push('(');
@@ -158,6 +165,7 @@ impl QueryBase for DisjunctionMaxQuery {
     Ok(result)
   }
 
+  /// Creates the weight used to score this disjunction.
   fn create_weight<IRC, SIM>(
     self,
     searcher: &IndexSearcher<IRC, SIM>,
@@ -173,6 +181,8 @@ impl QueryBase for DisjunctionMaxQuery {
     DisjunctionMaxWeight::new(searcher, self, *score_mode, boost)
   }
 
+  /// Optimizes the subqueries and the disjunction. Returns `None` if no
+  /// rewrite is needed.
   fn rewrite<IRC, SIM>(&self, index_searcher: &IndexSearcher<IRC, SIM>) -> Result<Option<Query>>
   where
     SIM: Similarity,
@@ -247,6 +257,8 @@ impl QueryBase for DisjunctionMaxQuery {
   }
 }
 impl PartialEq for DisjunctionMaxQuery {
+  /// Compares the tie breaker and the disjuncts with their multiplicities.
+  /// The order of the disjuncts does not affect equality.
   fn eq(&self, other: &Self) -> bool {
     // Compare distinct instances with primitive `==`; the identity case keeps `Eq`
     // reflexive when the accepted tie breaker is NaN.
@@ -259,6 +271,7 @@ impl PartialEq for DisjunctionMaxQuery {
 impl Eq for DisjunctionMaxQuery {}
 
 impl Hash for DisjunctionMaxQuery {
+  /// Hashes the tie breaker and disjunct counts independently of input order.
   fn hash<H>(&self, state: &mut H)
   where
     H: std::hash::Hasher,
@@ -276,7 +289,9 @@ impl Hash for DisjunctionMaxQuery {
     entries_hash.hash(state);
   }
 }
-/// the Weight for DisjunctionMaxQuery, used to normalize, score and explain these queries
+/// Scores and explains a [`DisjunctionMaxQuery`] using the weights of its disjuncts.
+///
+/// This API and its implementation may change in a future release.
 pub struct DisjunctionMaxWeight<
   IRC: IndexReaderContext + 'static,
   SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,
@@ -286,6 +301,7 @@ pub struct DisjunctionMaxWeight<
   parent_query: DisjunctionMaxQuery,
   tie_breaker_multiplier: f32,
   score_mode: ScoreMode,
+  /// One weight for each occurrence of a disjunct.
   weights: Box<[QueryWeight<IRC, SIM>]>,
 }
 impl<IRC, SIM> DisjunctionMaxWeight<IRC, SIM>
@@ -294,6 +310,8 @@ where
   IRC: IndexReaderContext + 'static,
   IndexSearcher<IRC, SIM>: Sync,
 {
+  /// Creates the weight for this searcher, recursively building the weight
+  /// of each disjunct.
   pub fn new(
     searcher: &IndexSearcher<IRC, SIM>,
     query: DisjunctionMaxQuery,
@@ -304,6 +322,7 @@ where
     IndexSearcher<IRC, SIM>: Sync,
   {
     let mut weights = Vec::with_capacity(query.ordered_queries.len());
+    // Create one weight per occurrence, including repeated disjuncts.
     for (subquery, count) in &query.disjuncts {
       for _ in 0..*count {
         let weight = subquery
@@ -371,6 +390,7 @@ where
     Ok(from_sub_matches(matches))
   }
 
+  /// Explains the score computed for the specified document.
   fn explain(
     &self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,

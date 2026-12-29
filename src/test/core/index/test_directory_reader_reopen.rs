@@ -97,6 +97,8 @@ fn test_reopen() -> Result<()> {
   Ok(())
 }
 
+// After each commit, verify the preceding iteration's changes. Exercise both refreshing a reader
+// and opening a new one to catch stale index versions (LUCENE-1228).
 #[test]
 fn test_commit_reopen() -> Result<()> {
   let mut random = random();
@@ -166,11 +168,13 @@ where
     }
     iwriter.commit()?;
     if with_reopen {
+      // Refresh the existing reader.
       if let Some(v) = directory_reader::open_if_changed(&reader)? {
         reader.close()?;
         reader = v;
       }
     } else {
+      // Discard the old reader and open a new one.
       reader.close()?;
       reader = directory_reader::open(dir.clone())?;
     }
@@ -253,7 +257,7 @@ fn test_thread_safety() -> Result<()> {
             let mut random = random_from_seed(seed);
             while !task_for_thread.stopped.load(Ordering::SeqCst) {
               if index % 2 == 0 {
-                // refresh reader synchronized
+                // Serialize reader refreshes with the creation mutex.
                 let c = {
                   let _guard = create_reader_mutex
                     .lock()
@@ -806,12 +810,14 @@ where
 {
   assert_eq!(0, reader.get_ref_count());
   if check_sub_readers {
+    // The parent is already closed, so inspect the retained subreaders directly.
     for sub_reader in reader.get_sequential_sub_readers() {
       assert_eq!(0, sub_reader.get_ref_count());
     }
   }
 }
 
+// TODO: Consider sharing these reader comparisons with the dueling-codecs tests.
 fn assert_index_equals<D>(
   index1: &StandardDirectoryReader<D>,
   index2: &StandardDirectoryReader<D>,
@@ -827,6 +833,7 @@ where
     index2.get_context()?.leaves()?.len() == 1
   );
 
+  // Compare field names in the merged field metadata.
   let field_infos1 = field_infos::get_merged_field_infos(index1)?;
   let field_infos2 = field_infos::get_merged_field_infos(index2)?;
   assert_eq!(field_infos1.size(), field_infos2.size());
@@ -834,10 +841,12 @@ where
     assert_eq!(field_info1.name, field_info2.name);
   }
 
+  // Compare norms by document ID for every field that has them.
   for field_info in field_infos1.iter() {
     let cur_field = &field_info.name;
     let mut norms1 = MultiDocValues::get_norm_values(index1, cur_field)?;
     let mut norms2 = MultiDocValues::get_norm_values(index2, cur_field)?;
+    // TODO: Generalize the paired norms traversal for other reader comparisons.
     if norms1.is_some() && norms2.is_some() {
       #[allow(clippy::unnecessary_unwrap)]
       let norms1 = norms1.as_mut().unwrap();
@@ -857,6 +866,7 @@ where
     }
   }
 
+  // Check deletion status at each document ID.
   let live_docs1 = multi_bits::get_live_docs(index1)?;
   let live_docs2 = multi_bits::get_live_docs(index2)?;
   for i in 0..index1.max_doc()? {
@@ -872,6 +882,7 @@ where
     );
   }
 
+  // Compare stored fields for live documents.
   let mut stored_fields1 = index1.stored_fields()?;
   let mut stored_fields2 = index2.stored_fields()?;
   for i in 0..index1.max_doc()? {
@@ -898,6 +909,7 @@ where
   fields1.sort();
   fields2.sort();
   let mut fenum2 = fields2.iter();
+  // Walk both dictionaries and their postings in lockstep.
   for field1 in fields1 {
     assert_eq!(&field1, fenum2.next().unwrap());
     let terms1 = multi_terms::get_terms(index1, &field1)?;
@@ -1131,8 +1143,10 @@ fn test_npe_after_invalid_reindex1() -> Result<()> {
   w.close()?;
   drop(w);
 
+  // Open a single segment with one of its two documents deleted.
   let r = directory_reader::open(dir.clone())?;
 
+  // Remove the index files while that reader is still open.
   for file_name in dir.list_all()? {
     dir.delete_file(&file_name)?;
   }
@@ -1189,8 +1203,10 @@ fn test_npe_after_invalid_reindex2() -> Result<()> {
   w.close()?;
   drop(w);
 
+  // Open a single segment with one of its two documents deleted.
   let r = directory_reader::open(dir.clone())?;
 
+  // Remove the index files while that reader is still open.
   for name in dir.list_all()? {
     dir.delete_file(&name)?;
   }
@@ -1218,6 +1234,7 @@ fn test_npe_after_invalid_reindex2() -> Result<()> {
   Ok(())
 }
 
+/// Checks reopening an earlier commit from a committed reader after document deletions.
 #[test]
 fn test_nrt_mdeletes() -> Result<()> {
   let mut random = random();
@@ -1280,6 +1297,7 @@ fn test_nrt_mdeletes() -> Result<()> {
   Ok(())
 }
 
+/// Checks reopening an earlier commit from a near-real-time reader after document deletions.
 #[test]
 fn test_nrt_mdeletes2() -> Result<()> {
   let mut random = random();
@@ -1343,6 +1361,7 @@ fn test_nrt_mdeletes2() -> Result<()> {
   Ok(())
 }
 
+/// Checks reopening an earlier commit from a committed reader after doc values updates.
 #[test]
 fn test_nrt_mupdates() -> Result<()> {
   let mut random = random();
@@ -1413,6 +1432,7 @@ fn test_nrt_mupdates() -> Result<()> {
   Ok(())
 }
 
+/// Checks reopening an earlier commit from a near-real-time reader after doc values updates.
 #[test]
 fn test_nrt_mupdates2() -> Result<()> {
   let mut random = random();
@@ -1479,6 +1499,8 @@ fn test_nrt_mupdates2() -> Result<()> {
   Ok(())
 }
 
+// Detect this misuse during reopen when possible, before it looks like corruption during a search
+// (LUCENE-5931).
 #[test]
 fn test_delete_index_files_while_reader_still_open() -> Result<()> {
   let mut random = random();
@@ -1488,11 +1510,14 @@ fn test_delete_index_files_while_reader_still_open() -> Result<()> {
   let mut doc = Document::new();
   doc.add(StringField::from_string("field", "value", Store::No)?);
   w.add_document(&mut doc)?;
+  // Closing creates the initial single-segment index.
   w.close()?;
   drop(w);
 
   let r = directory_reader::open(dir.clone())?;
 
+  // Deliberately remove files under an open reader. Normal callers should use delete_all or reopen
+  // the writer in create mode.
   for file in dir.list_all()? {
     dir.delete_file(&file)?;
   }
@@ -1509,11 +1534,13 @@ fn test_delete_index_files_while_reader_still_open() -> Result<()> {
   doc.add(StringField::from_string("field", "value2", Store::No)?);
   w.add_document(&mut doc)?;
 
+  // Reuse the segment name for a segment with two documents.
   w.commit()?;
 
   w.delete_documents_with_terms(vec![Term::from_text("field", "value2")])?;
 
   w.add_document(&mut doc)?;
+  // Publish another segments file so open_if_changed detects the change.
   w.close()?;
   let err = directory_reader::open_if_changed(&r);
   assert!(matches!(

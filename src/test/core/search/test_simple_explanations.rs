@@ -1207,7 +1207,7 @@ pub(crate) trait SimpleExplanations: BaseExplanationTestCase {
     self.q_test(random, &self.context().searcher, query.build(), &[0, 1])
   }
 
-  /* BQ of TQ: using alt so some fields have zero boost and some don't */
+  // Boolean queries with term clauses on two fields containing the same text.
 
   fn test_multi_field_bq1<R>(&self, random: &mut R) -> Result<()>
   where
@@ -1455,7 +1455,7 @@ pub(crate) trait SimpleExplanations: BaseExplanationTestCase {
     self.q_test(random, &self.context().searcher, outer_query.build(), &[1])
   }
 
-  /* BQ of PQ: using alt so some fields have zero boost and some don't */
+  // Boolean queries with phrase clauses on two fields containing the same text.
 
   fn test_multi_field_bqof_pq1<R>(&self, random: &mut R) -> Result<()>
   where

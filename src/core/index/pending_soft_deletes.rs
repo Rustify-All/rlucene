@@ -99,14 +99,11 @@ impl PendingSoftDeletes {
         field_infos.ok_or_else(|| LuceneError::illegal_state("field_infos should not be None"))?;
       let field_info = field_infos.field_info_by_name(&self.field)?;
 
-      // we try to only open a reader if it's really necessary i.e. indices that are mainly append
-      // only might have
-      // big segments that don't even have any docs in the soft deletes field. In such a case it's
-      // simply
-      // enough to look at the FieldInfo for the field and check if the field has DocValues
+      // Large append-only segments may have no soft-delete values. Check field
+      // metadata first so those segments need no reader just to count deletions.
       debug_assert_eq!(do_on_new_reader(field_info), on_new_reader);
       if on_new_reader {
-        // in order to get accurate numbers we need to have at least one reader see here.
+        // Read the soft-delete values once to establish an accurate count.
         let reader =
           reader.ok_or_else(|| LuceneError::illegal_state("reader should not be None"))?;
         self.on_new_reader(reader, info)?;
@@ -142,15 +139,15 @@ impl PendingDeletesBase for PendingSoftDeletes {
   }
 
   fn delete<D>(&mut self, doc_id: i32, info: &SegmentCommitInfo<D>) -> Result<bool> {
-    // we need to fetch this first it might be a shared instance with
+    // Get writable combined live docs before changing the potentially shared hard-delete bits.
     let mutable_bits = self.base.get_mutable_bits()?;
-    // hard_deletes
+    // Update the combined view only for a new hard deletion.
     if self.hard_deletes.delete(doc_id, info)? {
+      // Clear the document in the combined view too.
       if mutable_bits.get_and_clear(doc_id as usize) {
-        // delete it here too!
         debug_assert!(!self.hard_deletes.delete(doc_id, info)?);
       } else {
-        // if it was deleted subtract the delCount
+        // This document was already soft-deleted. Count it only as a hard deletion now.
         self.base.pending_delete_count -= 1;
         debug_assert!(self.assert_pending_deletes(info)?);
       }
@@ -200,6 +197,7 @@ impl PendingDeletesBase for PendingSoftDeletes {
           new_del_count = 0;
         }
       } else {
+        // This segment has no soft-delete field, so there are no soft deletions to apply.
         new_del_count = 0;
       }
       debug_assert!(
@@ -225,6 +223,8 @@ impl PendingDeletesBase for PendingSoftDeletes {
   }
 
   fn drop_changes(&mut self) {
+    // After either merge outcome, drop pending hard deletes so they are not written again. Keep
+    // the soft-delete state intact.
     self.hard_deletes.drop_changes()
   }
 
@@ -232,10 +232,8 @@ impl PendingDeletesBase for PendingSoftDeletes {
   where
     D1: Directory,
   {
-    // we need to set this here to make sure our stats in SCI are up-to-date otherwise we might hit
-    // an assertion
-    // when the hard deletes are set since we need to account for docs that used to be only
-    // soft-delete but now hard-deleted
+    // Update the segment's soft-delete count first so documents converted to hard
+    // deletes are not counted twice when the hard-delete count is checked.
     info.set_soft_del_count(info.get_soft_del_count() + self.base.pending_delete_count)?;
     self.base.drop_changes();
     // delegate the write to the hard deletes - it will only write if somebody used it.
@@ -268,6 +266,7 @@ impl PendingDeletesBase for PendingSoftDeletes {
   where
     D: Directory,
   {
+    // Initialize soft-delete counts before the merge policy consults them.
     self.ensure_initialized(info, reader, field_infos, on_new_reader)
   }
 
@@ -322,7 +321,7 @@ where
   let seg_info = &info.info;
   let codec = seg_info.get_codec()?;
   if !info.has_field_updates() {
-    // updates always outside of CFS
+    // Only the original field infos can be in the compound file. Updates are stored separately.
     if seg_info.get_use_compound_file() {
       let cfs = codec
         .compound_format()
@@ -412,11 +411,10 @@ where
     }
     let doc_index = doc_id as usize;
     if has_value(iterator)? {
+      // Only count a deletion if the document was still live.
       if bits.get_and_clear(doc_index) {
         new_deletes += 1;
-        // now that we know we deleted it and we fully control the hard deletes we can do correct
-        // accounting
-        // below.
+        // A later reset can reverse this count only if it restores a cleared bit.
       }
     } else if !bits.get_and_set(doc_index)? {
       new_deletes -= 1;

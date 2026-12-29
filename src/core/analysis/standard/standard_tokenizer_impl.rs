@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// The scanner tables come from JFlex 1.8.2 (http://jflex.de/) and
+// src/java/org/apache/lucene/analysis/standard/StandardTokenizerImpl.jflex.
+// Change the grammar and regenerate the scanner before updating these tables.
 use crate::core::analysis::reader::{Reader, ReaderEnum};
 use crate::core::analysis::standard::standard_tokenizer::{
   ALPHANUM, EMOJI, HANGUL, HIRAGANA, IDEOGRAPHIC, KATAKANA, NUM, SOUTHEAST_ASIAN,
@@ -23,6 +26,7 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::io::Error;
 use std::sync::LazyLock;
 
+/// Top-level table translating characters to character classes.
 static ZZ_CMAP_TOP: LazyLock<Vec<i32>> = LazyLock::new(zz_unpack_cmap_top);
 
 const ZZ_CMAP_TOP_PACKED_0: &str = concat!(
@@ -46,7 +50,9 @@ fn zz_unpack_cmap_top() -> Vec<i32> {
   result
 }
 fn zz_unpackcmap_blocks_top_with_offset(packed: &str, offset: usize, result: &mut [i32]) -> usize {
+  // Cursor in the packed string.
   let mut packed = packed.chars();
+  // Index in the unpacked array.
   let mut j = offset;
   while let Some(count) = packed.next() {
     let mut count = count as usize;
@@ -62,6 +68,7 @@ fn zz_unpackcmap_blocks_top_with_offset(packed: &str, offset: usize, result: &mu
   }
   j
 }
+/// Second-level tables translating characters to character classes.
 static ZZ_CMAP_BLOCKS: LazyLock<Vec<u8>> = LazyLock::new(zz_unpackcmap_blocks);
 const ZZ_CMAP_BLOCKS_PACKED_0: &str = concat!(
   "\u{22}\0\u{1}\u{1}\u{1}\u{2}\u{3}\0\u{1}\u{3}\u{2}\0\u{1}\u{2}\u{1}\0\u{1}\u{4}\u{1}\0\u{1}\u{5}\u{1}\0\u{a}\u{6}\u{1}\u{7}",
@@ -209,7 +216,9 @@ fn zz_unpackcmap_blocks() -> Vec<u8> {
   result
 }
 fn zz_unpackcmap_blocks_with_offset(packed: &str, offset: usize, result: &mut [u8]) -> usize {
+  // Cursor in the packed string.
   let mut packed = packed.chars();
+  // Index in the unpacked array.
   let mut j = offset;
   while let Some(count) = packed.next() {
     let mut count = count as usize;
@@ -229,6 +238,7 @@ fn zz_unpackcmap_blocks_with_offset(packed: &str, offset: usize, result: &mut [u
   j
 }
 
+/// Maps DFA states to action labels.
 static ZZ_ACTION: LazyLock<[i32; 59]> = LazyLock::new(zz_unpack_action);
 
 const ZZ_ACTION_PACKED_0: &str = "\u{1}\0\u{2}\u{1}\u{1}\u{2}\u{1}\u{3}\u{1}\u{1}\u{1}\u{4}\u{1}\u{3}\u{1}\u{2}\
@@ -244,7 +254,9 @@ fn zz_unpack_action() -> [i32; 59] {
   result
 }
 fn zz_unpack_action_with_offset(packed: &str, offset: usize, result: &mut [i32]) -> usize {
+  // Cursor in the packed string.
   let mut packed = packed.chars();
+  // Index in the unpacked array.
   let mut j = offset;
   while let Some(count) = packed.next() {
     let mut count = count as usize;
@@ -277,7 +289,9 @@ fn zz_unpack_row_map() -> [usize; 59] {
   result
 }
 fn zz_unpack_row_map_with_offset(packed: &str, _offset: usize, result: &mut [usize]) -> usize {
+  // Cursor in the packed string.
   let mut packed = packed.chars();
+  // Index in the unpacked array.
   let mut j = 0;
   while let Some(high) = packed.next() {
     let high = (high as usize) << 16;
@@ -289,6 +303,7 @@ fn zz_unpack_row_map_with_offset(packed: &str, _offset: usize, result: &mut [usi
 }
 // Cover the u8 class domain so a valid class needs no column bounds check.
 const ZZ_TRANS_WIDTH: usize = u8::MAX as usize + 1;
+/// Transition table of the deterministic finite automaton (DFA).
 static ZZ_TRANS: LazyLock<Vec<[i32; ZZ_TRANS_WIDTH]>> = LazyLock::new(zz_unpack_trans);
 const ZZ_TRANS_PACKED_0: &str = concat!(
   "\u{2}\u{2}\u{1}\u{3}\u{3}\u{2}\u{1}\u{4}\u{1}\u{2}\u{1}\u{5}\u{1}\u{6}\u{1}\u{7}\u{1}\u{2}\u{1}\u{8}\u{1}\u{9}\u{2}\u{a}\u{1}\u{b}\u{1}\u{c}",
@@ -361,7 +376,9 @@ fn zz_unpack_trans() -> Vec<[i32; ZZ_TRANS_WIDTH]> {
     .collect()
 }
 fn zz_unpack_trans_with_offset(packed: &str, offset: usize, result: &mut [i32]) -> usize {
+  // Cursor in the packed string.
   let mut packed = packed.chars();
+  // Index in the unpacked array.
   let mut j = offset;
   while let Some(count) = packed.next() {
     let mut count = count as usize;
@@ -402,7 +419,9 @@ fn zz_unpack_attribute() -> [i32; 59] {
   result
 }
 fn zz_unpack_attribute_with_offset(packed: &str, offset: usize, result: &mut [i32]) -> usize {
+  // Cursor in the packed string.
   let mut packed = packed.chars();
+  // Index in the unpacked array.
   let mut j = offset;
   while let Some(count) = packed.next() {
     let mut count = count as usize;
@@ -418,34 +437,69 @@ fn zz_unpack_attribute_with_offset(packed: &str, offset: usize, result: &mut [i3
   }
   j
 }
+/// For lexical state `l = 2 * k` with nonnegative `k`, entries `l` and `l + 1`
+/// give the DFA start states normally and at the beginning of a line, respectively.
 const ZZ_LEXSTATE: [usize; 2] = [0, 0];
 /// This character denotes the end of file
 pub const YYEOF: i32 = -1;
 
 /// Lexical States
 pub const YYINITIAL: i32 = 0;
+/// Implements the word break rules of Unicode Text Segmentation from
+/// [Unicode Standard Annex #29](https://unicode.org/reports/tr29/).
+///
+/// The scanner recognizes these token types.
+///
+/// - `<ALPHANUM>` matches sequences of letters and numbers.
+/// - `<NUM>` matches a number.
+/// - `<SOUTHEAST_ASIAN>` groups characters from South and Southeast Asian
+///   languages, including Thai, Lao, Myanmar and Khmer.
+/// - `<IDEOGRAPHIC>` matches a single CJKV ideograph.
+/// - `<HIRAGANA>` matches a single hiragana character.
+/// - `<KATAKANA>` matches a sequence of katakana characters.
+/// - `<HANGUL>` matches a sequence of Hangul characters.
+/// - `<EMOJI>` matches a sequence of emoji characters.
+///
+/// Ported from Lucene's JFlex scanner. See also
+/// [JFlex issue 222](https://github.com/jflex-de/jflex/issues/222).
 #[derive(Debug, Clone)]
 pub struct StandardTokenizerImpl {
+  /// Input from which the scanner reads characters.
   zz_reader: ReaderEnum,
+  /// Text to be matched and source of the string returned by [`Self::yytext`].
   zz_buffer: Vec<char>,
+  /// Current position in the character buffer.
   zz_current_pos: usize,
+  /// Position at the last accepting state.
   zz_marked_pos: usize,
+  /// Start of the current match in the buffer.
   zz_start_read: usize,
+  /// Exclusive end of the input available to the current scan window.
   zz_end_read: usize,
+  /// Length of the available window in UTF-16 code units.
   zz_end_read_units: usize,
+  /// Exclusive end of buffered input, including read-ahead beyond `zz_end_read`.
+  /// A supplementary character crossing the window boundary stays intact here
+  /// instead of leaving a high surrogate at the end of the window.
   zz_buffered_end: usize,
+  /// Number of UTF-16 units preceding the start of the match.
   yychar: usize,
   pub(crate) match_length_units: usize,
+  /// Configured size of the lookahead buffer in UTF-16 units.
   zz_buffer_size: usize,
+  /// Current lexical state.
   lexical_state: i32,
+  /// Whether the scanner has reached the end of the input. See [`Self::yyat_eof`].
   at_eof: bool,
 }
 
 impl StandardTokenizerImpl {
+  /// Creates a scanner that reads from `input`.
   pub fn new<R>(input: R) -> Self
   where
     R: Into<ReaderEnum>,
   {
+    // Initial size of the lookahead buffer.
     let zz_buffer_size = 255;
     Self {
       zz_reader: input.into(),
@@ -464,14 +518,15 @@ impl StandardTokenizerImpl {
     }
   }
 
+  // Token types defined by the scanner grammar.
   /// Alphanumeric sequences
   pub const WORD_TYPE: i32 = ALPHANUM;
   /// Numbers
   pub const NUMERIC_TYPE: i32 = NUM;
   /// Chars in class `\p{Line_Break = Complex_Context}` are from South East Asian
   /// scripts (Thai, Lao, Myanmar, Khmer, etc.). Sequences of these are kept
-  /// together as as a single token rather than broken up, because the logic
-  /// required to break them at word boundaries is too complex for UAX#29.
+  /// together as a single token because the logic required to break them
+  /// at word boundaries is too complex for UAX #29.
   ///
   /// See Unicode Line Breaking Algorithm: <http://www.unicode.org/reports/tr14/#SA>
   pub const SOUTH_EAST_ASIAN_TYPE: i32 = SOUTHEAST_ASIAN;
@@ -487,6 +542,7 @@ impl StandardTokenizerImpl {
   pub const EMOJI_TYPE: i32 = EMOJI;
   /// Number of UTF-16 units before the current match.
   pub fn yychar(&self) -> i32 {
+    // JFlex supports documents over 2 GB, but Lucene offsets are signed 32-bit values.
     self.yychar as i32
   }
   /// Fills CharTermAttribute with the current token text
@@ -522,13 +578,14 @@ impl StandardTokenizerImpl {
   }
   /// Refills the input buffer.
   ///
-  /// Returns `false` iff there was new input.
+  /// Returns `false` if and only if input is available after refilling.
   ///
   /// # Errors
   ///
   /// Returns an error if any I/O error occurs.
   #[inline(never)]
   fn zz_refill(&mut self) -> Result<bool> {
+    // Make room by moving the unread text to the beginning of the buffer.
     if self.zz_start_read > 0 {
       let mut consumed = self.zz_start_read;
       if self.zz_end_read_units != self.zz_end_read {
@@ -540,6 +597,7 @@ impl StandardTokenizerImpl {
       self
         .zz_buffer
         .copy_within(self.zz_start_read..self.zz_buffered_end, 0);
+      // Translate the stored positions to the new buffer origin.
       self.zz_end_read_units -= consumed;
       self.zz_end_read -= self.zz_start_read;
       self.zz_buffered_end -= self.zz_start_read;
@@ -561,6 +619,7 @@ impl StandardTokenizerImpl {
         if read_from_reader {
           break;
         }
+        // Fill the buffer with new input.
         let (num_read, units) = match &mut self.zz_reader {
           ReaderEnum::String(reader) => {
             let (read, units) = reader.read_range_with_units::<true>(
@@ -583,11 +642,13 @@ impl StandardTokenizerImpl {
             None,
           ),
         };
+        // The reader contract forbids a zero-length read for a nonempty request.
         if num_read == 0 {
           return Err(LuceneError::io(Error::other(
             "Reader returned 0 characters. See JFlex examples/zero-reader for a workaround.",
           )));
         }
+        // A negative read count indicates end of input.
         if num_read == -1 {
           break;
         }
@@ -608,6 +669,7 @@ impl StandardTokenizerImpl {
       } else {
         for ch in available {
           let units = ch.len_utf16();
+          // The remaining UTF-16 space cannot hold the full code point.
           if units > self.zz_buffer_size - self.zz_end_read_units {
             break;
           }
@@ -620,7 +682,9 @@ impl StandardTokenizerImpl {
     Ok(self.zz_current_pos == self.zz_end_read)
   }
   /// Closes the input reader.
+  /// Returns an I/O error if closing the reader fails.
   pub fn yyclose(&mut self) -> Result<()> {
+    // Mark EOF and invalidate the buffer.
     self.at_eof = true;
     if self.zz_end_read_units != self.zz_end_read {
       self.zz_end_read_units = self.zz_start_read
@@ -639,14 +703,13 @@ impl StandardTokenizerImpl {
   ///
   /// Does not close the old reader.
   ///
-  /// All internal variables are reset, and the old input stream **cannot** be reused
-  /// (the internal buffer is discarded and lost). Lexical state is set to `ZZ_INITIAL`.
-  ///
-  /// The internal scan buffer is resized back to its initial length if it has grown.
+  /// Resets all input positions and the lexical state (`YYINITIAL`). The old
+  /// stream cannot be resumed because its buffered input is discarded.
+  /// The scanner keeps its configured window size across resets.
   ///
   /// # Parameters
   ///
-  /// * `reader` - The new input stream.
+  /// * `input` - The new input stream.
   pub fn yyreset<R>(&mut self, input: R)
   where
     R: Into<ReaderEnum>,
@@ -668,9 +731,7 @@ impl StandardTokenizerImpl {
     self.match_length_units = 0;
   }
 
-  /// Returns whether the scanner has reached the end of the reader it reads from.
-  ///
-  /// Returns whether the scanner has reached EOF.
+  /// Returns whether the scanner has reached the end of the input reader.
   pub fn yyat_eof(&self) -> bool {
     self.at_eof
   }
@@ -765,6 +826,7 @@ impl StandardTokenizerImpl {
   ///
   /// Returns an error if any I/O error occurs.
   pub fn get_next_token(&mut self) -> Result<i32> {
+    // Cache the scanner tables locally.
     let zz_trans = ZZ_TRANS.as_slice();
     let zz_attr = ZZ_ATTRIBUTE.as_slice();
     let zz_cmap_top = ZZ_CMAP_TOP.as_slice();
@@ -774,12 +836,16 @@ impl StandardTokenizerImpl {
       self.yychar += self.match_length_units;
       let mut zz_action = None;
 
+      // Keep the scan cursor and the end of the last accepted match in locals while walking the
+      // DFA.
       let mut zz_current_pos_l = zz_marked_pos;
       let mut zz_marked_pos_l = zz_marked_pos;
       self.zz_current_pos = zz_current_pos_l;
       self.zz_start_read = zz_marked_pos_l;
+      // Current DFA state.
       let mut zz_state = ZZ_LEXSTATE[self.lexical_state as usize];
 
+      // Set up the action for an empty match.
       let mut zz_attributes = zz_attr[zz_state];
       if (zz_attributes & 1) == 1 {
         zz_action = Some(zz_state);
@@ -794,9 +860,11 @@ impl StandardTokenizerImpl {
           zz_input = YYEOF;
           break zz_input;
         } else {
+          // Write back the cached positions before refilling.
           self.zz_current_pos = zz_current_pos_l;
           self.zz_marked_pos = zz_marked_pos_l;
           let eof = self.zz_refill()?;
+          // Reload the translated positions after the buffer may have moved.
           zz_current_pos_l = self.zz_current_pos;
           zz_marked_pos_l = self.zz_marked_pos;
           if eof {
@@ -823,6 +891,7 @@ impl StandardTokenizerImpl {
         }
       };
 
+      // Save the position of the last accepting state.
       self.zz_marked_pos = zz_marked_pos_l;
       self.match_length_units = self.yylength();
       if self.zz_end_read_units != self.zz_end_read {
@@ -838,6 +907,8 @@ impl StandardTokenizerImpl {
       }
 
       match zz_action.map_or(-1, |state| ZZ_ACTION[state]) {
+        // Ignore input outside the recognized token types. Rust match arms
+        // do not require the generated scanner's fall-through labels.
         1 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 => {},
         2 => return Ok(Self::NUMERIC_TYPE),
         3 => return Ok(Self::WORD_TYPE),

@@ -25,7 +25,8 @@ use crate::queries::span::span_collector::SpanCollector;
 use crate::queries::span::spans::{NO_MORE_POSITIONS, Spans};
 use std::fmt::{self, Display, Formatter};
 
-/// The result of checking a candidate span.
+/// Tells [`FilterSpans`] whether to accept a candidate, reject it, or skip
+/// the remaining candidates in the document. See [`SpanAcceptor::accept`].
 pub enum AcceptStatus {
   /// Accept the candidate.
   Yes,
@@ -37,12 +38,16 @@ pub enum AcceptStatus {
 
 /// Supplies the position predicate for a [FilterSpans].
 pub trait SpanAcceptor<S: Spans> {
-  /// Decide whether to accept the wrapped spans at their current position.
+  /// Checks the current position of `candidate`. Return [`AcceptStatus::Yes`]
+  /// for a match, [`AcceptStatus::No`] to try the next position, or
+  /// [`AcceptStatus::NoMoreInCurrentDoc`] to move to the next document.
   fn accept(&mut self, candidate: &mut S) -> Result<AcceptStatus>;
 }
 
-/// Wraps a spans iterator and filters its matches through an acceptor.
+/// Wraps a [`Spans`] iterator and filters its matches through a supplied
+/// implementation of [`SpanAcceptor::accept`].
 pub struct FilterSpans<S, A> {
+  /// The wrapped spans iterator.
   inner: S,
   acceptor: A,
   at_first_in_current_doc: bool,
@@ -60,7 +65,8 @@ impl<S: Spans, A: SpanAcceptor<S>> FilterSpans<S, A> {
     }
   }
 
-  /// Find the first accepted position on the current document.
+  /// Returns `true` if the current document matches during two-phase processing.
+  /// Saves the first accepted position for the next call to `next_start_position`.
   fn two_phase_current_doc_matches(&mut self) -> Result<bool> {
     self.at_first_in_current_doc = false;
     self.start_pos = self.inner.next_start_position()?;
@@ -79,6 +85,7 @@ impl<S: Spans, A: SpanAcceptor<S>> FilterSpans<S, A> {
         },
         AcceptStatus::NoMoreInCurrentDoc => {},
       }
+      // With no positions left, fall through to the same rejection as NoMoreInCurrentDoc.
       self.start_pos = -1;
       return Ok(false);
     }
@@ -118,7 +125,8 @@ impl<S: Spans, A: SpanAcceptor<S>> DocIdSetIterator for FilterSpans<S, A> {
   }
 }
 
-// The child's exact cursor supplies the approximation when it has no TPI.
+// Use the child's approximation if available. Otherwise its exact document
+// cursor still lets us defer position filtering until a match is needed.
 impl<S: Spans, A: SpanAcceptor<S>> ApproximationDISI for FilterSpans<S, A> {
   fn approx_doc_id(&self) -> i32 {
     self.inner.approx_doc_id()
@@ -161,6 +169,7 @@ impl<S: Spans, A: SpanAcceptor<S>> ApproximationBitSetAccess for FilterSpans<S, 
 
 impl<S: Spans, A: SpanAcceptor<S>> TwoPhaseIterator for FilterSpans<S, A> {
   fn matches(&mut self) -> Result<bool> {
+    // Confirm the wrapped iterator's approximation before inspecting positions.
     if self.inner.has_two_phase_iterator() && !self.inner.matches()? {
       return Ok(false);
     }
@@ -226,6 +235,7 @@ impl<S: Spans, A: SpanAcceptor<S>> Spans for FilterSpans<S, A> {
     self.inner.collect(collector)
   }
 
+  // This filter always exposes a two-phase iterator.
   fn positions_cost(&self) -> f32 {
     panic_invariant!(
       "positions_cost is only called when as_two_phase_iterator returns None",

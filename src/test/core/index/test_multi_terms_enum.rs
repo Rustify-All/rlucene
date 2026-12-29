@@ -95,6 +95,7 @@ fn test_no_terms_in_field() -> Result<()> {
       leaf.reader().get_field_infos()?,
     )?);
   }
+  // Importing the segments used to trigger the failure.
   writer.add_indexes_from_codec_readers(codec_readers)?;
 
   writer.close()?;
@@ -982,10 +983,12 @@ impl FilteredTermsEnumBase for ValueFilteredTermsEnumBase {
   fn accept(&mut self, term: &BytesRef<&[u8]>, _ord: i64) -> Result<AcceptStatus> {
     let comparison = term.compare_to(&self.value).to_int();
     if comparison < 0 {
+      // The initial seek should normally have skipped terms below the target.
       Ok(AcceptStatus::NoAndSeek)
     } else if comparison > 0 {
       Ok(AcceptStatus::End)
     } else {
+      // Only the exact target matches.
       Ok(AcceptStatus::Yes)
     }
   }

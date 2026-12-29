@@ -32,6 +32,7 @@ use rand::Rng;
 use rand::prelude::StdRng;
 use std::fmt;
 
+/// Randomized query tests for [`LatLonBoundingBox`].
 #[allow(dead_code)] // for quick search
 struct TestLatLonBoundingBoxQueries;
 
@@ -42,6 +43,7 @@ impl BaseRangeFieldQueryTestCase for TestLatLonBoundingBoxQueries {
   type RangeField = LatLonBoundingBox;
 
   fn new_range_field(&self, _r: &Self::Range) -> Result<Self::RangeField> {
+    // This test case adds fields through add_range.
     Err(LuceneError::unsupported_operation(
       "this method should never be called",
     ))
@@ -90,6 +92,7 @@ impl BaseRangeFieldQueryTestCase for TestLatLonBoundingBoxQueries {
   where
     R: Rng + ?Sized,
   {
+    // Generate a random two-dimensional bounding box.
     GeoBBox::new(random, dimensions)
   }
 
@@ -126,6 +129,17 @@ impl GeoBBox {
     R: Rng + ?Sized,
   {
     let box_ = GeoTestUtil::next_box_not_crossing_dateline(random)?;
+    // The disabled alternative below derives min_lon from two latitudes in the
+    // original test. The active bounds use each longitude directly.
+    // let min_lat = Self::quantize_lat(box_.min_lat.min(box_.max_lat))?;
+    // let min_lon = Self::quantize_lon(box_.min_lat.max(box_.max_lat))?;
+    // let max_lat = Self::quantize_lat(box_.max_lat)?;
+    // let mut max_lon = Self::quantize_lon(box_.max_lon)?;
+    // if max_lon == -180.0 {
+    //   // Indexing and searching handle -180, but the test validator has trouble
+    //   // with this maximum longitude. Use the equivalent meridian at 180.
+    //   max_lon = 180.0;
+    // }
     Ok(Self {
       base: RangeBase::default(),
       min_lat: Self::quantize_lat(box_.min_lat)?,
@@ -274,13 +288,14 @@ impl fmt::Display for GeoBBox {
     )
   }
 }
+/// Basic tests for two-dimensional bounding boxes.
 #[test]
 fn test_basics() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let writer = RandomIndexWriter::new(&mut random, dir)?;
 
-  // Shared meridian test (disjoint)
+  // A box starting at the antimeridian is disjoint from the query east of longitude zero.
   let mut document = Document::new();
   document.add(LatLonBoundingBox::new(
     FIELD_NAME, -20.0, -180.0, 20.0, -100.0,

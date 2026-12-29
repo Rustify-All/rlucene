@@ -39,8 +39,7 @@ use crate::test_framework::core::store::mock_directory_wrapper::MockDirectoryWra
 #[allow(dead_code)] // for quick search
 struct TestLockFactory;
 
-// Verify: we can provide our own LockFactory implementation, the right
-// methods are called at the right time, locks are created, etc.
+// Verify that opening a writer obtains a lock through the supplied `LockFactory`.
 
 #[test]
 fn test_custom_lock_factory() -> Result<()> {
@@ -55,13 +54,13 @@ fn test_custom_lock_factory() -> Result<()> {
   let iwc = IndexWriterConfig::with_analyzer(analyzer)?;
   let writer = IndexWriter::new(DirEnum::for_test(dir), iwc)?;
 
-  // add 100 documents (so that commit lock is used)
+  // Exercise the writer by adding 100 documents.
   let mut field_to_type = HashMap::new();
   for _ in 0..100 {
     add_doc(&writer, &mut random, &mut field_to_type)?;
   }
 
-  // Both write lock and commit lock should have been created:
+  // The writer should have requested a single distinct lock name.
   assert_eq!(
     lf.locks_created().len(),
     1,
@@ -71,8 +70,7 @@ fn test_custom_lock_factory() -> Result<()> {
   Ok(())
 }
 
-// Verify: we can use the NoLockFactory w/ no errors raised.
-// Verify: NoLockFactory allows two IndexWriters
+// With `NoLockFactory`, two writers can open the same directory without a lock error.
 #[test]
 fn test_directory_no_locking() -> Result<()> {
   let mut random = random();
@@ -85,10 +83,9 @@ fn test_directory_no_locking() -> Result<()> {
   let analyzer = MockAnalyzer::new(&mut random);
   let iwc = IndexWriterConfig::with_analyzer(analyzer)?;
   let writer = IndexWriter::new(dir.clone(), iwc)?;
-  writer.commit()?; // required so the second open succeed
+  writer.commit()?; // The second writer needs an existing commit to append to.
 
-  // Create a 2nd IndexWriter. This is normally not allowed but it should
-  // run through since we're not using any locks:
+  // The second writer would normally be blocked by the first writer's lock.
   let analyzer = MockAnalyzer::new(&mut random);
   let mut iwc2 = IndexWriterConfig::with_analyzer(analyzer)?;
   iwc2.set_open_mode(OpenMode::Append);

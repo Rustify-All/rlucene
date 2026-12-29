@@ -163,11 +163,16 @@ impl<const DESC_ORDER: bool> NeighborArray<DESC_ORDER> {
     let mut unchecked_indexes = smallvec::SmallVec::with_capacity(unchecked_size);
     let use_unchecked_mask = self.size <= 64;
     let mut unchecked_mask = 0u64;
+    // TODO: Record the insertion points and merge the new neighbors in a batch to avoid
+    // shifting the sorted suffix after each insertion.
     loop {
+      // Each insertion grows the sorted prefix by one.
       let inserted_index = self.insert_sorted_internal(scorer)?;
       if unchecked_size == 1 {
         return Ok(smallvec::SmallVec::from([inserted_index]));
       }
+      // Shift previously recorded positions at or beyond the insertion point in the mask
+      // or the explicit index list.
       if use_unchecked_mask {
         let lower_bits = (1u64 << inserted_index) - 1;
         unchecked_mask = (unchecked_mask & lower_bits)
@@ -385,6 +390,8 @@ impl<const DESC_ORDER: bool> NeighborArray<DESC_ORDER> {
   where
     S: RandomVectorScorerSupplier,
   {
+    // Reject a candidate if it is at least as similar to an earlier neighbor as it is to
+    // the base node.
     let min_accepted_similarity = self.scores()[candidate_index];
     let candidate_node = self.nodes()[candidate_index];
     let scorer = scorer_supplier.scorer(candidate_node as usize)?;

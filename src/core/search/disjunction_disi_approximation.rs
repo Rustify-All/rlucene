@@ -20,6 +20,9 @@ use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::scorer::Scorer;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
+/// Iterates over the union of the sub-iterators' approximations.
+///
+/// This API is for internal use.
 pub struct DisjunctionDISIApproximation<S> {
   all_scores: Box<[DisiWrapper<S>]>,
   sub_iterators: DisiPriorityQueue,

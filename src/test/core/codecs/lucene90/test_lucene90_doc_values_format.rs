@@ -933,6 +933,8 @@ mod legacy_base_doc_values_format_test_case_tests {
 pub(super) trait TestLucene90DocValuesFormatTests:
   BaseCompressingDocValuesFormatTestCase
 {
+  // Keep the large variable-length cases specific to this format. Other codecs may need
+  // considerably more memory for the same inputs.
   fn test_sorted_set_variable_length_big_vs_stored_fields<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1076,6 +1078,8 @@ pub(super) trait TestLucene90DocValuesFormatTests:
     conf.set_merge_scheduler(SerialMergeScheduler::new());
     let writer = RandomIndexWriter::with_config(random, dir.clone(), conf);
 
+    // Target fewer than one document with a value per hundred documents to exercise sparse
+    // compression.
     let avg_gap = 100;
     let num_docs = at_least(random, 200);
     for _ in (0..=random.random_range(0..(avg_gap * 2 + 1))).rev() {
@@ -1091,6 +1095,8 @@ pub(super) trait TestLucene90DocValuesFormatTests:
     for _ in 0..num_docs {
       let mut doc = Document::new();
 
+      // Store the same single value as numeric, sorted and binary doc values and as a
+      // stored reference field.
       let mut doc_value = values[random.random_range(0..values.len())];
       doc.add(NumericDocValuesField::new("numeric", doc_value));
       doc.add(SortedDocValuesField::new(
@@ -1103,6 +1109,8 @@ pub(super) trait TestLucene90DocValuesFormatTests:
       ));
       doc.add(StoredField::from_i64("value", doc_value)?);
 
+      // Record each generated value in both multivalued formats and the stored reference
+      // fields.
       let num_values = TestUtil::next_int(random, 1, max_num_values_per_doc);
       for _ in 0..num_values {
         doc_value = values[random.random_range(0..values.len())];
@@ -1119,6 +1127,7 @@ pub(super) trait TestLucene90DocValuesFormatTests:
 
       writer.add_document(random, doc)?;
 
+      // Separate documents carrying values with a random gap of empty documents.
       for _ in (0..=TestUtil::next_int(random, 0, avg_gap * 2)).rev() {
         writer.add_document(random, Document::new())?;
       }
@@ -1222,7 +1231,11 @@ pub(super) trait TestLucene90DocValuesFormatTests:
     R: Rng + ?Sized,
     F: FnMut(&mut R) -> String,
   {
-    // 自定义 Codec 未实现
+    // TODO: The randomized term comparison still needs a codec pairing ordinal-aware
+    // postings with the doc values format under test. Index the same random strings in
+    // both fields in independent orders, delete some documents, and compare each segment
+    // before and after merging. Check iteration, exact seeks by ordinal and term, and
+    // ceiling seeks in both sequential and random order.
     Ok(())
   }
   #[cfg_attr(not(feature = "nightly"), allow(dead_code))]
@@ -1387,6 +1400,8 @@ pub(super) trait TestLucene90DocValuesFormatTests:
   where
     R: Rng + ?Sized,
   {
+    // LUCENE-8585. Exercise constant-time jumps between IndexedDISI blocks, within dense
+    // blocks and across numeric value blocks.
     // IndexedDISI block skipping only activates if target >= current + 2, so
     // we need at least 5 blocks to trigger consecutive block skips.
     let max_doc = at_least(random, 5 * 65_536);
@@ -1409,6 +1424,7 @@ pub(super) trait TestLucene90DocValuesFormatTests:
         Store::No,
         &mut field_to_type,
       )?);
+      // Skip roughly one document in ten to produce dense blocks with missing values.
       if random.random_range(0..100) > 10 {
         let value = random.random_range(0..100_000) as i64;
         doc.add(new_string_field(
@@ -1424,11 +1440,13 @@ pub(super) trait TestLucene90DocValuesFormatTests:
     }
 
     iw.flush()?;
+    // Keep all the data in one segment so the jump tables span enough blocks.
     iw.force_merge(1)?;
     iw.commit()?;
     iw.close()?;
 
     self.assert_dv_iterate(dir.clone())?;
+    // Checking every jump length is expensive. Usually sample every seventh length.
     self.assert_dv_advance(dir, if rarely(random) { 1 } else { 7 })?;
     Ok(())
   }
@@ -1482,6 +1500,7 @@ pub(super) trait TestLucene90DocValuesFormatTests:
     writer.force_merge(1)?;
     writer.close()?;
 
+    // Compare the sorted numeric data with both independent sources after merging.
     let reader = directory_reader::open(dir.clone())?;
     TestUtil::check_reader(&reader)?;
     let context = (&reader).get_context()?;
@@ -1509,8 +1528,10 @@ pub(super) trait TestLucene90DocValuesFormatTests:
             actual_doc_value[j].clear();
             write!(actual_doc_value[j], "{actual_dv}")?;
           }
+          // First check the numeric sequence against the values supplied at write time.
           let write_value_array = &write_doc_values[i as usize];
           assert_eq!(read_value_array, *write_value_array);
+          // Then compare the formatted values with the stored fields.
           assert!(
             expected_stored
               .iter()
@@ -1563,7 +1584,9 @@ pub(super) trait TestLucene90DocValuesFormatTests:
     writer.force_merge(1)?;
     writer.close()?;
 
+    // Compare sparse values by sequential iteration and by jumping to specific documents.
     self.assert_dv_iterate(dir.clone())?;
+    // A step of one exercises every jump length below max_doc.
     self.assert_dv_advance(dir, 1)
   }
 
@@ -1580,8 +1603,11 @@ pub(super) trait TestLucene90DocValuesFormatTests:
       let mut stored_fields = r.stored_fields()?;
 
       let max_doc = r.max_doc()?;
+      // An exact advance must agree with the stored field regardless of jump length.
       let mut jump = jump_step;
       while jump < max_doc {
+        // Start each stride with a fresh iterator so the first jump always starts from the
+        // beginning.
         let mut doc_values = DocValues::get_numeric(r, "dv")?;
         let mut doc_id = 0;
         while doc_id < max_doc {
@@ -1637,6 +1663,8 @@ pub(super) trait TestLucene90DocValuesFormatTests:
     let mut values = value_set.into_iter().collect::<Vec<_>>();
     values.sort();
 
+    // Extend the last term of the first block to create a missing lookup key near the
+    // boundary with the next block.
     let nonexistent_value = format!(
       "{}{}",
       values[block_size - 1],
@@ -1677,8 +1705,10 @@ pub(super) trait TestLucene90DocValuesFormatTests:
     let mut sorted = leaf
       .get_sorted_doc_values("sdv")?
       .expect("sorted doc values should exist");
+    // Repeated values must contribute only one dictionary entry each.
     assert_eq!(doc_values as i32, sorted.get_value_count()?);
 
+    // Position the dictionary in the first block.
     let ord1 = sorted.lookup_term(&new_bytes_ref_from_string::<_, Vec<u8>>(
       random, &values[0],
     )?)?;
@@ -1688,6 +1718,7 @@ pub(super) trait TestLucene90DocValuesFormatTests:
     )?)?;
     assert!(ord2 >= ord1);
 
+    // Look up the missing key to exercise seeking again after skipping decompression.
     let nonexistent_ord = sorted.lookup_term(&new_bytes_ref_from_string::<_, Vec<u8>>(
       random,
       &nonexistent_value,
@@ -1744,6 +1775,7 @@ pub(super) trait TestLucene90DocValuesFormatTests:
     let sorted = leaf
       .get_sorted_doc_values("sdv")?
       .expect("sorted doc values should exist");
+    // Check that compression preserves the number of distinct large terms.
     assert_eq!(values_count as i32, sorted.get_value_count()?);
     reader.close()?;
     Ok(())
@@ -1833,16 +1865,19 @@ pub(super) trait TestLucene90DocValuesFormatTests:
       terms.push(term.into_owned());
     }
 
+    // Replay the enumerated terms by increasing ordinal.
     for (i, expected) in terms.iter().enumerate() {
       terms_enum.seek_exact_with_ord(i as i64)?;
       assert_eq!(expected.as_byte_slice(), terms_enum.term()?.as_bytes());
     }
 
+    // Seek backwards through the same ordinals, including across block boundaries.
     for (i, expected) in terms.iter().enumerate().rev() {
       terms_enum.seek_exact_with_ord(i as i64)?;
       assert_eq!(expected.as_byte_slice(), terms_enum.term()?.as_bytes());
     }
 
+    // Repeat in increasing order with random gaps between seeks.
     let mut i = random.random_range(0..5);
     while i < terms.len() {
       terms_enum.seek_exact_with_ord(i as i64)?;
@@ -1863,6 +1898,8 @@ pub(super) trait TestLucene90DocValuesFormatTests:
     let writer = RandomIndexWriter::with_config(random, directory.clone(), conf);
 
     let mut doc = Document::new();
+    // The shared suffix exercises compression using the first term of the block as the
+    // dictionary for later terms.
     for value in ["abc0defghijkl", "abc1defghijkl", "abc2defghijkl"] {
       doc.clear();
       doc.add(SortedDocValuesField::new(
@@ -1901,12 +1938,16 @@ pub(super) trait TestLucene90DocValuesFormatTests:
   where
     R: Rng + ?Sized,
   {
+    // Lucene #12555. A ceiling seek could leave inconsistent state that surfaced only when
+    // the next block was decompressed. Generate more than a block of unique terms.
     let num_terms = Lucene90DocValuesFormat::TERMS_DICT_BLOCK_LZ4_SIZE + 10;
     let directory = new_directory_shared(random)?;
     let analyzer = MockAnalyzer::new(random);
     let conf = new_index_writer_config_with_analyzer(random, analyzer)?;
     let writer = RandomIndexWriter::with_config(random, directory.clone(), conf);
 
+    // Generate distinct terms in sorted order, all strictly greater than the missing
+    // search key A.
     let term_a = b'A';
     let string_supplier = |n: i32| -> String {
       assert!(n < 25 * 25);
@@ -1926,6 +1967,7 @@ pub(super) trait TestLucene90DocValuesFormatTests:
       ));
       writer.add_document(random, &mut doc)?;
     }
+    // Merge the terms into one segment to force multiple compressed dictionary blocks.
     writer.force_merge(random, 1)?;
     writer.close(random)?;
 
@@ -1936,8 +1978,11 @@ pub(super) trait TestLucene90DocValuesFormatTests:
       .expect("sorted doc values should exist");
     let mut terms_enum = values.terms_enum()?;
 
+    // Start on ordinal zero.
     terms_enum.seek_exact_with_ord(0)?;
     assert_eq!(0, terms_enum.ord()?);
+    // A ceiling seek for a missing key below every term must leave the cursor on the first
+    // term.
     assert_eq!(
       SeekStatus::NotFound,
       terms_enum.seek_ceil(&BytesRef::<Vec<u8>>::from_string("A"))?
@@ -1945,6 +1990,7 @@ pub(super) trait TestLucene90DocValuesFormatTests:
     assert_eq!(0, terms_enum.ord()?);
     assert_eq!(&BytesRef::from(string_supplier(0)), terms_enum.term()?);
 
+    // Continue far enough to force decompression of the next block.
     for i in 1..num_terms {
       assert_eq!(
         &BytesRef::from(string_supplier(i)),
@@ -1975,6 +2021,7 @@ impl BlocksOfVariousBPV {
   {
     Self {
       rng: RefCell::new(StdRng::seed_from_u64(random.random::<u64>())),
+      // Multiplying every delta by the same factor encourages GCD compression.
       mul: TestUtil::next_int(random, 1, 100) as i64,
       min: random.random::<i32>() as i64,
       i: RefCell::new(Lucene90DocValuesFormat::NUMERIC_BLOCK_SIZE),
@@ -1988,6 +2035,8 @@ impl LongSupplier for BlocksOfVariousBPV {
     let mut rng = self.rng.borrow_mut();
     let mut i = self.i.borrow_mut();
     let mut max_delta = self.max_delta.borrow_mut();
+    // Change the range at each numeric block boundary to vary the required bit width and
+    // encourage block compression.
     if *i == Lucene90DocValuesFormat::NUMERIC_BLOCK_SIZE {
       *max_delta = 1 << rng.random_range(0..5);
       *i = 0;

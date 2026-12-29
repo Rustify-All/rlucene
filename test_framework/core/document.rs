@@ -37,6 +37,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 
+/// A field backed by binary data for DocValues indexing tests.
 pub struct FieldImpl {
   parent_field: Field,
 }
@@ -123,6 +124,7 @@ impl IndexableField for FieldImpl {
   }
 }
 
+/// Lets document writer tests vary the binary value independently of the field type.
 pub struct MockIndexableField {
   field: String,
   value: Option<BytesRef<Vec<u8>>>,
@@ -216,6 +218,8 @@ impl IndexableField for MockIndexableField {
   }
 }
 
+/// Exercises indexing with a custom field implementation. The counter controls
+/// which fields are stored, indexed and supplied with term vectors.
 pub struct MyField {
   counter: usize,
   name: String,
@@ -440,6 +444,7 @@ impl IndexableField for MyField {
   }
 }
 
+/// Requests term vectors on a stored, unindexed field to exercise validation (LUCENE-5611).
 pub struct CustomField {
   field_type: FieldType,
 }

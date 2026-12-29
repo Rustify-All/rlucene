@@ -95,8 +95,7 @@ fn test_search() -> Result<()> {
     let dir = new_directory_shared(random)?;
     let writer = IndexWriter::new(dir.clone(), new_index_writer_config(random)?)?;
     let mut doc = Document::new();
-    // randomly reuse a vector, this ensures the underlying codec doesn't rely on the array
-    // reference
+    // Index a single vector so the field exists when the search runs.
     doc.add(KnnFloatVectorField::with_similarity_function(
       "f",
       vec![0.0, 1.0],
@@ -116,6 +115,7 @@ fn test_search() -> Result<()> {
         &mut collector,
         leaf.get_live_docs()?,
       )?;
+      // This format does not support vector search. The collector must receive no hits.
       assert!(collector.top_docs()?.score_docs.is_empty());
     }
 
@@ -158,6 +158,7 @@ fn test_quantized_vectors_write_and_read() -> Result<()> {
     }
     let mut randomly_reused_vector = vec![0.0; dim];
 
+    // Keep the vectors in one segment written by the selected scalar quantization codec.
     let dir = new_directory_shared(random)?;
     let mut config = IndexWriterConfig::new()?;
     config.set_codec(case.get_codec()?);
@@ -167,6 +168,8 @@ fn test_quantized_vectors_write_and_read() -> Result<()> {
     let writer = IndexWriter::new(dir.clone(), config)?;
     for vector in &vectors {
       let vector = vector.as_ref();
+      // Randomly reuse the staging buffer. Each field still owns an independent copy of
+      // its vector.
       let value = if random.random_bool(0.5) {
         randomly_reused_vector.copy_from_slice(vector);
         randomly_reused_vector.clone()

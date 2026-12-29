@@ -31,6 +31,9 @@ use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
+/// Wraps a [`MergePolicy`] to merge small segments into one segment on commit.
+/// Segments below the size set by [`Self::set_small_segment_threshold_mb`] qualify
+/// unless they are already participating in a merge.
 pub struct MergeOnFlushMergePolicy<D>
 where
   D: Directory,
@@ -55,6 +58,7 @@ impl<D> MergeOnFlushMergePolicy<D>
 where
   D: Directory,
 {
+  /// Creates a merge-on-flush policy wrapping the given `inner` merge policy.
   pub fn new<P>(inner: P) -> Self
   where
     P: Into<MergePolicyEnum<D>>,
@@ -70,6 +74,8 @@ where
     Units::bytes_to_mb(self.small_segment_threshold_bytes)
   }
 
+  /// Sets the size threshold in megabytes. Before commit completes, the policy requests
+  /// a single merge of all eligible segments smaller than `small_segment_threshold_mb`.
   pub fn set_small_segment_threshold_mb(&mut self, small_segment_threshold_mb: f64) {
     self.small_segment_threshold_bytes = Units::mb_to_bytes(small_segment_threshold_mb);
   }
@@ -264,6 +270,7 @@ where
   }
 }
 
+/// Utilities for converting between megabytes and bytes.
 pub struct Units;
 
 impl Units {

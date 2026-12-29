@@ -41,6 +41,7 @@ pub trait CharTermAttribute: Attribute + Display {
   ///
   /// **Note:** the returned slice may be larger than the valid length.
   fn buffer_mut(&mut self) -> &mut [char];
+  /// Returns the underlying character buffer, which may be longer than [`Self::length`].
   fn buffer(&self) -> &[char];
 
   /// Grows the term buffer to at least `new_size`, preserving existing content.
@@ -69,6 +70,7 @@ pub trait CharTermAttribute: Attribute + Display {
   /// `self` for chaining.
   fn set_empty(&mut self) -> &mut Self;
 
+  // Like the in-memory append operations in Lucene, these require no I/O.
   /// Appends the subsequence at the Rust `char` indices `start..end`.
   /// These indices count Unicode scalar values, like [`Self::length`].
   /// If `csq` is `None`, the indices apply to the string `"null"`.
@@ -85,14 +87,18 @@ pub trait CharTermAttribute: Attribute + Display {
   /// `self` for chaining.
   fn append_char(&mut self, c: char) -> Result<&mut Self>;
 
-  /// Appends the specified `&str` to this term.
+  /// Appends the characters of a string or borrowed string buffer in order,
+  /// increasing the term length by the number of characters appended.
+  /// With `None`, appends the four characters `"null"`.
   ///
   /// # Returns
   ///
   /// `self` for chaining.
   fn append_str(&mut self, s: Option<&str>) -> Result<&mut Self>;
 
-  /// Appends the contents of another [`CharTermAttribute`] to this term.
+  /// Appends the characters of another [`CharTermAttribute`] in order,
+  /// increasing the term length by that attribute's length.
+  /// With `None`, appends the four characters `"null"`.
   ///
   /// # Returns
   ///

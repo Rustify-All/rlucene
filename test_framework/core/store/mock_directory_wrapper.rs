@@ -74,14 +74,16 @@ impl ThrottledOutputTemplate {
   }
 }
 
+/// Controls how often `MockDirectoryWrapper::set_throttling` simulates a slow disk.
+/// Enabling throttling can make tests very slow.
 #[derive(Clone, Copy)]
 pub enum Throttling {
-  /// always emulate a slow hard disk. could be very slow!
+  /// Throttle every output.
   #[allow(dead_code)]
   Always,
-  /// sometimes (0.5% of the time) emulate a slow hard disk.
+  /// Throttle a random 0.5% of outputs.
   Sometimes,
-  /// never throttle output
+  /// Never throttle output.
   Never,
 }
 
@@ -199,6 +201,7 @@ where
   }
 }
 
+/// Identifies a simulated I/O error, for example one injected by a `Failure`.
 #[derive(Debug)]
 pub(crate) struct FakeIOException;
 
@@ -210,6 +213,9 @@ impl Display for FakeIOException {
 
 impl std::error::Error for FakeIOException {}
 
+/// A failure condition registered with `MockDirectoryWrapper::fail_on`.
+/// The wrapper evaluates each condition at potential failure points, including
+/// writes to a new file. Return an error to simulate a failure at that point.
 pub(crate) trait Failure<D>: Send
 where
   D: Directory,
@@ -228,14 +234,9 @@ where
     self.eval(dir)
   }
 
-  /// reset should set the state of the failure to its default (freshly
-  /// constructed) state. Reset is convenient for tests that want to create one
-  /// failure object and then reuse it in multiple cases. This, combined with
-  /// the fact that Failure implementations are often anonymous implementations
-  /// makes reset difficult to do otherwise.
-  ///
-  /// A typical example of use is to create a boxed failure, reset it, and
-  /// then pass it to `MockDirectoryWrapper::fail_on`.
+  /// Restores the initial state so a test can reuse a failure condition across cases.
+  /// Stateful implementations should reset their counters and flags here. For example,
+  /// call `failure.reset()` before passing a boxed failure to `mock.fail_on(failure)`.
   fn reset(&mut self) {}
 
   fn set_do_fail(&mut self);
@@ -274,16 +275,14 @@ where
 
   pub input_clone_count: AtomicI32,
 
-  // use this for tracking files for crash.
-  // additionally: provides debugging information in case you leave one open
+  // Track handles for crash simulation and diagnostics if the test leaves a file open.
   pub open_file_handles: Mutex<HashMap<usize, LuceneError>>,
 
   pub open_output_handles: Mutex<HashMap<usize, MockIndexOutputHandle<D::IndexOutput>>>,
 
   pub open_files: Mutex<HashMap<String, i32>>,
 
-  // Only tracked if noDeleteOpenFile is true: if an attempt
-  // is made to delete an open file, we enroll it here.
+  // Record attempts to delete open files, even when the directory refuses the deletion.
   pub open_files_deleted: Mutex<HashSet<String>>,
 
   pub verbose_clone: AtomicBool,
@@ -293,18 +292,16 @@ where
   pub failures: Mutex<Vec<Box<dyn Failure<D>>>>,
 }
 
-/// This is a Directory Wrapper that adds methods intended to be used only by
-/// unit tests. It also adds a number of features useful for testing:
+/// A directory wrapper for testing error handling and file lifetimes.
 ///
-/// * Instances created by the `new_directory` test helper are tracked to
-///   ensure they are closed by the test.
-/// * When a MockDirectoryWrapper is closed, it returns an error if it
-///   has any open files against it (with a stacktrace indicating where they
-///   were opened from).
-/// * When a MockDirectoryWrapper is closed, it runs CheckIndex to test if the
-///   index was corrupted.
-/// * MockDirectoryWrapper simulates some "features" of Windows, such as
-///   refusing to write/delete to open files.
+/// * The `new_directory` test helper can return this wrapper. Tests should close it
+///   so that it can report leaked handles and check index integrity.
+/// * `close` reports files and locks that are still open, including a diagnostic
+///   recorded for one of the handles.
+/// * By default, closing a directory containing an index simulates a crash and
+///   checks the index for corruption.
+/// * The wrapper can simulate Windows restrictions on overwriting, renaming and
+///   deleting files that are still open.
 pub(crate) struct MockDirectoryWrapper<D>
 where
   D: Directory,
@@ -340,9 +337,8 @@ where
     D::IndexInput: IndexInput<RandomAccessSlice: 'static> + 'static,
     D::IndexOutput: 'static,
   {
-    // must make a private random since our methods are
-    // called from different threads; else test failures may
-    // not be reproducible from the original seed
+    // Use a dedicated generator so calls from other threads do not perturb the
+    // caller's random sequence and make failures harder to reproduce from the seed.
     let mut random_state = StdRng::seed_from_u64(random.random::<u64>());
     let throttled_output = ThrottledOutputTemplate::new(&mut random_state);
     let test_nightly = is_night_mode();
@@ -398,7 +394,7 @@ where
     self.state.base.lock().is_open()
   }
 
-  /// Set whether or not checkindex should be run on close.
+  /// Controls whether to check the index on close.
   pub fn set_check_index_on_close(&self, value: bool) {
     self.state.base.lock().set_check_index_on_close(value);
   }
@@ -422,8 +418,7 @@ where
     self.state.base.lock().get_level_for_check_on_close()
   }
 
-  /// If set to true, we print a fake error with filename and stacktrace on
-  /// every indexinput clone()
+  /// Prints the input description to standard error on every `try_clone` call.
   #[allow(unused)]
   pub fn set_verbose_clone(&self, v: bool) {
     self.state.verbose_clone.store(v, Ordering::SeqCst);
@@ -443,8 +438,7 @@ where
       .store(value, Ordering::SeqCst);
   }
 
-  /// If set to true, you can open an inputstream on a file that is still open
-  /// for writes.
+  /// Allows opening an input while the same file is still open for writing.
   #[allow(unused)]
   pub fn set_allow_reading_files_still_open_for_write(&self, value: bool) {
     self
@@ -453,16 +447,12 @@ where
       .store(value, Ordering::SeqCst);
   }
 
-  /// Enum for controlling hard disk throttling. Set via `set_throttling`.
-  ///
-  /// WARNING: can make tests very slow.
+  /// Selects how frequently to simulate a slow disk for new outputs.
   pub fn set_throttling(&self, throttling: Throttling) {
     *self.state.throttling.lock() = throttling;
   }
 
-  /// Add a rare small sleep to catch race conditions in open/close
-  ///
-  /// You can enable this if you need it.
+  /// Enables occasional short delays on open or close to expose race conditions.
   pub fn set_use_slow_open_closers(&self, v: bool) {
     self.state.use_slow_open_closers.store(v, Ordering::SeqCst);
   }
@@ -471,6 +461,7 @@ where
     let mut size = 0i64;
     let base = self.state.base.lock();
     for file in base.get_delegate().list_all()? {
+      // Extra filesystem entries may be special files with system-dependent sizes.
       if !file.starts_with("extra") {
         size = size.wrapping_add(base.get_delegate().file_length(&file)? as i64);
       }
@@ -519,8 +510,8 @@ where
   where
     I: IntoIterator<Item = String>,
   {
-    // Must make a copy because we change the incoming unsynced_files
-    // when we create temp files, delete, etc., below:
+    // TODO: Simulate loss of recent renames and deletions when `sync_metadata` was skipped.
+    // Snapshot the names before temporary files and deletions change the unsynced set.
     let mut files_to_corrupt: Vec<String> = files.into_iter().collect();
     // Sort the files for reproducible test runs even if the incoming collection
     // has no stable iteration order.
@@ -768,7 +759,7 @@ where
           )?;
           let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             out.get_file_pointer().map(|_| ())
-          })); // just fake access to prevent compiler warning
+          })); // Discard the position but retain any error from the access.
           let close_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| out.close()));
           IOUtils::use_or_suppress_caught_result(result, close_result)?;
         },
@@ -785,13 +776,14 @@ where
     Ok(())
   }
 
-  /// Simulates a crash of OS or machine by overwriting unsynced files.
+  /// Simulates a system crash by damaging files that have not been synced.
   pub fn crash(&self) -> Result<()> {
     self.state.open_files.lock().clear();
     self.state.open_files_for_write.lock().clear();
     self.state.open_files_deleted.lock().clear();
     // First force-close all output files, so we can corrupt them on Windows
     // and in in-memory directories whose content is published on close.
+    // Snapshot the handles because closing each output removes it from the map.
     let open_output_handles: Vec<_> = self
       .state
       .open_output_handles
@@ -825,7 +817,7 @@ where
     self.state.max_size.load(Ordering::SeqCst)
   }
 
-  /// Returns the peek actual storage used (bytes) in this directory.
+  /// Returns the peak storage usage recorded for the directory, in bytes.
   pub fn get_max_used_size_in_bytes(&self) -> i64 {
     self.state.max_used_size.load(Ordering::SeqCst)
   }
@@ -838,7 +830,7 @@ where
     Ok(())
   }
 
-  /// Trip a test assert if there is an attempt to delete an open file.
+  /// Enables errors on attempts to delete open files.
   pub fn set_assert_no_delete_open_file(&self, value: bool) {
     self
       .state
@@ -851,9 +843,9 @@ where
     self.state.assert_no_delete_open_file.load(Ordering::SeqCst)
   }
 
-  /// If 0.0, no errors will be returned. Otherwise, this should be an f64 from 0.0 to
-  /// 1.0. We will randomly return an I/O error on the first write to an
-  /// OutputStream based on this probability.
+  /// Sets the probability of a simulated I/O error on the first write to an
+  /// output or when syncing a file. Use a value in `0.0..=1.0`. Zero disables
+  /// these random failures.
   pub fn set_random_io_exception_rate(&self, rate: f64) {
     *self.state.random_io_exception_rate.lock() = rate;
   }
@@ -863,9 +855,8 @@ where
     *self.state.random_io_exception_rate.lock()
   }
 
-  /// If 0.0, no errors will be returned during `open_input` and `create_output`.
-  /// Otherwise, this should be an f64 from 0.0 to 1.0 and we will randomly return an
-  /// I/O error from `open_input` and `create_output` with this probability.
+  /// Sets the probability of a simulated I/O error in `open_input`, `create_output`
+  /// and `create_temp_output`. Use a value in `0.0..=1.0`. Zero disables these errors.
   pub fn set_random_io_exception_rate_on_open(&self, rate: f64) {
     *self.state.random_io_exception_rate_on_open.lock() = rate;
   }
@@ -917,7 +908,7 @@ where
     }
   }
 
-  /// returns current open file handle count
+  /// Returns the number of tracked open file handles.
   pub fn get_file_handle_count(&self) -> usize {
     self.state.open_file_handles.lock().len()
   }
@@ -941,8 +932,7 @@ where
     name: &str,
     output: MockIndexOutputWrapper<D>,
   ) -> MockDirectoryIndexOutput<D> {
-    // throttling REALLY slows down tests, so don't do it very often for
-    // SOMETIMES.
+    // Keep `Throttling::Sometimes` rare because simulated disk latency is costly.
     let should_throttle = match *self.state.throttling.lock() {
       Throttling::Always => true,
       Throttling::Sometimes => self.state.random_state.lock().random_range(0..200) == 0,
@@ -970,6 +960,7 @@ where
     }
     drop(open_files);
 
+    // Save a diagnostic for the handle so a later close can identify the leaked file.
     self.state.open_file_handles.lock().insert(
       handle_id,
       LuceneError::illegal_state(format!("unclosed Index{}: {name}", handle.name())),
@@ -980,7 +971,8 @@ where
     self.state.fail_on_open_input.store(v, Ordering::SeqCst);
   }
 
-  /// NOTE: This is off by default; see LUCENE-5574
+  /// Sets the flag for unreferenced file checks on close. It defaults to false
+  /// (LUCENE-5574). The current close path only logs the request.
   pub fn set_assert_no_unrefenced_files_on_close(&self, v: bool) {
     self
       .state
@@ -990,7 +982,7 @@ where
 
   fn remove_open_file(&self, handle_id: usize, name: &str) {
     let mut open_files = self.state.open_files.lock();
-    // Could be absent when crash() was called
+    // A simulated crash may already have cleared the file entry.
     if let Some(value) = open_files.get_mut(name) {
       if *value == 1 {
         open_files.remove(name);
@@ -1013,14 +1005,12 @@ where
     self.remove_open_file(handle_id, name);
   }
 
-  /// add a Failure object to the list of objects to be evaluated at every
-  /// potential failure point
+  /// Registers a failure condition to evaluate at each potential failure point.
   pub fn fail_on(&self, fail: Box<dyn Failure<D>>) {
     self.state.failures.lock().push(fail);
   }
 
-  /// Iterate through the failures list, giving each object a chance to return
-  /// an I/O error.
+  /// Evaluates registered conditions in order and propagates the first error or panic.
   pub fn maybe_throw_deterministic_exception(&self, point: FailurePoint) -> Result<()> {
     let context = FailureContext::new(point);
     let mut failures = self.state.failures.lock();
@@ -1087,17 +1077,16 @@ where
   fn close(&self) -> Result<()> {
     let was_open = self.state.base.lock().is_open.swap(false, Ordering::SeqCst);
     if !was_open {
+      // Pass repeated closes through to the wrapped directory.
       return self.state.base.lock().in_.close();
     }
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
-      // files that we tried to delete, but couldn't because readers were open.
-      // all that matters is that we tried! (they will eventually go away)
-      //   still open when we tried to delete
+      // An attempted deletion may still be pending while readers keep the file open.
       self.maybe_yield();
       let open_files = self.state.open_files.lock();
       if !open_files.is_empty() {
-        // print the first one as it's very verbose otherwise
+        // Include only one handle's diagnostic to keep the error readable.
         let cause = self.state.open_file_handles.lock().values().next().cloned();
         let mut error = LuceneError::illegal_state(format!(
           "MockDirectoryWrapper: cannot close: there are still {} open files: {:?}",
@@ -1175,6 +1164,9 @@ where
           .load(Ordering::SeqCst)
           && cfg!(feature = "test_log_verbose")
         {
+          // TODO: Share the check for unreferenced files with the writer tests. Exclude
+          // pending deletions and capture the listing before opening a writer, which
+          // could remove those files. Avoid a commit on close that might schedule merges.
           eprintln!("MDW: now assert no unref'd files at close");
         }
       }
@@ -1214,10 +1206,9 @@ where
     if self.state.crashed.load(Ordering::SeqCst) {
       return Err(LuceneError::io(Error::other("cannot sync after crash")));
     }
-    // always pass thru fsync, directories rely on this.
-    // 90% of time, we use DisableFsyncFS which omits the real calls.
+    // Always forward sync requests. The underlying directory may rely on them.
     for name in names {
-      // randomly fail with IOE on any file
+      // Allow a random I/O error on any individual file.
       self.maybe_throw_io_exception(Some(name))?;
       self
         .state
@@ -1260,8 +1251,7 @@ where
       success = true;
     }
     if success {
-      // we don't do this stuff with lucene's commit, but it's just for
-      // completeness
+      // Track renames even for unsynced files, though a normal commit syncs them first.
       let mut unsynced_files = self.state.unsynced_files.lock();
       if unsynced_files.remove(source) {
         unsynced_files.insert(dest.to_string());
@@ -1358,6 +1348,7 @@ where
     self.state.unsynced_files.lock().insert(name.to_string());
     self.state.created_files.lock().insert(name.to_string());
 
+    // eprintln!("{:?}: creating {name}", thread::current().id());
     let randomized_context =
       new_io_context_with_default(&mut *self.state.random_state.lock(), context)?;
     let delegate_output = self
@@ -1445,7 +1436,7 @@ where
       ));
     }
 
-    // cannot open a file for input if it's still open for output.
+    // By default a reader cannot open a file that is still being written.
     if !self
       .state
       .allow_reading_files_still_open_for_write
@@ -1525,6 +1516,8 @@ where
     Ok((self.erase_input)(ii))
   }
 
+  // Keep optional operations such as `copy_from` on the default `Directory` path
+  // so writes still exercise simulated disk limits. Raw directories test direct delegation.
   fn open_checksum_input(
     &self,
     name: &str,
@@ -1548,6 +1541,7 @@ where
 
   fn obtain_lock(&self, name: &str) -> Result<Self::Lock> {
     self.maybe_yield();
+    // TODO: Consider simulating lock failures in some runs. Doing so on every run could hide bugs.
     self.state.base.lock().obtain_lock(name)
   }
 

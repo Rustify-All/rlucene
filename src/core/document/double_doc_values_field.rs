@@ -30,10 +30,14 @@ use crate::core::util::number::Number;
 use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 
+/// Stores the raw bits of an `f64` as numeric doc values using [`f64::to_bits`].
+/// Use a separate [`StoredField`](super::stored_field::StoredField) if the
+/// value should also be available as a stored field.
 pub struct DoubleDocValuesField {
   parent_field: NumericDocValuesField,
 }
 impl DoubleDocValuesField {
+  /// Creates a numeric doc values field named `name` for the 64-bit `value`.
   pub fn new<T>(name: T, value: f64) -> Self
   where
     T: Into<Cow<'static, str>>,

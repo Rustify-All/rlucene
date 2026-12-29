@@ -72,6 +72,7 @@ fn test_random() -> Result<()> {
       let iters = at_least(&mut random, 100);
       for _ in 0..iters {
         ctrl.update_stalled(random.random_range(0..stall_probability) == 0);
+        // Any worker can occasionally wait after updating the stall state.
         if random.random_range(0..5) == 0 {
           ctrl.wait_if_stalled();
         }
@@ -79,10 +80,8 @@ fn test_random() -> Result<()> {
     }));
   }
   start(&stall_threads);
-  /*
-   * use a 100 maximum iterations check to make sure we not hang forever. join will fail in
-   * that case
-   */
+  // Bound the wakeup loop to avoid spinning indefinitely. The join below checks that all stalled
+  // threads have exited.
   let mut iterations = 0;
   while {
     iterations += 1;

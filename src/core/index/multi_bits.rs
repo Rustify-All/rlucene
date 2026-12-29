@@ -30,6 +30,7 @@ use std::fmt::{Display, Formatter};
 /// to locate the correct sub-reader.
 pub struct MultiBits<B> {
   subs: Box<[Option<B>]>,
+  // One start per sub-reader followed by a sentinel equal to max_doc.
   starts: Box<[usize]>,
   default_value: bool,
   id: Identity,

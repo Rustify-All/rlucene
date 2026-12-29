@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Reusable utilities for geospatial tests.
+
 pub mod base_geo_point_test_case;
 pub mod base_xy_point_test_case;
 pub mod earth_debugger;

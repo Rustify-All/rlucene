@@ -33,6 +33,7 @@ pub fn with_discount_overlaps(discount_overlaps: bool) -> TFIDFSimilarity {
   TFIDFSimilarity::with_discount_overlaps(v, discount_overlaps)
 }
 impl TFIDFSimilarityBase for ClassicSimilarity {
+  /// Computes term frequency weight as `sqrt(freq)`.
   fn tf(&self, freq: f32) -> f32 {
     freq.sqrt()
   }
@@ -45,11 +46,13 @@ impl TFIDFSimilarityBase for ClassicSimilarity {
     idf_explain(self, collection_stats, term_stats)
   }
 
+  /// Computes `ln((doc_count + 1) / (doc_freq + 1)) + 1`.
   fn idf(&self, doc_freq: i64, doc_count: i64) -> f32 {
     // Add in i64 precision before converting to f64.
     ((doc_count.wrapping_add(1) as f64 / doc_freq.wrapping_add(1) as f64).ln() + 1.0) as f32
   }
 
+  /// Experimental length normalization, computed as `1 / sqrt(num_terms)`.
   fn length_norm(&self, num_terms: i32) -> f32 {
     (1.0f64 / (num_terms as f64).sqrt()) as f32
   }

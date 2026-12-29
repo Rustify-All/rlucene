@@ -14,10 +14,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! The spatial3d class registry and the member types accepted by composites.
+//! The spatial3d type registry and the member types accepted by composites.
 //!
-//! A stream identifies each object by class. A composite can contain different
-//! classes, but every member must satisfy the composite's shape interface.
+//! A stream identifies each value by type. A composite can contain different
+//! types, but every member must satisfy the composite's shape trait.
 
 use super::bounded::Bounded;
 use super::bounds::Bounds;
@@ -52,26 +52,28 @@ use std::fmt;
 use std::io::Write;
 use std::sync::Arc;
 
-/// The class header that precedes an object in a heterogeneous stream.
+/// The type tag that precedes a value in a heterogeneous stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ObjectClass {
-  /// One byte from the standard class registry.
+  /// One byte from the standard type registry.
   Standard(StandardObjects),
-  /// Fully qualified class name for an object outside the registry.
+  /// Fully qualified type name for a value outside the registry.
   Named(&'static str),
 }
 
-/// Objects that can supply their class header as well as their serialized fields.
+/// Values that can supply their type tag as well as their serialized fields.
 pub trait TaggedObject: SerializableObject {
-  /// Identifies the concrete class, including when stored in a composite.
+  /// Identifies the concrete type, including when stored in a composite.
   fn object_class(&self) -> ObjectClass;
 }
 
-// The wire codes are fixed independently of the available constructors.
-// Use the same table for both lookup directions and retain the exact class names.
+// The wire codes are fixed independently of the available decoders.
+// Use the same table for both lookup directions and retain the exact names used in the binary format.
 macro_rules! standard_objects {
   ($( $code:literal => $name:ident ),* $(,)?) => {
-    /// Standard classes with their one-byte spatial3d stream codes.
+    /// Registered types with their one-byte spatial3d stream codes.
+    ///
+    /// This is an internal implementation detail of Geo3D.
     #[allow(non_camel_case_types)]
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     #[repr(u8)]
@@ -80,7 +82,7 @@ macro_rules! standard_objects {
     }
 
     impl StandardObjects {
-      /// Looks up the class corresponding to a standard code.
+      /// Looks up the type corresponding to a standard code.
       pub fn from_code(code: u8) -> Option<Self> {
         match code {
           $($code => Some(Self::$name),)*
@@ -88,7 +90,7 @@ macro_rules! standard_objects {
         }
       }
 
-      /// Resolves a fully qualified class name from a nonstandard header.
+      /// Resolves a fully qualified type name from a nonstandard header.
       pub fn from_name(name: &str) -> Option<Self> {
         match name {
           $(concat!("org.apache.lucene.spatial3d.geom.", stringify!($name)) => Some(Self::$name),)*
@@ -96,7 +98,7 @@ macro_rules! standard_objects {
         }
       }
 
-      /// Returns the fully qualified class name.
+      /// Returns the fully qualified type name.
       pub fn class_name(self) -> &'static str {
         match self {
           $(Self::$name => concat!("org.apache.lucene.spatial3d.geom.", stringify!($name)),)*
@@ -148,12 +150,12 @@ standard_objects! {
   38 => GeoS2Shape,
 }
 
-// Keep each decoded variant paired with the class whose constructor produced it.
+// Keep each decoded variant paired with its registered type.
 macro_rules! spatial_objects {
   ($($class:ident($value:ty)),+ $(,)?) => {
-    /// A deserialized object before the caller checks the required interface.
+    /// A decoded value before conversion to the caller's requested type.
     /// A point can be read with a planet model even though it carries no model itself.
-    #[allow(non_camel_case_types)] // The d prefix identifies a degenerate axis in the class name.
+    #[allow(non_camel_case_types)] // The d prefix identifies a degenerate axis in the type name.
     #[derive(Clone, Debug, PartialEq)]
     pub enum SpatialObject {
       $($class($value),)+
@@ -166,7 +168,7 @@ macro_rules! spatial_objects {
     })+
 
     impl SpatialObject {
-      /// Returns the concrete class recorded in the stream.
+      /// Returns the concrete type recorded in the stream.
       pub fn standard_class(&self) -> StandardObjects {
         match self {
           $(Self::$class(_) => StandardObjects::$class,)+
@@ -190,7 +192,7 @@ macro_rules! spatial_objects {
   };
 }
 
-// Keep a single level of concrete variants for each interface. Both shapes
+// Keep a single level of concrete variants for each trait. Both shapes
 // and Cartesian solids can carry a planet model in a stream.
 macro_rules! planet_objects {
   ($(#[$doc:meta])* $members:ident : $interface:ident { $($shape:ident),+ $(,)? }) => {
@@ -255,8 +257,8 @@ macro_rules! membership_objects {
   ($(#[$doc:meta])* $members:ident : $interface:ident { $($shape:ident),+ $(,)? }) => {
     planet_objects! { $(#[$doc])* $members: $interface { $($shape),+ } }
 
-    // Forward the point overloads as well. A member may implement them
-    // differently from the corresponding Cartesian coordinate overloads.
+    // Forward the methods taking a point as well. A member may implement them
+    // differently from the corresponding methods taking Cartesian coordinates.
     impl Membership for $members {
       fn is_within_vector(&self, point: &Vector) -> Result<bool> {
         match self {
@@ -361,9 +363,9 @@ macro_rules! impl_geo_area {
   };
 }
 
-// The same concrete classes are used by the factories, composite members
-// and stream constructors. A degenerate point belongs to both the box and
-// circle interfaces, but has only one stream constructor.
+// The same concrete typees are used by the factories, composite members
+// and decoders. A degenerate point belongs to both the box and
+// circle traits, but uses a single decoder.
 macro_rules! shape_classes {
   ($consumer:ident) => {
     $consumer! {
@@ -526,8 +528,8 @@ macro_rules! register_shapes {
     }
 
     planet_objects! {
-      /// A planet object read from a stream, including shapes and Cartesian solids.
-      #[allow(non_camel_case_types)] // Preserve the registered solid class names.
+      /// A value with a planet model read from a stream, including shapes and Cartesian solids.
+      #[allow(non_camel_case_types)] // Preserve the registered solid type names.
       PlanetObjectEnum: PlanetObject {
         GeoCompositePolygon, GeoCompositeMembershipShape, GeoCompositeAreaShape,
         $($bbox,)+ $($circle,)+ $($polygon,)+ $($solid,)+
@@ -538,7 +540,7 @@ macro_rules! register_shapes {
     // and cannot be added as a member of a composite shape.
     membership_objects! {
       /// A solid selected by the number and direction of its degenerate axes.
-      #[allow(non_camel_case_types)] // Preserve the registered solid class names.
+      #[allow(non_camel_case_types)] // Preserve the registered solid type names.
       XYZSolidEnum: XYZSolid { $($solid,)+ }
     }
     impl_geo_area!(XYZSolidEnum, $($solid),+);
@@ -594,7 +596,7 @@ shape_classes!(register_shapes);
 impl TryFrom<SpatialObject> for GeoPoint {
   type Error = LuceneError;
 
-  /// Checks the class after reading a tagged point from the stream.
+  /// Checks the type after reading a tagged point from the stream.
   fn try_from(object: SpatialObject) -> Result<Self> {
     match object {
       SpatialObject::GeoPoint(point) => Ok(point),

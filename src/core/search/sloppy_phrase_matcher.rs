@@ -69,6 +69,7 @@ pub struct SloppyPhraseMatcher<IE, SS> {
   lead_ord: usize,
   /// flag indicating that there are repetitions (as checked in first candidate doc)
   has_rpts: bool,
+  // Discover the repetition groups only on the first candidate document.
   checked_rpts: bool,
   has_multi_term_rpts: bool,
   /// in each group are PPs that repeats each other (i.e. same term), sorted by (query) offset
@@ -224,7 +225,7 @@ where
 
     let k0 = self.pq.compare.phrase_positions[pp_idx].rpt_ind;
     while let Some(k) = self.collide(pp_idx)? {
-      pp_idx = self.lesser(pp_idx, self.rpt_groups[g][k]); // always advance the lesser of the (only) two colliding pps
+      pp_idx = self.lesser(pp_idx, self.rpt_groups[g][k]); // Advance the lesser of the two colliding positions.
 
       if !self.advance_pp(pp_idx)? {
         return Ok(false); // exhausted
@@ -232,7 +233,7 @@ where
       // careful: mark only those currently in the queue
       if k != k0 {
         FixedBitSet::ensure_capacity(&mut self.rpt_bits, k)?;
-        // mark that pp2 need to be re-queued
+        // Mark this group member for reinsertion into the heap.
         self.rpt_bits.set(k)?;
       }
     }
@@ -242,6 +243,8 @@ where
     let mut n: usize = 0;
     let num_bits = self.rpt_bits.length(); // largest bit we set
 
+    // TODO: Track the number of marked positions as they change to avoid counting all set bits
+    // here.
     let mut remaining = self.rpt_bits.cardinality();
     while remaining > 0 {
       let pp2_idx = self
@@ -256,6 +259,7 @@ where
         .is_some()
       {
         let ind = self.pq.compare.phrase_positions[pp2_idx].rpt_ind;
+        // A displaced position may never have been marked for reinsertion.
         if (ind) < num_bits && self.rpt_bits.get(ind)? {
           self.rpt_bits.clear_with_index(ind)?;
           remaining -= 1;
@@ -327,6 +331,7 @@ where
     self.init_complex()
   }
 
+  /// Initializes a document with no repeated terms. Keep this common path simple.
   fn init_simple(&mut self) -> Result<()> {
     self.pq.clear();
 
@@ -370,7 +375,7 @@ where
   fn fill_queue(&mut self) -> Result<()> {
     self.pq.clear();
     let len = self.pq.compare.phrase_positions.len();
-    // iterate cyclic list: done once handled max
+    // Enqueue each position once and track the greatest adjusted position.
     for idx in 0..len {
       let pos = self.pq.compare.phrase_positions[idx].position;
       if pos > self.end {
@@ -381,6 +386,11 @@ where
 
     Ok(())
   }
+  /// Initializes each repetition group in query-offset order to avoid
+  /// position collisions. For single-term repeats, advance the first entry
+  /// zero times, the second once, the third twice, and so on. Multi-term
+  /// repeats require explicit collision checks. Returns `false` if a required
+  /// position iterator is exhausted.
   fn advance_repeat_groups(&mut self) -> Result<bool> {
     for g in 0..self.rpt_groups.len() {
       if self.has_multi_term_rpts {
@@ -393,13 +403,14 @@ where
           while let Some(k) = self.collide(pp_idx)? {
             let pp2_idx = self.lesser(pp_idx, self.rpt_groups[g][k]);
 
-            // at initialization always advance pp with higher offset
+            // At a shared term position, the larger query offset gives the smaller
+            // adjusted position, so advance that posting.
             if !self.advance_pp(pp2_idx)? {
               return Ok(false); // exhausted
             }
 
             if (self.pq.compare.phrase_positions[pp2_idx].rpt_ind) < i {
-              // should not happen?
+              // An earlier group member moved. Recheck this position before advancing i.
               incr = 0;
               break;
             }
@@ -497,6 +508,8 @@ where
         for j in (i + 1)..rpp.len() {
           let pp2_idx = rpp[j];
 
+          // Terms originally at the same phrase offset are alternatives. Only distinct offsets
+          // can form a repetition.
           if self.pq.compare.phrase_positions[pp2_idx]
             .rpt_group
             .is_some()
@@ -504,6 +517,7 @@ where
               == self.pq.compare.phrase_positions[pp_idx].offset
             || self.tp_pos(pp2_idx) != tp_pos
           {
+            // Skip assigned positions and pairs that cannot repeat at distinct query offsets.
             continue;
           }
 
@@ -525,7 +539,7 @@ where
         }
       }
     } else {
-      // more involved - has multi-terms
+      // Group multi-term positions by their overlapping sets of repeated terms.
       let mut bb = self.pp_terms_bit_sets(&rpp, rpt_terms)?;
       self.union_term_groups(&mut bb);
 
@@ -571,6 +585,8 @@ where
     Ok(res)
   }
 
+  /// Returns the actual document position by adding the query offset back
+  /// to the adjusted phrase position.
   fn tp_pos(&self, pp_idx: usize) -> i32 {
     let pp = &self.pq.compare.phrase_positions[pp_idx];
     pp.position + pp.offset
@@ -667,6 +683,7 @@ where
     let mut terms = smallvec::SmallVec::<&Term, 4>::with_capacity(tord.len());
     terms.extend(tord.keys());
 
+    // Each bit set describes one repetition group, identified by its index.
     for (i, bits) in bb.iter().enumerate() {
       let mut ord = bits.next_set_bit(0);
 
@@ -728,6 +745,7 @@ where
   }
 
   fn next_match(&mut self) -> Result<bool> {
+    // An incomplete position queue cannot produce another phrase match.
     if !self.positioned {
       return Ok(false);
     }
@@ -786,6 +804,7 @@ where
       self.capture_lead(pp_idx)?;
     }
 
+    // One position stream ran out. The best window already seen can still match.
     self.positioned = false;
     Ok(self.match_length <= self.slop.try_convert()?)
   }

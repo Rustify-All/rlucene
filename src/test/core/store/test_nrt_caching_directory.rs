@@ -161,8 +161,8 @@ impl BaseDirectoryTestCase for TestNRTCachingDirectory {
   type Directory = ByteBuffersNRTCachingDirectory;
   type Output = ByteBuffersIndexInputOwned;
 
-  // A RAM directory is used here because filesystem directories are still too
-  // slow for the threaded tests, possibly because `list_all` acquires a lock.
+  // TODO: Investigate why filesystem directories slow down the threaded tests.
+  // Use an in-memory directory here until then.
   fn get_directory<R>(&self, _path: PathBuf, random: &mut R) -> Result<Self::Directory>
   where
     R: Rng + ?Sized,
@@ -217,7 +217,7 @@ impl TestNRTCachingDirectory {
         let current = r.as_ref().expect("reader was opened");
         assert_eq!(1 + doc_count, current.num_docs()?);
         let searcher = new_searcher_with_reader(current.clone())?;
-        // Just make sure search can run; the total hits may be zero.
+        // Only check that the search runs. It may legitimately return zero hits.
         searcher.search(TermQuery::new(Term::from_text("body", "the")), 10)?;
       }
     }
@@ -245,8 +245,7 @@ impl TestNRTCachingDirectory {
     Ok(())
   }
 
-  // NOTE: not a test; this only makes sure the example in the Rust docs
-  // compiles.
+  // Compile the usage pattern in the `NRTCachingDirectory` example without running it.
   #[allow(dead_code)]
   fn verify_compiles<R>(&self, random: &mut R) -> Result<()>
   where

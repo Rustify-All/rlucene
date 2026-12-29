@@ -18,6 +18,8 @@ use crate::core::util::error::lucene_error::Result;
 use crate::spatial3d::geom::geo_shape::GeoShape;
 use crate::spatial3d::geom::membership::Membership;
 
+// Relationship codes returned by GeoArea::get_relationship.
+
 /// The supplied shape contains the entire area.
 pub const CONTAINS: i32 = 0;
 /// The supplied shape lies entirely within the area.
@@ -33,6 +35,8 @@ pub const DISJOINT: i32 = 3;
 /// or no limits at all. Each implementation applies its own constraints and
 /// can use the edge samples and intersection tests supplied by [`GeoShape`]
 /// to determine how a shape relates to the area.
+///
+/// This API is experimental.
 pub trait GeoArea: Membership {
   /// Returns the relationship of `shape` to this area, from the shape's perspective.
   ///

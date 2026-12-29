@@ -168,6 +168,8 @@ fn test_sort_asc() -> Result<()> {
   let mut neighbors = NeighborArray::<false>::new(10);
 
   neighbors.add_out_of_order(1, 2.0)?;
+  // An out-of-order insertion disables ordered appends until sorting, even when the scores
+  // happen to be ascending.
   #[cfg(debug_assertions)]
   {
     let result = catch_unwind(AssertUnwindSafe(|| {
@@ -209,6 +211,7 @@ fn test_sort_desc() -> Result<()> {
   let mut neighbors = NeighborArray::<true>::new(10);
 
   neighbors.add_out_of_order(1, 7.0)?;
+  // The same restriction applies in descending order, even if the scores already decrease.
   #[cfg(debug_assertions)]
   {
     let result = catch_unwind(AssertUnwindSafe(|| {

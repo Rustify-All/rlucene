@@ -214,6 +214,7 @@ pub fn prefix8_to_comparable_unsigned_long<BS: ByteSource>(term: &BytesRef<BS>) 
   let offset = term.offset;
   let len = term.length;
 
+  // Big-endian order makes unsigned integer comparisons agree with byte order.
   if len >= BitUtil::LONG_BYTES {
     return BitUtil::get_i64_be(bytes, offset) as u64;
   }

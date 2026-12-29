@@ -18,13 +18,15 @@ use crate::core::util::error::lucene_error::Result;
 use crate::spatial3d::geom::vector::Vector;
 
 /// Implemented by 3D shapes that can determine whether a point is within them.
+///
+/// This API is experimental.
 pub trait Membership {
-  /// Tests a point using the same Cartesian coordinates as the shape.
+  /// Returns `true` when `point` lies within the shape, using its Cartesian coordinates.
   fn is_within_vector(&self, point: &Vector) -> Result<bool> {
     self.is_within(point.x, point.y, point.z)
   }
 
-  /// Tests coordinates directly so callers can check bounds without allocating a point.
+  /// Returns `true` when `(x, y, z)` lies within the shape, without allocating a point.
   /// Returns `Ok(false)` for a point outside the shape and propagates geometry errors.
   fn is_within(&self, x: f64, y: f64, z: f64) -> Result<bool>;
 }

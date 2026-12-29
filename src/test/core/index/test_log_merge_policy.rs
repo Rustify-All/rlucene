@@ -92,6 +92,7 @@ impl BaseMergePolicyTestCase for TestLogMergePolicy {
     }
   }
 
+  // TODO: Check further invariants of the selected merges.
   fn assert_merge<D, CR>(
     policy: &Self::MergePolicy<D>,
     merge: &MergeSpecification<D, CR>,
@@ -136,6 +137,7 @@ fn test_increasing_segment_sizes() -> Result<()> {
   let fake_directory = Arc::new(FakeDirectory::new());
   let mut segment_infos = SegmentInfos::new(LATEST.major)?;
 
+  // Build eleven segments in order of increasing size.
   for i in 0..11 {
     segment_infos.add(make_segment_commit_info(
       &mut r,
@@ -180,6 +182,7 @@ fn test_one_small_middle_segment() -> Result<()> {
   let fake_directory = Arc::new(FakeDirectory::new());
   let mut segment_infos = SegmentInfos::new(LATEST.major)?;
 
+  // Start with five large segments.
   for _ in 0..5 {
     segment_infos.add(make_segment_commit_info(
       &mut r,
@@ -192,6 +195,7 @@ fn test_one_small_middle_segment() -> Result<()> {
     )?)?;
   }
 
+  // Insert one segment from a lower tier.
   segment_infos.add(make_segment_commit_info(
     &mut r,
     fake_directory.clone(),
@@ -202,6 +206,7 @@ fn test_one_small_middle_segment() -> Result<()> {
     SOURCE_MERGE,
   )?)?;
 
+  // Add five more large segments.
   for _ in 0..5 {
     segment_infos.add(make_segment_commit_info(
       &mut r,
@@ -215,6 +220,7 @@ fn test_one_small_middle_segment() -> Result<()> {
   }
 
   let spec_opt: Option<DefaultMergeSpecification<FakeDirectory>> =
+    // The small middle segment should not prevent a merge.
     merge_policy.find_merges(MergeTrigger::Explicit, &segment_infos, None, &merge_context)?;
   assert!(spec_opt.is_some());
   let spec = spec_opt.unwrap();
@@ -246,6 +252,7 @@ fn test_many_small_middle_segment() -> Result<()> {
   let fake_directory = Arc::new(FakeDirectory::new());
   let mut segment_infos = SegmentInfos::new(LATEST.major)?;
 
+  // Begin with one large segment.
   segment_infos.add(make_segment_commit_info(
     &mut r,
     fake_directory.clone(),
@@ -256,6 +263,7 @@ fn test_many_small_middle_segment() -> Result<()> {
     SOURCE_MERGE,
   )?)?;
 
+  // Follow it with nine segments from a lower tier.
   for _ in 0..9 {
     segment_infos.add(make_segment_commit_info(
       &mut r,
@@ -268,6 +276,7 @@ fn test_many_small_middle_segment() -> Result<()> {
     )?)?;
   }
 
+  // Finish with another large segment.
   segment_infos.add(make_segment_commit_info(
     &mut r,
     fake_directory.clone(),
@@ -279,6 +288,7 @@ fn test_many_small_middle_segment() -> Result<()> {
   )?)?;
 
   let spec_opt: Option<DefaultMergeSpecification<FakeDirectory>> =
+    // The run of smaller segments should still allow merging.
     merge_policy.find_merges(MergeTrigger::Explicit, &segment_infos, None, &merge_context)?;
   assert!(spec_opt.is_some());
   let spec = spec_opt.unwrap();
@@ -311,6 +321,7 @@ fn test_reject_unbalanced_merges() -> Result<()> {
   let fake_directory = Arc::new(FakeDirectory::new());
   let mut segment_infos = SegmentInfos::new(LATEST.major)?;
 
+  // Start with a hundred-document segment.
   segment_infos.add(make_segment_commit_info(
     &mut r,
     fake_directory.clone(),
@@ -321,6 +332,7 @@ fn test_reject_unbalanced_merges() -> Result<()> {
     SOURCE_MERGE,
   )?)?;
 
+  // Append nine single-document segments.
   for _ in 0..9 {
     segment_infos.add(make_segment_commit_info(
       &mut r,
@@ -334,9 +346,11 @@ fn test_reject_unbalanced_merges() -> Result<()> {
   }
 
   let spec_opt: Option<DefaultMergeSpecification<FakeDirectory>> =
+    // Even below the size floor, merging these inputs would be too unbalanced.
     merge_policy.find_merges(MergeTrigger::Explicit, &segment_infos, None, &merge_context)?;
   assert!(spec_opt.is_none());
 
+  // One more singleton makes ten balanced inputs available.
   segment_infos.add(make_segment_commit_info(
     &mut r,
     fake_directory.clone(),
@@ -380,6 +394,7 @@ fn test_pack_large_segments() -> Result<()> {
   let fake_directory = Arc::new(FakeDirectory::new());
   let mut segment_infos = SegmentInfos::new(LATEST.major)?;
 
+  // Each segment is below the size limit but above the limit divided by the merge factor.
   for _ in 0..10 {
     segment_infos.add(make_segment_commit_info(
       &mut r,
@@ -408,6 +423,7 @@ fn test_pack_large_segments() -> Result<()> {
     )?;
   }
 
+  // The policy grouped three 3,000-document segments.
   assert_eq!(9_000, segment_infos.info(0).unwrap().info.max_doc()?);
   Ok(())
 }
@@ -423,6 +439,7 @@ fn test_ignore_large_segments() -> Result<()> {
   let fake_directory = Arc::new(FakeDirectory::new());
   let mut segment_infos = SegmentInfos::new(LATEST.major)?;
 
+  // Start with a segment already at the maximum size.
   segment_infos.add(make_segment_commit_info(
     &mut r,
     fake_directory.clone(),
@@ -433,6 +450,7 @@ fn test_ignore_large_segments() -> Result<()> {
     SOURCE_MERGE,
   )?)?;
 
+  // Add ten smaller segments on the same level.
   for _ in 0..10 {
     segment_infos.add(make_segment_commit_info(
       &mut r,
@@ -446,6 +464,7 @@ fn test_ignore_large_segments() -> Result<()> {
   }
 
   let spec_opt: Option<DefaultMergeSpecification<FakeDirectory>> =
+    // An oversized first segment must not rule out the rest of the first group of candidates.
     merge_policy.find_merges(MergeTrigger::Explicit, &segment_infos, None, &merge_context)?;
   assert!(spec_opt.is_some());
   let spec = spec_opt.unwrap();
@@ -478,6 +497,7 @@ fn test_full_flush_merges() -> Result<()> {
   let fake_directory = Arc::new(FakeDirectory::new());
   let mut segment_infos = SegmentInfos::new(LATEST.major)?;
 
+  // Create enough segments to guarantee a merge.
   let num_segments_for_merging = match &mp {
     MergePolicyEnum::LogDoc(p) => p.get_merge_factor() + p.get_target_search_concurrency() as usize,
     MergePolicyEnum::LogBytesSize(p) => {

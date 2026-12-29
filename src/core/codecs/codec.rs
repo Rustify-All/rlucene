@@ -65,6 +65,12 @@ use std::fmt::{Display, Formatter};
 #[cfg(not(test))]
 use std::sync::LazyLock;
 
+/// Encodes and decodes the components of an inverted index segment.
+///
+/// The index stores [`Self::get_name`]. A reader must be able to resolve it
+/// using [`for_name`]. Use an ASCII alphanumeric name shorter than 128 bytes
+/// for compatibility with Lucene. The [`Display`] representation may include
+/// additional detail such as format parameters.
 pub trait Codec: Display {
   type PostingsFormat: PostingsFormat;
   type DocValuesFormat: DocValuesFormat;
@@ -77,15 +83,12 @@ pub trait Codec: Display {
   type CompoundFormat: CompoundFormat;
   type PointsFormat: PointsFormat;
   type KnnVectorsFormat: KnnVectorsFormat;
-  // type KnnVectorsFormat;
   /// Encodes/decodes postings
   fn postings_format(&self) -> Self::PostingsFormat;
   /// Encodes/decodes docvalues
   fn doc_values_format(&self) -> Self::DocValuesFormat;
-  //
   /// Encodes/decodes stored fields
   fn stored_fields_format(&self) -> Self::StoredFieldsFormat;
-  //
   /// Encodes/decodes term vectors
   fn term_vectors_format(&self) -> Self::TermVectorsFormat;
 
@@ -95,7 +98,7 @@ pub trait Codec: Display {
   /// Encodes/decodes segment info file
   fn segment_info_format(&self) -> Self::SegmentInfoFormat;
 
-  // /// Encodes/decodes document normalization values
+  /// Encodes and decodes per-document normalization values.
   fn norms_format(&self) -> Self::NormsFormat;
 
   /// Encodes/decodes live docs
@@ -110,6 +113,7 @@ pub trait Codec: Display {
   /// Encodes/decodes numeric vector fields
   fn knn_vectors_format(&self) -> Result<Self::KnnVectorsFormat>;
 
+  /// Returns the codec name written into the index.
   fn get_name(&self) -> &str;
 }
 
@@ -793,6 +797,8 @@ pub fn get_default() -> Codecs {
 }
 
 /// Sets the default codec used by newly created index writer configurations.
+/// Existing writers keep their codec. The default is shared across threads
+/// in production and local to the current thread in unit tests.
 pub fn set_default<T>(codec: T)
 where
   T: Into<Codecs>,
@@ -808,7 +814,8 @@ where
   }
 }
 
-/// Looks up a codec by name.
+/// Looks up a codec by its stored name. Returns an `IllegalArgument` error
+/// if the name is unknown in this build.
 pub fn for_name(name: &str) -> Result<Codecs> {
   match name {
     "Lucene101" => Codecs::new(),

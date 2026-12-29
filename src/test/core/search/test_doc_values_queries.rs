@@ -899,6 +899,7 @@ fn test_duel_set_vs_terms_query() -> Result<()> {
     let searcher = new_searcher_with_reader(reader)?;
     iw.close(&mut random)?;
 
+    // All documents may have received the deleted term. Retry with a nonempty index.
     if searcher.get_top_reader_context().reader().num_docs()? == 0 {
       continue;
     }

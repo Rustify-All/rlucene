@@ -38,17 +38,33 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 const AUTO_GENERATE_PHRASE_QUERIES_REQUIRES_SPLIT: &str =
   "setAutoGeneratePhraseQueries(true) is disallowed when getSplitOnWhitespace() == false";
 
-/// Parses the classic Lucene query syntax.
+/// Parses the [classic Lucene query syntax](crate::queryparser::classic).
+/// The main entry point is [`Self::parse`]. The grammar follows Lucene's
+/// JavaCC grammar in `QueryParser.jj`.
 ///
-/// A query is a series of clauses. A clause can be prefixed with a required or
-/// prohibited modifier and an optional field name followed by a colon. A clause
-/// can contain a term or a nested query in parentheses.
+/// A query is a series of clauses. Prefix a clause with `+` to require it or
+/// `-` to prohibit it. A field name followed by a colon selects the field
+/// to search, allowing a query to span several fields. A clause can be a
+/// term matching documents that contain it or a nested query in parentheses.
+/// Apply a prefix to the group to require or prohibit any of a set of terms.
 ///
-/// With a date resolution configured, range queries such as
-/// `date:[6/1/2005 TO 6/4/2005]` can recognize short dates in the configured
-/// locale. A field's resolution takes precedence over the default resolution.
-/// A specialized parser can override [`ClassicQueryParser::get_range_query`]
-/// to customize date conversion.
+/// ```text
+/// Query  ::= ( Clause )*
+/// Clause ::= ["+", "-"] [<TERM> ":"] ( <TERM> | "(" Query ")" )
+/// ```
+///
+/// The parser tries to recognize dates in term ranges. In a locale using
+/// month/day/year, `date:[6/1/2005 TO 6/4/2005]` searches the `date` field
+/// from 2005-06-01 through 2005-06-04. The accepted format depends on the
+/// locale. To use `DateTools` conversion, configure a date resolution.
+/// Use `CommonQueryParserConfiguration::set_date_resolution` for the
+/// default on all fields. [`QueryParserBase::set_field_date_resolution`]
+/// takes precedence for a specific field. For indexes using other date
+/// encodings, implement [`ClassicQueryParser::get_range_query`].
+///
+/// Each parse uses a separate [`QueryParserInput`] for its mutable token
+/// manager and lookahead state. Implement [`ClassicQueryParser`] to
+/// customize query construction while retaining the classic syntax.
 pub struct QueryParser {
   base: QueryParserBase,
   split_on_whitespace: bool,
@@ -82,7 +98,8 @@ impl QueryParser {
   ///
   /// This behavior may be unsuitable for some languages. When disabled, phrase
   /// queries require double quotes. Automatic phrase generation requires
-  /// splitting on whitespace before analysis.
+  /// splitting on whitespace before analysis. See
+  /// [LUCENE-7533](https://issues.apache.org/jira/browse/LUCENE-7533).
   pub fn set_auto_generate_phrase_queries(&mut self, value: bool) -> Result<()> {
     if !self.split_on_whitespace && value {
       return Err(LuceneError::illegal_argument(
@@ -94,6 +111,7 @@ impl QueryParser {
   }
 
   /// Returns whether query text is split on whitespace before analysis.
+  /// See [`Self::set_split_on_whitespace`].
   pub fn get_split_on_whitespace(&self) -> bool {
     self.split_on_whitespace
   }
@@ -101,7 +119,8 @@ impl QueryParser {
   /// Sets whether query text is split on whitespace before analysis.
   ///
   /// The default is [`Self::DEFAULT_SPLIT_ON_WHITESPACE`]. Splitting is required
-  /// when auto-generating phrase queries.
+  /// when auto-generating phrase queries. See
+  /// [LUCENE-7533](https://issues.apache.org/jira/browse/LUCENE-7533).
   pub fn set_split_on_whitespace(&mut self, split_on_whitespace: bool) -> Result<()> {
     if !split_on_whitespace && self.get_auto_generate_phrase_queries() {
       return Err(LuceneError::illegal_argument(
@@ -139,9 +158,11 @@ impl ClassicQueryParser for QueryParser {
     &self.base
   }
 
+  /// Reinitializes the token manager from a new character stream and
+  /// creates fresh parser state.
   fn re_init<'a>(&self, query: &'a str) -> Self::Input<'a> {
     // The token manager and its tokens borrow this query, so the state lives
-    // in a fresh input. ReInit still resets the token manager's lexical rounds.
+    // in a fresh input. re_init resets the token manager's lexical rounds.
     let mut token_source = QueryParserTokenManager::new("");
     token_source.re_init(query);
     QueryParserInput::new(token_source, self.split_on_whitespace)
@@ -159,16 +180,20 @@ impl ClassicQueryParser for QueryParser {
 
 /// The token source and lookahead for one borrowed query string.
 pub struct QueryParserInput<'query> {
+  /// Token manager derived from the generated lexer.
   token_source: QueryParserTokenManager<'query>,
-  // Absolute indices into this deque stand in for Java's Token.next chain.
+  // Absolute token indices remain valid after draining the deque's prefix.
   tokens: VecDeque<Token<'query>>,
   token_offset: usize,
+  /// Index of the current token.
   token: usize,
+  /// Index of the next token, when known.
   jj_nt: Option<usize>,
   jj_ntk: Option<i32>,
   jj_scanpos: usize,
   jj_lastpos: usize,
   jj_la: i32,
+  /// Whether the parser is looking ahead.
   jj_looking_ahead: bool,
   jj_gen: i64,
   jj_la1: [i64; 25],
@@ -183,8 +208,8 @@ pub struct QueryParserInput<'query> {
 }
 
 impl<'query> QueryParserInput<'query> {
-  // Query  ::= ( Clause )*
-  // Clause ::= ["+", "-"] [<TERM> ":"] ( <TERM> | "(" Query ")" )
+  // Parse a clause or a run of terms first. Later clauses may start with AND or OR. A clause can
+  // take a modifier (+, - or NOT) and a field prefix before a term or a parenthesized query.
   fn conjunction(&mut self) -> Result<Conjunction> {
     let mut ret = CONJ_NONE;
     match self.jj_ntk.map_or_else(|| self.jj_ntk_f(), Ok)? {
@@ -807,7 +832,7 @@ impl<'query> QueryParserInput<'query> {
             }
           }
         }
-        // Release the prefix that Java's Token.next and JJCalls no longer retain.
+        // Release tokens no longer needed by the parser or its lookahead calls.
         self.tokens.drain(..first_token - self.token_offset);
         self.token_offset = first_token;
       }
@@ -999,7 +1024,7 @@ impl<'query> QueryParserInput<'query> {
   }
 }
 
-// The list for each lookahead routine holds consecutive JJCalls in order.
+// Each lookahead routine stores its calls in order.
 #[derive(Clone, Copy, Default)]
 struct JjCalls {
   r#gen: i64,
@@ -1007,8 +1032,8 @@ struct JjCalls {
   arg: i32,
 }
 
-// In JavaCC a lookahead returns true for a mismatch and throws LookaheadSuccess
-// when it matches at the lookahead limit. The token manager can also fail.
+// Lookahead returns Ok(true) for a mismatch. Reaching the lookahead limit
+// on a match exits early with LookaheadError::Success. Token errors propagate.
 type LookaheadResult = std::result::Result<bool, LookaheadError>;
 
 enum LookaheadError {

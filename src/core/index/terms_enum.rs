@@ -402,6 +402,7 @@ pub struct EmptyTermsEnumTermsWrapper<T> {
   _terms_type: PhantomData<fn() -> T>,
 }
 impl<T> EmptyTermsEnumTermsWrapper<T> {
+  /// Consumes the input and keeps only its type for the empty iterator.
   pub fn new(_in: T) -> EmptyTermsEnumTermsWrapper<T> {
     Self {
       _terms_type: PhantomData,

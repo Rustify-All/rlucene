@@ -81,6 +81,7 @@ fn test() -> Result<()> {
     println!("\nTEST: now delete...");
   }
 
+  // Delete a randomly selected half of the documents.
   let mut deleted = HashSet::new();
   while deleted.len() < num_docs as usize / 2 {
     let to_delete = random.random_range(0..num_docs);

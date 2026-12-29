@@ -40,8 +40,7 @@ use std::net::IpAddr;
 ///
 /// Multiple values are supported.
 ///
-/// This field defines the following static factory methods for common search operations over Ip
-/// Ranges:
+/// Use the following associated functions to query IP address ranges.
 ///
 /// - [`new_intersects_query`](Self::new_intersects_query) matches ip ranges that intersect the
 ///   defined search range.
@@ -196,6 +195,7 @@ impl InetAddressRange {
     Self::new_relation_query(field, min, max, QueryType::Crosses)
   }
 
+  /// Builds a query for the requested relation between address ranges.
   fn new_relation_query<T>(
     field: T,
     min: IpAddr,
@@ -298,8 +298,10 @@ impl fmt::Display for InetAddressRange {
 }
 
 fn encode_range(min: IpAddr, max: IpAddr, bytes: &mut [u8]) -> Result<()> {
+  // Encode both endpoints in the same address space as InetAddressPoint.
   let min_encoded = inet_address_point::encode_address(min);
   let max_encoded = inet_address_point::encode_address(max);
+  // Compare the unsigned bytes. Equal endpoints form a valid single-address range.
   if min_encoded[..] > max_encoded[..] {
     return Err(LuceneError::illegal_argument(
       "min value cannot be greater than max value for InetAddressRange field",

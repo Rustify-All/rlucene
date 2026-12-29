@@ -289,7 +289,7 @@ impl LeafCollector for ScoreCachingCollector {
     Self: 'a;
 
   fn collect<SC: Scorable + ?Sized>(&mut self, _doc: i32, scorer: &mut SC) -> Result<()> {
-    // just a sanity check to avoid IOOB.
+    // Stop before writing past the end of the score buffer.
     if self.idx == self.mscores.len() {
       return Ok(());
     }

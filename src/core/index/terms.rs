@@ -67,7 +67,11 @@ pub trait Terms {
   where
     Self: Sized,
   {
+    // TODO: Explore shared traversal of compiled automata and FSTs to resolve delete terms
+    // faster while still detecting cycles.
     let terms_enum = self.iterator()?;
+    // TODO: Support exact and ceiling seeks after the initial positioning of the intersection
+    // iterator.
     if start_term.is_some() {
       AutomatonTermsEnum::with_start_term(terms_enum, compiled, start_term)
     } else {
@@ -131,6 +135,7 @@ pub trait Terms {
     match size.cmp(&0) {
       std::cmp::Ordering::Equal => return Ok(None),
       std::cmp::Ordering::Greater => {
+        // If ordinals are supported, the last ordinal gives the maximum term directly.
         let seek_result = (|| -> Result<Cow<'_, BytesRef<Vec<u8>>>> {
           let mut iterator = self.iterator()?;
           iterator.seek_exact_with_ord(size - 1)?;
@@ -147,6 +152,7 @@ pub trait Terms {
     // otherwise: binary search
     let mut iterator = self.iterator()?;
     let v = iterator.next()?;
+    // A filtered iterator may be empty even when the underlying dictionary is not.
     if v.is_none() {
       return Ok(None);
     }
@@ -165,6 +171,8 @@ pub trait Terms {
         scratch.set_byte_at(scratch.length() - 1, mid as u8);
         match iterator.seek_ceil(scratch.get_bytes_mut_ref())? {
           SeekStatus::End => {
+            // This prefix is too high. If even a zero byte runs past the end, the prefix
+            // without that byte is the maximum term.
             if mid == 0 {
               scratch.set_length(scratch.length() - 1);
               return Ok(Some(Cow::Owned(scratch.get_bytes_owner())));
@@ -172,6 +180,8 @@ pub trait Terms {
             high = mid;
           },
           _ => {
+            // At least one term is greater than or equal to this prefix. Keep the byte when no
+            // larger candidate remains.
             if low == mid {
               break;
             }
@@ -180,6 +190,7 @@ pub trait Terms {
         }
       }
 
+      // Fix this byte and search the next position.
       scratch.set_length(scratch.length() + 1);
       scratch.grow(scratch.length())?;
     }

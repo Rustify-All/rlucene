@@ -617,6 +617,7 @@ impl Analyzer for MockCjkSynonymAnalyzer {
 
 crate::impl_analyzer_close!(MockCjkSynonymAnalyzer);
 
+/// Checks query construction for a CJK token with a synonym.
 #[test]
 fn test_cjk_synonym() -> Result<()> {
   let mut expected = SynonymQueryBuilder::new("field");

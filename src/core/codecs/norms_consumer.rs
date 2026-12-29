@@ -30,17 +30,15 @@ use std::sync::Arc;
 
 /// Consumes normalization values.
 ///
-/// Concrete implementations actually do *something* with the norms,
-/// such as writing them into the index in a specific format.
+/// Each codec chooses how to encode and store the values in the index.
 ///
 /// # Lifecycle
 ///
 /// 1. [`NormsConsumer`] is created by
 ///    [`NormsFormat::norms_consumer`](crate::core::codecs::norms_format::NormsFormat::norms_consumer).
 /// 2. [`add_norms_field`](NormsConsumer::add_norms_field) is called for each
-///    field with normalization values. The API is *pull*-based rather than
-///    *push*-based; the implementation is free to iterate over the values
-///    multiple times.
+///    field with normalization values. The consumer pulls values from the
+///    producer and may iterate over them multiple times.
 /// 3. After all fields are added, the consumer is closed.
 pub trait NormsConsumer: Closeable {
   /// Writes normalization values for a field.
@@ -57,8 +55,8 @@ pub trait NormsConsumer: Closeable {
   /// Merges in the fields from the readers in `merge_state`.
   ///
   /// The default implementation calls
-  /// [`merge_norms_field`](NormsConsumer::merge_norms_field) for each field,
-  /// filling segments with missing norms for the field with zeros.
+  /// [`merge_norms_field`](NormsConsumer::merge_norms_field) for each field
+  /// with norms. The merged iterator includes only segments with norms for that field.
   ///
   /// Implementations can provide this method for more sophisticated merging.
   /// (e.g. bulk-byte copying).
@@ -78,7 +76,7 @@ pub trait NormsConsumer: Closeable {
 
     Ok(())
   }
-  /// Merges the norms from `to_merge`.
+  /// Merges the norms for `merge_field_info` from `merge_state`.
   ///
   /// The default implementation calls
   /// [`add_norms_field`](NormsConsumer::add_norms_field), passing an iterator
@@ -91,6 +89,8 @@ pub trait NormsConsumer: Closeable {
   where
     CR: CodecReader,
   {
+    // TODO: Consider sharing the numeric doc values merge path by treating every document as
+    // having a norm.
     let mut norms_producer = NormsProducerMerge {
       merge_field_info,
       merge_state,
@@ -315,6 +315,7 @@ impl<N, DM> NumericDocValuesSub<N, DM>
 where
   N: DocIdSetIterator,
 {
+  /// Pairs an unpositioned numeric iterator with its source segment’s document map.
   fn new(doc_map: SharedDocMap<DM>, values: N) -> Self {
     debug_assert!(values.doc_id() == -1);
     NumericDocValuesSub { values, doc_map }

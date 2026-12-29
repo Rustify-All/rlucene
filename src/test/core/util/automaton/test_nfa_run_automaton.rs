@@ -144,6 +144,8 @@ where
   let mut t2 = Transition::default();
 
   automaton1.init_transition(state, &mut t1)?;
+  // Indexed access needs no initialized cursor. Exercise both possibilities for the second
+  // transition.
   if random.random_bool(0.5) {
     automaton2.init_transition(state, &mut t2)?;
   }

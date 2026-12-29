@@ -36,19 +36,17 @@ use std::sync::Arc;
 /// Provides random-access input operations for files within a
 /// [`Directory`](crate::core::store::directory::Directory).
 ///
-/// [`IndexInput`] supports reading data from a file and maintains its own
-/// internal state, such as the current file position.
+/// Each input maintains its own position. To read the same file from several
+/// threads, create a separate cursor with `try_clone` for each reader. Clones
+/// share the underlying resource and can seek independently. Clone the cursor
+/// between reads, while its position is stable.
 ///
-/// # Thread Safety
+/// # Resource lifetime
 ///
-/// [`IndexInput`] is **not thread-safe**. If you need to use it in multiple
-/// threads, you must **clone** the [`IndexInput`] instance. Each clone operates
-/// on the same underlying resource but maintains an independent position.
-///
-///
-/// # See Also
-/// - [`Directory`](crate::core::store::directory::Directory) for file-based
-///   operations.
+/// The original input owns the logical lifetime of the resource. Call `close`
+/// on the original after all readers have finished. Do not rely on a clone
+/// remaining readable afterward. Implementations that track the shared closed
+/// state report `AlreadyClosed` on subsequent reads.
 pub trait IndexInput: DataInput + TryClone + CloseableRef {
   /// The index input type returned by slicing operations.
   type IndexInput: IndexInput;
@@ -60,9 +58,8 @@ pub trait IndexInput: DataInput + TryClone + CloseableRef {
   fn get_file_pointer(&self) -> Result<usize>;
 
   /// Sets the current position in this file, where the next read will occur.
-  /// If this position is beyond the end of the file, it will return an
-  /// [`LuceneErrorKind::Io`](crate::core::util::error::lucene_error::LuceneErrorKind::Io), and the stream
-  /// will be in an undetermined state.
+  /// Seeking beyond the file can return an EOF error. After such a failure
+  /// the position is unspecified.
   ///
   /// # See Also
   /// [`get_file_pointer`](IndexInput::get_file_pointer)
@@ -70,6 +67,7 @@ pub trait IndexInput: DataInput + TryClone + CloseableRef {
   /// Skips `num_bytes` from the current file position.
   /// This is functionally equivalent to seeking to `get_file_pointer() +
   /// num_bytes`.
+  /// A negative byte count returns `IllegalArgument`.
   ///
   /// # See Also
   /// [`get_file_pointer`](IndexInput::get_file_pointer)
@@ -105,9 +103,8 @@ pub trait IndexInput: DataInput + TryClone + CloseableRef {
   /// compound file.
   ///
   /// # Note
-  /// It is only legal to call this method if this [`IndexInput`] has been
-  /// opened with [`ReadAdvice::Normal`]. However, this method accepts any
-  /// [`ReadAdvice`] value except `None` for the slice.
+  /// Call this only for inputs opened with [`ReadAdvice::Normal`].
+  /// The slice can use any [`ReadAdvice`] value.
   ///
   /// The default implementation delegates to [`slice`](IndexInput::slice) and
   /// ignores the [`ReadAdvice`].
@@ -124,39 +121,29 @@ pub trait IndexInput: DataInput + TryClone + CloseableRef {
   /// Creates a random-access slice of this index input, with the given offset
   /// and length.
   ///
-  /// # Note
-  /// The default implementation calls [`slice`](IndexInput::slice), and if it
-  /// doesn't support random access. Wrap with [`RandomAccessInputWrapper`](crate::core::store::random_access_input::RandomAccessInputWrapper) It implements absolute reads as
-  /// seek+read.
+  /// Implementations can return a slice that already supports absolute reads,
+  /// or use [`RandomAccessInputWrapper`](crate::core::store::random_access_input::RandomAccessInputWrapper)
+  /// to implement absolute reads by seeking and reading.
   fn random_access_slice(&self, offset: usize, length: usize) -> Result<Self::RandomAccessSlice>;
 
-  /// Optional method: Gives a hint to this input that some bytes will be read
-  /// soon. [`IndexInput`] implementations may take advantage of this hint
-  /// to start fetching pages of data immediately from storage.
-  ///
-  /// # Arguments
-  /// * `offset` - The starting offset.
-  /// * `length` - The number of bytes to prefetch.
-  ///
-  /// # Note
-  /// The default implementation is a no-op.
+  /// Hints that `len` bytes starting at `pos` will be read soon. An input
+  /// may start fetching pages from storage immediately. The default does nothing.
   fn prefetch(&self, _pos: usize, _len: usize) -> Result<()> {
     Ok(())
   }
 
+  /// Hints that the access pattern has changed so storage can optimize future
+  /// reads. The default implementation ignores the hint.
   fn update_read_advice(&self, _read_advice: ReadAdvice) -> Result<()> {
     Ok(())
   }
 
-  /// Returns a hint whether all the contents of this input are resident in physical memory. It's a
-  /// hint because the operating system may have paged out some of the data by the time this method
-  /// returns. If the optional is true, then it's likely that the contents of this input are resident
-  /// in physical memory. A value of false does not imply that the contents are not resident in
-  /// physical memory. [`None`] is returned if it is not possible to determine.
+  /// Estimates whether all pages of this input are resident in physical memory.
+  /// `Some(true)` suggests that they are. `Some(false)` is inconclusive. The
+  /// operating system may evict pages before this method returns.
   ///
-  /// This runs in linear time with the [`length`](IndexInput::length) of this input / page size.
-  ///
-  /// The default implementation returns [`None`].
+  /// Checking residency can take time proportional to the number of pages.
+  /// The default returns `None`, indicating that residency is unknown.
   fn is_loaded(&self) -> Result<Option<bool>> {
     Ok(None)
   }
@@ -194,6 +181,7 @@ impl IndexInputEnum {
 }
 
 impl CloseableRef for IndexInputEnum {
+  /// Closes the underlying input to further operations.
   fn close(&self) -> Result<()> {
     match self {
       IndexInputEnum::Fs(inner) => inner.close(),

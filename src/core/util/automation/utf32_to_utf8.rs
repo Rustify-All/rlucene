@@ -37,6 +37,7 @@ impl Default for UTF32ToUTF8 {
 }
 
 impl UTF32ToUTF8 {
+  // Inclusive code point bounds for sequences of one through four UTF-8 bytes.
   const START_CODES: [i32; 4] = [0, 128, 2048, 65536];
   const END_CODES: [i32; 4] = [127, 2047, 65535, 0x10FFFF];
   pub fn new() -> Self {
@@ -64,7 +65,7 @@ impl UTF32ToUTF8 {
     if self.start_utf8.byte_at(upto) == self.end_utf8.byte_at(upto) {
       // Degen case: lead with the same byte
       if upto == (self.start_utf8.len - 1) && upto == (self.end_utf8.len - 1) {
-        // Super degen: just single edge, one UTF8 byte
+        // Degenerate case with a single edge for one UTF-8 byte.
         self.utf8.add_transition(
           start,
           end,
@@ -94,6 +95,8 @@ impl UTF32ToUTF8 {
           self.end_utf8.byte_at(upto),
         )?;
       } else {
+        // Handle the two boundary prefixes separately. Every continuation is possible
+        // between them.
         self.start(start, end, upto, false)?;
 
         if self.end_utf8.byte_at(upto) - self.start_utf8.byte_at(upto) > 1 {
@@ -285,6 +288,8 @@ impl UTF32ToUTF8 {
           pending.push(dest_utf32);
         }
 
+        // Queue the expanded byte transitions in the builder. The pending stack tracks
+        // only the original states that still need visiting.
         self.convert_one_edge(current_utf8, dest_utf8, scratch.min, scratch.max)?;
       }
     }
@@ -320,6 +325,8 @@ impl UTF8Sequence {
   pub fn num_bits(&self, idx: usize) -> usize {
     self.bytes[idx].bits as usize
   }
+  // TODO: Consider sharing single-code-point encoding with UnicodeUtil. The range builder also
+  // needs the number of payload bits in each byte to construct masks.
   fn set(&mut self, code: i32) {
     if code < 0x80 {
       // 0xxxxxxx

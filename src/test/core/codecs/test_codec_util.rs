@@ -199,8 +199,7 @@ fn test_check_footer_invalid() -> Result<()> {
   output.write_string("this is the data")?;
   CodecUtil::write_be_int(&mut output, CodecUtil::FOOTER_MAGIC)?;
   CodecUtil::write_be_int(&mut output, 0)?;
-  CodecUtil::write_be_long(&mut output, 1234567)?; // write a bogus
-  // checksum
+  CodecUtil::write_be_long(&mut output, 1234567)?; // Deliberately write a wrong checksum.
   let input_data = output.delegate_mut()?.get_data_input_owner(false)?;
   output.close()?;
   let mut input = BufferedChecksumIndexInput::new(ByteBuffersIndexInput::new(input_data, "temp"));
@@ -301,15 +300,16 @@ fn test_write_non_ascii_suffix() {
 fn test_read_bogus_crc() -> Result<()> {
   let mut output = ByteBuffersIndexOutput::new(ByteBuffersDataOutput::new(), "temp", "temp");
 
-  CodecUtil::write_be_long(&mut output, -1_i64)?; // bad
-  CodecUtil::write_be_long(&mut output, 1_i64 << 32)?; // bad
-  CodecUtil::write_be_long(&mut output, -(1_i64 << 32))?; // bad
-  CodecUtil::write_be_long(&mut output, (1_i64 << 32) - 1)?; // ok
+  CodecUtil::write_be_long(&mut output, -1_i64)?; // Below the unsigned CRC range.
+  CodecUtil::write_be_long(&mut output, 1_i64 << 32)?; // One past the largest CRC.
+  CodecUtil::write_be_long(&mut output, -(1_i64 << 32))?; // Negative despite zero low bits.
+  CodecUtil::write_be_long(&mut output, (1_i64 << 32) - 1)?; // Largest valid CRC.
   let input_data = output.delegate_mut()?.get_data_input_owner(false)?;
   output.close()?;
 
   let mut input = BufferedChecksumIndexInput::new(ByteBuffersIndexInput::new(input_data, "temp"));
 
+  // Each of the first three values lies outside the unsigned 32-bit checksum range.
   for _ in 0..3 {
     let result = CodecUtil::read_crc(&mut input);
     assert!(matches!(
@@ -318,6 +318,7 @@ fn test_read_bogus_crc() -> Result<()> {
     ));
   }
 
+  // The fourth value is the largest valid checksum.
   let result = CodecUtil::read_crc(&mut input);
   assert!(result.is_ok());
 
@@ -328,9 +329,10 @@ fn test_read_bogus_crc() -> Result<()> {
 fn test_write_bogus_crc() -> Result<()> {
   let output = ByteBuffersIndexOutput::new(ByteBuffersDataOutput::new(), "temp", "temp");
   let fake_checksum = AtomicI64::new(0);
+  // Control the checksum returned by the output independently of the bytes written.
   let mut fake_output = FakeOutput::new(output, &fake_checksum);
 
-  fake_checksum.store(-1, std::sync::atomic::Ordering::SeqCst); // bad
+  fake_checksum.store(-1, std::sync::atomic::Ordering::SeqCst); // Below the unsigned CRC range.
   let result = CodecUtil::write_crc(&mut fake_output);
   assert!(result.is_err());
   assert!(matches!(
@@ -338,7 +340,7 @@ fn test_write_bogus_crc() -> Result<()> {
     Err(error) if error.is_illegal_state_error()
   ));
 
-  fake_checksum.store(1 << 32, std::sync::atomic::Ordering::SeqCst); // bad
+  fake_checksum.store(1 << 32, std::sync::atomic::Ordering::SeqCst); // One past the largest CRC.
   let result = CodecUtil::write_crc(&mut fake_output);
   assert!(result.is_err());
   assert!(matches!(
@@ -346,7 +348,7 @@ fn test_write_bogus_crc() -> Result<()> {
     Err(error) if error.is_illegal_state_error()
   ));
 
-  fake_checksum.store(-(1 << 32), std::sync::atomic::Ordering::SeqCst); // bad
+  fake_checksum.store(-(1 << 32), std::sync::atomic::Ordering::SeqCst); // Negative, low bits zero.
   let result = CodecUtil::write_crc(&mut fake_output);
   assert!(result.is_err());
   assert!(matches!(
@@ -354,7 +356,7 @@ fn test_write_bogus_crc() -> Result<()> {
     Err(error) if error.is_illegal_state_error()
   ));
 
-  fake_checksum.store((1 << 32) - 1, std::sync::atomic::Ordering::SeqCst); // ok
+  fake_checksum.store((1 << 32) - 1, std::sync::atomic::Ordering::SeqCst); // Largest valid CRC.
   let result = CodecUtil::write_crc(&mut fake_output);
   assert!(result.is_ok());
 

@@ -41,8 +41,8 @@ impl TestRecyclingByteBlockAllocator {
   }
 }
 
-// Java byte arrays use identity equality. The array owns the blocks while the set tracks
-// their addresses, so moving a Vec does not change its identity.
+// Track allocation identity by address, since distinct blocks can have equal contents.
+// The array owns each Vec, and moving the Vec leaves its buffer address unchanged.
 #[test]
 fn test_allocate() {
   let mut test = TestRecyclingByteBlockAllocator::set_up();
@@ -61,7 +61,7 @@ fn test_allocate() {
     assert_eq!(size, block.len());
     assert!(set.insert(block.as_ptr()), "block is returned twice");
     array.push(block);
-    assert_eq!((size * (i + 2)) as i64, allocator.bytes_used()); // zero based + 1
+    assert_eq!((size * (i + 2)) as i64, allocator.bytes_used()); // Initial block plus (i + 1).
     assert_eq!(0, allocator.num_buffered_blocks());
   }
 }

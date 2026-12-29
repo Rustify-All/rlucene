@@ -167,6 +167,7 @@ impl<E: Encoder> ShapeDocValues<E> {
   where
     I: IntoIterator,
   {
+    // TODO: Build a geometry query over the serialized shape once that query is supported.
     None
   }
 }
@@ -516,6 +517,7 @@ impl Comparator<TreeNode> for TreeNodeComparator {
 /// originally derived from EdgeTree, and is serialized with variable-length integers.
 #[derive(Default)]
 struct TreeNode {
+  /// Triangle stored at this tree node.
   triangle: DecodedTriangle,
   // Centroid running stats for this tree node.
   mid_x: f64,
@@ -526,12 +528,14 @@ struct TreeNode {
   // Only used for the centroid. DO NOT USE THIS FOR GEOGRAPHICAL DISTANCE.
   // This is positive unless the component is a point or triangle.
   length: f64,
+  // Highest dimension represented by the shape when this node is the root.
   highest_type: DecodedTriangleType,
   // Bounding box for the tree.
   min_x: i32,
   max_x: i32,
   min_y: i32,
   max_y: i32,
+  // Indices of the left and right subtrees.
   left: Option<usize>,
   right: Option<usize>,
   parent: Option<usize>,
@@ -545,7 +549,7 @@ impl TreeNode {
     let max_x = t.a_x.max(t.b_x).max(t.c_x);
     let max_y = t.a_y.max(t.b_y).max(t.c_y);
 
-    // Compute the component level centroid, encoded area, or length based on type.
+    // Decode the coordinates before computing the component's contribution to the centroid.
     let ax = E::decode_x(t.a_x);
     let ay = E::decode_y(t.a_y);
     let (mid_x, mid_y, signed_area, length);
@@ -559,14 +563,14 @@ impl TreeNode {
       let by = E::decode_y(t.b_y);
       if t.type_ == DecodedTriangleType::Line {
         length = java_hypot(ax - bx, ay - by);
-        mid_x = (0.5 * (ax + bx)) * length; // weight by length
+        mid_x = (0.5 * (ax + bx)) * length; // Weight both midpoint coordinates by length.
         mid_y = (0.5 * (ay + by)) * length;
         signed_area = 0.0;
       } else {
         let cx = E::decode_x(t.c_x);
         let cy = E::decode_y(t.c_y);
         signed_area = (0.5 * ((bx - ax) * (cy - ay) - (cx - ax) * (by - ay))).abs();
-        mid_x = ((ax + bx + cx) / 3.0) * signed_area; // weight by signed area
+        mid_x = ((ax + bx + cx) / 3.0) * signed_area; // Weight both coordinates by absolute area.
         mid_y = ((ay + by + cy) / 3.0) * signed_area;
         length = 0.0;
       }
@@ -661,7 +665,7 @@ impl Writer {
   fn write_node(&mut self, node: &TreeNode, parent: &TreeNode) -> Result<()> {
     // Write subtree total size.
     self.output.write_vint(node.byte_size)?; // variable
-    // Write max bounds.
+    // Write the four bounds as variable-length deltas from the parent's maxima.
     self.write_bounds(node, parent)?; // variable
     self.write_header(node)?; // 1 byte
     self.write_component(node, parent.max_x, parent.max_y) // variable
@@ -856,12 +860,14 @@ impl Header {
     DecodedTriangleType::Triangle // ________ : triangle
   }
 
+  /// Returns whether the left child is present in the serialized tree.
   fn read_has_left_subtree(bits: i32) -> bool {
-    bits & 0x02 == 0x02 // ______1_ : left subtree is not null
+    bits & 0x02 == 0x02 // ______1_ : left subtree is present
   }
 
+  /// Returns whether the right child is present in the serialized tree.
   fn read_has_right_subtree(bits: i32) -> bool {
-    bits & 0x01 == 0x01 // _______1 : right subtree is not null
+    bits & 0x01 == 0x01 // _______1 : right subtree is present
   }
 }
 
@@ -1095,7 +1101,7 @@ impl<E: Encoder, B: ByteSource> ShapeComparator<E, B> {
     let x = (p_max_x as i64)
       .wrapping_sub(self.dv_reader.read_vlong()?)
       .try_convert()?;
-    // minY is set in relateComponent.
+    // The component-specific reader decodes the first vertex's y coordinate.
     let bbox = self
       .dv_reader
       .reset_bbox(t_min_x, t_max_x, t_min_y, t_max_y);

@@ -62,6 +62,9 @@ fn test_random_finite_strings1() -> Result<()> {
       }
     }
   }
+  // TODO: Exercise other random language-preserving transformations before enumerating the
+  // strings.
+  // TODO: Also try building directly from sorted strings with StringsToAutomaton.
   let a = Operations::union_list(&string_list)?;
 
   let a = if random.random_bool(0.5) {
@@ -282,6 +285,7 @@ fn assert_finite_strings_recursive(
 
 /// Only handles ASCII (for this test helper).
 fn to_ascii_string(ints: &IntsRef<Vec<i32>>) -> String {
+  // Only ASCII labels can be converted one byte at a time here.
   let mut bytes = Vec::with_capacity(ints.length);
   for i in 0..ints.length {
     bytes.push(ints.ints[ints.offset + i] as u8);

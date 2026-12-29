@@ -126,6 +126,8 @@ impl QueryBase for NGramPhraseQuery {
     let terms = self.phrase_query.get_terms();
     let positions = self.phrase_query.get_positions();
 
+    // Skipping intermediate terms requires overlapping n-grams and at least one intermediate
+    // position.
     let is_optimizable = self.phrase_query.get_slop() == 0
       && self.n >= 2
       && terms.len() >= 3

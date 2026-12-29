@@ -21,14 +21,16 @@ use std::sync::Arc;
 ///
 /// Shapes borrow the model through [`Self::get_planet_model`] and supply
 /// their own serialization. Equality and hashing here depend only on the model.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct BasePlanetObject {
-  /// The surface on which the object's geometry is defined.
+  /// The surface on which the shape's geometry is defined.
   pub planet_model: Arc<PlanetModel>,
 }
 
 impl BasePlanetObject {
-  /// Retains the supplied model for all operations on the object.
+  /// Retains the supplied model for all operations on the shape.
   pub fn new(planet_model: Arc<PlanetModel>) -> Self {
     Self { planet_model }
   }

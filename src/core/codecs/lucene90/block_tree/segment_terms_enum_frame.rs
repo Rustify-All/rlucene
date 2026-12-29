@@ -31,7 +31,7 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::{ToInt, TryIntoInt};
 
 pub struct SegmentTermsEnumFrame<S = TermStateEnum> {
-  /// Stack ordinal; -1 for the static frame.
+  /// Stack ordinal, or -1 for the static frame.
   pub(crate) ord: i32,
 
   pub(crate) has_terms: bool,
@@ -40,9 +40,11 @@ pub struct SegmentTermsEnumFrame<S = TermStateEnum> {
 
   pub(crate) arc: Option<usize>,
 
-  /// File pointer where this block was loaded from
+  /// File pointer to the selected block in the terms dictionary.
   pub(crate) fp: usize,
+  // Rewinding returns to the first block for this prefix.
   pub(crate) fp_orig: usize,
+  // The next block in a floor group starts at the end of the current one.
   pub(crate) fp_end: usize,
   pub(crate) total_suffix_bytes: i64, // for stats
   pub(crate) suffixes_reader: ByteArrayDataInput<Vec<u8>>,
@@ -60,7 +62,7 @@ pub struct SegmentTermsEnumFrame<S = TermStateEnum> {
   // Number of entries (term or sub-block) in this block
   pub(crate) ent_count: i32,
 
-  // Which term we will next read, or -1 if the block isn't loaded yet
+  // Index of the next entry, or -1 if the block has not been loaded.
   pub(crate) next_ent: i32,
 
   // True if this block is either not a floor block, or it's the last sub-block of a floor block
@@ -69,7 +71,8 @@ pub struct SegmentTermsEnumFrame<S = TermStateEnum> {
   // True if all entries are terms
   pub(crate) is_leaf_block: bool,
 
-  // True if all entries have the same length.
+  // All encoded suffix-length bytes are identical. In a leaf this permits
+  // direct access to any term by multiplying its ordinal by the suffix length.
   pub(crate) all_equal: bool,
 
   pub(crate) last_sub_fp: Option<usize>,
@@ -164,6 +167,8 @@ impl<S> SegmentTermsEnumFrame<S> {
   where
     F: for<'a> FnOnce(&'a S) -> Result<&'a BlockTermState>,
   {
+    // Every leaf entry is a term. Mixed blocks must exclude child pointers
+    // when counting terms for metadata decoding.
     if self.is_leaf_block {
       Ok(self.next_ent)
     } else {
@@ -201,6 +206,7 @@ where
       frame.is_floor
     );
 
+    // Floor blocks sharing a prefix are contiguous on disk.
     frame.fp = frame.fp_end;
     frame.next_ent = -1;
 
@@ -223,11 +229,12 @@ where
       return Ok(());
     }
 
-    // Clone the IndexInput lazily, so that consumers
-    // that just pull a TermsEnum to
-    // `seek_exact_with_state` don't pay this cost:
+    // Defer cloning the dictionary input. A saved term state already suffices
+    // for statistics and postings.
     ste.init_index_input()?;
 
+    // TODO: Can we determine the block size in advance? For now, prefetch the
+    // first byte to request the page containing the start of the block.
     ste
       .input
       .as_mut()
@@ -235,15 +242,12 @@ where
       .prefetch(fp, 1)?;
     Ok(())
   }
-  /* Does initial decode of next block of terms; this
-  doesn't actually decode the docFreq, totalTermFreq,
-  postings details (frq/prx offset, etc.) metadata;
-  it just loads them as byte blobs which are then
-  decoded on-demand if the metadata is ever requested
-  for any term in this block.  This enables terms-only
-  intensive consumes (eg certain MTQs, respelling) to
-  not pay the price of decoding metadata they won't
-  use.  */
+  /// Loads a block and its suffixes, leaving statistics and postings metadata
+  /// encoded in separate buffers. Multi-term queries and spelling corrections
+  /// can scan term bytes without decoding document frequencies, total term
+  /// frequencies or file offsets for postings and positions.
+  ///
+  /// Returns whether the block contains only terms.
   pub(crate) fn load_block<I, P>(
     frame_index: usize,
     ste: &mut SegmentTermsEnum<I, P>,
@@ -252,10 +256,10 @@ where
     I: IndexInput,
     P: PostingsReaderBase<TermState = S>,
   {
-    // Clone the IndexInput lazily, so that consumers
-    // that just pull a TermsEnum to
-    // `seek_exact_with_state` don't pay this cost:
+    // As with prefetch, clone only when a dictionary block is needed.
     ste.init_index_input()?;
+    // Load suffix data now and leave postings metadata encoded until it is requested. A seek
+    // satisfied from a saved term state may never need a dictionary input.
     let frame = &mut ste.stack[frame_index];
 
     if frame.next_ent != -1 {
@@ -282,7 +286,8 @@ where
       frame.is_last_in_floor
     );
     let start_suffix_fp = input.get_file_pointer()?;
-    // term suffixes:
+    // The suffix header packs the uncompressed byte count, leaf flag and
+    // compression algorithm into one variable-length integer.
     let code_l = input.read_vlong()?;
     frame.is_leaf_block = (code_l & 0x04) != 0;
     let num_suffix_bytes = ((code_l as u64) >> 3) as i32;
@@ -307,6 +312,8 @@ where
       .read(input, &mut frame.suffixes_reader.bytes, num_suffix_bytes)?;
     frame.suffixes_reader.reset_meta(0, suffix_length);
 
+    // TODO: A table of suffix offsets could allow binary search even for
+    // variable-length suffixes, which currently require a linear scan.
     let num_suffix_length_bytes = input.read_vint()?;
     debug_assert!(num_suffix_length_bytes >= 0);
     let mut num_suffix_length_bytes = num_suffix_length_bytes as usize;
@@ -321,6 +328,7 @@ where
     }
 
     if frame.all_equal {
+      // Expand the repeated byte for the sequential length decoder.
       let fill_byte = input.read_byte()?;
       frame.suffix_lengths_reader.bytes[..num_suffix_length_bytes].fill(fill_byte);
     } else {
@@ -336,7 +344,7 @@ where
       .reset_meta(0, num_suffix_length_bytes);
     frame.total_suffix_bytes = (input.get_file_pointer()? - start_suffix_fp) as i64;
 
-    // stats
+    // Keep statistics encoded until a term's metadata is requested.
     let mut num_bytes = input.read_vint()?.try_convert()?;
     if frame.stats_reader.bytes.len() < num_bytes {
       ArrayUtil::grow_no_copy(&mut frame.stats_reader.bytes, num_bytes, || 0)?;
@@ -349,7 +357,8 @@ where
     frame.state.as_mut().term_block_ord = 0;
     frame.next_ent = 0;
     frame.last_sub_fp = None;
-    // metadata
+    // TODO: Blocks containing only child pointers have no postings metadata.
+    // They are rare, so skipping this read may save little.
     num_bytes = input.read_vint()?.try_convert()?;
     if frame.bytes_reader.bytes.len() < num_bytes {
       ArrayUtil::grow_no_copy(&mut frame.bytes_reader.bytes, num_bytes, || 0)?;
@@ -357,12 +366,13 @@ where
     input.read_bytes(&mut frame.bytes_reader.bytes, 0, num_bytes)?;
     frame.bytes_reader.reset_meta(0, num_bytes);
 
+    // Sequential iteration can step directly to the next block of this floor group.
     frame.fp_end = input.get_file_pointer()?;
 
     Ok(frame.is_leaf_block)
   }
   pub(crate) fn rewind(&mut self) -> Result<()> {
-    // Force reload
+    // Force a reload, restore the original flags and resume at the first floor label.
     self.fp = self.fp_orig;
     self.next_ent = -1;
     self.has_terms = self.has_terms_orig;
@@ -376,6 +386,7 @@ where
 
     Ok(())
   }
+  /// Decodes the next entry and returns `true` for a child block.
   pub fn next<I, P>(frame_idx: usize, ste: &mut SegmentTermsEnum<I, P>) -> Result<bool>
   where
     I: IndexInput,
@@ -442,6 +453,7 @@ where
           frame.arc.is_none() || (frame.is_floor && !frame.is_last_in_floor)
         });
 
+        // The next floor block can be a leaf even when the current one is mixed.
         let is_leaf_block = Self::load_next_floor_block(frame_idx, ste)?;
 
         if is_leaf_block {
@@ -479,13 +491,13 @@ where
       )?;
 
       return if (code & 1) == 0 {
-        // Normal term
+        // Only ordinary terms advance the ordinal used for metadata decoding.
         ste.term_exists = true;
         frame.sub_code = 0;
         frame.state.as_mut().term_block_ord += 1;
         Ok(false)
       } else {
-        // A sub-block; make sub-FP absolute:
+        // Convert the backward delta to an absolute child block pointer.
         ste.term_exists = false;
         frame.sub_code = frame.suffix_lengths_reader.read_vlong()?;
         frame.last_sub_fp = Some((frame.fp as i64 - frame.sub_code) as usize);
@@ -493,6 +505,7 @@ where
       };
     }
   }
+  /// Finds the parent's floor block for the current term when returning from a child.
   pub fn scan_to_floor_frame<I, P>(frame_idx: usize, ste: &mut SegmentTermsEnum<I, P>) -> Result<()>
   where
     I: IndexInput,
@@ -500,6 +513,8 @@ where
   {
     Self::scan_to_floor_frame_with_target(frame_idx, &BytesRef::<Vec<u8>>::new(), ste, false)
   }
+  /// Chooses a floor block by the first byte after the shared prefix. Use the
+  /// explicit target for a seek and the current term for sequential iteration.
   pub fn scan_to_floor_frame_with_target<I, P, BS>(
     frame_idx: usize,
     target: &BytesRef<BS>,
@@ -521,6 +536,8 @@ where
       return Ok(());
     }
 
+    // The next label is the lower bound of the following block. An empty
+    // suffix belongs to the first block and was handled by the return above.
     let target_label = target[frame.prefix_length] as i32;
 
     if target_label < frame.next_floor_label {
@@ -531,8 +548,12 @@ where
 
     let mut new_fp;
 
+    // TODO: Measure typical floor group sizes before storing an array of
+    // labels and pointers for binary search in place of this forward scan.
     loop {
       let code = frame.floor_data_reader.read_vlong()?;
+      // Each offset is relative to the first floor block. The low bit says
+      // whether this block has terms of its own.
       new_fp = (frame.fp_orig as i64 + ((code as u64) >> 1) as i64) as usize;
       frame.has_terms = (code & 1) != 0;
 
@@ -540,6 +561,7 @@ where
       frame.num_follow_floor_blocks -= 1;
 
       if frame.is_last_in_floor {
+        // A sentinel above every possible byte keeps later seeks in this block.
         frame.next_floor_label = 256;
         break;
       } else {
@@ -551,6 +573,7 @@ where
     }
 
     if new_fp != frame.fp {
+      // Changing the file pointer invalidates the loaded entries.
       frame.next_ent = -1;
       frame.fp = new_fp;
     }
@@ -558,6 +581,9 @@ where
     Ok(())
   }
 
+  /// Decodes statistics and postings metadata through the current term on demand.
+  /// The first term in a block uses absolute metadata. Subsequent entries use
+  /// deltas, so a seek must decode intervening terms in order.
   pub fn decode_meta_data<'a, const STATIC: bool, I, P>(
     frame_idx: usize,
     ste: &'a mut SegmentTermsEnum<I, P>,
@@ -568,6 +594,7 @@ where
     S: 'a,
   {
     if STATIC {
+      // A saved term state normally already holds the requested metadata.
       let frame = &mut ste.static_frame;
       let limit = frame.get_term_block_ord(TermStateEnum::get_block_term_state)?;
       let mut absolute = frame.meta_data_upto == 0;
@@ -623,16 +650,22 @@ where
       let mut absolute = frame.meta_data_upto == 0;
       debug_assert!(limit > 0);
 
+      // TODO: Allow a direct jump to a term ordinal. Bulk decoding document
+      // frequencies could let us skip a run of statistics in one step.
+      // TODO: Decode statistics independently so frequency-only requests can
+      // avoid decoding the postings metadata.
       while frame.meta_data_upto < limit {
         let state = frame.state.as_mut();
 
         if frame.stats_singleton_run_length > 0 {
+          // The initial run token already supplied the length of this singleton run.
           state.doc_freq = 1;
           state.total_term_freq = 1;
           frame.stats_singleton_run_length -= 1;
         } else {
           let token = frame.stats_reader.read_vint()?;
           if (token & 1) == 1 {
+            // The high bits count the remaining singletons after this term.
             state.doc_freq = 1;
             state.total_term_freq = 1;
             frame.stats_singleton_run_length = (token as u32 >> 1) as i32;
@@ -641,11 +674,13 @@ where
             if *ste.fr.field_info.get_index_options() == IndexOptions::Docs {
               state.total_term_freq = state.doc_freq as i64;
             } else {
+              // Frequencies are stored as the excess over the document count.
               state.total_term_freq = state.doc_freq as i64 + frame.stats_reader.read_vlong()?;
             }
           }
         }
 
+        // The postings codec interprets the remaining per-term data.
         ste
           .fr
           .parent
@@ -670,8 +705,7 @@ where
     }
   }
 
-  /// Used only in debug assertions: does target prefix match the current
-  /// term?
+  /// Checks the target's shared prefix for debug assertions.
   fn prefix_matches<I, P, BS>(
     frame_idx: usize,
     target: &BytesRef<BS>,
@@ -690,9 +724,8 @@ where
     }
     true
   }
-  // Scans to sub-block that has this target fp; only
-  // called by next(); NOTE: does not set
-  // start_byte_pos/suffix as a side effect
+  /// Scans past the child at `sub_fp` when `next` resumes in the parent block.
+  /// Leaves `start_byte_pos` and `suffix_length` unchanged.
   pub fn scan_to_sub_block<I, P>(
     frame_idx: usize,
     sub_fp: usize,
@@ -709,6 +742,8 @@ where
     }
 
     debug_assert!(sub_fp < frame.fp, "fp={} sub_fp={}", frame.fp, sub_fp);
+    // While returning to the parent, scan for the child's backward file offset without
+    // materializing the term suffix.
     let target_sub_code = frame.fp as i64 - sub_fp as i64;
 
     loop {
@@ -731,8 +766,9 @@ where
       }
     }
   }
-  /// Scan to a specific target term within the block. May update
-  /// suffix/`start_byte_pos`.
+  /// Finds a term within the block, updating `start_byte_pos` and `suffix_length`
+  /// for the selected entry. `SeekStatus::End` means the block is exhausted.
+  /// The caller advances to the next frame for a ceiling seek.
   pub(crate) fn scan_to_term<I, P, BS>(
     frame_idx: usize,
     target: &BytesRef<BS>,
@@ -745,6 +781,8 @@ where
     BS: ByteSource,
   {
     let frame = &mut ste.stack[frame_idx];
+    // The prefix already matches. Fixed-length suffixes allow direct binary search in a leaf,
+    // while variable lengths and child blocks require scanning.
     if frame.is_leaf_block {
       if frame.all_equal {
         Self::binary_search_term_leaf(frame_idx, target, exact_only, ste)
@@ -755,8 +793,7 @@ where
       Self::scan_to_term_non_leaf(frame_idx, target, exact_only, ste)
     }
   }
-  // Target's prefix matches this block's prefix; we
-  // scan the entries to check if the suffix matches.
+  /// Scans variable-length suffixes in a leaf whose prefix matches the target.
   pub fn scan_to_term_leaf<I, P, BS>(
     frame_idx: usize,
     target: &BytesRef<BS>,
@@ -784,6 +821,7 @@ where
 
     debug_assert!(Self::prefix_matches(frame_idx, target, ste));
 
+    // Visit the remaining terms in order, leaving the prefix in the term buffer.
     loop {
       let frame = &mut ste.stack[frame_idx];
       frame.next_ent += 1;
@@ -797,24 +835,20 @@ where
       let suffix_start = frame.start_byte_pos;
       let suffix_end = suffix_start + frame.suffix_length;
 
+      // Compare the suffix in place. Only copy it when the scan stops.
       let cmp = frame.suffixes_reader.bytes[suffix_start..suffix_end]
         .cmp(&target.as_byte_slice()[frame.prefix_length..])
         .to_int();
 
       if cmp < 0 {
-        // Current entry is still before the target;
-        // keep scanning
+        // This entry precedes the target. Keep scanning.
       } else if cmp > 0 {
-        // Done!  Current entry is after target --
-        // return NOT_FOUND:
+        // The first greater term is the ceiling of the missing target.
         Self::fill_term(frame_idx, ste)?;
         return Ok(SeekStatus::NotFound);
       } else {
-        // Exact match!
-
-        // This cannot be a sub-block because we
-        // would have followed the index to this
-        // sub-block from the start:
+        // A matching suffix identifies a term. The index would have directed
+        // us into the child if this prefix identified a sub-block.
         Self::fill_term(frame_idx, ste)?;
         return Ok(SeekStatus::Found);
       }
@@ -822,24 +856,17 @@ where
         break;
       }
     }
-    // It is possible (and OK) that terms index pointed us
-    // at this block, but, we scanned the entire block and
-    // did not find the term to position to.  This happens
-    // when the target is after the last term in the block
-    // (but, before the next term in the index).  EG
-    // target could be foozzz, and terms index pointed us
-    // to the foo* block, but the last term in this block
-    // was fooz (and, eg, first term in the next block will
-    // bee fop).
+    // A target can sort between this block and the next one. For example,
+    // `foozzz` selects the `foo` block but follows its last term `fooz` and
+    // precedes the next block's first term `fop`.
     if exact_only {
       Self::fill_term(frame_idx, ste)?;
     }
+    // TODO: Consider handling the move to the next frame here for ceiling seeks.
     Ok(SeekStatus::End)
   }
 
-  // Target's prefix matches this block's prefix;
-  // And all suffixes have the same length in this block,
-  // we binary search the entries to check if the suffix matches.
+  /// Binary-searches a leaf with a matching prefix and fixed-length suffixes.
   pub fn binary_search_term_leaf<I, P, BS>(
     frame_idx: usize,
     target: &BytesRef<BS>,
@@ -870,10 +897,13 @@ where
 
     frame.suffix_length = frame.suffix_lengths_reader.read_vint()?.try_convert()?;
 
+    // TODO: An unequal target length rules out an exact match, but any early
+    // exit must preserve the position and status returned by `scan_to_term_leaf`.
     let mut start = frame.next_ent;
     let mut end = frame.ent_count - 1;
     let mut cmp = 0;
 
+    // Equal widths allow direct access to each candidate suffix.
     while start <= end {
       let mid = ((start + end) as u32 >> 1) as i32;
       frame.next_ent = mid + 1;
@@ -891,7 +921,7 @@ where
       } else if cmp > 0 {
         end = mid - 1;
       } else {
-        // match
+        // Exact match. Leave the suffix reader ready for sequential iteration.
         frame
           .suffixes_reader
           .set_position(frame.start_byte_pos + frame.suffix_length);
@@ -899,19 +929,13 @@ where
         return Ok(SeekStatus::Found);
       }
     }
-    // It is possible (and OK) that terms index pointed us
-    // at this block, but, we searched the entire block and
-    // did not find the term to position to.  This happens
-    // when the target is after the last term in the block
-    // (but, before the next term in the index).  EG
-    // target could be foozzz, and terms index pointed us
-    // to the foo* block, but the last term in this block
-    // was fooz (and, eg, first term in the next block will
-    // bee fop).
+    // As in a linear scan, the target may fall between blocks. For example,
+    // `foozzz` can follow the last term `fooz` and precede the next block's `fop`.
     let seek_status;
 
     if end < frame.ent_count - 1 {
       seek_status = SeekStatus::NotFound;
+      // If the last probe was below the target, advance to the first greater term.
       if cmp < 0 {
         frame.start_byte_pos += frame.suffix_length;
         frame.next_ent += 1;
@@ -921,6 +945,7 @@ where
         .set_position(frame.start_byte_pos + frame.suffix_length);
       Self::fill_term(frame_idx, ste)?;
     } else {
+      // The caller of a ceiling seek must continue into the next frame.
       seek_status = SeekStatus::End;
       frame
         .suffixes_reader
@@ -932,8 +957,7 @@ where
 
     Ok(seek_status)
   }
-  // Target's prefix matches this block's prefix; we
-  // scan the entries to check if the suffix matches.
+  /// Scans terms and child prefixes in a mixed block whose prefix matches the target.
   pub fn scan_to_term_non_leaf<I, P, BS>(
     frame_idx: usize,
     target: &BytesRef<BS>,
@@ -963,6 +987,7 @@ where
       return Ok(SeekStatus::End);
     }
     debug_assert!(Self::prefix_matches(frame_idx, target, ste));
+    // Each entry encodes a suffix and a tag distinguishing terms from children.
     while {
       let frame = &mut ste.stack[frame_idx];
       frame.next_ent < frame.ent_count
@@ -990,6 +1015,7 @@ where
           frame.last_sub_fp = Some((frame.fp as i64 - frame.sub_code) as usize);
         }
 
+        // Compare directly against the suffix because the prefix already matches.
         let suffix_start = frame.start_byte_pos;
         let suffix_end = suffix_start + frame.suffix_length;
 
@@ -999,15 +1025,13 @@ where
       };
 
       if cmp < 0 {
-        // Current entry is still before the target;
-        // keep scanning
+        // This entry precedes the target. Keep scanning.
       } else if cmp > 0 {
+        // This entry sorts after the target, so an exact match is impossible.
         Self::fill_term(frame_idx, ste)?;
         if !exact_only && !ste.term_exists {
-          // We are on a sub-block, and caller wants
-          // us to position to the next term after
-          // the target, so we must recurse into the
-          // sub-frame(s):
+          // A ceiling seek must return an actual term. Follow the first child
+          // at each level until the smallest term in this subtree is reached.
           let last_sub_fp = {
             let current_frame = &mut ste.stack[ste.current_frame_idx];
             current_frame
@@ -1037,20 +1061,15 @@ where
 
         return Ok(SeekStatus::NotFound);
       } else {
+        // This exact match is a term. The FST would already have followed a matching child prefix.
         debug_assert!(ste.term_exists);
         Self::fill_term(frame_idx, ste)?;
         return Ok(SeekStatus::Found);
       }
     }
-    // It is possible (and OK) that terms index pointed us
-    // at this block, but, we scanned the entire block and
-    // did not find the term to position to.  This happens
-    // when the target is after the last term in the block
-    // (but, before the next term in the index).  EG
-    // target could be foozzz, and terms index pointed us
-    // to the foo* block, but the last term in this block
-    // was fooz (and, eg, first term in the next block will
-    // bee fop).
+    // The last entry may precede the target even though the prefix matches.
+    // For `foozzz` after `fooz`, the ceiling may be `fop` in the next block.
+    // As for a leaf, the caller advances to that block for a ceiling seek.
     if exact_only {
       Self::fill_term(frame_idx, ste)?;
     }

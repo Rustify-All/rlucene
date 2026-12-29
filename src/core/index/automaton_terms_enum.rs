@@ -50,16 +50,13 @@ pub struct AutomatonTermsEnum {
   common_suffix_ref: Option<Arc<BytesRef<Vec<u8>>>>,
   // true if the automaton accepts a finite language
   finite: bool,
-  // Used for visited state tracking: each short records gen when we last
-  // visited the state; we use gens to avoid having to clear
+  // Record the generation of each state's last visit so most walks need no table reset.
   visited: Vec<u16>,
   cur_gen: u16,
   // the reference used for seeking forwards through the term dictionary
   seek_bytes_ref: BytesRefBuilder<Vec<u8>>,
-  // true if we are enumerating an infinite portion of the DFA.
-  // in this case it is faster to drive the query based on the terms dictionary.
-  // when this is true, linear_upper_bound indicate the end of range
-  // of terms where we should simply do sequential reads instead.
+  // A cycle can produce an infinite range of candidates. Scan the term dictionary
+  // sequentially until linear_upper_bound instead of seeking for each candidate.
   linear: bool,
   linear_upper_bound: BytesRef<Vec<u8>>,
   transition: Transition,
@@ -67,6 +64,8 @@ pub struct AutomatonTermsEnum {
   start_term: Option<BytesRef<Vec<u8>>>,
 }
 impl AutomatonTermsEnum {
+  /// Creates an experimental filtered iterator over the terms of the supplied
+  /// field, accepting those matched by the compiled automaton.
   pub fn new<TE>(tenum: TE, compiled: &CompiledAutomaton) -> Result<FilteredTermsEnum<TE, Self>>
   where
     TE: TermsEnum,
@@ -88,13 +87,15 @@ impl AutomatonTermsEnum {
     }
 
     let byte_runnable = compiled.get_automaton()?;
+    // A finite language has no productive cycles, so there is no need to track revisited
+    // states.
     let visited = if compiled.finite {
       Vec::new()
     } else {
       vec![0u16; byte_runnable.get_size()?]
     };
     let sub = Self {
-      // FilteredTermsEnum parent initialization — you'd handle this separately
+      // Use the same compiled automaton for byte transitions and ordered transition ranges.
       automaton: byte_runnable,
       common_suffix_ref: compiled.common_suffix_ref.clone(),
       finite: compiled.finite,
@@ -162,6 +163,8 @@ impl AutomatonTermsEnum {
     // 0xff terms don't get the optimization... not worth the trouble.
     max_interval = max_interval.saturating_add(1);
 
+    // The exclusive upper bound keeps the prefix and one byte for the end of the transition
+    // interval.
     let length = position + 1;
 
     if self.linear_upper_bound.bytes.len() < length {
@@ -220,6 +223,7 @@ impl AutomatonTermsEnum {
         }
         self.saved_states.set_int_at(pos + 1, next_state);
         if !self.linear && self.is_visited(next_state) {
+          // A repeated state in this prefix lets us scan the corresponding term range linearly.
           self.set_linear(pos)?;
         }
         state = next_state;
@@ -247,6 +251,8 @@ impl AutomatonTermsEnum {
           return Ok(true);
         }
 
+        // After backtracking in an infinite language, replay the prefix so cycle detection sees
+        // every state visited in this pass.
         if !self.finite {
           pos = 0;
         }
@@ -360,6 +366,8 @@ impl AutomatonTermsEnum {
   }
 }
 impl FilteredTermsEnumBase for AutomatonTermsEnum {
+  /// Tests the common suffix and automaton. The result also determines
+  /// whether enumeration continues linearly or seeks to the next candidate.
   fn accept(&mut self, term: &BytesRef<&[u8]>, _ord: i64) -> Result<AcceptStatus> {
     let suffix_ok = match &self.common_suffix_ref {
       None => true,
@@ -405,9 +413,11 @@ impl FilteredTermsEnumBase for AutomatonTermsEnum {
       }
     }
 
+    // Compute the next possible term and use its bytes to reposition the underlying iterator.
     let v = if self.next_string()? {
       Some(Cow::Borrowed(self.seek_bytes_ref.get_bytes_ref()))
     } else {
+      // No later term can match the automaton.
       None
     };
     Ok(v)

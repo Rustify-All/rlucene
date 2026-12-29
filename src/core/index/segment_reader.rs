@@ -71,13 +71,14 @@ where
   D: Directory,
 {
   pub(crate) si: SegmentCommitInfo<D>,
+  // Keep the writer's original segment identity even though this reader owns a snapshot of its
+  // commit metadata.
   pub(crate) original_si_id: Arc<str>,
   meta_data: Arc<LeafMetaData>,
   live_docs: Option<DocBits>,
   hard_live_docs: Option<DocBits>,
-  // Normally set to si.max_doc - si.delDocCount, unless we
-  // were created as an NRT reader from IW, in which case IW
-  // tells us the number of live docs:
+  // Normally the segment's maximum document count minus committed deletions.
+  // For an NRT reader the writer supplies the live count, including pending changes.
   num_docs: i32,
   core: Arc<SegmentCoreReaders<D::IndexInput>>,
   seg_doc_values: Arc<SegmentDocValues<D::IndexInput>>,
@@ -107,6 +108,7 @@ where
     let si = si.clone();
     let meta_data = Arc::new(meta_data);
 
+    // Load live docs and DocValues updates from disk for this committed view.
     let is_nrt = false;
     let original_si_id = Arc::clone(&si.info.id_key);
     let index_base = IndexReaderBase::new();
@@ -167,6 +169,8 @@ where
       success = true;
       Ok(())
     }));
+    // A lock-free commit can disappear while we are opening its files. Close whatever was
+    // opened before the failure.
     if !success {
       segment_reader.do_close()?;
     }
@@ -330,12 +334,17 @@ where
   }
   /// Returns the directory this index resides in.
   pub fn directory(&self) -> &D {
+    // A reopened reader may still need the original reader's directory after the original has
+    // closed.
     self.si.info.dir.as_ref()
   }
   pub fn get_original_segment_info_id(&self) -> &str {
     &self.original_si_id
   }
 
+  /// Experimental view excluding hard deletions while retaining soft-deleted
+  /// documents. Use it to distinguish hard deletions, such as aborted documents
+  /// or rolled-back tombstones, from soft deletions.
   pub fn get_hard_live_docs(&self) -> Result<Option<DocBits>> {
     Ok(self.hard_live_docs.clone())
   }
@@ -440,6 +449,8 @@ where
   fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
     match self.si.info.max_doc() {
       Ok(max_doc) => {
+        // Subtract committed deletions from the total because the formatter expects only
+        // pending deletions.
         let pending_del_count = max_doc - self.num_docs - self.si.get_del_count();
         write!(
           f,
@@ -467,10 +478,12 @@ where
   }
 
   fn max_doc(&self) -> Result<i32> {
+    // Avoid an open check on this frequently accessed count.
     self.si.info.max_doc()
   }
 
   fn num_docs(&self) -> Result<i32> {
+    // Use the cached count without checking that the reader is open.
     Ok(self.num_docs)
   }
 

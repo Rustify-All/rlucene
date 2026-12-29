@@ -22,6 +22,8 @@ use crate::core::util::{CoreHelper, HashCode};
 use std::cmp::Ordering;
 use std::fmt::{self, Display, Formatter};
 
+/// Mutable single-precision value. When setting `exists` to false, callers
+/// must also reset `value` to zero.
 #[derive(Clone, Copy, Debug)]
 pub struct MutableValueFloat {
   pub value: f32,

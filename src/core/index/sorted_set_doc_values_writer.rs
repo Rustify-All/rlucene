@@ -305,7 +305,7 @@ pub(crate) struct SortedSetDocValuesWriter {
   counts: Option<SortedSetCounts>, // termIDs per doc
   docs_with_field: DocsWithFieldSet,
   iw_bytes_used: SharedCounter,
-  bytes_used: i64, // this only tracks differences in 'pending' and 'pendingCounts'
+  bytes_used: i64, // RAM baseline for ordinals, counts, doc IDs and buffered term IDs.
   field_info: Arc<FieldInfo>,
 
   current_doc: i32,
@@ -1116,7 +1116,7 @@ impl DocOrds {
       doc_value_counts.set(new_doc_id, (ord_offset - start_offset) as i64)?;
 
       if start_offset != ord_offset {
-        // do we have any values?
+        // Record the start offset only for documents with ordinals.
         offsets[new_doc_id] = start_offset;
       }
     }

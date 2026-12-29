@@ -188,6 +188,7 @@ fn test_approximate_cardinality() -> Result<()> {
     i += interval;
   }
   let cardinality = set.cardinality();
+  // Allow an estimation error of at most five percent of the exact cardinality.
   assert!(cardinality.abs_diff(set.approximate_cardinality()) <= (cardinality / 20));
   Ok(())
 }
@@ -278,6 +279,7 @@ where
   assert_eq!(a.count(), b.cardinality());
   let mut iterator = BitSetIterator::new(b, 0)?;
   let iter = a.iter();
+  // Interleave next_doc with advancing to the position after the current document.
   for index in iter {
     let bb = if random.random_bool(0.5) {
       iterator.next_doc()?
@@ -303,6 +305,7 @@ where
     let sz = random.random_range(2..max_size);
     let mut a = bit_set::BitSet::with_capacity(sz);
     let mut b = FixedBitSet::new(sz);
+    // Exercise individual updates and single-bit ranges against the same reference set.
     let n_oper = random.random_range(0..sz);
     for _j in 0..n_oper {
       let mut idx = random.random_range(0..sz);
@@ -417,6 +420,8 @@ where
 #[test]
 fn test_small() -> Result<()> {
   let mut random = random();
+  // Keep routine randomized runs short and reserve large iteration counts for nightly
+  // tests.
   let iters = if is_night_mode() {
     random.random_range(1000..100000)
   } else {
@@ -453,6 +458,7 @@ fn test_equals() -> Result<()> {
 fn test_hash_code_equals() -> Result<()> {
   let mut random = random();
 
+  // Random bit selection requires a nonempty range.
   let num_bits = random.random_range(0..2000) + 1;
   let mut b1 = FixedBitSet::new(num_bits);
   let mut b2 = FixedBitSet::new(num_bits);
@@ -478,7 +484,7 @@ fn calculate_hash(a: &FixedBitSet) -> u64 {
 
 #[test]
 fn test_small_bitsets() {
-  // Make sure size 0-10 bit sets are OK:
+  // Exercise bit sets of size zero through nine.
   for num_bits in 0..10 {
     let mut b1 = FixedBitSet::new(num_bits);
     let b2 = FixedBitSet::new(num_bits);
@@ -554,7 +560,9 @@ fn test_ensure_capacity() -> Result<()> {
   let mut bits = FixedBitSet::new(5);
   bits.set(1)?;
   bits.set(4)?;
+  // Grow the logical capacity within the first word.
   bits.ensure_capacity(8)?;
+  // The clone owns a separate word even though the enlarged set still fits in 64 bits.
   let mut new_bits = bits.clone();
   assert!(bits.get(1)?);
   assert!(bits.get(4)?);
@@ -564,10 +572,12 @@ fn test_ensure_capacity() -> Result<()> {
 
   new_bits.set(1)?;
   let length = bits.length();
+  // Request less than the current capacity to exercise reuse.
   new_bits.ensure_capacity(length - 2)?;
   assert!(new_bits.get(1)?);
 
   new_bits.set(1)?;
+  // Cross a word boundary while preserving the original bits.
   new_bits.ensure_capacity(72)?;
   assert!(new_bits.get(1)?);
   assert!(new_bits.get(4)?);
@@ -622,15 +632,14 @@ fn test_intersection_count() {
 
   let fixed_bit_set1 = make_fixed_bitset(&mut random, &bits1, num_bits1);
   let fixed_bit_set2 = make_fixed_bitset(&mut random, &bits2, num_bits2);
-  // If ghost bits are present, these may fail too, but that's not what we
-  // want to demonstrate here
+  // The intersection counts entire words, so stray bits beyond either logical length could inflate
+  // it.
   let intersection_count =
     FixedBitSet::intersection_count(fixed_bit_set1.unwrap(), fixed_bit_set2.unwrap());
 
   let mut bit_set1 = make_bitset(&bits1);
   let bit_set2 = make_bitset(&bits2);
-  // If ghost bits are present, these may fail too, but that's not what we
-  // want to demonstrate here
+  // Compute the reference from the original positions so it cannot share any stray padding bits.
 
   bit_set1.intersect_with(&bit_set2);
   assert_eq!(bit_set1.count(), intersection_count as usize);
@@ -674,7 +683,7 @@ fn test_and_not() -> Result<()> {
     do_get(&bitset2, &fixed_bit_set2);
   }
   {
-    // test other
+    // Test the generic iterator path with a sorted array of document IDs.
     let mut fixed_bit_set2 = make_fixed_bitset(&mut random, &bits2, num_bits2)?;
     let mut sorted: Vec<i32> = bits1
       .iter()
@@ -709,6 +718,8 @@ fn test_union_count() -> Result<()> {
   let fixed_bit_set1 = make_fixed_bitset(&mut random, &bits1, num_bits1)?;
   let fixed_bit_set2 = make_fixed_bitset(&mut random, &bits2, num_bits2)?;
 
+  // Ghost bits could also invalidate the individual cardinalities. Isolate the union count by
+  // computing the reference from the input positions.
   let union_count = FixedBitSet::union_count(&fixed_bit_set1, &fixed_bit_set2);
 
   let mut bit_set1 = make_bitset(&bits1);
@@ -735,6 +746,8 @@ fn test_and_not_count() -> Result<()> {
   let fixed_bit_set1 = make_fixed_bitset(&mut random, &bits1, num_bits1)?;
   let fixed_bit_set2 = make_fixed_bitset(&mut random, &bits2, num_bits2)?;
 
+  // Build the reference difference from the input positions so ghost bits cannot affect both
+  // sides of the comparison.
   let and_not_count = FixedBitSet::and_not_count(&fixed_bit_set1, &fixed_bit_set2);
 
   let mut bit_set1 = make_bitset(&bits1);

@@ -28,6 +28,7 @@ struct TestGeoUtils;
 
 #[test]
 fn test_random_circle_to_bbox() -> Result<()> {
+  // Check the circle bounding box independently because distance queries rely on it.
   let mut random = random();
   let iters = at_least(&mut random, 100);
 
@@ -36,11 +37,13 @@ fn test_random_circle_to_bbox() -> Result<()> {
     let center_lon = GeoTestUtil::next_longitude(&mut random);
 
     let radius_meters = if random.random_bool(0.5) {
+      // Roughly four degrees of longitude at the equator.
       random.random::<f64>() * 444000.0
     } else {
       random.random::<f64>() * 50000000.0
     };
 
+    // TODO: Randomly quantize the radius too, to expose rounding errors at the boundary.
     let bbox = Rectangle::from_point_distance(center_lat, center_lon, radius_meters)?;
 
     let num_points_to_try = 1000;
@@ -63,6 +66,8 @@ fn test_random_circle_to_bbox() -> Result<()> {
         lat >= bbox.min_lat && lat <= bbox.max_lat && lon >= bbox.min_lon && lon <= bbox.max_lon
       };
 
+      // The rectangle may admit points outside the circle, but it must never exclude a point
+      // within the radius.
       if haversin_says && !bbox_says {
         println!(
           "centerLat={} centerLon={} radiusMeters={}",
@@ -107,11 +112,14 @@ fn test_bounding_box_opto() -> Result<()> {
       (box_.clone(), None)
     };
 
+    // Sample near the bounding box, including either side of the dateline when it wraps.
     for _ in 0..1000 {
       let point = GeoTestUtil::next_point_near(&mut random, &box_)?;
       let lat2 = point[0];
       let lon2 = point[1];
 
+      // An in-radius sample triggers the bounds check. The assertions below check the center
+      // coordinates against the latitude and split longitude ranges.
       if SloppyMath::haversin_meters(lat, lon, lat2, lon2) <= radius {
         assert!(lat >= box_.min_lat && lat <= box_.max_lat);
         assert!(
@@ -148,6 +156,7 @@ fn test_haversin_opto() -> Result<()> {
         let point = GeoTestUtil::next_point_near(&mut random, &box_)?;
         let lat2 = point[0];
         let lon2 = point[1];
+        // The sort-key threshold must admit every point whose distance is within the radius.
         if SloppyMath::haversin_meters(lat, lon, lat2, lon2) <= radius {
           assert!(SloppyMath::haversin_sort_key(lat, lon, lat2, lon2) <= min_partial_distance);
         }
@@ -158,6 +167,7 @@ fn test_haversin_opto() -> Result<()> {
   Ok(())
 }
 
+/// An infinite radius must produce a bounding box covering the whole Earth.
 #[test]
 fn test_infinite_rect() -> Result<()> {
   let mut random = random();
@@ -228,15 +238,19 @@ fn test_axis_lat() -> Result<()> {
 
 #[test]
 fn test_circle_opto() -> Result<()> {
+  // TODO: Consider using a mock index reader to pass boxes directly to the point visitors.
   let mut random = random();
   let iters = at_least(&mut random, 3);
 
   let mut i = 0;
   while i < iters {
+    // Choose a random circle and compute its bounding box before sampling the test grid.
     let center_lat = -90.0 + 180.0 * random.random::<f64>();
     let center_lon = -180.0 + 360.0 * random.random::<f64>();
     let radius = 50_000_000.0 * random.random::<f64>();
     let box_ = Rectangle::from_point_distance(center_lat, center_lon, radius)?;
+    // Retry with a non-wrapping box so the following grid has a single longitude interval.
+    // TODO: Extend the grid check to cover boxes crossing the dateline.
     if box_.crosses_dateline() {
       continue;
     }
@@ -247,6 +261,8 @@ fn test_circle_opto() -> Result<()> {
       let lat_bounds = [-90.0, box_.min_lat, axis_lat, box_.max_lat, 90.0];
       let lon_bounds = [-180.0, box_.min_lon, center_lon, box_.max_lon, 180.0];
 
+      // Choose an upper-left corner from the grid defined by the circle's bounding box and
+      // axis.
       let max_lat_row = random.random_range(0..4);
       let lat_max = random_in_range(
         &mut random,
@@ -261,6 +277,8 @@ fn test_circle_opto() -> Result<()> {
         lon_bounds[min_lon_col + 1],
       );
 
+      // Constrain the opposite corner so the rectangle extends into the bounding box on both
+      // axes.
       let min_lat_max_row = if max_lat_row == 3 { 3 } else { max_lat_row + 1 };
       let min_lat_row = random.random_range(0..min_lat_max_row);
       let lat_min = random_in_range(
@@ -283,11 +301,13 @@ fn test_circle_opto() -> Result<()> {
       if is_disjoint(
         center_lat, center_lon, radius, axis_lat, lat_min, lat_max, lon_min, lon_max,
       ) {
+        // Challenge a disjoint result by searching the rectangle for a counterexample.
         for _ in 0..200 {
           let mut lat = lat_min + (lat_max - lat_min) * random.random::<f64>();
           let mut lon = lon_min + (lon_max - lon_min) * random.random::<f64>();
 
           if random.random_bool(0.5) {
+            // Force some samples onto an edge where a tangency could be missed.
             let edge = random.random_range(0..4);
             if edge == 0 {
               lat = lat_min;
@@ -355,6 +375,8 @@ fn is_disjoint(
   lon_min: f64,
   lon_max: f64,
 ) -> bool {
+  // Exclude crossings of the center meridian and the latitude of maximum width before using the
+  // four corner distances to establish disjointness.
   (center_lon < lon_min || center_lon > lon_max)
     && (axis_lat + Rectangle::AXISLAT_ERROR < lat_min
       || axis_lat - Rectangle::AXISLAT_ERROR > lat_max)

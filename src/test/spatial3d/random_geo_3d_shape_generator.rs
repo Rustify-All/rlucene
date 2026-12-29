@@ -29,6 +29,9 @@ use rand::{Rng, RngExt};
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::Arc;
+/// Utilities for generating random Geo3D shapes. Each constraint pairs a shape with
+/// the relationship a candidate must have to it. The generators implemented here
+/// sample points and exact circles on the supported planet models.
 #[allow(dead_code)] // for quick search
 struct RandomGeo3dShapeGenerator;
 
@@ -37,7 +40,7 @@ const MAX_SHAPE_ITERATIONS: usize = 20;
 /// Maximum attempts to find a point satisfying one set of constraints.
 const MAX_POINT_ITERATIONS: usize = 1000;
 
-/// Selects an exact circle with a random surface radius and accuracy.
+/// The supported shape code selects an exact circle with a random surface radius and accuracy.
 pub(super) const EXACT_CIRCLE: i32 = 11;
 
 /// Forks a private generator from the current test's random stream.
@@ -76,6 +79,7 @@ pub(super) fn random_geo_point<R: Rng + ?Sized>(
   }
 }
 
+/// Finds a point on `planet_model` satisfying all the supplied `constraints`.
 /// Samples latitude and longitude magnitudes from the test stream and uses
 /// a separate fork for each sign. Returns `None` when the attempt limit is reached.
 fn random_geo_point_with_constraints<R: Rng + ?Sized>(
@@ -102,7 +106,8 @@ fn random_geo_point_with_constraints<R: Rng + ?Sized>(
   Ok(None)
 }
 
-/// Generate an area of the requested type, retrying with fresh constraints until successful.
+/// Generates an area of type `shape_type` on `planet_model`, retrying with fresh
+/// constraints until successful. The supported type is [`EXACT_CIRCLE`].
 pub(super) fn random_geo_area_shape<R: Rng + ?Sized>(
   context: &mut R,
   shape_type: i32,
@@ -120,7 +125,8 @@ pub(super) fn random_geo_area_shape<R: Rng + ?Sized>(
   }
 }
 
-/// Return no area if the generator exhausts its attempts under these constraints.
+/// Generates an area of type `shape_type` on `planet_model` subject to `constraints`.
+/// Returns `None` when no such area is found within the attempt limit.
 fn random_geo_area_shape_with_constraints<R: Rng + ?Sized>(
   context: &mut R,
   shape_type: i32,
@@ -130,7 +136,9 @@ fn random_geo_area_shape_with_constraints<R: Rng + ?Sized>(
   random_geo_shape_with_constraints(context, shape_type, planet_model, constraints)
 }
 
-/// Dispatch to the generator for the requested shape type.
+/// Generates the requested `shape_type` on `planet_model` subject to `constraints`.
+/// Returns `None` if construction fails within the attempt limit and an error for
+/// an unsupported shape code.
 fn random_geo_shape_with_constraints<R: Rng + ?Sized>(
   context: &mut R,
   shape_type: i32,
@@ -143,6 +151,8 @@ fn random_geo_shape_with_constraints<R: Rng + ?Sized>(
   }
 }
 
+/// Generates a random exact circle on `planet_model` satisfying `constraints`.
+/// Returns `None` when all attempts fail.
 /// Try a new center, radius and accuracy if a circle cannot be constructed or
 /// fails a required relationship. Only illegal arguments are retried.
 fn exact_circle<R: Rng + ?Sized>(
@@ -217,7 +227,8 @@ impl Constraints {
     Ok(true)
   }
 
-  /// Tests one point while building a shape with the requested relationship.
+  /// Returns whether `point` satisfies one constraint, given by `shape` and
+  /// `relationship`, while constructing a candidate.
   fn valid_point(
     &self,
     point: &GeoPoint,

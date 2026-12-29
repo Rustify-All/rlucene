@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Keep the bit layout in sync with Lucene's generated BulkOperationPacked14.
+//! Efficient sequential reads and writes of packed 14-bit integers.
+
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::packed::Decoder;
 use crate::core::util::packed::bulk_operation::BulkOperation;

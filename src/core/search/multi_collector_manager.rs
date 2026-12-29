@@ -72,6 +72,8 @@ where
 
     for collector in reducable_collectors {
       let collectors = match collector {
+        // With a single child the collector is returned directly, without a multi-collector
+        // wrapper.
         OneOrMultiCollector::One(collector) => {
           if self.collector_managers.len() != 1 {
             return Err(LuceneError::illegal_state(format!(

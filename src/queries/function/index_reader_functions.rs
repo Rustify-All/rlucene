@@ -36,7 +36,9 @@ use std::fmt::{self, Display};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Creates value sources over index reader statistics.
+/// Provides associated functions for creating [`DoubleValuesSource`] and
+/// [`LongValuesSource`] implementations over index reader statistics.
+/// No instance is needed.
 pub struct IndexReaderFunctions;
 
 impl IndexReaderFunctions {
@@ -272,7 +274,7 @@ impl IndexReaderFunctions {
   }
 }
 
-// Capturing lambdas in Java compare by identity. Resolve the operation only during rewrite.
+// Compare captured arguments by identity. Resolve the operation only during rewrite.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 enum ReaderFunction {
   DocFreq(IdentityArc<Term>),

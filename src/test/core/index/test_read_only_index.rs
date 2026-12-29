@@ -49,6 +49,7 @@ fn test_read_only_index() -> crate::core::util::error::lucene_error::Result<()> 
   let directory = new_fs_directory(&mut random, temp_dir)?;
 
   {
+    // Build a small demonstration index for the read-only checks.
     let analyzer = MockAnalyzer::new(&mut random);
     let iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
     let iwriter = RandomIndexWriter::with_config(&mut random, directory.clone(), iwc);
@@ -66,6 +67,7 @@ fn test_read_only_index() -> crate::core::util::error::lucene_error::Result<()> 
   }
   directory.close()?;
 
+  // Reopen the filesystem directory for a search-only workload.
   do_test_read_only_index(DirEnum::for_test(FSDirectories::open(index_path)?), &text)
 }
 
@@ -84,6 +86,7 @@ fn do_test_read_only_index(
   let hits = isearcher.search(query, 1)?;
   assert_eq!(1, hits.total_hits.value());
 
+  // Inspect each hit's stored fields.
   let mut stored_fields = isearcher.stored_fields()?;
   for hit in hits.score_docs {
     let hit_doc = stored_fields.document(hit.doc)?;
@@ -96,6 +99,7 @@ fn do_test_read_only_index(
     );
   }
 
+  // Run a simple phrase query too.
   let phrase_query = PhraseQuery::from_terms_no_slop("fieldname", ["to", "be"])?;
   assert_eq!(1, isearcher.count(phrase_query)?);
 

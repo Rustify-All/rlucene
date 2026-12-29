@@ -216,6 +216,7 @@ impl CodecUtil {
   where
     DI: DataInput,
   {
+    // Check the magic before trusting a string length read from possibly corrupt input.
     let actual_header = Self::read_be_int(data_input)?;
     if actual_header != CodecUtil::CODEC_MAGIC {
       return Err(LuceneError::corrupt_index(format!(
@@ -271,7 +272,7 @@ impl CodecUtil {
   /// [`write_index_header`](CodecUtil::write_index_header).
   ///
   /// When reading a file, supply the expected `codec`, expected version range
-  /// (`min_version` to `max_version`), object ID, and suffix.
+  /// (`min_version` to `max_version`), index header ID, and suffix.
   ///
   /// # Parameters
   /// - `input`: The input stream, positioned at the point where the header
@@ -280,7 +281,7 @@ impl CodecUtil {
   /// - `codec`: The expected codec name.
   /// - `min_version`: The minimum supported version number.
   /// - `max_version`: The maximum supported version number.
-  /// - `expected_id`: The expected object identifier for this file.
+  /// - `expected_id`: The identifier expected in this file’s index header.
   /// - `Expected_suffix`: The expected auxiliary suffix for this file.
   ///
   /// # Returns
@@ -351,6 +352,7 @@ impl CodecUtil {
     DO: DataOutput,
   {
     let length = data_in.length()?;
+    // Reject truncated files before attempting to read a header and footer.
     if length < (Self::footer_length() + Self::header_length("")) {
       return Err(LuceneError::corrupt_index(format!(
         "compound sub-files must have a valid codec header and footer: file is too small ({} bytes): (resource={})",
@@ -366,12 +368,15 @@ impl CodecUtil {
       )));
     }
 
+    // The enclosing format knows the expected segment ID. Preserve the sub-file's codec,
+    // version and suffix, which it cannot independently verify.
     let codec = data_in.read_string()?.into_owned();
     let version = Self::read_be_int(data_in)?;
     Self::check_index_header_id(data_in, expected_id)?;
     let suffix_length = data_in.read_byte()?;
     let suffix_len = suffix_length as usize;
     let suffix_bytes = data_in.get_bytes(suffix_len)?;
+    // Rebuild the header with the verified ID.
     Self::write_be_int(data_out, CodecUtil::CODEC_MAGIC)?;
     data_out.write_string(&codec)?;
     Self::write_be_int(data_out, version)?;
@@ -438,7 +443,7 @@ impl CodecUtil {
     data_input.seek(length - footer_len)?;
     data_input.get_bytes(footer_len)
   }
-  /// Expert: reads and verifies the object ID of an index header.
+  /// Expert: reads and verifies the identifier stored in an index header.
   pub fn check_index_header_id<DI>(
     data_input: &mut DI,
     expected_id: &[u8; StringHelper::ID_LENGTH],
@@ -649,6 +654,8 @@ impl CodecUtil {
         }
         Err(error)
       },
+      // An unexpected error or panic during verification leaves the checksum indeterminate.
+      // Preserve the original failure and attach the verification failure as context.
       footer_result => {
         let mut suppressed = LuceneError::corrupt_index(format!(
           "checksum status indeterminate: unexpected error: {checksum_in}"

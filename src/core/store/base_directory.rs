@@ -31,7 +31,9 @@ pub trait BaseDirectory: Directory {
   type LockFactory: LockFactory<Lock = Self::Lock>;
   fn get_lock_factory(&self) -> &BaseDirectoryBase<Self::LockFactory>;
 }
+/// Locking and open-state checks shared by directory implementations.
 pub struct BaseDirectoryBase<LF> {
+  /// Supplies the locks for this directory.
   pub(crate) lock_factory: LF,
   is_open: AtomicBool,
 }
@@ -48,6 +50,7 @@ where
   }
 }
 impl<LF> BaseDirectoryBase<LF> {
+  /// Starts with an open directory using `lock_factory` for locking.
   pub fn new(lock_factory: LF) -> Self {
     Self {
       lock_factory,

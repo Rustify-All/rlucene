@@ -50,15 +50,17 @@ use std::sync::Arc;
 /// Common terms such as stop words often add little to a score on their own,
 /// so restricting their evaluation can speed up queries with both kinds of terms.
 ///
-/// Terms are classified using actual document frequencies, so the same query
-/// can adapt to different indexes without a predefined stop-word list. When
-/// only high-frequency terms remain and their minimum number of matching
+/// Using actual document frequencies avoids filtering out stop words at index
+/// or query time. The query can adapt to different domains without a separate
+/// stop-word list for each one.
+///
+/// When only high-frequency terms remain and their minimum number of matching
 /// clauses is zero, those terms are rewritten as a conjunction.
 #[derive(Clone)]
 pub struct CommonTermsQuery {
   id: Identity,
-  // TODO Consider supporting combinations such as disjunction-max, as proposed
-  // in the Java implementation.
+  // TODO: Consider making the rewrite strategy configurable so it can also
+  // produce a disjunction-max query.
   terms: Arc<Vec<Term>>,
   max_term_frequency: f32,
   low_freq_occur: Occur,
@@ -112,7 +114,7 @@ impl CommonTermsQuery {
     Arc::make_mut(&mut self.terms).push(term);
   }
 
-  // The test-only callback models Java's testExtend override at term construction.
+  // The test-only callback customizes each term query during the rewrite.
   pub(crate) fn rewrite_query<IRC, SIM>(
     &self,
     searcher: &IndexSearcher<IRC, SIM>,
@@ -225,7 +227,7 @@ impl CommonTermsQuery {
     if min_nr_should_match >= 1.0 || min_nr_should_match == 0.0 {
       return min_nr_should_match as i32;
     }
-    // Multiply in f32, then round toward positive infinity on ties as Java does.
+    // Multiply in f32, then round toward positive infinity on ties.
     (f64::from(min_nr_should_match * num_optional as f32) + 0.5).floor() as i32
   }
 
@@ -365,9 +367,10 @@ impl CommonTermsQuery {
   /// Sets how many high-frequency clauses must match when their occurrence is
   /// [`Occur::Should`]. A value in `[0, 1)` is multiplied by the number of
   /// optional clauses and rounded to the nearest integer, with ties rounded up.
-  /// A value of at least one is truncated to an absolute count. When this
-  /// calculation yields zero and only high-frequency terms remain, those
-  /// terms are required as a conjunction.
+  /// A value of at least one is truncated to an absolute count. Zero uses the
+  /// Boolean query's default, which requires one optional match when there are
+  /// no required clauses. If only high-frequency terms remain and the minimum
+  /// is zero, those terms are required as a conjunction.
   pub fn set_high_freq_minimum_number_should_match(&mut self, min: f32) {
     self.high_freq_min_nr_should_match = min;
   }
@@ -473,8 +476,7 @@ impl CommonTermsQuery {
       && self.terms == other.terms
   }
 
-  // Java compares these two fields numerically. Preserve equal signed zeros in
-  // hashing and canonicalize NaN for Rust's reflexive Eq contract.
+  // Hash both signed zeros identically and canonicalize NaN for reflexive Eq.
   fn minimum_match_bits(value: f32) -> i32 {
     if value == 0.0 {
       0
@@ -484,8 +486,8 @@ impl CommonTermsQuery {
   }
 
   /// Builds a term query with reader-specific states, or with `None` when no
-  /// states have been collected. The test-only rewrite callback exercises the
-  /// customization that Java exposes through overriding `newTermQuery`.
+  /// states have been collected. A test-only rewrite callback can then
+  /// customize the resulting term query.
   fn new_term_query(term: Term, term_states: Option<Arc<TermStates>>) -> TermQuery {
     TermQuery::with_term_state(term, term_states)
   }

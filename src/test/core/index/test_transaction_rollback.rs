@@ -46,6 +46,7 @@ struct TestTransactionRollback;
 
 const FIELD_RECORD_ID: &str = "record_id";
 
+// Restore the commit ending at the selected record ID.
 fn roll_back_last<R>(random: &mut R, dir: Arc<DirEnum>, id: i32) -> Result<()>
 where
   R: Rng + ?Sized,
@@ -98,6 +99,7 @@ fn test_repeated_roll_backs() -> Result<()> {
 
 fn check_expecteds(dir: Arc<DirEnum>, expecteds: &mut FixedBitSet) -> Result<()> {
   let reader = directory_reader::open(dir)?;
+  // Scan the live documents to verify the rollback point directly.
   let live_docs = get_live_docs(&reader)?;
   let mut stored_fields = reader.stored_fields()?;
   for i in 0..reader.max_doc()? {
@@ -128,6 +130,7 @@ where
   config.set_index_deletion_policy(KeepAllTransactionDeletionPolicy);
   let writer = IndexWriter::new(dir.clone(), config)?;
 
+  // Index records 1 through 100 and commit after each batch of ten.
   for current_record_id in 1..=100 {
     let mut doc = Document::new();
     doc.add(new_text_field(
@@ -157,6 +160,7 @@ fn test_rollback_deletion_policy() -> Result<()> {
   let mut random = random();
   let dir = set_up(&mut random)?;
 
+  // Deleting a commit without explicitly selecting a previous one should not roll back the index.
   for _ in 0..2 {
     let mock = MockAnalyzer::new(&mut random);
     let mut config = new_index_writer_config_with_analyzer(&mut random, mock)?;

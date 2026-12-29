@@ -116,6 +116,8 @@ impl Codec for TestLucene90PointsFormatCodec {
   }
 
   fn get_name(&self) -> &str {
+    // Expose the delegate’s codec name so the index can be reopened with the standard
+    // reader.
     self.delegate.get_name()
   }
 }
@@ -137,6 +139,7 @@ impl PointsFormat for TestLucene90PointsFormatPointsFormat {
   where
     D1: Directory,
   {
+    // Only the writer needs the randomized leaf size and in-memory sort budget.
     Lucene90PointsWriter::new(
       state,
       self.max_points_in_leaf_node,

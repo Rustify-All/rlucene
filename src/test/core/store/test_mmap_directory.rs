@@ -41,6 +41,9 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::io_utils::IOUtils;
 use crate::test_framework::core::store::base_directory_test_case::BaseDirectoryTestCase;
 
+/// Tests `MMapDirectory` with and without preloading.
+/// See [SOLR-12028](https://issues.apache.org/jira/browse/SOLR-12028) for intermittent
+/// failures to delete mapped files on Windows.
 #[allow(dead_code)] // for quick search
 struct TestMMapDirectory {
   preload_random: Arc<Mutex<StdRng>>,
@@ -104,11 +107,14 @@ impl TestMMapDirectory {
               let accum_len = accum.len();
               DataInput::read_bytes(&mut clone, &mut accum, 0, accum_len)
             })();
+            // The clone owns a reference to the mapping, so closing the original must not interrupt
+            // these reads.
             read_result?;
           }
           Ok(())
         });
         shotgun.wait();
+        // Close the original while the worker reads. The clone keeps the mapping alive.
         input.close()?;
         t1.join().unwrap()?;
       }
@@ -118,6 +124,7 @@ impl TestMMapDirectory {
     IOUtils::use_or_suppress_result(result, dir.close())
   }
 
+  /// Exercises the basic read path with `ReadAdvice::Normal`.
   fn test_with_normal<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,

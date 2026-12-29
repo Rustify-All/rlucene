@@ -44,7 +44,7 @@ use std::fmt::{self, Write};
 /// Finding all documents within an N-dimensional shape or range at search time is efficient.
 /// Multiple values for the same field in one document is allowed.
 ///
-/// This field defines static factory methods for creating common queries:
+/// Use the following associated functions to build queries.
 ///
 /// * [`new_exact_query`](Self::new_exact_query) for matching an exact 1D point.
 /// * [`new_set_query`](Self::new_set_query) for matching a set of 1D values.
@@ -302,6 +302,7 @@ impl BinaryPoint {
     let field = field.into();
     let values = values.as_ref();
 
+    // All points in this one-dimensional set must have the same byte width.
     let mut bytes_per_dim = None;
     for value in values {
       let value = value.as_ref();
@@ -318,10 +319,12 @@ impl BinaryPoint {
       }
     }
 
+    // With no points we cannot infer a width, and the set cannot match any document.
     let Some(bytes_per_dim) = bytes_per_dim else {
       return Ok(MatchNoDocsQuery::with_reason("empty BinaryPoint.newSetQuery").into());
     };
 
+    // Sort a separate list of references so the caller's values stay in their original order.
     let mut sorted_values = smallvec::SmallVec::<&[u8], 4>::with_capacity(values.len());
     sorted_values.extend(values.iter().map(|value| value.as_ref()));
     sorted_values.sort_unstable();

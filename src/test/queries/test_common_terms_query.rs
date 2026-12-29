@@ -232,7 +232,7 @@ fn random_occur<R: Rng + ?Sized>(random: &mut R) -> Occur {
   }
 }
 
-// Java rejects a null term. Rust's Term parameter is non-nullable.
+// add takes a Term directly, so a missing term cannot be passed to it.
 #[test]
 fn test_null_term() {}
 
@@ -488,7 +488,7 @@ fn test_extend() -> Result<()> {
   }
 
   {
-    // The extended query boosts the term query for field:universe by 100x.
+    // The term query for field:universe gets a 100x boost.
     let mut query = CommonTermsQuery::new(
       Occur::Should,
       Occur::Should,
@@ -684,7 +684,7 @@ pub fn create_random_index<R: Rng + ?Sized>(
   Ok(())
 }
 
-// Replaces Java's test-only newTermQuery override after the term states are attached.
+// Customize the term query after its reader-specific states are attached.
 fn boost_universe(query: TermQuery) -> Result<Query> {
   if query.get_term().text()? == "universe" {
     return Ok(BoostQuery::new(query, 100.0)?.into());
@@ -692,7 +692,7 @@ fn boost_universe(query: TermQuery) -> Result<Query> {
   Ok(query.into())
 }
 
-// Arrange the Rust-owned resources in the same closure order as Java's IOUtils.close.
+// Close the reader and writer before releasing the directory and analyzer.
 fn close_index<R: Rng + ?Sized>(
   reader: DefaultCRReaderShared,
   writer: RandomIndexWriter<DirEnum>,

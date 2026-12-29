@@ -48,6 +48,7 @@ where
   match random.random_range(0..3) {
     0 => max_length += TestUtil::next_usize(random, 1, 5),
     1 => max_length = i32::MAX as usize,
+    // Keep the exact maximum length measured from the input.
     _ => {},
   }
 

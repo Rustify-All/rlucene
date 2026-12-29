@@ -274,6 +274,7 @@ pub trait CodecReader: LeafReader {
     let fi = field_infos.field_info_by_name(field)?;
     let fi = match fi {
       Some(f) if f.has_norms() => f,
+      // The field is absent or has no norms.
       _ => return Ok(None),
     };
     let reader = self
@@ -292,6 +293,7 @@ pub trait CodecReader: LeafReader {
     let fi = field_infos.field_info_by_name(field)?;
     match fi {
       Some(f) if f.get_point_dimension_count() > 0 => f,
+      // The field is absent or has no indexed points.
       _ => return Ok(None),
     };
     let reader = self
@@ -313,6 +315,7 @@ pub trait CodecReader: LeafReader {
       Some(f)
         if f.get_vector_dimension() > 0
           && *f.get_vector_encoding() == VectorEncoding::FLOAT32(4) => {},
+      // The field is absent or has no float vectors.
       _ => return Ok(None),
     };
 
@@ -334,6 +337,7 @@ pub trait CodecReader: LeafReader {
       Some(f)
         if f.get_vector_dimension() > 0 && *f.get_vector_encoding() == VectorEncoding::BYTE(1) => {
       },
+      // The field is absent or has no byte vectors.
       _ => return Ok(None),
     };
 
@@ -365,6 +369,7 @@ pub trait CodecReader: LeafReader {
       Some(f)
         if f.get_vector_dimension() > 0
           && *f.get_vector_encoding() == VectorEncoding::FLOAT32(4) => {},
+      // Skip the search when the field has no float vectors.
       _ => return Ok(()),
     };
 
@@ -395,6 +400,7 @@ pub trait CodecReader: LeafReader {
       Some(f)
         if f.get_vector_dimension() > 0 && *f.get_vector_encoding() == VectorEncoding::BYTE(1) => {
       },
+      // Skip the search when the field has no byte vectors.
       _ => return Ok(()),
     };
 

@@ -68,8 +68,10 @@ fn test_term_enum() -> Result<()> {
   let mock = MockAnalyzer::new(&mut random);
   let iwc = new_index_writer_config_with_analyzer(&mut random, mock)?;
   let writer = IndexWriter::new(dir.clone(), iwc)?;
+  // Merge before repeating the checks.
   writer.force_merge(1)?;
   writer.close()?;
+  // Verify document frequencies in the single-segment index.
   verify_doc_freq(dir.clone())?;
   Ok(())
 }
@@ -100,6 +102,7 @@ fn test_prev_term_at_end() -> Result<()> {
   let ord_b = match terms_enum.ord() {
     Ok(ord) => ord,
     Err(_) => {
+      // Ordinal access is optional for a codec.
       reader.close()?;
       return Ok(());
     },
@@ -118,8 +121,10 @@ fn verify_doc_freq(dir: Arc<DirEnum>) -> Result<()> {
   let reader = directory_reader::open(dir)?;
 
   let terms = get_terms(&reader, "content")?.expect("terms should exist");
+  // Enumerate from the start of the dictionary.
   let mut term_enum = terms.iterator()?;
 
+  // The first two terms should be aaa and bbb, in that order.
   assert!(term_enum.next()?.is_some());
   let term = term_enum.term()?;
   assert_eq!(term.utf8_to_string()?, "aaa");
@@ -130,11 +135,13 @@ fn verify_doc_freq(dir: Arc<DirEnum>) -> Result<()> {
   assert_eq!(term.utf8_to_string()?, "bbb");
   assert_eq!(term_enum.doc_freq()?, 100);
 
+  // Seek back to aaa inclusively.
   term_enum.seek_ceil(&BytesRef::<Vec<u8>>::from_string("aaa"))?;
   let term = term_enum.term()?;
   assert_eq!(term.utf8_to_string()?, "aaa");
   assert_eq!(term_enum.doc_freq()?, 200);
 
+  // After finding aaa, the next term should again be bbb.
   assert!(term_enum.next()?.is_some());
   let term = term_enum.term()?;
   assert_eq!(term.utf8_to_string()?, "bbb");

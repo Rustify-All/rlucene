@@ -50,6 +50,8 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 
 /// A segment of a meridian bounded by two parallels.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct GeoDegenerateVerticalLine {
   base: BasePlanetObject,
@@ -75,6 +77,7 @@ pub struct GeoDegenerateVerticalLine {
 
 impl GeoDegenerateVerticalLine {
   /// Builds the segment at `longitude` between `top_lat` and `bottom_lat` in radians.
+  /// Latitudes must lie in `[-π/2, π/2]` and longitudes in `[-π, π]`.
   ///
   /// # Errors
   ///
@@ -312,12 +315,16 @@ impl Bounded for GeoDegenerateVerticalLine {
 impl GeoArea for GeoDegenerateVerticalLine {
   /// Checks for a crossing before testing whether `path` contains a representative point.
   fn get_relationship<S: GeoShape>(&self, path: &S) -> Result<i32> {
+    // eprintln!("Relationship of {self} to {path:p}");
     if self.intersects_shape(path)? {
+      // eprintln!("overlaps");
       return Ok(OVERLAPS);
     }
     if path.is_within_vector(&self.center_point)? {
+      // eprintln!("contains");
       return Ok(CONTAINS);
     }
+    // eprintln!("disjoint");
     Ok(DISJOINT)
   }
 }

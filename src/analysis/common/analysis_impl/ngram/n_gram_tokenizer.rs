@@ -27,21 +27,34 @@ pub const DEFAULT_MAX_NGRAM_SIZE: i32 = 2;
 
 /// Tokenizes the input into n-grams of the given sizes.
 ///
-/// Unlike `NGramTokenFilter`, each offset range identifies the term text in
-/// the original input.
-/// With sizes 2 to 3, `abcde` emits `ab`, `abc`, `bc`, `bcd`, `cd`, `cde`,
-/// and `de`, at offsets `0..2`, `0..3`, `1..3`, `1..4`, `2..4`, `2..5`,
-/// and `3..5`. Every position increment and position length is 1.
+/// Unlike Lucene's `NGramTokenFilter`, this tokenizer sets the start and end offsets
+/// so that the corresponding slice of the original input matches the term text.
 ///
-/// The tokenizer streams inputs longer than 1024 characters, counts grams
-/// in Unicode code points and reports offsets in UTF-16 units.
-/// Override [`NGramTokenizerBase::is_token_char`] to pre-tokenize the input.
-/// Tokens are ordered by increasing start offset. Trailing whitespace is included.
+/// For example, with `min_gram = 2` and `max_gram = 3`, the input `abcde` yields
+/// the following tokens in order.
+///
+/// | Term | `ab` | `abc` | `bc` | `bcd` | `cd` | `cde` | `de` |
+/// | --- | --- | --- | --- | --- | --- | --- | --- |
+/// | Position increment | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+/// | Position length | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+/// | Offsets | `0..2` | `0..3` | `1..3` | `1..4` | `2..4` | `2..5` | `3..5` |
+///
+/// # Changes in Lucene 4.4
+///
+/// * Streaming allows inputs longer than the previous limit of 1024 characters.
+/// * Gram sizes count Unicode code points, so a gram never splits a UTF-16
+///   surrogate pair. Offsets still count UTF-16 code units.
+/// * [`NGramTokenizerBase::is_token_char`] allows pre-tokenization before computing n-grams.
+///
+/// The tokenizer also preserves trailing whitespace and emits tokens in order of
+/// increasing start offset. The previous ordering by increasing length prevented
+/// streaming large inputs.
+// Only is_token_char is customizable. The tokenizer fixes the rest of the algorithm.
 pub struct NGramTokenizer<S = NGramTokenizerDefaults> {
   base: TokenizerBase,
   char_buffer: CharacterBuffer,
   buffer: Vec<char>, // Sliding window of code points from char_buffer.
-  buffer_start: i32, // Start of the remaining slice.
+  buffer_start: i32, // buffer_start..buffer_end is the remaining slice.
   buffer_end: i32,
   offset: i32,
   gram_size: i32,
@@ -66,7 +79,8 @@ impl<S: NGramTokenizerBase> NGramTokenizer<S> {
 }
 
 impl NGramTokenizer {
-  /// Creates a tokenizer with the given minimum and maximum n-gram sizes.
+  /// Creates a tokenizer that generates n-grams from `min_gram` (the smallest size)
+  /// through `max_gram` (the largest size), inclusive.
   pub fn with_grams(min_gram: i32, max_gram: i32) -> Result<Self> {
     Self::with_edges_only(min_gram, max_gram, false, NGramTokenizerDefaults)
   }
@@ -85,7 +99,8 @@ impl<S: NGramTokenizerBase> NGramTokenizer<S> {
 }
 
 impl NGramTokenizer {
-  /// Creates a tokenizer with caller-supplied attributes.
+  /// Creates a tokenizer using `att` as its [`Attributes`]. It generates n-grams
+  /// from `min_gram` (the smallest size) through `max_gram` (the largest size), inclusive.
   pub fn with_att(att: Attributes, min_gram: i32, max_gram: i32) -> Result<Self> {
     Self::with_att_and_edges_only(att, min_gram, max_gram, false, NGramTokenizerDefaults)
   }
@@ -152,7 +167,8 @@ impl<S: NGramTokenizerBase> TokenStream for NGramTokenizer<S> {
   fn increment_token(&mut self) -> Result<bool> {
     self.base.get_attribute_source_mut().clear_attributes()?;
 
-    // Every iteration either advances the buffer (consume) or increases gram_size.
+    // The loop terminates because every iteration either advances the buffer
+    // with consume() or increases gram_size.
     loop {
       // Compact.
       if self.buffer_start >= self.buffer_end - self.max_gram - 1 && !self.exhausted {

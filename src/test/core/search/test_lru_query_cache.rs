@@ -397,6 +397,7 @@ fn test_lru_eviction() -> Result<()> {
   assert_eq!(Vec::<Query>::new(), cached_queries(&query_cache));
 
   searcher.set_query_caching_policy(always_cache());
+  // Each search here completes the cache load before the test inspects the LRU order.
   searcher.search(ConstantScoreQuery::new(red.clone()), 1)?;
   {
     let expected = [&red];
@@ -509,11 +510,13 @@ fn test_clear_filter() -> Result<()> {
   w.close(&mut random)
 }
 
-// This test makes sure that by making the same assumptions as LRUQueryCache, RAMUsageTester
-// computes the same memory usage.
+// The intended check compares cache accounting with an independent traversal
+// that counts the same retained data. The Rust traversal is still missing.
 #[test]
 #[ignore = "Java @AwaitsFix LUCENE-7595"]
 fn test_ram_bytes_used_agrees_with_ram_usage_tester() -> Result<()> {
+  // For the comparison, keep segments open with serial merges. Traverse the cache but count only
+  // filters and document sets, excluding readers, core keys and intermediate containers.
   // TODO: Restore this known-failure test after a Rust equivalent of RamUsageTester is available.
   Ok(())
 }
@@ -525,6 +528,8 @@ fn test_ram_bytes_used_agrees_with_ram_usage_tester() -> Result<()> {
 #[test]
 #[ignore = "Java @AwaitsFix LUCENE-7595"]
 fn test_ram_bytes_used_constant_entry_overhead() -> Result<()> {
+  // Exclude reader core keys from the traversal and check that the estimate differs by less than
+  // 30 percent.
   // TODO: Restore this known-failure test after a Rust equivalent of RamUsageTester is available.
   Ok(())
 }
@@ -1143,6 +1148,8 @@ fn test_random() -> Result<()> {
 #[test]
 #[ignore = "Java-only: Rust Query cache keys cannot expose mutable Hash/Eq state (Java test is @AwaitsFix)"]
 fn test_detect_mutated_queries() -> Result<()> {
+  // The mutation scenario needs a key shared across clones whose hash can change before a second
+  // query forces eviction from a one-entry cache.
   test_not_required_in_rust_lucene!();
 }
 
@@ -1953,6 +1960,7 @@ fn test_doc_values_updates_dont_break_cache() -> Result<()> {
 
   {
     let reader = directory_reader::open_from_writer(&writer)?;
+    // Search one thread at a time so lock contention cannot make the cache skip an insertion.
     let mut searcher = new_searcher_with_reader(reader)?.with_hook(IndexSearcherHook::Asserting(
       Box::new(AssertingIndexSearcher::new(random.random())),
     ));
@@ -1972,6 +1980,7 @@ fn test_doc_values_updates_dont_break_cache() -> Result<()> {
 
   {
     let reader = directory_reader::open_from_writer(&writer)?;
+    // Keep the reopened reader on the same single-threaded search path.
     let mut searcher = new_searcher_with_reader(reader)?.with_hook(IndexSearcherHook::Asserting(
       Box::new(AssertingIndexSearcher::new(random.random())),
     ));
@@ -1984,6 +1993,7 @@ fn test_doc_values_updates_dont_break_cache() -> Result<()> {
 
   {
     let reader = directory_reader::open_from_writer(&writer)?;
+    // Avoid concurrent cache access while checking hits after the update.
     let mut searcher = new_searcher_with_reader(reader)?.with_hook(IndexSearcherHook::Asserting(
       Box::new(AssertingIndexSearcher::new(random.random())),
     ));
@@ -1997,6 +2007,7 @@ fn test_doc_values_updates_dont_break_cache() -> Result<()> {
   writer.update_numeric_doc_value(Term::from_text("text", "text"), "field", 2)?;
   {
     let reader = directory_reader::open_from_writer(&writer)?;
+    // Use the same single-threaded setup for the final cache checks.
     let mut searcher = new_searcher_with_reader(reader)?.with_hook(IndexSearcherHook::Asserting(
       Box::new(AssertingIndexSearcher::new(random.random())),
     ));
@@ -2088,8 +2099,7 @@ fn test_bulk_scorer_locking() -> Result<()> {
   let mut iwc = new_index_writer_config(&mut random)?;
   iwc
     .set_merge_policy(crate::core::index::no_merge_policy::NoMergePolicy::default())
-    // the test framework sometimes sets crazy low values, prevent this since we are
-    // indexing many docs
+    // Avoid small randomized document-count flush limits while indexing many documents.
     .set_max_buffered_docs(-1);
   let w = IndexWriter::new(dir.clone(), iwc)?;
 
@@ -2277,6 +2287,7 @@ fn test_skip_caching_for_term_query() -> Result<()> {
   let mut searcher = new_searcher_with_reader(reader)?;
   struct NonTermPolicy;
   impl QueryCachingPolicy for NonTermPolicy {
+    // This policy depends only on the query kind, so it needs no usage history.
     fn on_use(&self, _query: &Query) {}
 
     fn should_cache(&self, query: &Query) -> Result<bool> {

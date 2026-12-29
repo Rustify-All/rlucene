@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Support for testing automata. `AutomatonTestUtil` generates random automata
+//! and supplies simplified implementations for comparison in tests.
+
 pub mod automaton_test_util;
 pub mod minimization_operation;
 pub(crate) mod test_operations;

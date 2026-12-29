@@ -156,6 +156,7 @@ fn test_seek_and_skip() -> Result<()> {
     for action in &reply {
       action.verify(&mut data_input)?;
     }
+    // Seek to random positions and check both the position and the next byte.
     for _i in 0..1000 {
       let offs = random.random_range(0..=array.len() - 1);
       data_input.seek(offs)?;
@@ -172,6 +173,7 @@ fn test_seek_and_skip() -> Result<()> {
       let step = skip_to - curr;
       data_input.skip_bytes(step as i64)?;
       assert_eq!(array[skip_to], DataInput::read_byte(&mut data_input)?);
+      // Include the byte consumed by the verification read.
       curr = skip_to + 1;
     }
 
@@ -217,6 +219,7 @@ fn test_eof_on_array_read_past_buffer_size() -> Result<()> {
   Ok(())
 }
 
+// Regression test for https://issues.apache.org/jira/browse/LUCENE-8625.
 #[test]
 fn test_slicing_large_buffers() -> Result<()> {
   // Simulate a "large" (> 4GB) input by duplicating

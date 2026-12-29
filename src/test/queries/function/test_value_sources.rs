@@ -137,7 +137,8 @@ static BOGUS_INT_VS: LazyLock<IntFieldSource> =
 static BOGUS_LONG_VS: LazyLock<LongFieldSource> =
   LazyLock::new(|| LongFieldSource::new("bogus_field"));
 const DOCUMENTS: [[&str; 13]; 2] = [
-  // id, double, float, int, long, string, text, double MV (x3), int MV (x3)
+  // id, double, float, int, long, string, text, three values for floatMv and doubleMv,
+  // then three values for intMv and longMv.
   [
     "0",
     "3.63",
@@ -597,6 +598,12 @@ fn test_product() -> Result<()> {
 #[ignore = "requires QueryValueSource"]
 fn test_query_wraped_func_wraped_query() {}
 
+// Intended coverage for the ignored test below. The value should exist only
+// for documents matching the term query. A TF source supplies the expected result
+// by testing whether TF is positive. When all documents match, exists is
+// true for every document. When none match, it is false for every document.
+// For a nonmatch object_val returns the default (5.0), while a match returns
+// the query score even when a default (2.0) is configured.
 #[test]
 #[ignore = "requires QueryValueSource with two-phase scoring"]
 fn test_query() {}
@@ -724,7 +731,7 @@ fn test_multi_bool_function() -> Result<()> {
 
 #[test]
 fn test_tf() -> Result<()> {
-  // No norm field (so agnostic to indexed similarity).
+  // TF uses the posting frequency and ClassicSimilarity without consulting indexed norms.
   let searcher = new_searcher_with_reader_and_similarity(
     SEARCHER.get_index_reader().clone(),
     search_similarity(classic_similarity::new()),
@@ -779,7 +786,8 @@ fn test_multi_function_helper_equivilence() -> Result<()> {
   assert!(!any_exists_two(1, &mut none, &mut other_none)?);
   assert!(!any_exists(1, &mut [none, none])?);
 
-  // Verify all permutations. A redundant third argument must not change the result.
+  // Verify all permutations. A redundant third argument must not change the
+  // result, even if the slice implementation later special-cases length two.
   for mut first in [all, none] {
     for mut second in [all, none] {
       assert_eq!(
@@ -1070,7 +1078,7 @@ fn test_wrapping_as_double_values() -> Result<()> {
   Ok(())
 }
 
-// A ValueSource that yields the score.
+// A ValueSource that yields the score. Identity equality is sufficient for this test.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ScoreValueSource(Identity);
 
@@ -1092,6 +1100,7 @@ impl ValueSource for ScoreValueSource {
 
 impl Hash for ScoreValueSource {
   fn hash<H: Hasher>(&self, state: &mut H) {
+    // A constant hash is sufficient for this test.
     0.hash(state);
   }
 }
@@ -1274,7 +1283,8 @@ fn assert_hits<SIM: Similarity>(
   Ok(())
 }
 
-/// Test value source with a constant result for exists(doc).
+/// Test value source with a constant result for `exists(doc)`.
+/// See [`ALL_EXIST_VS`] and [`NONE_EXIST_VS`].
 #[derive(Clone, Eq, PartialEq, Hash)]
 struct ExistsValueSource(bool);
 impl Display for ExistsValueSource {
@@ -1344,5 +1354,7 @@ impl FunctionValues for ExistsValues {
     ))
   }
 }
+/// An [`ExistsValueSource`] that reports a value for every document.
 const ALL_EXIST_VS: ExistsValueSource = ExistsValueSource(true);
+/// An [`ExistsValueSource`] that reports no value for any document.
 const NONE_EXIST_VS: ExistsValueSource = ExistsValueSource(false);

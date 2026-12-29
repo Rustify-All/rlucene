@@ -40,16 +40,16 @@ use std::sync::atomic::Ordering;
 
 /// Holds all configuration that is used to create an [`IndexWriter`](crate::core::index::index_writer::IndexWriter).
 ///
-/// Once an [`IndexWriter`](crate::core::index::index_writer::IndexWriter) has been created with this object, changes to this
-/// object will not affect that writer instance. For live changes, use the
-/// [`LiveIndexWriterConfig`] returned from the writer configuration API.
+/// [`IndexWriter::new`](crate::core::index::index_writer::IndexWriter::new)
+/// takes ownership of the configuration. To adjust settings that can change
+/// while writing, use the [`LiveIndexWriterConfig`] borrowed from
+/// [`IndexWriter::get_config`](crate::core::index::index_writer::IndexWriter::get_config).
 ///
 /// Norm computation is selected per write operation with methods such as
 /// [`IndexWriter::add_document_with_similarity`](crate::core::index::index_writer::IndexWriter::add_document_with_similarity).
 /// The default write methods use the shared BM25 similarity.
 ///
-/// All setter methods return [`IndexWriterConfig`] to allow settings to be
-/// chained conveniently.
+/// Setters return `&mut Self` or `Result<&mut Self>` so calls can be chained.
 pub struct IndexWriterConfig<D>
 where
   D: Directory,

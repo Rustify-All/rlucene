@@ -43,6 +43,9 @@ use std::sync::Arc;
 #[allow(dead_code)] // for quick search
 pub struct TestBaseRangeFilter;
 
+/// Collation can order hyphens differently from Unicode code-point order.
+/// The index for collated ranges excludes negative random integers. The
+/// other index permits them.
 struct TestIndex {
   max_r: i32,
   min_r: i32,
@@ -68,6 +71,7 @@ impl TestIndex {
     })
   }
 }
+/// Pads any `i32` to a fixed-width sortable string.
 pub fn pad(n: i32) -> String {
   let mut b = String::with_capacity(40);
   let mut p = "0";
@@ -118,6 +122,8 @@ fn build<R>(
 where
   R: Rng + ?Sized,
 {
+  // Build a fresh index until the minimum and maximum each occur in exactly one document, as
+  // required by the range tests.
   loop {
     let analyzer = MockAnalyzer::new(random);
     let mut config = new_index_writer_config_with_analyzer(random, analyzer)?;

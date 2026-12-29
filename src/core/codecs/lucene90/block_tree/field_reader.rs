@@ -118,6 +118,7 @@ where
         ));
       },
     };
+    // Read FST bytes directly from the index input at the stored field offset.
     let store = OffHeapFSTStore::new(
       index_in,
       tmp_data.index_start_fp as usize,
@@ -132,7 +133,7 @@ where
       },
     };
     reader.index = Some(Arc::new(index));
-    // ownership to ByteArrayDataInput
+    // Borrow the root code while decoding the block pointer.
     let mut input = ByteArrayDataInput::with_range(
       tmp_data.root_code.bytes.as_slice(),
       tmp_data.root_code.offset,
@@ -140,9 +141,9 @@ where
     );
     reader.root_block_fp =
       ((reader.read_vlong_output(&mut input)? as u64) >> OUTPUT_FLAG_HAS_TERMS).try_convert()?;
-    // ownership from ByteArrayDataInput
+    // The borrow is over, so the buffer can move into the reader.
     let root_code = tmp_data.root_code;
-    // Get empty output and adjust root_code
+    // Share the FST’s empty output when it already contains the root code.
     let empty_output = reader
       .index
       .as_ref()
@@ -156,6 +157,8 @@ where
         drop(root_code);
         empty_output.clone()
       },
+      // Retain the supplied root code if the FST has no identical empty output.
+      // TODO: Check whether a valid terms index can ever need this fallback.
       _ => BytesRef {
         bytes: Arc::new(root_code.bytes),
         offset: root_code.offset,
@@ -182,6 +185,7 @@ where
     }
   }
 
+  /// Collects per-field block tree statistics for diagnostics and index checking.
   pub(crate) fn get_stats_object(self: &Arc<Self>) -> Result<Stats> {
     SegmentTermsEnum::new(self.try_clone()?)?.compute_block_stats()
   }
@@ -205,6 +209,8 @@ where
     compiled: &CompiledAutomaton,
     start_term: Option<&BytesRef<Vec<u8>>>,
   ) -> Result<Self::IntersectIter> {
+    // Special cases such as an exact term are handled by the compiled
+    // automaton before reaching the dictionary intersection.
     if compiled.type_ != AutomatonType::Normal {
       return Err(LuceneError::illegal_argument(
         "please use CompiledAutomaton.getTermsEnum instead",
@@ -234,6 +240,7 @@ where
     Ok(self.doc_count)
   }
 
+  /// Formats per-field block tree statistics for diagnostics and index checking.
   fn get_stats(&self) -> Result<String> {
     Ok(self.get_stats_object()?.to_string())
   }
@@ -269,10 +276,12 @@ where
     self.field_info.has_payloads()
   }
 
+  /// Borrows the minimum term stored for the field.
   fn get_min(&self) -> Result<Option<Cow<'_, BytesRef<Vec<u8>>>>> {
     Ok(Some(Cow::Borrowed(self.min_term.as_ref())))
   }
 
+  /// Borrows the maximum term stored for the field.
   fn get_max(&self) -> Result<Option<Cow<'_, BytesRef<Vec<u8>>>>> {
     Ok(Some(Cow::Borrowed(self.max_term.as_ref())))
   }

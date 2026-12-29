@@ -107,6 +107,7 @@ where
     .next()
     .ok_or_else(|| LuceneError::illegal_argument("At least 1 collector must not be None"))?;
   let Some(second) = collectors.next() else {
+    // Avoid a wrapper when there is only one collector.
     return Ok(OneOrMultiCollector::One(first));
   };
   let collectors = [first, second].into_iter().chain(collectors);
@@ -154,6 +155,8 @@ where
           }
           leaf_collectors.push(leaf_collector);
         },
+        // A terminated collector has no work on this leaf. The remaining collectors can still
+        // run.
         Err(error) if matches!(error.kind(), LuceneErrorKind::CollectionTerminated(_)) => continue,
         Err(e) => return Err(e),
       }
@@ -166,6 +169,8 @@ where
     {
       Ok(LeafCollectorEnum3::A(leaf_collectors.remove(0)))
     } else {
+      // Even a single active collector needs a wrapper if its score threshold would skip hits
+      // requested by the overall score mode.
       let leaf_collector =
         MultiLeafCollector::new(leaf_collectors, global_score_mode == ScoreMode::TopScores);
       if self.cache_scores {
@@ -186,6 +191,8 @@ where
         None => score_mode = Some(collector_score_mode),
         Some(current) if current == collector_score_mode => {},
         Some(current) => {
+          // If score modes disagree, visit every matching document and compute scores if any
+          // collector needs them.
           score_mode = Some(
             if current.needs_scores() || collector_score_mode.needs_scores() {
               ScoreMode::Complete
@@ -415,6 +422,7 @@ where
         }
       }
     } else {
+      // Suppress minimum-score updates so one collector cannot hide hits from another.
       let mut scorer = FilterScorable::new(scorer);
       for collector in self.collectors.iter_mut().flatten() {
         collector.set_scorer(&mut scorer)?;
@@ -423,7 +431,7 @@ where
     Ok(())
   }
 
-  // NOTE: not propagating collect(DocIdStream) since DocIdStreams may only be consumed once.
+  // Forward individual document IDs because a DocIdStream can only be consumed once.
   fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, scorer: &mut SC) -> Result<()> {
     if let Some(min_scores) = self.min_scores.as_mut() {
       let collectors = &mut self.collectors;

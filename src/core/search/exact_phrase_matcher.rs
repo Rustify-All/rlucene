@@ -140,6 +140,8 @@ where
     }
     let wrapped_impacts_enum = ConjunctionDISI::create_conjunction(impacts_enum)?;
     let impacts_source = merge_impacts(wrapped_impacts_enum)?;
+    // TODO: Avoid wrapping the conjunction in an impacts iterator when the phrase cannot receive
+    // a competitive score threshold.
     let impacts_approximation =
       SourceImpactsDISI::from_source(MaxScoreCache::new(impacts_source, scorer));
     Ok(Self {
@@ -243,7 +245,7 @@ where
       let phrase_pos = self.postings[0].pos - self.postings[0].offset;
       for j in 1..self.postings.len() {
         let expected_pos = phrase_pos + self.postings[j].offset;
-        // advance up to the same position as the lead
+        // Align this posting with the lead's phrase position, accounting for its offset.
         if !self.advance_position(j, expected_pos)? {
           break 'advance_head;
         }
@@ -421,6 +423,8 @@ impl<I> ImpactsImpl<I> {
     }
   }
 }
+/// Returns the lowest impact level valid through `doc_id_up_to`, or `None`
+/// if no level covers that document.
 fn get_level<I>(impacts: &I, doc_id_up_to: i32) -> Option<usize>
 where
   I: Impacts,

@@ -22,11 +22,11 @@ use crate::test::spatial3d::random_geo_3d_shape_generator::{
 };
 use crate::test_framework::core::util::lucene_test_case::random;
 
-/// Tests the binary representation of spatial objects.
+/// Tests the binary representation of spatial values.
 #[allow(dead_code)] // for quick search
 struct TestRandomBinaryCodec;
 
-/// Write a point with its class identifier, then recover it using the same planet model.
+/// Write a point with its type tag, then recover it using the same planet model.
 #[test]
 fn test_random_point_codec() -> Result<()> {
   let mut random = random();
@@ -46,10 +46,12 @@ fn test_random_point_codec() -> Result<()> {
   Ok(())
 }
 
-/// Round-trip a shape with its planet model. Pending randomShapeType and randomGeoShape.
+/// Round-trip a shape with its planet model.
+/// Requires random shape selection and generation.
 #[test]
 fn test_random_planet_object_codec() {}
 
-/// Round-trip a shape using the supplied planet model. Pending randomShapeType and randomGeoShape.
+/// Round-trip a shape using the supplied planet model.
+/// Requires random shape selection and generation.
 #[test]
 fn test_random_shape_codec() {}

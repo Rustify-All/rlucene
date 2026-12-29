@@ -14,5 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+/// Marker for an experimental merge policy wrapper.
 #[allow(dead_code)]
 pub struct FilterMergePolicy;

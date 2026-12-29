@@ -41,6 +41,7 @@ where
   /// `advance` positions to the biggest term before target.
   pub fn new(fst: FST<O, F>) -> Result<Self> {
     let mut result_input = BytesRef::with_capacity(10)?;
+    // The root arc occupies depth zero. The first input label is always at offset one.
     result_input.offset = 1;
     let base = FSTEnum::new(fst)?;
     Ok(Self {
@@ -63,6 +64,7 @@ where
     self.set_result()
   }
 
+  /// Seeks to the smallest term greater than or equal to `target`.
   pub fn seek_ceil(&mut self, target: &BytesRef<Vec<u8>>) -> Result<Option<&IOBytesRef<O>>> {
     let (base, result) = (&mut self.base, &mut self.result);
     base.target_length = target.length;
@@ -71,6 +73,7 @@ where
     self.set_result()
   }
 
+  /// Seeks to the largest term less than or equal to `target`.
   pub fn seek_floor(&mut self, target: &BytesRef<Vec<u8>>) -> Result<Option<&IOBytesRef<O>>> {
     let (base, result) = (&mut self.base, &mut self.result);
     base.target_length = target.length;
@@ -79,6 +82,8 @@ where
     self.set_result()
   }
 
+  /// Seeks to `target`, returning `None` when it is absent. An exact seek can
+  /// stop at the first mismatch, making it faster than a floor or ceiling seek.
   pub fn seek_exact(&mut self, target: &BytesRef<Vec<u8>>) -> Result<Option<&IOBytesRef<O>>> {
     let (base, result) = (&mut self.base, &mut self.result);
     base.target_length = target.length;

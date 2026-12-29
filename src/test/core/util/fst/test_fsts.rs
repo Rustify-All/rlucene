@@ -103,6 +103,7 @@ impl TestFSTs {
   where
     R: Rng + ?Sized,
   {
+    // Use the same sorted terms with several output representations.
     terms.sort();
     let random_seed = random.random();
     {
@@ -197,8 +198,8 @@ impl TestFSTs {
       );
       tester.do_test()?;
     }
-    // Pair<ord, (random monotonically increasing positive number>
-    // TODO: PairOutputs 未实现
+    // TODO: When paired outputs are available, test each ordinal paired with a randomly increasing
+    // positive integer.
 
     // Sequence-of-bytes
     {
@@ -459,8 +460,10 @@ where
     );
   }
   if store_ord {
+    // This FST maps each term to its ordinal.
     assert_eq!(terms_enum.ord()?, current.output.unwrap_or(0));
   } else {
+    // In this configuration the output is the document frequency.
     assert_eq!(terms_enum.doc_freq()? as i64, current.output.unwrap_or(0));
   }
   Ok(())
@@ -468,6 +471,8 @@ where
 #[test]
 fn test_real_terms() -> Result<()> {
   let mut random = random();
+  // Limit the number of source documents and use the resulting index to supply distinct
+  // terms.
   let mut docs = LineFileDocs::new(&mut random)?;
   let num_docs = at_least(&mut random, 50);
   let mut analyzer = MockAnalyzer::new(&mut random);
@@ -544,6 +549,8 @@ fn test_real_terms() -> Result<()> {
 
     if ord > 0 {
       let mut random = random_from_seed(random.random());
+      // Compare ceiling seeks and subsequent enumeration against the index term
+      // dictionary.
       let mut fst_enum = BytesRefFSTEnum::new(fst)?;
       let num = at_least(&mut random, 1000);
       for _ in 0..num {
@@ -639,11 +646,9 @@ fn test_duplicate_fsa_string() -> Result<()> {
 #[test]
 fn test_simple() -> Result<()> {
   let mut random = random();
-  // Get outputs -- passing true means FST will share
-  // (delta code) the outputs.  This should result in
-  // smaller FST if the outputs grow monotonically.  But
-  // if numbers are "random", false should give smaller
-  // final size:
+  // PositiveIntOutputs factors out the smaller of two positive outputs on a shared prefix and
+  // stores the remainders. This can save space for increasing values. Unrelated random values may
+  // benefit less.
 
   let outputs = PositiveIntOutputs::get_singleton();
   // Build an FST mapping byte strings to `i64` values.
@@ -722,6 +727,7 @@ fn test_primary_keys() -> Result<()> {
     let mut all_ids = HashSet::new();
     for id in 0..num_ids {
       let id_string = if cycle == 0 {
+        // Fixed-width sequential IDs have the same lexical and numeric order.
         format!("{:07}", id)
       } else {
         loop {
@@ -826,6 +832,7 @@ fn test_primary_keys() -> Result<()> {
         };
 
       let status = if next_id.is_none() {
+        // An exact lookup only needs to distinguish a hit from a miss.
         if terms_enum.seek_exact(&new_bytes_ref_from_string::<_, Vec<u8>>(&mut random, &id)?)? {
           SeekStatus::Found
         } else {
@@ -885,6 +892,7 @@ fn test_random_term_lookup() -> Result<()> {
     writer.add_document(&mut random, &mut doc)?;
   }
 
+  // Open a reader on the writer's current index before checking the shuffled terms.
   let reader = writer.get_reader(&mut random)?;
   let searcher = index_searcher::from_reader(reader)?;
   writer.close(&mut random)?;
@@ -904,6 +912,8 @@ fn test_random_term_lookup() -> Result<()> {
   Ok(())
 }
 
+/// Exercises array expansion near the root using synthetic inputs with one
+/// expanded state at each level. See [LUCENE-2933](https://issues.apache.org/jira/browse/LUCENE-2933).
 #[test]
 fn test_expanded_close_to_root() -> Result<()> {
   fn generate(out: &mut Vec<String>, b: &mut String, from: char, to: char, depth: i32) {
@@ -979,7 +989,7 @@ fn test_expanded_close_to_root() -> Result<()> {
     }
   }
 
-  // Sanity check.
+  // A shallow node needs fewer arcs to trigger fixed-width encoding.
   const {
     assert!(FIXED_LENGTH_ARC_SHALLOW_NUM_ARCS < FIXED_LENGTH_ARC_DEEP_NUM_ARCS);
   }
@@ -1172,6 +1182,7 @@ fn test_non_final_stop_node() -> Result<()> {
     let mut out = dir.create_output("fst", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
     fst.save_with_same_data_out(&mut out)?;
   }
+  // Check both kinds of stop node in the original FST and again in the reloaded copy.
   // skip string writer
   check_stop_nodes(&fst, outputs.clone())?;
 
@@ -1305,6 +1316,8 @@ fn test_reject_no_limits() -> Result<()> {
   searcher.add_start_paths(&first_arc, None, true, IntsRefBuilder::new())?;
   let res = searcher.search()?;
   assert_eq!(reject_count.get(), 4);
+  // Four rejections plus two requested results fit in the queue of six, so the search is
+  // complete.
   assert!(res.is_complete);
 
   assert_eq!(1, res.top_n.len());
@@ -1320,13 +1333,15 @@ fn test_reject_no_limits() -> Result<()> {
   searcher.add_start_paths(&first_arc, None, true, IntsRefBuilder::new())?;
   let res = searcher.search()?;
   assert_eq!(reject_count.get(), 4);
+  // The same search needs six slots. With only five, completeness is no longer guaranteed.
   assert!(!res.is_complete);
 
   Ok(())
 }
+/// Exercises shortest paths with paired outputs carrying both a weight and an output value.
 #[test]
 fn test_shortest_paths_wfst() {
-  // TODO: PairOutputs 未实现
+  // TODO: Implement paired outputs to verify the result value independently of the path weight.
 }
 #[test]
 fn test_shortest_paths_random() -> Result<()> {
@@ -1354,6 +1369,7 @@ fn test_shortest_paths_random() -> Result<()> {
         all_prefixes.insert(s[..j].to_string());
       }
     }
+    // Assign each unique word a positive weight from 1 through 100.
     let weight = TestUtil::next_int(&mut random, 1, 100) as i64;
     slow_completor.insert(s, weight);
   }
@@ -1369,6 +1385,7 @@ fn test_shortest_paths_random() -> Result<()> {
   let mut reader = fst.get_bytes_reader()?;
 
   for prefix in all_prefixes {
+    // Follow the prefix first and accumulate its output before ranking suffixes by weight.
     let mut prefix_output = 0;
     let mut arc = crate::core::util::fst_impl::fst::Arc::default();
     fst.get_first_arc(&mut arc);
@@ -1386,6 +1403,8 @@ fn test_shortest_paths_random() -> Result<()> {
 
     let mut matches = Vec::new();
 
+    // Deliberately scan the entire reference map for completions. Subtract the prefix
+    // output so the suffix weights can be compared directly.
     for (key, value) in &slow_completor {
       if key.starts_with(&prefix) {
         let suffix = &key[prefix.len()..];
@@ -1422,9 +1441,10 @@ fn test_shortest_paths_random() -> Result<()> {
 
   Ok(())
 }
+/// Randomizes shortest-path tests with paired weights and output values.
 #[test]
 fn test_shortest_paths_wfst_random() {
-  // TODO: PairOutputs 未实现
+  // TODO: Generate weighted paths with separate output values once paired outputs are supported.
 }
 #[test]
 fn test_large_outputs_on_array_arcs() -> Result<()> {
@@ -1465,6 +1485,7 @@ fn test_large_outputs_on_array_arcs() -> Result<()> {
 fn test_illegally_modify_root_arc() -> Result<()> {
   let mut random = random();
   let mut terms = HashSet::new();
+  // Give the root many outgoing arcs but leave m as a standalone term with a known output.
   for i in 0..100 {
     let prefix = std::char::from_u32('a' as u32 + i as u32)
       .unwrap()
@@ -1504,6 +1525,7 @@ fn test_illegally_modify_root_arc() -> Result<()> {
   let found = fst.find_target_arc('m' as i32, &arc.clone(), &mut arc, &mut reader)?;
   assert!(found.is_some());
   assert_eq!(arc.output(), Some(BytesRef::from_string("m")));
+  // Deliberately clear the output of the returned arc before using it in another lookup.
   arc.output = None;
   fst.find_target_arc('m' as i32, &arc.clone(), &mut arc, &mut reader)?;
   Ok(())

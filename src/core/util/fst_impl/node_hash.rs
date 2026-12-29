@@ -33,6 +33,9 @@ use crate::core::util::packed::PackedInts;
 use crate::core::util::packed::abstract_paged_mutable::AbstractPagedMutable;
 use crate::core::util::packed::paged_growable_writer::PagedGrowableWriter;
 use crate::core::util::{ByteBlockPool, TryIntoInt};
+// TODO: Investigate looking up shared suffixes backwards from the final node to avoid
+// storing node addresses in a hash table. An output-bearing transition may be a useful
+// stopping point because such suffixes are rarely shared.
 pub struct NodeHash<T> {
   // Add nodes to the primary table until it reaches half the memory limit,
   // then move it to the fallback table.
@@ -49,7 +52,7 @@ impl<T> NodeHash<T>
 where
   T: OutputsBound,
 {
-  /// Creates a new `NodeHash` instance.
+  /// Creates a `NodeHash`.
   ///
   /// `ram_limit_mb` is the max RAM (in MB) allowed for recording suffixes.
   /// If this limit is hit, least recently used suffixes are discarded and the
@@ -117,7 +120,7 @@ where
             }
           }
 
-          // quadratic probe (but is it, really?)
+          // Probe the fallback table at cumulative offsets 1, 3, 6, …, wrapping with its mask.
           c += 1;
           hash_slot = (hash_slot + c) & fallback_table.mask;
         }
@@ -178,9 +181,9 @@ where
             fallback_node_length,
           )?;
         } else {
-          // not in fallback either -- freeze & add the incoming node
+          // Neither the primary nor the fallback table contains this node.
 
-          // freeze & add
+          // Compile the node and record its address in the primary table.
           node_address = fst_compiler.add_node(node_in_index)?;
           // we use 0 as empty marker in hash table, so it better be
           // impossible to get a frozen node at 0:
@@ -193,6 +196,8 @@ where
             .set_node_address(hash_slot, node_address)?;
           {
             let pos = fst_compiler.scratch_bytes.get_position();
+            // Keep a local copy of the serialized node so equality checks and rehashing
+            // never need to read back the streamed FST output.
             node_hash.primary_table.copy_node_bytes(
               hash_slot,
               fst_compiler.scratch_bytes.get_bytes(),
@@ -248,6 +253,8 @@ where
           // time to fallback -- fallback is now used read-only to
           // promote a node (suffix) to primary if
           // we encounter it again
+          // Keep the primary table size to limit rehashing. Reusing the discarded fallback
+          // storage could also reduce allocations.
           let size = node_hash.primary_table.inner.fst_node_address.size();
           node_hash.fallback_table = Some(std::mem::replace(&mut node_hash.primary_table, {
             PagedGrowableHash::with_size(node_address, size.max(16))?
@@ -278,7 +285,7 @@ where
       }
 
       c += 1;
-      // quadratic probe (but is it, really?)
+      // The growing stride gives quadratic probing after applying the primary table mask.
       let node_hash = fst_compiler.dedup_hash.as_mut().ok_or_else(|| {
         LuceneError::illegal_state("FST node deduplication hash is not initialized")
       })?;
@@ -289,6 +296,8 @@ where
     const PRIME: i64 = 31;
     let mut h: i64 = 0;
 
+    // Hash every arc in the same order as the frozen representation. Any sampling
+    // optimization for high fan-out nodes would have to change both hashes together.
     for arc in &node.arcs[..node.num_arcs] {
       h = h.wrapping_mul(PRIME).wrapping_add(arc.label as i64);
 
@@ -340,6 +349,8 @@ impl Inner {
     node_address: i64,
     hash_slot: usize,
   ) -> Result<&mut ByteBlockPoolReverseBytesReader> {
+    // Check that this slot still refers to the requested node before translating its
+    // address into the local copy.
     debug_assert_eq!(self.fst_node_address.get(hash_slot)?, node_address);
     let local_address = self.copied_node_address.get(hash_slot)?;
     self
@@ -353,9 +364,8 @@ impl<T> PagedGrowableHash<T>
 where
   T: OutputsBound,
 {
-  // 256K blocks, but note that the final block is sized only as needed so it
-  // won't use the full block size when just a few elements were written
-  // to it
+  // Each page holds up to 256K packed addresses. Allocate only the needed entries on the final
+  // page.
   const BLOCK_SIZE_BYTES: i32 = 1 << 18;
   pub(crate) fn new() -> Result<Self> {
     Self::build(8, 8, 16, 15)
@@ -480,6 +490,7 @@ where
       node_length,
     )?;
     let position = copied_nodes.get_position();
+    // The reverse reader starts at the promoted node's last byte.
     self
       .inner
       .copied_node_address
@@ -491,6 +502,9 @@ where
     O: Outputs<V = T>,
     F: FstReader,
   {
+    // Double the slot count. The two address arrays use independent widths based on the
+    // copied bytes and the actual FST. Smaller initial widths could save space at the cost
+    // of growth (Lucene #12744).
     let new_size = self.inner.fst_node_address.size() * 2;
 
     let position = self.inner.bytes_reader.get_position();
@@ -542,6 +556,8 @@ where
     const PRIME: i64 = 31;
     let mut h: i64 = 0;
 
+    // The frozen hash must reproduce the unfrozen hash exactly, including wrapping
+    // arithmetic.
     let reader = self.inner.get_bytes_reader(node_address, hash_slot)?;
 
     fst.read_first_real_target_arc(node_address, &mut self.scratch_arc, reader)?;
@@ -587,15 +603,15 @@ where
   {
     let in_reader = self.inner.get_bytes_reader(address, hash_slot)?;
     fst.read_first_real_target_arc(address, &mut self.scratch_arc, in_reader)?;
-    // fail fast for a node with fixed length arcs
+    // Reject incompatible fixed-width nodes before decoding every arc.
     if self.scratch_arc.bytes_per_arc() != 0 {
       debug_assert!(node.num_arcs > 0);
-      // the frozen node uses fixed-with arc encoding (same number of
-      // bytes per arc), but may be sparse or dense
+      // The count in the header may describe stored arcs or a label range, depending on the
+      // layout.
       match self.scratch_arc.node_flags() {
         ARCS_FOR_BINARY_SEARCH => {
           if node.num_arcs as i32 != self.scratch_arc.num_arcs() {
-            // sparse
+            // A sparse binary-search node stores one record per arc.
             return Ok(None);
           }
         },
@@ -655,6 +671,8 @@ where
 
       if self.scratch_arc.is_last() {
         return if arc_idx == (node.num_arcs - 1) {
+          // The reverse reader now points one byte before this node, so the difference
+          // includes the first byte.
           let len = address - in_reader.get_position();
           Ok(Some(len as usize))
         } else {

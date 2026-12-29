@@ -154,6 +154,7 @@ fn test_2b_terms() -> Result<()> {
 
   let terms_per_doc = TestUtil::next_int(&mut random, 100_000, 1_000_000);
 
+  // Use filesystem storage for the large term dictionary. Disk usage depends on the codec.
   let dir = new_fs_directory(&mut random, create_temp_dir_with_prefix("2BTerms")?)?;
 
   let analyzer = MockAnalyzer::new(&mut random);
@@ -161,7 +162,7 @@ fn test_2b_terms() -> Result<()> {
   iwc.set_codec(TestUtil::get_default_codec());
   let mut merge_policy = new_log_merge_policy_with_merge_factor_cfs(&mut random, false, 10)?;
   if let MergePolicyEnum::LogBytesSize(policy) = &mut merge_policy {
-    // 1 petabyte:
+    // Allow merges up to one pebibyte.
     policy.set_max_merge_mb(1024.0 * 1024.0 * 1024.0);
   }
   iwc
@@ -228,6 +229,7 @@ fn test_2b_terms() -> Result<()> {
   reader.close()?;
 
   println!("TEST: now CheckIndex...");
+  // Verify the large index explicitly.
   let status = TestUtil::check_index(&mut *random, Arc::clone(&dir))?;
   let tc = status.segment_infos[0]
     .term_index_status

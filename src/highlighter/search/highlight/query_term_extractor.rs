@@ -23,9 +23,10 @@ use crate::core::search::query_visitor::{EMPTY_VISITOR, EmptyQueryVisitor, Query
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::borrow::Borrow;
 
-/// Extracts the terms used in a query and their weights. MultiTermQuery,
-/// TermRangeQuery and PrefixQuery must be rewritten first to obtain the
-/// expanded terms.
+/// Extracts the terms used in a query and their weights. To obtain expanded terms
+/// from a [`MultiTermQuery`](crate::core::search::multi_term_query::MultiTermQuery),
+/// including `TermRangeQuery` and `PrefixQuery`, pass a query rewritten to expose
+/// those terms. See [`IndexSearcher::rewrite`](crate::core::search::index_searcher::IndexSearcher::rewrite).
 pub struct QueryTermExtractor;
 
 impl QueryTermExtractor {
@@ -34,7 +35,8 @@ impl QueryTermExtractor {
     Self::get_terms_with_prohibited(query, false)
   }
 
-  /// Weights query terms by inverse document frequency in the specified field.
+  /// Returns the term texts from `query` and their weights. Uses `reader` to compute
+  /// inverse document frequency (IDF) for `field_name`.
   /// IDF can improve fragment scores and control graded highlights, for instance
   /// the intensity of the font color.
   /// A document frequency lookup needs a field name. If extraction finds
@@ -60,7 +62,7 @@ impl QueryTermExtractor {
           term.weight *= idf;
         },
         Err(error) if error.is_io_error() => {
-          // Ignore this term's IOException.
+          // Ignore the I/O error for this term.
         },
         Err(error) => return Err(error),
       }
@@ -68,17 +70,18 @@ impl QueryTermExtractor {
     Ok(terms)
   }
 
-  /// Filters terms by field, optionally including prohibited terms.
-  /// A missing field selects all fields.
+  /// Returns the term texts from `query` and their weights, filtered by `field_name`.
+  /// Pass `None` for all fields and set `prohibited` to `true` to include prohibited terms.
   pub fn get_terms_for_field<Q: QueryBase>(
     query: &Q,
     prohibited: bool,
     field_name: Option<&str>,
   ) -> Result<Vec<WeightedTerm>> {
-    // Each new WeightedTerm has distinct identity in Java's HashSet, even
+    // Keep each new WeightedTerm as a separate entry, even
     // when both its text and its weight have already been seen.
     let mut terms = Vec::new();
     let field_selector = field_name;
+    // Extract terms directly with a visitor. No empty searcher is needed here.
     query.visit(&mut BoostedTermExtractor::new(
       1.0,
       &mut terms,
@@ -88,7 +91,8 @@ impl QueryTermExtractor {
     Ok(terms)
   }
 
-  /// Extracts the term texts and weights, optionally including prohibited terms.
+  /// Returns the term texts from `query` and their weights. Set `prohibited` to
+  /// `true` to include prohibited terms.
   pub fn get_terms_with_prohibited<Q: QueryBase>(
     query: &Q,
     prohibited: bool,

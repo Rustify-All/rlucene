@@ -53,8 +53,7 @@ struct TestPayloadCheckQuery;
 
 const FIELD: &str = "field";
 
-// Rust's test harness has no after-class hook. The shared reader and directory
-// stay open for the lifetime of the test process through the searcher.
+// The shared searcher keeps its reader and directory open for the test process.
 static SEARCHER: LazyLock<DefaultIndexSearchCR> = LazyLock::new(|| {
   TestPayloadCheckQuery::before_class().expect("failed to initialize TestPayloadCheckQuery")
 });
@@ -92,6 +91,7 @@ impl TestPayloadCheckQuery {
     config.set_max_buffered_docs(TestUtil::next_int(&mut random, 100, 1000));
     config.set_merge_policy(new_log_merge_policy(&mut random)?);
     let writer = RandomIndexWriter::with_config(&mut random, directory, config);
+    // Leave writer diagnostics disabled.
 
     let mut field_to_type = HashMap::new();
     for i in 0..2000 {
@@ -317,8 +317,12 @@ fn test_inequality_payload_checks() -> Result<()> {
 }
 
 /// Parses comma-separated integers while ignoring surrounding whitespace.
-/// This lets the source align values to show their relationships, such as
-/// arranging `1, 2, 3` above `11, 12, 13`.
+/// Values can be aligned in the source to show their relationships.
+///
+/// ```text
+///  1,  2,  3,
+/// 11, 12, 13
+/// ```
 fn aligned_int_array(ints: &str) -> Vec<i32> {
   ints
     .split(',')
@@ -412,7 +416,7 @@ fn test_equality() {
 
   // Create an integer and a float encoded payload.
   let int_payload = Some(BytesRef::from_bytes(451_i32.to_be_bytes().to_vec()));
-  // These are the IEEE 754 bits of the Java literal `2.71828f`.
+  // These are the IEEE 754 bits of 2.71828_f32.
   let float_payload = Some(BytesRef::from_bytes(0x402d_f84d_u32.to_be_bytes().to_vec()));
   let float_lt_query = SpanPayloadCheckQuery::with_operation(
     sq1.clone(),

@@ -37,6 +37,8 @@ use std::fmt::{self, Display};
 use std::sync::Arc;
 
 /// Uses a field value to find the document frequency in another field.
+///
+/// Available in Solr since 4.0.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct JoinDocFreqValueSource {
   base: FieldCacheSource,

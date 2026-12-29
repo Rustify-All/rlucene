@@ -45,6 +45,8 @@ impl StateSet {
     }
   }
 
+  /// Takes a snapshot of the set and associates it with `state`. The snapshot
+  /// records which integers are present and discards their frequencies.
   #[cfg(test)]
   pub(crate) fn freeze(&mut self, state: i32) -> FrozenIntSet {
     FrozenIntSet::new(self.get_array().clone(), self.long_hash_code(), state)
@@ -157,6 +159,8 @@ impl StateSet<Vec<i32>> {
     if !self.array_updated {
       self.array_cache.clear();
       self.array_cache.extend(self.inner.keys().copied());
+      // Equality compares the cached arrays, so the order must be independent of hash map
+      // iteration.
       self.array_cache.sort_unstable();
       self.array_updated = true;
     }

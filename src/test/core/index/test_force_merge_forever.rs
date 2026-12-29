@@ -101,6 +101,7 @@ fn test() -> Result<()> {
       mp.set_merge_factor(merge_at_once)?;
     },
     _ => {
+      // Skip this case if the policy cannot be configured with the requested merge factor.
       drop(merge_policy);
       w.close()?;
       docs.close();

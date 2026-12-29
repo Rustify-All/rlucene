@@ -189,6 +189,7 @@ where
     }
   }
 
+  // Report the active writer's memory use, or zero until a writer is created.
   fn ram_bytes_used(&self) -> Result<i64> {
     match self {
       Self::Default { writer } => writer.as_ref().map_or(Ok(0), Accountable::ram_bytes_used),
@@ -221,6 +222,7 @@ where
     }
   }
   fn reset_fields(&mut self) {
+    // Release the previous document's field indices before collecting this document's vectors.
     self.per_fields_idxs.clear();
     self.num_vector_fields = 0;
   }
@@ -249,6 +251,7 @@ where
       return Ok(());
     }
 
+    // Write term vectors in the order of the field names as compared by str.
     ArrayUtil::do_intro_sort(
       &mut self.per_fields_idxs,
       0,

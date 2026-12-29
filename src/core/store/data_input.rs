@@ -88,11 +88,13 @@ pub(super) fn read_vint_by_byte<I: DataInput + ?Sized>(input: &mut I) -> Result<
   Ok(i)
 }
 
-/// Base trait for performing read operations on Lucene's low-level data types.
+/// Reads Lucene's low-level data types.
 ///
 /// # Note
-/// [`DataInput`] is not thread-safe as it maintains internal state (e.g., file
-/// position).
+/// Each read updates input state such as the file position. Use independent
+/// cursors or coordinate access when reading from multiple threads.
+/// When the input supports cloning, each clone should share the data and
+/// start at the same position, then advance independently.
 pub trait DataInput: Display + DataInputExt {
   /// Reads and returns a single byte.
   ///
@@ -103,7 +105,7 @@ pub trait DataInput: Display + DataInputExt {
   ///
   /// The result borrows this input until its last use. Callers that need to keep
   /// bytes across another input operation must obtain ownership. This entry uses
-  /// the ordinary three-argument Java read path, independently of buffer policy.
+  /// the same read semantics as [`Self::read_bytes`], independent of buffer policy.
   /// Implementations may borrow their own reusable scratch buffer when the
   /// input cannot provide a contiguous view. Borrowed alone does not imply
   /// zero copying. A result that needs to outlive the borrow must be owned.
@@ -123,7 +125,8 @@ pub trait DataInput: Display + DataInputExt {
   /// Reads a specified number of bytes into an array at the specified offset,
   /// with control over whether the read should be buffered. Callers who
   /// have their own buffer should pass `false` for `use_buffer`.
-  /// Currently, only [`BufferedIndexInput`](crate::core::store::buffered_index_input::BufferedIndexInput) respects this parameter.
+  /// [`BufferedIndexInput`](crate::core::store::buffered_index_input::BufferedIndexInput)
+  /// respects this hint. The default implementation ignores it.
   ///
   /// # Arguments
   /// * `b` - The array to read bytes into.
@@ -140,6 +143,7 @@ pub trait DataInput: Display + DataInputExt {
     len: usize,
     _use_buffer: bool,
   ) -> Result<()> {
+    // Inputs without a separate buffered path can ignore the hint.
     self.read_bytes(b, offset, len)
   }
 
@@ -166,9 +170,10 @@ pub trait DataInput: Display + DataInputExt {
     Ok(i32::from_le_bytes([b1, b2, b3, b4]))
   }
 
-  /// Implement this method when a more efficient implementation is available.
-  /// In general, this is when the input supports
-  /// random access.
+  /// Reads a group of variable-length integers into `dst` starting at `offset`.
+  /// Random-access inputs can often decode a group more efficiently.
+  ///
+  /// This API is experimental.
   fn read_group_vint(&mut self, dst: &mut [i32], offset: usize) -> Result<()>;
   /// Reads an `i32` stored in a variable-length format. Reads between one and
   /// five bytes, with smaller values taking fewer bytes. Negative numbers
@@ -204,7 +209,7 @@ pub trait DataInput: Display + DataInputExt {
     let b2 = (self.read_int()? as u64) << 32;
     Ok((b2 | b1) as i64)
   }
-  /// Reads a specified number of `i64` values.
+  /// Reads `len` `i64` values into `dst` starting at `offset`.
   ///
   /// # Note
   /// This is an experimental API.
@@ -224,7 +229,7 @@ pub trait DataInput: Display + DataInputExt {
   /// # Arguments
   /// * `dst` - The slice to read values into.
   /// * `offset` - The offset in the slice to start storing `i32` values.
-  /// * `length` - The number of `i32` values to read.
+  /// * `len` - The number of `i32` values to read.
   fn read_ints(&mut self, dst: &mut [i32], offset: usize, len: usize) -> Result<()> {
     CoreHelper::check_from_index_size(offset, len, dst.len())?;
     let mut i = 0;
@@ -284,8 +289,7 @@ pub trait DataInput: Display + DataInputExt {
     Ok(BitUtil::zig_zag_decode_i64(self.read_vlong()? as u64))
   }
   /// Reads a string, borrowing valid UTF-8 from the input or its scratch buffer.
-  /// Callers that retain
-  /// the result across another input operation must obtain ownership.
+  /// Obtain ownership to retain the result across another input operation.
   ///
   /// # See Also
   /// [`DataOutput::write_string`](crate::core::store::data_output::DataOutput::write_string)

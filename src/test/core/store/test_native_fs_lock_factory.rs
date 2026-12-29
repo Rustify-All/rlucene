@@ -128,13 +128,14 @@ mod native_fs_lock_factory_tests {
     dir.close()?;
     Ok(())
   }
-  /// This test relies on Unix directory write permissions; Windows readonly directories can still create files.
+  /// This test depends on Unix directory write permissions. A read-only directory
+  /// on Windows can still allow file creation.
   #[cfg(unix)]
   #[test]
   fn test_bad_permissions() -> Result<()> {
     let case = TestNativeFSLockFactory;
     let mut random = random();
-    // create a directory that will fail while creating test.lock
+    // Make the directory read-only so creating `test.lock` fails.
     let tmp_dir = create_temp_dir()?;
     let index_dir = tmp_dir.path().join("indexDir");
     let dir = case.get_directory(&mut random, index_dir.clone())?;
@@ -144,6 +145,7 @@ mod native_fs_lock_factory_tests {
 
     let result = dir.obtain_lock("test.lock");
 
+    // The OS can report different I/O errors for the failed lock attempt.
     assert!(result.is_err());
 
     let dir = dir;

@@ -75,19 +75,16 @@ pub trait DocIdSetIteratorExtensions {
   }
 }
 
-/// This trait defines methods to iterate over a set of non-decreasing document
-/// IDs. It assumes implementations iterate on document IDs, and
-/// therefore [`NO_MORE_DOCS`] is set to its constant value to be used as a
-/// sentinel object.
+/// Iterates over document IDs in nondecreasing order.
 ///
-/// Implementations of this trait are expected to treat `i32::MAX` as an
-/// invalid value.
+/// [`NO_MORE_DOCS`] (`i32::MAX`) marks the end of iteration. Implementations
+/// must reserve this value and never use it as a document ID.
 pub trait DocIdSetIterator: DocIdSetIteratorExtensions + BitSetIteratorAccess {
   /// Returns the following:
   ///
   /// - `-1` if [`next_doc`](DocIdSetIterator::next_doc) or
   ///   [`advance`](DocIdSetIterator::advance) has not been called yet.
-  /// - [`NO_MORE_DOCS`]if the iterator has been exhausted.
+  /// - [`NO_MORE_DOCS`] if the iterator has been exhausted.
   /// - Otherwise, it returns the document ID it is currently on.
   fn doc_id(&self) -> i32;
   /// Advances to the next document in the set and returns the document ID it

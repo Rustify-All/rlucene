@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// The transition tables were generated with the MIT-licensed moman/finenight package. See
+// NOTICE.txt for attribution. Regenerate the tables rather than editing their entries by
+// hand.
 use crate::core::util::automation::levenshtein_automata;
 use crate::core::util::automation::levenshtein_automata::{
   ParametricDescription, ParametricDescriptionBase,
@@ -87,18 +90,22 @@ impl ParametricDescriptionBase for Lev1TParametricDescription {
   }
 }
 
-// 1 vectors; 2 states per vector; array length = 2
+// 1 vector with 2 states each, for 2 packed entries.
+// Each destination uses 2 bits and each offset increment uses 1 bit.
 const TO_STATES_0: [i64; 1] = [0x2];
 const OFFSET_INCRS_0: [i64; 1] = [0x0];
 
-// 2 vectors; 3 states per vector; array length = 6
+// 2 vectors with 3 states each, for 6 packed entries.
+// Each destination uses 2 bits and each offset increment uses 1 bit.
 const TO_STATES_1: [i64; 1] = [0xa43];
 const OFFSET_INCRS_1: [i64; 1] = [0x38];
 
-// 4 vectors; 6 states per vector; array length = 24
+// 4 vectors with 6 states each, for 24 packed entries.
+// Each destination uses 3 bits and each offset increment uses 2 bits.
 const TO_STATES_2: [i64; 2] = [0xb45a491412180003u64 as i64, 0x69];
 const OFFSET_INCRS_2: [i64; 1] = [0x5555558a0000];
 
-// 8 vectors; 6 states per vector; array length = 48
+// 8 vectors with 6 states each, for 48 packed entries.
+// Each destination uses 3 bits and each offset increment uses 2 bits.
 const TO_STATES_3: [i64; 3] = [0xa1904864900c0003u64 as i64, 0x5a6d196a45a49169, 0x9634];
 const OFFSET_INCRS_3: [i64; 2] = [0x5555ba08a0fc0000, 0x55555555];

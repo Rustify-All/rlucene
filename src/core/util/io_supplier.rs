@@ -15,6 +15,8 @@
  * limitations under the License.
  */
 use crate::core::util::error::lucene_error::Result;
+/// Supplies a value of type `T` and can report I/O errors.
 pub trait IOSupplier<T> {
+  /// Borrows the supplied value or returns an error if it cannot be produced.
   fn get(&self) -> Result<&T>;
 }

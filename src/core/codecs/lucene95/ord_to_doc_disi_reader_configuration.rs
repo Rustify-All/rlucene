@@ -140,6 +140,8 @@ impl OrdToDocDISIReaderConfiguration {
   where
     II: IndexInput,
   {
+    // Read the document iterator metadata for all fields. Offsets -1 and -2 identify dense and
+    // empty fields, respectively.
     let docs_with_field_offset = input_meta.read_long()?;
     let docs_with_field_length = input_meta.read_long()?.try_convert()?;
     let jump_table_entry_count = input_meta.read_short()?;
@@ -149,6 +151,8 @@ impl OrdToDocDISIReaderConfiguration {
     let mut meta = None;
     let mut addresses_length = 0;
 
+    // Only sparse fields need a separate monotonic mapping from vector ordinals to document
+    // IDs.
     if docs_with_field_offset > -1 {
       addresses_offset = input_meta.read_long()?.try_convert()?;
       let block_shift = input_meta.read_vint()?;

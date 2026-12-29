@@ -25,6 +25,7 @@ pub trait FormatBehavior {
       (0..=64).contains(&bits_per_value),
       "bits_per_value must be between 0 and 64"
     );
+    // By default each block occupies a whole 64-bit word, including any padding.
     self.long_count(packed_ints_version, value_count, bits_per_value) * 8
   }
   /// Returns the number of 64-bit blocks needed to store `value_count` values

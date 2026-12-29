@@ -67,20 +67,25 @@ use std::fmt::{Debug, Formatter};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
-/// A proximity query that lets you express an automaton, whose transitions are terms, to match
-/// documents. This is a generalization of other proximity queries like [`PhraseQuery`](crate::core::search::phrase_query::PhraseQuery),
-/// [`MultiPhraseQuery`](crate::core::search::multi_phrase_query::MultiPhraseQuery) and `SpanNearQuery`. It is likely slow, since it visits any document having
-/// any of the terms (i.e. it acts like a disjunction, not a conjunction like [`PhraseQuery`](crate::core::search::phrase_query::PhraseQuery)), and
-/// then it must merge-sort all positions within each document to test whether/how many times the
-/// automaton matches.
+// TODO:
+// - Compare performance with both exact and sloppy PhraseQuery searches.
+// - Identify required terms (MUST) that appear on every accepting path through the automaton.
+// - Account for position lengths here if the index ever stores them.
+
+/// A proximity query that matches documents with an automaton whose transitions are terms.
+/// It generalizes [`PhraseQuery`](crate::core::search::phrase_query::PhraseQuery),
+/// [`MultiPhraseQuery`](crate::core::search::multi_phrase_query::MultiPhraseQuery) and
+/// [`SpanNearQuery`](crate::queries::span::span_near_query::SpanNearQuery).
 ///
-/// After creating the query, use `create_state`, `set_accept`, `add_transition` and
-/// `add_any_transition` to build up the automaton. Once you are done, call `finish` and then execute
-/// the query.
+/// This query can be slow. It visits every document containing any of the terms, acting as
+/// a disjunction where a phrase query would use a conjunction. It then merge-sorts all term
+/// positions within each document to determine whether and how often the automaton matches.
 ///
-/// This code is very new and likely has exciting bugs!
+/// After creating the query, build the automaton with [`Self::create_state`],
+/// [`Self::set_accept`], [`Self::add_transition`] and [`Self::add_any_transition`].
+/// Call [`Self::finish`] before executing the query.
 ///
-/// Experimental: this API follows the original Lucene experimental status.
+/// This API is experimental. The implementation is new and may still contain bugs.
 #[derive(Clone)]
 pub struct TermAutomatonQuery {
   id: Identity,
@@ -120,23 +125,23 @@ impl TermAutomatonQuery {
     query
   }
 
-  /// Returns a new state; state 0 is always the initial state.
+  /// Returns a new state. State 0 is always the initial state.
   pub fn create_state(&mut self) -> i32 {
     self.builder.create_state()
   }
 
-  /// Marks the specified state as accept or not.
+  /// Sets whether the specified state is accepting.
   pub fn set_accept(&mut self, state: i32, accept: bool) {
     self.builder.set_accept(state, accept);
   }
 
-  /// Adds a transition to the automaton.
+  /// Adds a transition labeled with a text term.
   pub fn add_transition(&mut self, source: i32, dest: i32, term: &str) -> Result<()> {
     let term_id = self.get_term_id(Some(term.as_bytes()))?;
     self.builder.add_transition_label(source, dest, term_id)
   }
 
-  /// Adds a transition to the automaton.
+  /// Adds a transition labeled with the bytes of a term.
   pub fn add_transition_bytes<T>(&mut self, source: i32, dest: i32, term: T) -> Result<()>
   where
     T: std::borrow::Borrow<BytesRef<Vec<u8>>>,
@@ -161,16 +166,19 @@ impl TermAutomatonQuery {
   /// Call this once you are done adding states/transitions.
   ///
   /// `determinize_work_limit` is the maximum effort to spend determinizing the automaton. Higher
-  /// numbers allow this operation to consume more memory but allow more complex automatons. Use
-  /// [`Operations::DEFAULT_DETERMINIZE_WORK_LIMIT`](crate::core::util::automation::operations::Operations::DEFAULT_DETERMINIZE_WORK_LIMIT) as a decent default if you don't otherwise know
-  /// what to specify.
+  /// limits allow more complex automata at the cost of potentially higher memory use.
+  /// Use [`Operations::DEFAULT_DETERMINIZE_WORK_LIMIT`] if unsure.
   pub fn finish_with_work_limit(&mut self, determinize_work_limit: usize) -> Result<()> {
     let mut automaton = self.builder.finish()?;
 
-    // println!("before det:\n{}", automaton.to_dot()?);
+    // Before determinization, inspect the automaton here (originally a DOT dump).
+    // println!("before determinization: {} states", automaton.get_num_states());
 
     let mut transition = Transition::default();
 
+    // TODO: Would adding epsilon transitions back to the initial state from every state
+    // before determinization save revisiting it at every position? This could make the
+    // automaton grow too large and make irrelevant positions harder to skip during search.
     if self.any_term_id != -1 {
       // Make sure there are no leading or trailing ANY:
       let count = automaton.init_transition(0, &mut transition);
@@ -273,9 +281,9 @@ impl TermAutomatonQuery {
     );
   }
 
-  /// Returns the dot (graphviz) representation of this automaton. This is extremely useful for
-  /// visualizing the automaton.
+  /// Returns a DOT representation for visualizing this automaton with Graphviz.
   pub fn to_dot(&self) -> Result<String> {
+    // TODO: Share DOT formatting with the general Automaton implementation.
     let det = self
       .det
       .as_ref()
@@ -350,6 +358,7 @@ impl HasIdentity for TermAutomatonQuery {
 }
 
 impl PartialEq for TermAutomatonQuery {
+  /// Returns true if and only if the finished queries have the same identity.
   fn eq(&self, other: &Self) -> bool {
     self.check_finished();
     other.check_finished();
@@ -362,6 +371,8 @@ impl Eq for TermAutomatonQuery {}
 impl Hash for TermAutomatonQuery {
   fn hash<H: Hasher>(&self, state: &mut H) {
     self.check_finished();
+    // LUCENE-7295: Hashing the DOT representation was cumbersome. Until we have a
+    // fast equivalence check, treat independently created automata as distinct.
     self.id.hash(state);
   }
 }
@@ -444,6 +455,8 @@ impl TermAutomatonQueryBase for TermAutomatonQueryHook {
   }
 }
 
+// TODO: For a sufficiently small finite automaton without ANY transitions, consider
+// rewriting to a BooleanQuery of PhraseQuery clauses.
 pub struct TermAutomatonQueryDefaults;
 
 impl TermAutomatonQueryDefaults {
@@ -476,8 +489,10 @@ impl TermAutomatonQueryDefaults {
       ));
     }
 
-    // Try for either PhraseQuery or MultiPhraseQuery, which only works when the automaton is a
-    // sausage:
+    // TODO: Can PhraseQuery handle multiple terms at the same position? If so, when
+    // do we need MultiPhraseQuery?
+    // Try either phrase query only when all alternatives at each position lead to
+    // the same next state (a "sausage" automaton).
     let mut multi_phrase_builder = Some(multi_phrase_query::Builder::new());
     let mut phrase_builder = Some(phrase_query::Builder::new());
 
@@ -548,6 +563,8 @@ impl TermAutomatonQueryDefaults {
       return Ok(Some(builder.build().into()));
     }
 
+    // TODO: Would enumerating all finite strings and taking the union of their
+    // phrase queries be worthwhile here?
     Ok(None)
   }
 }
@@ -560,6 +577,7 @@ impl QueryBase for TermAutomatonQuery {
     IRC: IndexReaderContext + 'static;
 
   fn to_string(&self, _field: &str) -> Result<String> {
+    // TODO: Determine how the caller's field should affect this representation.
     let mut value = format!("TermAutomatonQuery(field={}", self.field);
     if let Some(det) = &self.det {
       value.push_str(" numStates=");
@@ -719,6 +737,7 @@ where
       Some(terms) => terms,
       None => return Ok(None),
     };
+    // Initialize the postings iterators, omitting terms absent from this reader.
     let mut subs = Vec::new();
     for (term_id, states) in self.term_states.iter().enumerate() {
       let Some(states) = states else {
@@ -763,6 +782,7 @@ where
       .as_ref()
       .ok_or_else(|| LuceneError::illegal_state("similarity scorer is missing"))?
       .clone();
+    // println!("  automaton:\n{}", query.to_dot()?);
     let run_automaton = if let Some(compiled) = self.run_automaton.get() {
       compiled.clone()
     } else {

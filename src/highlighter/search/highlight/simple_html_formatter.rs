@@ -42,6 +42,7 @@ impl SimpleHTMLFormatter {
 }
 
 impl Formatter for SimpleHTMLFormatter {
+  // See Formatter::highlight_term.
   fn highlight_term<'a>(
     &mut self,
     original_text: &'a str,

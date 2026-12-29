@@ -43,14 +43,14 @@ pub trait MutableValue: Sized + Display + HashCode + PartialEq {
 
   fn exists(&self) -> bool;
 
-  /// Java's floating-point comparison distinguishes signed zeros and orders
-  /// NaNs together, even though `equals_same_type` uses numeric equality.
+  /// Floating-point ordering distinguishes signed zeros and groups
+  /// all NaNs together, even though `equals_same_type` uses numeric equality.
   fn compare_to(&self, other: &Self) -> Ordering {
     self.compare_same_type(other)
   }
 }
 
-/// Native objects returned by value sources with different result types.
+/// Values returned by sources with different result types.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ValueObject {
   Double(f64),
@@ -127,8 +127,7 @@ impl MutableValue for MutableValueEnum {
       (Self::Int(a), Self::Int(b)) => a.compare_same_type(b),
       (Self::Long(a), Self::Long(b)) => a.compare_same_type(b),
       (Self::Str(a), Self::Str(b)) => a.compare_same_type(b),
-      // Java compares different classes by identity hash, then by class name.
-      // Compare the corresponding Java class names directly for distinct variants.
+      // Order distinct variants by the names of their underlying value types.
       _ => {
         let class_name = |value: &Self| match value {
           Self::Double(_) => "MutableValueDouble",

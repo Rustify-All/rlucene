@@ -145,6 +145,7 @@ fn test() -> Result<()> {
     .bulk_scorer(top_reader_context, &index_searcher)?
     .unwrap();
 
+  // Two documents contain "all". Each other term occurs in just one document.
   let mut collector = SimpleCollectorImpl::new();
 
   ts.score(
@@ -159,6 +160,7 @@ fn test() -> Result<()> {
 
   let doc0 = &docs[0];
   let doc5 = &docs[1];
+  // Both matching documents should receive the same score.
   assert_eq!(
     doc0.score, doc5.score,
     "{} does not equal: {}",
@@ -179,6 +181,7 @@ fn test_next() -> Result<()> {
   let top_reader_context = index_searcher.get_top_reader_context();
 
   let mut ts = weight.scorer(top_reader_context, &index_searcher)?.unwrap();
+  // Advance the iterator before reading the first match.
   assert_ne!(ts.next_doc()?, NO_MORE_DOCS, "next did not return a doc");
   assert_ne!(ts.next_doc()?, NO_MORE_DOCS, "next did not return a doc");
   assert_eq!(
@@ -202,6 +205,7 @@ fn test_advance() -> Result<()> {
   let top_reader_context = index_searcher.get_top_reader_context();
 
   let mut ts = weight.scorer(top_reader_context, &index_searcher)?.unwrap();
+  // Document 5 is the first match at or after document 3.
   assert_ne!(ts.advance(3)?, NO_MORE_DOCS, "Didn't skip");
   assert_eq!(5, (ts).scoring_doc_id()?, "doc should be number 5");
 
@@ -234,6 +238,8 @@ fn test_does_not_load_norms() -> Result<()> {
   let term_query = TermQuery::new(all_term);
   let lr = searcher.get_index_reader().clone();
   let forbidden_norms = (LeafReaderImpl::new(lr)).get_context()?;
+  // Construct the searcher directly to avoid any index checks that might
+  // read norms before the scorer does.
   let index_searcher = IndexSearcher::new(forbidden_norms)?;
 
   let weight = index_searcher.create_weight(term_query.clone(), ScoreMode::Complete, 1.0)?;
@@ -245,6 +251,7 @@ fn test_does_not_load_norms() -> Result<()> {
     Err(LuceneErrorKind::IllegalState(_))
   ));
 
+  // Without scores, the same query should succeed without loading norms.
   let weight2 = index_searcher.create_weight(term_query, ScoreMode::CompleteNoScores, 1.0)?;
   let mut scorer = weight2.scorer(&ctx[0], &index_searcher)?.unwrap();
   scorer.next_doc()?;
@@ -260,6 +267,7 @@ fn test_random_top_docs() -> Result<()> {
   let w = IndexWriter::new(dir.clone(), iwc)?;
 
   let num_docs = if is_night_mode() {
+    // Use enough documents for some terms to have skip data.
     at_least(&mut random, 128 * 8 * 8 * 3)
   } else {
     at_least(&mut random, 500)
@@ -295,6 +303,7 @@ fn test_random_top_docs() -> Result<()> {
   for iter in 0..15 {
     let query: Query = TermQuery::new(Term::new("foo", iter.to_string())).into();
 
+    // Compare Complete scoring with TopScores, which can skip noncompetitive hits.
     let complete_manager = TopScoreDocCollectorManager::new(10, i32::MAX as usize)?;
     let top_scores_manager = TopScoreDocCollectorManager::new(10, 1)?;
 
@@ -311,6 +320,7 @@ fn test_random_top_docs() -> Result<()> {
     )?;
     let filtered_query = builder.build();
 
+    // Repeat the Complete and TopScores comparison with a filter.
     let complete_manager = TopScoreDocCollectorManager::new(10, i32::MAX as usize)?;
     let top_scores_manager = TopScoreDocCollectorManager::new(10, 1)?;
 

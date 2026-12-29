@@ -36,9 +36,12 @@ use crate::core::document::string_field::StringField;
 use crate::core::index::index_options::IndexOptions;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
+// Buffer up to 64 KiB per read.
 const BUFFER_SIZE: usize = 1 << 16;
 const SEP: char = '\t';
 
+/// Parses Europarl dates (`2023-02-23`) and English Wikipedia timestamps
+/// (`12-JAN-2010 12:32:45.000`) as `NaiveDateTime`. Date-only values use midnight.
 pub const DATE_FIELD_VALUE_TO_LOCALDATETIME: fn(&str) -> Result<NaiveDateTime> =
   date_field_value_to_local_date_time;
 
@@ -91,16 +94,20 @@ impl LineFileDocs {
   fn open(&mut self) -> Result<()> {
     let file = resolve_line_file_path(&self.path)?;
     let size = file.metadata()?.len();
+    // Remember whether a compressed input still needs a random starting offset.
     let need_skip;
 
     let is: Box<dyn Read + Send> = if self.path.ends_with(".gz") {
       need_skip = true;
       Box::new(file)
     } else {
+      // Uncompressed files can seek directly to a random byte offset.
       let seek_to = self.random_seek_pos(size);
       let mut file = file;
       file.seek(SeekFrom::Start(seek_to))?;
       if seek_to > 0 {
+        // The offset may split a UTF-8 character. Discard the partial line
+        // as raw bytes before asking the reader to decode text.
         let mut b = [0u8; 1];
         loop {
           if file.read(&mut b)? == 0 || b[0] == b'\r' || b[0] == b'\n' {
@@ -113,9 +120,12 @@ impl LineFileDocs {
     };
 
     let is: Box<dyn Read + Send> = if need_skip {
+      // LUCENE-9191. The companion seek file lists safe gzip restart points
+      // computed by dev-tools/scripts/create_line_file_docs.py.
       let v = seek_file_path(&self.path)?;
       let seek_file = resolve_line_file_path(&v)?;
       let mut skip_points = Vec::new();
+      // The beginning of the file is an implicit restart point.
       skip_points.push(0);
 
       let reader = BufReader::new(seek_file);
@@ -135,6 +145,7 @@ impl LineFileDocs {
         }
         skipped += count as u64;
       }
+      // The selected offset is at the start of a gzip member.
       Box::new(MultiGzDecoder::new(is))
     } else {
       is
@@ -161,6 +172,7 @@ impl LineFileDocs {
         .as_mut()
         .ok_or_else(|| LuceneError::illegal_state("reader is closed"))?;
       if reader.read_line(&mut line)? == 0 {
+        // At end of input reopen the file and continue reading documents.
         self.reader = None;
         self.open()?;
         line.clear();
@@ -226,6 +238,9 @@ impl LineFileDocs {
     page_views.set_long_value(self.random.random_range(0..10_000))?;
 
     if self.random.random_range(0..5) == 4 {
+      // These sparse fields go into a temporary document, so the returned doc_state.doc does
+      // not include them. TODO: Consider additional sparse fields when populating the returned
+      // document.
       let mut doc = Document::new();
 
       if self.random.random_range(0..3) == 1 {
@@ -263,6 +278,8 @@ impl Drop for LineFileDocs {
   }
 }
 
+/// Normalizes the supported line-file date formats to a local date and time.
+/// An invalid date or timestamp returns an argument error.
 pub fn date_field_value_to_local_date_time(s: &str) -> Result<NaiveDateTime> {
   if s.len() == 10
     && s.as_bytes()[0..4].iter().all(u8::is_ascii_digit)
@@ -315,6 +332,7 @@ impl DocState {
     let id = StringField::from_string("docid", "", Store::Yes)?;
     let id_num = IntField::new("docid_int", 0, Store::No)?;
     let date = StringField::from_string("date", "", Store::Yes)?;
+    // A numeric doc-values field that tests can update.
     let page_views = NumericDocValuesField::new("page_views", 0);
 
     let mut doc = Document::new();
@@ -330,6 +348,7 @@ impl DocState {
 }
 
 fn seek_file_path(path: &str) -> Result<String> {
+  // Replace the last extension, for example foo.txt.gz becomes foo.txt.seek.
   let index = path.rfind('.').ok_or_else(|| {
     LuceneError::illegal_argument(format!(
       "could not determine extension for path \"{}\"",

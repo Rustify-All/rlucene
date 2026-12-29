@@ -277,6 +277,8 @@ where
 
     self.sub.start_term(&self.options)?;
 
+    // Pass the previous postings iterator back to the terms enum for reuse and return the
+    // resulting iterator to the caller.
     let mut postings_enum = terms_enum.postings_with_flags(postings_enum, self.enum_flags)?;
 
     let visitor = WriteTermNormsVisitor {

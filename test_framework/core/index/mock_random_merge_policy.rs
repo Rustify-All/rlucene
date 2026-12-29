@@ -98,6 +98,7 @@ where
   where
     MC: MergeContext<D>,
   {
+    // Exclude segments already participating in a merge.
     let merging = merge_context.get_merging_segments(inner);
     let mut segments: Vec<_> = segment_infos
       .iter()
@@ -110,6 +111,7 @@ where
     if num_segments > 1 && (num_segments > 30 || random.random_range(0..5) == 3) {
       segments.shuffle(&mut *random);
 
+      // TODO: Occasionally return more than one merge.
       let mut merge_spec = DefaultMergeSpecification::new();
       let segs_to_merge = TestUtil::next_usize(&mut *random, 1, num_segments);
       let mut merge_segments = Vec::with_capacity(segs_to_merge);
@@ -159,7 +161,7 @@ where
 
     let mut merge_spec = DefaultMergeSpecification::new();
     let mut random = self.random.lock();
-    // Already shuffled having come out of a set but shuffle again for good measure.
+    // Shuffle the selected segments before forming random forced-merge groups.
     eligible_segments.shuffle(&mut *random);
     let mut upto = 0;
     while upto < eligible_segments.len() {
@@ -263,15 +265,14 @@ impl MockRandomOneMerge {
   {
     // Wrap it (e.g. prevent bulk merge etc).
     let mut random = self.r.lock();
+    // TODO: Allow individual parts of a wrapped reader to opt out of bulk merging.
     let thing_to_do = random.random_range(0..7);
     if thing_to_do == 0 {
-      // Simple no-op FilterReader.
+      // Use the slow reader wrapper without changing the field numbering.
       MockRandomWrappedReader::slow(reader)
     } else if thing_to_do == 1 {
-      // Renumber fields.
-      // NOTE: currently this only "blocks" bulk merges just by
-      // being a FilterReader. But it might find bugs elsewhere
-      // and maybe the situation can be improved in the future.
+      // Shuffle field numbers to catch assumptions about agreement between segments
+      // and to exercise merging through a wrapped reader.
       MockRandomWrappedReader::mismatched(reader, &mut *random)
     } else {
       // Otherwise, reader is unchanged.

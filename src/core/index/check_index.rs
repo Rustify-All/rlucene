@@ -658,6 +658,8 @@ where
     for (_, file_name) in all_segments_files {
       let is_last_commit = file_name == last_segments_file;
       let read_result = panic::catch_unwind(AssertUnwindSafe(|| {
+        // Check this specific segments file. Retrying against a later generation could hide
+        // corruption in the commit under examination.
         SegmentInfos::read_commit_with_file_min_version(Arc::clone(&self.dir), file_name, 0)
       }));
       let read_result = match read_result {
@@ -673,6 +675,7 @@ where
       match read_result {
         Ok(infos) => {
           if is_last_commit {
+            // Retain the latest commit for the detailed checks of every referenced segment.
             last_commit = Some(infos);
           }
         },
@@ -1091,6 +1094,7 @@ where
       result.tot_lose_doc_count += to_lose_doc_count;
       result.num_bad_segments += 1;
     } else if let Some(new_segments) = result.new_segments.as_mut() {
+      // Only keep segments that passed the checks when constructing the repaired index.
       new_segments.add(info.clone())?;
     }
     Ok(())
@@ -1582,6 +1586,8 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
           }
           let mut cmp = 0;
           for i in 0..leaf_comparators.len() {
+            // TODO: Avoid the extra term lookup when a comparator only needs the ordinal to
+            // check the segment's sort order.
             leaf_comparators[i].copy(0, prev_doc, &mut scorer, &mut comparators[i])?;
             leaf_comparators[i].set_bottom(0, &mut comparators[i])?;
             cmp = reverse_mul[i]
@@ -1899,6 +1905,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
 
       computed_field_count += 1;
 
+      // TODO: A codec should not enumerate a field for which it supplies no terms.
       let Some(terms) = fields.terms(field)? else {
         continue;
       };
@@ -1993,8 +2000,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
           debug_assert!(term.is_valid()?);
           let term = term.as_bytes_ref();
 
-          // make sure terms arrive in order according to
-          // the comp
+          // Term bytes must increase strictly in lexicographic order.
           match &mut last_term {
             Some(builder) => {
               if builder.get_bytes_ref().as_bytes() >= term.as_bytes() {
@@ -2097,9 +2103,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
               )));
             }
             if !has_freqs {
-              // When a field didn't index freq, it must
-              // consistently "lie" and pretend that freq was
-              // 1:
+              // A field that omits frequencies must consistently report one occurrence per posting.
               if postings.freq()? != 1 {
                 return Err(LuceneError::corrupt_index(format!(
                   "term {term}: doc {doc}: freq {freq} != 1 when Terms::has_freqs() is false"
@@ -2611,6 +2615,8 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
           let mut expected_count = 0;
           let mut doc = visited_docs.next_set_bit(0);
           while doc != NO_MORE_DOCS as usize {
+            // Exclude deleted documents here too. A failed indexing operation can leave
+            // their postings and norms out of sync.
             if match live_docs {
               Some(live_docs) => live_docs.get(doc)?,
               None => true,
@@ -2894,7 +2900,8 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
           "First impact had a norm == 0: {first}"
         )));
       }
-      // Impacts must be in increasing order of norm AND freq
+      // Impacts must increase in both frequency and unsigned norm. This comparison
+      // uses the first impact as the lower bound for each later entry.
       let previous = first;
       for impact in per_level_impacts.iter().skip(1) {
         if impact.freq <= previous.freq || (impact.norm as u64) <= previous.norm as u64 {
@@ -2904,7 +2911,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
         }
       }
       if impacts_level > 0 {
-        // Make sure that impacts at level N trigger better scores than an impacts_level N-1
+        // Check that higher-level impacts cover the scores represented at the preceding level.
         let previous_level_impacts = impacts.get_impacts(impacts_level - 1)?;
         let mut previous_iterator = previous_level_impacts.iter();
         previous_iterator
@@ -2916,7 +2923,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
           .ok_or_else(|| LuceneError::illegal_state("the current impacts level is empty"))?;
         for previous in previous_iterator {
           if previous.freq <= impact.freq && (previous.norm as u64) >= impact.norm as u64 {
-            // previous triggers a lower score than the current impact, all good
+            // The current impact has at least this frequency and no larger unsigned norm.
             continue;
           }
           let Some(next_impact) = iterator.next() else {
@@ -3254,7 +3261,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     let mut count = 0;
     let every_n_doc = std::cmp::max(values.size() / 64, 1);
     while count < values.size() {
-      // search the first maxNumSearches vectors to exercise the graph
+      // Check the graph with float vectors sampled at regular document ID intervals.
       if values.ord_to_doc(count)? % every_n_doc == 0 {
         let mut collector = TopKnnCollector::new(10, i32::MAX as usize)?;
         if Self::vectors_reader_supports_search(codec_reader, &field_info.name)? {
@@ -3315,7 +3322,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     let every_n_doc = std::cmp::max(values.size() / 64, 1);
     let supports_search = Self::vectors_reader_supports_search(codec_reader, &field_info.name)?;
     while count < values.size() {
-      // search the first maxNumSearches vectors to exercise the graph
+      // Sample byte vectors by document ID when this reader supports graph search.
       if supports_search && values.ord_to_doc(count)? % every_n_doc == 0 {
         let mut collector = TopKnnCollector::new(10, i32::MAX as usize)?;
         let vector = values.vector_value(count)?;
@@ -3947,12 +3954,14 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     I: DocValuesIterator,
     F: FnMut(&Arc<crate::core::index::field_info::FieldInfo>) -> Result<I>,
   {
+    // Compare advance with a separate iterator that visits documents in order.
     let mut iterator_1 = producer(field_info)?;
     let mut iterator_2 = producer(field_info)?;
     Self::check_dv_advance(&field_info.name, &mut iterator_1, &mut iterator_2)?;
 
     let mut iterator_1 = producer(field_info)?;
     let mut iterator_2 = producer(field_info)?;
+    // Cross-check exact positioning against independent sequential iteration.
     Self::check_dv_advance_exact(&field_info.name, &mut iterator_1, &mut iterator_2)
   }
 
@@ -4071,6 +4080,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     }
     loop {
       let doc = binary_doc_values.next_doc()?;
+      // TODO: A stored count of documents with values would let us verify the total here.
       if doc == NO_MORE_DOCS {
         break;
       }
@@ -4350,6 +4360,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     }
     loop {
       let doc = numeric_doc_values.next_doc()?;
+      // TODO: A stored count of documents with values would let us verify the total here.
       if doc == NO_MORE_DOCS {
         break;
       }
@@ -4729,6 +4740,8 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
                           .ok_or_else(|| LuceneError::illegal_state("postings docs are missing"))?
                           .get_payload()?
                           .map(BytesRefValue::into_owned);
+                        // Both streams support payloads, but a particular position may have
+                        // none. Presence and bytes must agree at each position.
                         match (payload, postings_payload) {
                           (None, Some(postings_payload)) => {
                             return Err(LuceneError::corrupt_index(format!(

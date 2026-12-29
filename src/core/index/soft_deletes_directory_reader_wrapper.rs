@@ -363,6 +363,7 @@ where
   type LeafReader2 = SoftDeletesCodecReader<LR>;
 
   fn wrap(&self, reader: LR) -> Result<SoftDeletesCodecReader<LR>> {
+    // An unchanged reader cache key lets us reuse the wrapper and its live-docs bits on reopen.
     if let Some(reader_cache_helper) = reader.get_reader_cache_helper()?
       && let Some(cached_reader) = self.mapping.get(&reader_cache_helper.get_key())
     {
@@ -417,6 +418,8 @@ fn assert_doc_counts<LR>(
 where
   LR: LeafReader,
 {
+  // This check is a no-op. A near-real-time reopen can write DocValues updates without flushing
+  // hard deletes, so the committed counts alone cannot validate this view.
   Ok(true)
 }
 

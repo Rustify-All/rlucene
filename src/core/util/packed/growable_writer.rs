@@ -36,6 +36,9 @@ pub struct GrowableWriter {
   acceptable_overhead_ratio: f32,
 }
 impl GrowableWriter {
+  /// Allocates `value_count` entries with an initial width of at least
+  /// `start_bits_per_value`. The width grows as needed. Format selection
+  /// uses `acceptable_overhead_ratio` to trade space for access speed.
   pub fn new(
     start_bits_per_value: i32,
     value_count: usize,
@@ -149,6 +152,8 @@ impl Mutable for GrowableWriter {
     {
       return self.current.set_bulk(index, arr, off, len);
     }
+    // The union of nonnegative values needs as many bits as the maximum. Any negative
+    // input sets the sign bit and forces a full-width representation.
     let mut max = 0i64;
     for i in off..off.wrapping_add(len) {
       max |= *arr.get(i).ok_or_else(|| {

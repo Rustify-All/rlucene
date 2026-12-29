@@ -1260,6 +1260,8 @@ where
     }
   }
   fn remap(&self, field_info: &FieldInfo) -> Result<&'a FieldInfo> {
+    // Look up the composite field by name so the visitor always sees the merged field numbers,
+    // regardless of the source reader.
     let field_infos: &'a FieldInfos = self.field_infos;
     let fi = field_infos.field_info_by_name(&field_info.name)?;
     match fi {
@@ -1606,6 +1608,8 @@ where
 
   fn get_sorted(&self, field: &Arc<FieldInfo>) -> Result<Self::SortedDocValues> {
     let cached_map = self.cached_ord_maps.borrow().get(&field.name).cloned();
+    // Reuse the ordinal map, but get fresh iterators for all leaves, including empty ones for
+    // missing fields.
     if let Some(map) = cached_map {
       let mut values = Vec::with_capacity(self.codec_readers.len());
       let mut total_cost = 0;
@@ -1667,6 +1671,7 @@ where
 
   fn get_sorted_set(&self, field: &Arc<FieldInfo>) -> Result<Self::SortedSetDocValues> {
     let cached_map = self.cached_ord_maps.borrow().get(&field.name).cloned();
+    // Reuse the ordinal map with fresh sorted-set iterators for this traversal.
     if let Some(map) = cached_map {
       let mut values = Vec::with_capacity(self.codec_readers.len());
       let mut total_cost = 0;
@@ -2103,6 +2108,7 @@ where
 {
   fn new(dimension: usize, size: usize, subs: Vec<DocValuesSub<F>>) -> Result<Self> {
     let iterator = MergedDocIterator::new(&subs)?;
+    // Append the total vector count so the last sub-reader also has an exclusive upper bound.
     let mut starts = Vec::with_capacity(subs.len() + 1);
     for sub in &subs {
       starts.push(sub.ord_start);
@@ -2237,6 +2243,7 @@ where
 {
   fn new(dimension: usize, size: usize, subs: Vec<DocValuesSub<B>>) -> Result<Self> {
     let iterator = MergedDocIterator::new(&subs)?;
+    // Append the total vector count so the last sub-reader also has an exclusive upper bound.
     let mut starts = Vec::with_capacity(subs.len() + 1);
     for sub in &subs {
       starts.push(sub.ord_start);
@@ -2355,6 +2362,8 @@ where
 
 fn find_sub(ord: usize, last_sub_index: usize, starts: &[i32]) -> usize {
   let ord = ord as i32;
+  // Sorting readers may request float or byte vectors in any order. Try the last interval
+  // first, then search only the side that can contain this ordinal.
   if ord >= starts[last_sub_index] {
     if ord >= starts[last_sub_index + 1] {
       return binary_search_starts(starts, ord, last_sub_index + 1, starts.len());
@@ -2369,11 +2378,14 @@ fn binary_search_starts(starts: &[i32], ord: i32, from: usize, to: usize) -> usi
   match starts[from..to].binary_search(&ord) {
     Ok(pos) => {
       let mut pos = from + pos;
+      // Empty sub-readers share a start ordinal with their successor. Take the last equal start
+      // to find the sub-reader that actually owns this vector.
       while pos < starts.len() - 1 && starts[pos + 1] == ord {
         pos += 1;
       }
       pos
     },
+    // The insertion point is the next interval's start.
     Err(pos) => from + pos - 1,
   }
 }

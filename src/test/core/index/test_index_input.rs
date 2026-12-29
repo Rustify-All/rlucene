@@ -55,6 +55,8 @@ static CONTEXT: LazyLock<TestIndexInputContext> = LazyLock::new(|| {
   }
 });
 
+// After the variable-length integers, the string fixtures cover ASCII, two-byte U+00BF, three-byte
+// U+2620, four-byte U+1D11E and U+1D160, and embedded NUL bytes.
 pub static READ_TEST_BYTES: &[u8] = &[
   0x80, 0x01, 0xFF, 0x7F, 0x80, 0x80, 0x01, 0x81, 0x80, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x07, 0xFF,
   0xFF, 0xFF, 0xFF, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF, 0x07, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
@@ -85,6 +87,7 @@ where
     bdo.write_int(i1)?;
 
     let l1: i64 = if rarely(random) {
+      // Leave the low 32 bits clear.
       let upper = TestUtil::next_long(random, 0, i32::MAX as i64);
       upper << 32
     } else {
@@ -156,12 +159,14 @@ where
   let iterations = if is_night_mode() { 1_000 } else { 10 };
 
   for _ in 0..iterations {
+    // Start at the beginning of the input.
     input.seek(0)?;
 
     let mut curr = 0;
     while curr < len {
       let max_skip_to = len - 1;
 
+      // Near the end, skip all the remaining bytes.
       let skip_to = if len - curr < 10 {
         max_skip_to
       } else {
@@ -170,10 +175,12 @@ where
 
       let skip_delta = skip_to - curr;
       input.seek(curr)?;
+      // Find the reference position with an absolute seek.
       let start_byte_1 = input.read_byte()?;
       input.seek(skip_to)?;
       let end_byte_1 = input.read_byte()?;
 
+      // Return to the original position and reach the same byte by skipping.
       input.seek(curr)?;
       let start_byte_2 = input.read_byte()?;
       input.seek(curr)?;
@@ -183,6 +190,7 @@ where
       assert_eq!(start_byte_1, start_byte_2);
       assert_eq!(end_byte_1, end_byte_2);
 
+      // Account for the byte consumed at the destination.
       assert_eq!(curr + skip_delta + 1, input.get_file_pointer()?);
 
       curr = input.get_file_pointer()?;
@@ -191,6 +199,7 @@ where
 
   Ok(())
 }
+// Exercise the input methods independently of the backing implementation.
 #[test]
 fn test_raw_index_input_read() -> Result<()> {
   let mut random = random();
@@ -273,6 +282,8 @@ pub(crate) fn get_index_input(len: usize) -> InterceptingIndexInput {
   InterceptingIndexInput::new("foo", len)
 }
 
+/// Tracks seek and skip positions and rejects byte reads, so the test
+/// detects any attempt to implement a seek or skip by reading data.
 pub(crate) struct InterceptingIndexInput {
   pos: usize,
   len: usize,

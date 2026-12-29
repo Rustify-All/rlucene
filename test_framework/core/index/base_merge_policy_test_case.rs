@@ -55,13 +55,17 @@ pub trait BaseMergePolicyTestCase {
   where
     D: Directory;
 
+  /// Creates the merge policy to test.
   fn merge_policy<D, R>(&self, random: &mut R) -> Self::MergePolicy<D>
   where
     D: Directory,
     R: Rng + ?Sized;
+  /// Checks segment metadata against the policy’s expectations, assuming
+  /// each segment was flushed or merged under this policy.
   fn assert_segment_infos<D>(policy: &Self::MergePolicy<D>, infos: &SegmentInfos<D>) -> Result<()>
   where
     D: Directory;
+  /// Checks a proposed merge against the policy’s expectations.
   fn assert_merge<D, CR>(
     policy: &Self::MergePolicy<D>,
     merge: &MergeSpecification<D, CR>,
@@ -161,6 +165,9 @@ pub trait BaseMergePolicyTestCase {
       .into_bytes()
       .try_into()
       .unwrap();
+      // Use the latest versions and default codec in the test directory. Randomize the name, ID,
+      // document count and compound-file flag, leaving diagnostics and attributes empty and the
+      // index unsorted.
       let mut info = SegmentInfo::new(
         directory.clone(),
         Some((*LATEST).clone()),
@@ -197,6 +204,7 @@ pub trait BaseMergePolicyTestCase {
     Ok(())
   }
 
+  /// Simulates an append-only index with no deletions.
   fn test_simulate_append_only<D, R>(
     &self,
     random: &mut R,
@@ -210,6 +218,8 @@ pub trait BaseMergePolicyTestCase {
     self.do_test_simulate_append_only(random, merge_policy, fake_directory, 100_000_000, 10_000)
   }
 
+  /// Appends documents without deletions until the index has `total_docs`
+  /// documents, flushing at most `max_docs_per_flush` at a time.
   fn do_test_simulate_append_only<D, R>(
     &self,
     random: &mut R,
@@ -228,7 +238,7 @@ pub trait BaseMergePolicyTestCase {
     let merge_context = MockMergeContext::new(|s: &SegmentCommitInfo<_>| Ok(s.get_del_count()));
     let mut segment_infos = SegmentInfos::new(LATEST.major)?;
 
-    let avg_doc_size_mb = 5.0 / 1024.0; // 5kB
+    let avg_doc_size_mb = 5.0 / 1024.0; // 5 KiB per document
 
     let mut num_docs = 0i32;
 
@@ -303,6 +313,7 @@ pub trait BaseMergePolicyTestCase {
 
     Ok(())
   }
+  /// Simulates updates distributed uniformly across segments.
   fn test_simulate_updates<D, R>(
     &self,
     random: &mut R,
@@ -317,6 +328,8 @@ pub trait BaseMergePolicyTestCase {
     self.do_test_simulate_updates(random, merge_policy, fake_directory, num_docs, 2500)
   }
 
+  /// Distributes updates uniformly across segments. The final index has
+  /// `total_docs` documents and each flush contributes at most `max_docs_per_flush`.
   fn do_test_simulate_updates<D, R>(
     &self,
     random: &mut R,
@@ -335,17 +348,20 @@ pub trait BaseMergePolicyTestCase {
     let merge_context = MockMergeContext::new(|s: &SegmentCommitInfo<_>| Ok(s.get_del_count()));
     let mut segment_infos = SegmentInfos::new(LATEST.major)?;
 
-    let avg_doc_size_mb = 5.0 / 1024.0; // 5kB
+    let avg_doc_size_mb = 5.0 / 1024.0; // 5 KiB per document
 
     let mut num_docs = 0i32;
 
     while num_docs < total_docs {
       let flush_doc_count = if random.random_bool(0.9) {
+        // Choose a typical batch size.
         TestUtil::next_int(random, max_docs_per_flush / 2, max_docs_per_flush)
       } else {
+        // Occasionally use an extreme size.
         TestUtil::next_int(random, 1, max_docs_per_flush)
       };
 
+      // Count the documents in this batch that replace earlier ones.
       let del_count =
         ((flush_doc_count as f64) * 0.9 * (num_docs as f64) / (total_docs as f64)) as i32;
 
@@ -449,6 +465,8 @@ pub trait BaseMergePolicyTestCase {
     let merge_context = MockMergeContext::new(|s: &SegmentCommitInfo<_>| Ok(s.get_del_count()));
     let mut segment_infos = SegmentInfos::new(LATEST.major)?;
 
+    // Small flushes of tiny documents used to trigger quadratic merging because of the segment size
+    // floor.
     let avg_doc_size_mb = 10.0 / 1024.0 / 1024.0;
     let max_docs_per_flush = 3;
     let total_docs = 10_000;
@@ -517,6 +535,9 @@ pub trait BaseMergePolicyTestCase {
     let write_amplification = (stats.flush_bytes_written + stats.merge_bytes_written) as f64
       / (stats.flush_bytes_written as f64);
 
+    // Even a merge factor of two should give roughly log base 2 of the flush count in write
+    // amplification. Allow up to log base 1.5 to catch excessive rewriting without requiring an
+    // ideal merge pattern.
     let max_allowed_write_amplification = (num_flushes as f64).ln() / (1.5f64).ln();
 
     assert!(write_amplification < max_allowed_write_amplification);
@@ -524,6 +545,8 @@ pub trait BaseMergePolicyTestCase {
     Ok(())
   }
 }
+/// Creates a segment with the specified document count, deletion count
+/// and size in megabytes, the quantities most merge policies use.
 pub(crate) fn make_segment_commit_info<R, D>(
   random: &mut R,
   fake_directory: Arc<D>,
@@ -582,6 +605,7 @@ where
     Some(StringHelper::random_id()),
   ))
 }
+/// Applies a merge to the segment list and adds the bytes written to `stats`.
 pub(crate) fn apply_merge<D, CR, R>(
   random: &mut R,
   mut infos: SegmentInfos<D>,
@@ -649,6 +673,7 @@ where
 
   Ok(new_infos)
 }
+/// Distributes `num_deletes` uniformly across the segments in `infos`.
 pub(crate) fn apply_deletes<D>(
   infos: SegmentInfos<D>,
   mut num_deletes: i32,
@@ -688,6 +713,7 @@ where
 
     assert!(new_del_count <= sci.info.max_doc()?);
 
+    // Drop segments that no longer contain live documents.
     if new_del_count < sci.info.max_doc()? {
       let dummy = SegmentInfo::new(
         sci.info.dir.clone(),
@@ -723,6 +749,7 @@ where
 
   Ok(new_infos)
 }
+/// Tracks the number of bytes written to storage.
 #[derive(Debug, Default, Clone)]
 pub struct IOStats {
   /// Bytes written through flushes.
@@ -731,6 +758,7 @@ pub struct IOStats {
   /// Bytes written through merges.
   pub(crate) merge_bytes_written: i64,
 }
+/// A merge context for simulated merges.
 pub struct MockMergeContext<F> {
   num_deletes_func: F,
   merging_segments: HashSet<String>,
@@ -742,6 +770,7 @@ impl<F> MockMergeContext<F> {
     Self {
       num_deletes_func,
       merging_segments: HashSet::new(),
+      // Avoid generating diagnostic messages on every simulated merge.
       info_stream: InfoStreamMT::default(),
     }
   }

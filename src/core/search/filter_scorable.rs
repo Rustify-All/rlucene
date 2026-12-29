@@ -31,6 +31,7 @@ impl<'a, S> FilterScorable<'a, S>
 where
   S: ?Sized,
 {
+  /// Borrows the underlying scorer for the lifetime of this wrapper.
   pub fn new(in_: &'a mut S) -> Self {
     Self { in_ }
   }

@@ -386,6 +386,7 @@ impl SpanQueryEnum {
 }
 
 /// Builds a map of terms to [`TermStates`] for use in constructing span weights.
+/// The slice accepts both a fixed group of weights and a variable-length list.
 ///
 /// This API is for internal use.
 pub(crate) fn get_term_states<SIM: Similarity>(

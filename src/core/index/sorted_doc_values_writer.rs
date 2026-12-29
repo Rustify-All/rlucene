@@ -353,7 +353,7 @@ pub(crate) struct SortedDocValuesWriter {
   ords: SortedOrdinals,
   docs_with_field: DocsWithFieldSet,
   iw_bytes_used: SharedCounter,
-  bytes_used: i64, // this currently only tracks differences in 'pending'
+  bytes_used: i64, // RAM baseline for pending ordinals and documents with values.
   field_info: Arc<FieldInfo>,
   last_doc_id: i32,
 

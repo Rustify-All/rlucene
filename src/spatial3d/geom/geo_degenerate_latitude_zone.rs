@@ -50,6 +50,8 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 
 /// A single parallel with no longitude limits.
+///
+/// This is an internal implementation detail of Geo3D.
 #[derive(Clone, Debug)]
 pub struct GeoDegenerateLatitudeZone {
   base: BasePlanetObject,
@@ -151,7 +153,7 @@ impl GeoSizeable for GeoDegenerateLatitudeZone {
     PI
   }
 
-  /// Uses the point at longitude zero on the parallel.
+  /// Arbitrarily uses the point at longitude zero on the parallel.
   fn get_center(&self) -> &Self::Center {
     &self.interior_point
   }
@@ -206,6 +208,7 @@ impl GeoArea for GeoDegenerateLatitudeZone {
   /// Checks for a crossing before testing whether `path` contains a representative point.
   fn get_relationship<S: GeoShape>(&self, path: &S) -> Result<i32> {
     // A full parallel has no endpoints. Test for crossings before sampling the edge.
+    // println!("latitude={} path={path:p}", self.latitude);
     if self.intersects_shape(path)? {
       return Ok(OVERLAPS);
     }

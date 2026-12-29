@@ -24,6 +24,7 @@ use std::hash::{Hash, Hasher};
 #[allow(dead_code)] // for quick search
 struct TestXYPoint;
 
+/// Rejects NaN coordinates.
 #[test]
 fn test_nan() {
   let err = XYPoint::new(f32::NAN, 45.23);
@@ -45,6 +46,7 @@ fn test_nan() {
   }
 }
 
+/// Rejects positive infinite coordinates.
 #[test]
 fn test_positive_inf() {
   let err = XYPoint::new(f32::INFINITY, 45.23);
@@ -66,6 +68,7 @@ fn test_positive_inf() {
   }
 }
 
+/// Rejects negative infinite coordinates.
 #[test]
 fn test_negative_inf() {
   let err = XYPoint::new(f32::NEG_INFINITY, 45.23);
@@ -87,6 +90,7 @@ fn test_negative_inf() {
   }
 }
 
+/// Checks equality and hash consistency for copies and distinct geometries.
 #[test]
 fn test_equals_and_hash_code() -> Result<()> {
   let mut rng = random();

@@ -84,6 +84,9 @@ impl TestLongNormValueSource {
 
 #[test]
 fn test_norm() -> Result<()> {
+  // A field without norms would be independent of the indexing similarity.
+  // Here "text" is a TextField with norms, so use the same similarity at
+  // indexing and search time.
   // This test owns its searcher, so it can use ClassicSimilarity for the entire fixture.
   let test = TestLongNormValueSource::before_class()?;
   assert_hits(
@@ -110,6 +113,10 @@ fn assert_hits(
     2,
     Sort::with_fields([SortField::new(Some("id"), SortFieldType::String)?])?,
   )?;
+  // To inspect the explanation for each hit while debugging:
+  // for hit in docs.score_docs() {
+  //   println!("{}", searcher.explain(q.clone(), hit.doc())?);
+  // }
   CheckHits::check_hits(&mut random(), q.clone(), "", searcher, &expected_docs)?;
   CheckHits::check_hits_query(&q, &expected, docs.score_docs(), &expected_docs)?;
   CheckHits::check_explanations(&q, "", searcher)?;

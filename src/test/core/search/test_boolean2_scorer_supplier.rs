@@ -591,6 +591,7 @@ fn test_duel_cost() -> Result<()> {
       subs.get_mut(&Occur::Should).unwrap().clear();
     }
 
+    // A query containing only prohibited clauses cannot drive iteration.
     if num_shoulds + num_required == 0 {
       continue;
     }
@@ -621,6 +622,7 @@ fn test_fake_scorer_supplier() -> Result<()> {
   )?;
   let dummy_lrc = &dummy_searcher.get_leaf_contexts()?[0];
 
+  // Verify the fake suppliers reject unexpected lead costs in either direction.
   let mut random_access_supplier =
     FakeScorerSupplier::with_lead_cost(random.random_range(0..100), Some(30));
   assert!(
@@ -651,6 +653,7 @@ fn test_conjunction_lead_cost() -> Result<()> {
     subs.insert(occur, Vec::new());
   }
 
+  // The cheapest required clause caps the lead cost for the whole conjunction at 12.
   subs
     .get_mut([Occur::Filter, Occur::Must].choose(&mut random).unwrap())
     .unwrap()
@@ -663,6 +666,7 @@ fn test_conjunction_lead_cost() -> Result<()> {
   {
     let score_mode = *ScoreMode::values().choose(&mut random).unwrap();
     let mut supplier = BooleanScorerSupplier::new(subs, score_mode, 0, 100)?;
+    // Constructing the scorer triggers the lead-cost checks in the fake suppliers.
     let _ = supplier.get(i64::MAX, dummy_lrc, &dummy_searcher)?;
   }
 
@@ -671,6 +675,7 @@ fn test_conjunction_lead_cost() -> Result<()> {
     subs.insert(occur, Vec::new());
   }
 
+  // A lead cost below both clause costs must pass through unchanged.
   subs
     .get_mut([Occur::Filter, Occur::Must].choose(&mut random).unwrap())
     .unwrap()
@@ -683,6 +688,7 @@ fn test_conjunction_lead_cost() -> Result<()> {
   {
     let score_mode = *ScoreMode::values().choose(&mut random).unwrap();
     let mut supplier = BooleanScorerSupplier::new(subs, score_mode, 0, 100)?;
+    // Both suppliers should now see 7.
     let _ = supplier.get(7, dummy_lrc, &dummy_searcher)?;
   }
 
@@ -713,6 +719,7 @@ fn test_disjunction_lead_cost() -> Result<()> {
   subs = {
     let score_mode = *ScoreMode::values().choose(&mut random).unwrap();
     let mut supplier = BooleanScorerSupplier::new(subs, score_mode, 0, 100)?;
+    // Request the scorer to verify both clauses receive their combined cost of 54.
     let _ = supplier.get(100, dummy_lrc, &dummy_searcher)?;
     supplier.subs
   };
@@ -730,6 +737,7 @@ fn test_disjunction_lead_cost() -> Result<()> {
   {
     let score_mode = *ScoreMode::values().choose(&mut random).unwrap();
     let mut supplier = BooleanScorerSupplier::new(subs, score_mode, 0, 100)?;
+    // Verify the lower caller-supplied cost reaches both disjuncts.
     let _ = supplier.get(20, dummy_lrc, &dummy_searcher)?;
   }
 
@@ -766,6 +774,7 @@ fn test_disjunction_with_min_should_match_lead_cost() -> Result<()> {
   {
     let score_mode = *ScoreMode::values().choose(&mut random).unwrap();
     let mut supplier = BooleanScorerSupplier::new(subs, score_mode, 2, 100)?;
+    // Force each fake supplier to check the two-clause lead cost.
     let _ = supplier.get(100, dummy_lrc, &dummy_searcher)?;
   }
 
@@ -791,6 +800,7 @@ fn test_disjunction_with_min_should_match_lead_cost() -> Result<()> {
   {
     let score_mode = *ScoreMode::values().choose(&mut random).unwrap();
     let mut supplier = BooleanScorerSupplier::new(subs, score_mode, 2, 100)?;
+    // Verify that every supplier receives the lower lead cost.
     let _ = supplier.get(20, dummy_lrc, &dummy_searcher)?;
   }
 
@@ -819,6 +829,7 @@ fn test_disjunction_with_min_should_match_lead_cost() -> Result<()> {
   {
     let score_mode = *ScoreMode::values().choose(&mut random).unwrap();
     let mut supplier = BooleanScorerSupplier::new(subs, score_mode, 2, 100)?;
+    // Matching two of four clauses requires the three cheapest leads, costing 12 + 20 + 30.
     let _ = supplier.get(100, dummy_lrc, &dummy_searcher)?;
   }
 
@@ -847,6 +858,7 @@ fn test_disjunction_with_min_should_match_lead_cost() -> Result<()> {
   {
     let score_mode = *ScoreMode::values().choose(&mut random).unwrap();
     let mut supplier = BooleanScorerSupplier::new(subs, score_mode, 3, 100)?;
+    // Matching three of four requires only the two cheapest leads, costing 12 + 20.
     let _ = supplier.get(100, dummy_lrc, &dummy_searcher)?;
   }
 
@@ -877,6 +889,8 @@ fn test_prohibited_lead_cost() -> Result<()> {
   subs = {
     let score_mode = *ScoreMode::values().choose(&mut random).unwrap();
     let mut supplier = BooleanScorerSupplier::new(subs, score_mode, 0, 100)?;
+    // The prohibited clause must see the required clause's lead cost even when the exclusion is
+    // cheaper.
     let _ = supplier.get(100, dummy_lrc, &dummy_searcher)?;
     supplier.subs
   };
@@ -895,6 +909,7 @@ fn test_prohibited_lead_cost() -> Result<()> {
   subs = {
     let score_mode = *ScoreMode::values().choose(&mut random).unwrap();
     let mut supplier = BooleanScorerSupplier::new(subs, score_mode, 0, 100)?;
+    // A more expensive exclusion should receive the same lead cost too.
     let _ = supplier.get(100, dummy_lrc, &dummy_searcher)?;
     supplier.subs
   };
@@ -913,6 +928,7 @@ fn test_prohibited_lead_cost() -> Result<()> {
   {
     let score_mode = *ScoreMode::values().choose(&mut random).unwrap();
     let mut supplier = BooleanScorerSupplier::new(subs, score_mode, 0, 100)?;
+    // Both suppliers must see the lower caller-supplied cost.
     let _ = supplier.get(20, dummy_lrc, &dummy_searcher)?;
   }
 
@@ -941,6 +957,7 @@ fn test_mixed_lead_cost() -> Result<()> {
 
   subs = {
     let mut supplier = BooleanScorerSupplier::new(subs, ScoreMode::Complete, 0, 100)?;
+    // The optional clause uses the required clause's lead cost, even when it is cheaper.
     let _ = supplier.get(100, dummy_lrc, &dummy_searcher)?;
     supplier.subs
   };
@@ -958,6 +975,7 @@ fn test_mixed_lead_cost() -> Result<()> {
 
   subs = {
     let mut supplier = BooleanScorerSupplier::new(subs, ScoreMode::Complete, 0, 100)?;
+    // Verify that the more expensive optional clause also gets the required clause's cost.
     let _ = supplier.get(100, dummy_lrc, &dummy_searcher)?;
     supplier.subs
   };
@@ -975,6 +993,7 @@ fn test_mixed_lead_cost() -> Result<()> {
 
   {
     let mut supplier = BooleanScorerSupplier::new(subs, ScoreMode::Complete, 0, 100)?;
+    // A lower cost from the caller applies to both clauses.
     let _ = supplier.get(20, dummy_lrc, &dummy_searcher)?;
   }
 

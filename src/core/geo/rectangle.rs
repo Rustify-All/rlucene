@@ -45,6 +45,8 @@ pub struct Rectangle {
 }
 
 impl Rectangle {
+  /// Maximum error in degrees of [`Self::axis_lat`]. Allow for this error
+  /// when comparing the returned latitude to a boundary.
   pub const AXISLAT_ERROR: f64 =
     (0.1f64 / GeoUtils::EARTH_MEAN_RADIUS_METERS) * 180.0 / std::f64::consts::PI;
   /// Constructs a bounding box by first validating the provided latitude and longitude coordinates
@@ -64,6 +66,7 @@ impl Rectangle {
       max_lat,
     })
   }
+  /// Returns true if the longitude interval crosses the dateline.
   pub fn crosses_dateline(&self) -> bool {
     self.max_lon < self.min_lon
   }
@@ -86,6 +89,7 @@ impl Rectangle {
     let rad_lat = center_lat.to_radians();
     let rad_lon = center_lon.to_radians();
 
+    // Pad the radius by seven centimeters before converting to radians (LUCENE-7143).
     let rad_distance = (radius_meters + 7E-2) / GeoUtils::EARTH_MEAN_RADIUS_METERS;
     let mut min_lat = rad_lat - rad_distance;
     let mut max_lat = rad_lat + rad_distance;
@@ -136,20 +140,13 @@ impl Rectangle {
   ///
   /// A latitude
   pub fn axis_lat(center_lat: f64, radius_meters: f64) -> f64 {
-    // A spherical triangle with:
-    // r is the radius of the circle in radians
-    // l1 is the latitude of the circle center
-    // l2 is the latitude of the point at which the circle intersect's its bbox longitudes
-    // We know r is tangent to the bbox meridians at l2, therefore it is a right angle.
-    // So from the law of cosines, with the angle of l1 being 90, we have:
-    // cos(l1) = cos(r) * cos(l2) + sin(r) * sin(l2) * cos(90)
-    // The second part cancels out because cos(90) == 0, so we have:
-    // cos(l1) = cos(r) * cos(l2)
-    // Solving for l2, we get:
-    // l2 = acos( cos(l1) / cos(r) )
-    // We ensure r is in the range (0, PI/2) and l1 in the range (0, PI/2]. This means we
-    // cannot divide by 0, and we will always get a positive value in the range [0, 1) as
-    // the argument to arc cosine, resulting in a range (0, PI/2].
+    // Consider the spherical triangle formed by the nearer pole, the circle center and the point
+    // where the circle touches a bounding meridian. The angular radius r meets that meridian at a
+    // right angle. Let l1 and l2 denote the angular distances from the pole to the center and the
+    // point of tangency.
+    // The spherical law of cosines gives cos(l1) = cos(r) * cos(l2) + sin(r) * sin(l2) * cos(π/2).
+    // The last term vanishes, so l2 = acos(cos(l1) / cos(r)). After the pole check, 0 < r < l1 ≤
+    // π/2, so the denominator is positive and the ratio lies in [0, 1).
     let pio2 = std::f64::consts::FRAC_PI_2;
     let mut l1 = center_lat.to_radians();
     let r = (radius_meters + 7E-2) / GeoUtils::EARTH_MEAN_RADIUS_METERS;

@@ -39,7 +39,7 @@ impl ReaderUtil {
     // find searcher/reader for doc n:
     let size = doc_starts.len() as i32;
     let mut lo: i32 = 0; // search starts array
-    let mut hi: i32 = size - 1; // for first element less than n, return its index
+    let mut hi: i32 = size - 1; // On a miss, hi ends at the last start below n.
 
     while hi >= lo {
       let mid = (lo + hi) >> 1;
@@ -66,8 +66,8 @@ impl ReaderUtil {
   {
     // find searcher/reader for doc n:
     let size = leaves.len() as i32;
-    let mut lo: i32 = 0; // search starts array
-    let mut hi: i32 = size - 1; // for first element less than n, return its index
+    let mut lo: i32 = 0; // Search the leaf document bases.
+    let mut hi: i32 = size - 1; // On a miss, use the preceding leaf or zero.
 
     while hi >= lo {
       let mid = (lo + hi) >> 1;
@@ -79,8 +79,10 @@ impl ReaderUtil {
       } else if n > mid_doc {
         lo = mid + 1;
       } else {
+        // An exact match may be shared by several leaves.
         let mut mid = mid;
         while (mid + 1) < size && leaves[(mid + 1) as usize].doc_base == mid_value {
+          // Advance to the last matching leaf, skipping empty ones.
           mid += 1;
         }
         return mid as usize;

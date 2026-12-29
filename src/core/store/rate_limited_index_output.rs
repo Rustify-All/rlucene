@@ -25,7 +25,7 @@ use crate::core::util::bit_util::BitUtil;
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// A [`RateLimiter`] rate limiting [`IndexOutput`].
+/// An [`IndexOutput`] whose write rate is controlled by a [`RateLimiter`].
 ///
 /// This API is intended for internal use.
 pub struct RateLimitedIndexOutput<O, R> {
@@ -33,7 +33,7 @@ pub struct RateLimitedIndexOutput<O, R> {
   rate_limiter: R,
   /// How many bytes we've written since we last called [`RateLimiter::pause`].
   bytes_since_last_pause: i64,
-  /// Cached here to not always have to call [`RateLimiter::get_min_pause_check_bytes`].
+  /// Cache the pause threshold to avoid reading shared state on every write.
   current_min_pause_check_bytes: i64,
 }
 

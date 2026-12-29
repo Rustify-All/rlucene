@@ -22,7 +22,8 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::queries::function::function_values::FunctionValues;
 use crate::queries::function::value_source::ValueSource;
 
-/// Function values backed by a forward-only vector iterator.
+/// Retrieves function values for KNN vector fields using a forward-only
+/// vector iterator.
 pub struct VectorFieldFunction<S, V: KnnVectorValues> {
   value_source: S,
   last_doc_id: i32,
@@ -80,7 +81,11 @@ impl<S, V: KnnVectorValues> VectorFieldFunction<S, V> {
   }
 }
 
-/// A missing field is allowed. An existing field must have the expected vector encoding.
+/// Checks the field's vector encoding. A missing field is allowed.
+///
+/// Returns an illegal state error if the field exists and either has no
+/// indexed vectors or uses a vector encoding different from `expected`.
+/// This internal API is experimental.
 pub(super) fn check_field<LR: LeafReader>(
   reader: &LR,
   field: &str,

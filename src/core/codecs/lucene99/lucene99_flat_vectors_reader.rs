@@ -76,6 +76,7 @@ where
     let mut fields = HashMap::new();
     let version_meta = Self::read_metadata(state, segment_info, &mut fields)?;
 
+    // Scoring may look up arbitrary vector ordinals.
     let context = &state.context.with_read_advice_self(ReadAdvice::Random)?;
     let vector_index = Self::open_data_input(
       state,
@@ -331,6 +332,7 @@ where
   where
     Self: Sized,
   {
+    // The merge streams vectors in order, so allow sequential read-ahead for its duration.
     self
       .vector_data
       .update_read_advice(ReadAdvice::Sequential)?;
@@ -338,6 +340,7 @@ where
   }
 
   fn finish_merge(&self) -> Result<()> {
+    // Restore random access advice for subsequent scoring.
     self.vector_data.update_read_advice(ReadAdvice::Random)?;
     Ok(())
   }

@@ -30,6 +30,7 @@ pub trait SortableBytesRefArray<'a> {
   /// Sort all values by the provided comparator and return an iterator over
   /// the sorted values  */
   type Iter;
+  /// Sorts the stored values using `comp` and returns an iterator in sorted order.
   fn iterator<C>(&'a self, comp: C) -> Result<Self::Iter>
   where
     C: BytesRefComparator<Cow<'a, Vec<u8>>>;

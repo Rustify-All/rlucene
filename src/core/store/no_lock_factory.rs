@@ -21,8 +21,7 @@ use crate::core::store::lock::Lock;
 use crate::core::store::lock_factory::LockFactory;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
-/// Use this [`LockFactory`] to disable locking entirely. This is a singleton, you have to use
-/// See also [`LockFactory`].
+/// A stateless [`LockFactory`] that disables locking entirely.
 pub struct NoLockFactory;
 
 impl Display for NoLockFactory {
@@ -39,6 +38,7 @@ impl LockFactory for NoLockFactory {
   }
 }
 
+/// A no-op lock whose validity check always succeeds.
 pub struct NoLock;
 impl Display for NoLock {
   fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {

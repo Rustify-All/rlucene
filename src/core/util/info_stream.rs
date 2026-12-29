@@ -52,7 +52,7 @@ pub(crate) static NO_OUTPUT_INFO_STREAM: LazyLock<InfoStreamMT> =
 static DEFAULT_INFO_STREAM: LazyLock<RwLock<InfoStreamMT>> =
   LazyLock::new(|| RwLock::new(Arc::clone(&NO_OUTPUT_INFO_STREAM)));
 
-/// Instance of InfoStream that does no logging at all.
+/// An `InfoStream` that discards all messages.
 #[derive(Clone, Debug, Default)]
 pub struct NoOutput;
 

@@ -36,6 +36,8 @@ fn test_freeze_equality(size: i32) {
   let mut random = random();
   let mut state_set = StateSet::new(0);
   for i in 0..size {
+    // Allow duplicates to exercise repeated increments without requiring them in every
+    // run.
     let val = random.random_range(0..=i);
     state_set.incr(val);
   }
@@ -62,12 +64,12 @@ where
 fn test_map_cutover() -> Result<()> {
   let mut set = StateSet::new(10);
   for i in 0..35 {
-    // No duplicates so there are enough elements to trigger impl cutover
+    // Insert distinct states so the set grows beyond 32 entries.
     set.incr(i);
   }
   assert!(set.size() > 32);
   for i in 0..35 {
-    // This is pretty much the worst case, perf wise
+    // Each state was added once, so every decrement removes an entry.
     set.decr(i)?;
   }
 

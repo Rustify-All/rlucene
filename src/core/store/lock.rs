@@ -22,21 +22,21 @@ use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use std::fmt::{Display, Formatter};
 
-/// An interprocess mutex lock.
+/// An internal lock providing exclusive access to a named resource.
 ///
 /// # Example
-/// Typical use might look like:
 ///
 /// ```text
 /// let lock = directory.obtain_lock("my.lock")?;
-/// // ... code to execute while locked ...
+/// // Perform the protected work.
+/// lock.close()?;
 /// ```
 ///
-/// # See Also
-/// [`Directory::obtain_lock`](crate::core::store::directory::Directory::obtain_lock)
+/// Call `close` to release the lock. A failure can require manual intervention,
+/// for example if the lock was invalidated or permissions prevent removal of the
+/// lock file. An implementation can report `LockReleaseFailed` in this case.
 ///
-/// # Note
-/// This is an internal API.
+/// See [`Directory::obtain_lock`](crate::core::store::directory::Directory::obtain_lock).
 pub trait Lock: Display + CloseableRef + Send + Sync {
   /// Best effort check that this lock is still valid. Locks could become
   /// invalidated externally for a number of reasons, such as if a user
@@ -44,7 +44,7 @@ pub trait Lock: Display + CloseableRef + Send + Sync {
   /// use.
   ///
   /// # Errors
-  /// Returns an [`LuceneError`](crate::core::util::error::lucene_error::LuceneError) if the lock is no longer valid.
+  /// Returns an error if the lock is no longer valid.
   fn ensure_valid(&self) -> Result<()>;
 }
 
@@ -79,6 +79,7 @@ impl Display for LockEnum {
 }
 
 impl CloseableRef for LockEnum {
+  /// Releases exclusive access, propagating any error from the underlying lock.
   fn close(&self) -> Result<()> {
     match self {
       Self::Single(inner) => inner.close(),

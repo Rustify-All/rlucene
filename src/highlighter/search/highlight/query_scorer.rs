@@ -32,7 +32,7 @@ use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::collections::{HashMap, HashSet};
 
-/// Java subclasses can supply their own term extractor at initialization.
+/// Implement this trait to supply a custom term extractor at initialization.
 pub trait QueryScorerBase {
   type Extractor: WeightedSpanTermExtractorBase;
 
@@ -44,9 +44,9 @@ pub trait QueryScorerBase {
 
 pub struct QueryScorerDefaults;
 
-/// Scores fragments by the number of unique query terms found. Appropriate
-/// queries are converted to span queries to score only the terms that
-/// participated in the hit on the document.
+/// A [`Scorer`] that scores fragments by the number of unique query terms found.
+/// It converts suitable [`Query`] values to [span queries](crate::queries::span::span_query::SpanQuery)
+/// to try to score only the terms that contributed to the document's match.
 pub struct QueryScorer<R = DummyIndexReader, H = QueryScorerDefaults> {
   hook: H,
   total_score: f32,
@@ -78,7 +78,7 @@ impl QueryScorer {
     )
   }
 
-  /// Restricts highlighting to a field. Pass `None` to ignore fields.
+  /// Highlights terms from `query` in `field`. Pass `None` to ignore field names.
   pub fn with_field<Q: IntoQuery>(query: Q, field: Option<&str>) -> Self {
     Self::init_query(
       query.into_query(),
@@ -92,7 +92,8 @@ impl QueryScorer {
 }
 
 impl<R: IndexReader> QueryScorer<R> {
-  /// Uses the supplied reader for quasi tf/idf scoring.
+  /// Highlights terms from `query` in `field` using the supplied [`IndexReader`] for
+  /// approximate TF-IDF scoring. Pass `None` to ignore field names.
   pub fn with_reader<Q: IntoQuery>(query: Q, reader: R, field: Option<&str>) -> Self {
     Self::init_query(
       query.into_query(),
@@ -104,8 +105,9 @@ impl<R: IndexReader> QueryScorer<R> {
     )
   }
 
-  /// Uses the supplied reader for quasi tf/idf scoring.
-  /// If `field` is `None`, the document frequency is zero.
+  /// Highlights terms from `query` in `field` using the supplied [`IndexReader`] for
+  /// approximate TF-IDF scoring. Pass `None` for `field` to ignore field names and
+  /// use a document frequency of zero. `default_field` applies to unqualified queries.
   pub fn with_reader_and_default_field<Q: IntoQuery>(
     query: Q,
     reader: R,
@@ -140,7 +142,7 @@ impl QueryScorer {
     )
   }
 
-  /// Uses an array of pre-created weighted span terms.
+  /// Uses a collection of precomputed [`WeightedSpanTerm`] values.
   pub fn from_weighted_terms<I: IntoIterator<Item = WeightedSpanTerm>>(weighted_terms: I) -> Self {
     let weighted_terms = weighted_terms.into_iter();
     let mut field_weighted_span_terms: HashMap<String, WeightedSpanTerm> =
@@ -176,15 +178,19 @@ impl QueryScorer {
 }
 
 impl<R: IndexReader, H: QueryScorerBase> QueryScorer<R, H> {
+  /// Returns the score of the current fragment. See [`Scorer::get_fragment_score`].
   pub fn get_fragment_score(&self) -> f32 {
     self.total_score
   }
 
-  /// The highest weighted term, useful as the top of a gradient formatter's color scale.
+  /// The highest term weight supplied to [`from_weighted_terms`](QueryScorer::from_weighted_terms),
+  /// useful as the top of a [`GradientFormatter`](super::gradient_formatter::GradientFormatter)
+  /// color scale.
   pub fn get_max_term_weight(&self) -> f32 {
     self.max_term_weight
   }
 
+  /// Scores the current token. See [`Scorer::get_token_score`].
   pub fn get_token_score(&mut self, attributes: &mut Attributes) -> Result<f32> {
     let position = self
       .position
@@ -206,7 +212,7 @@ impl<R: IndexReader, H: QueryScorerBase> QueryScorer<R, H> {
     }
     let score = weighted_span_term.get_weight();
 
-    // Found a query term. Is it unique in this document?
+    // Found a query term. Is this its first occurrence in this fragment?
     let found_terms = self.found_terms.as_mut().ok_or_else(|| {
       LuceneError::illegal_state("start_fragment must be called before scoring a query term")
     })?;
@@ -216,6 +222,7 @@ impl<R: IndexReader, H: QueryScorerBase> QueryScorer<R, H> {
     Ok(score)
   }
 
+  /// Initializes scoring and returns the stream to use. See [`Scorer::init`].
   pub fn init<TS: HighlighterStream>(
     &mut self,
     token_stream: TS,
@@ -234,8 +241,8 @@ impl<R: IndexReader, H: QueryScorerBase> QueryScorer<R, H> {
     Ok(TokenStreamEnum2::A(input.stream))
   }
 
-  /// Retrieves the weighted span term for a token, useful for passing span
-  /// information to a fragmenter.
+  /// Retrieves the [`WeightedSpanTerm`] for `token`, or `None` if it is absent.
+  /// Use this to pass span information to a [`Fragmenter`](super::fragmenter::Fragmenter).
   /// Query-based scorers require initialization before the first lookup.
   pub fn get_weighted_span_term(&self, token: &str) -> Result<Option<&WeightedSpanTerm>> {
     let terms = self
@@ -245,7 +252,7 @@ impl<R: IndexReader, H: QueryScorerBase> QueryScorer<R, H> {
     Ok(terms.get(token))
   }
 
-  /// Initializes the query and the hook corresponding to Java's newTermExtractor.
+  /// Initializes the query and the hook for [`QueryScorerBase::new_term_extractor`].
   pub fn init_query(
     query: Query,
     field: Option<&str>,
@@ -320,6 +327,7 @@ impl QueryScorerBase for QueryScorerDefaults {
 }
 
 impl<R: IndexReader, H: QueryScorerBase> QueryScorer<R, H> {
+  /// Starts scoring a new fragment. See [`Scorer::start_fragment`].
   pub fn start_fragment(&mut self, _new_fragment: &TextFragment<&str>) {
     self.found_terms = Some(HashSet::new());
     self.total_score = 0.0;
@@ -330,13 +338,15 @@ impl<R: IndexReader, H: QueryScorerBase> QueryScorer<R, H> {
     self.expand_multi_term_query
   }
 
-  /// Controls whether multi-term queries are expanded against a memory index.
+  /// Pass `true` to expand multi-term queries against the [`IndexReader`] of a
+  /// [`MemoryIndex`](crate::memory::index::memory::memory_index::MemoryIndex).
   pub fn set_expand_multi_term_query(&mut self, expand_multi_term_query: bool) {
     self.expand_multi_term_query = expand_multi_term_query;
   }
 
-  /// Capture payloads at each position in a memory index so queries can access
-  /// them. Term-vector streams support payloads only when the vector has them.
+  /// Whether to capture payloads at each position in a memory index so queries
+  /// can access them. This setting does not affect term-vector streams, which
+  /// support payloads only when the vector has them.
   pub fn is_use_payloads(&self) -> bool {
     self.use_payloads
   }
@@ -345,8 +355,10 @@ impl<R: IndexReader, H: QueryScorerBase> QueryScorer<R, H> {
     self.use_payloads = use_payloads;
   }
 
-  /// Wrap streams other than caching filters to allow efficient reset. Disable
-  /// this if the stream uses another cache. Term-vector streams are never wrapped.
+  /// By default, streams other than [`CachingTokenFilter`] are wrapped in one to
+  /// allow efficient resets. Pass `false` if a different caching stream is already
+  /// in use and should remain unwrapped. Recognized term-vector streams are
+  /// never wrapped.
   pub fn set_wrap_if_not_caching_token_filter(&mut self, wrap: bool) {
     self.wrap_to_caching = wrap;
   }

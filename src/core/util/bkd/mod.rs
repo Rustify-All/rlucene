@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Block KD-tree implementation of the generic spatial data structure described
+//! in the [BKD-tree paper](https://www.cs.duke.edu/~pankaj/publications/papers/bkd-sstd.pdf).
+
 pub(crate) mod bkd_bytes;
 pub mod bkd_config;
 pub(crate) mod bkd_radix_selector;

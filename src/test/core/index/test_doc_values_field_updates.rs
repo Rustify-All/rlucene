@@ -207,6 +207,7 @@ fn test_shared_value_updates() -> Result<()> {
 
   let mut values: Vec<Option<bool>> = vec![None; max_doc as usize];
   let mut any = false;
+  // Sometimes keep the previous value instead of resetting it.
   let no_reset = random.random_bool(0.5);
 
   for (i, tmp_value) in values.iter_mut().enumerate() {

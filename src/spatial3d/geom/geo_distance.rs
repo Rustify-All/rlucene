@@ -25,9 +25,12 @@ use crate::spatial3d::geom::membership::Membership;
 /// or a cheaper estimate. The shape determines where measurement starts and
 /// how to follow it to the point. Points outside the shape should yield
 /// positive infinity.
+///
+/// This API is experimental.
 pub trait GeoDistance: Membership {
   /// Returns the internal distance to `point` using `distance_style`.
-  /// A failure to classify or measure the point is returned to the caller.
+  /// An exterior point should yield positive infinity. Implementations should explain
+  /// how they measure an ambiguous route. Classification and measurement errors propagate.
   fn compute_distance<D: DistanceStyle>(
     &self,
     distance_style: &D,
@@ -36,7 +39,8 @@ pub trait GeoDistance: Membership {
     self.compute_distance_xyz(distance_style, point.x, point.y, point.z)
   }
 
-  /// Computes the internal distance to the Cartesian coordinates `(x, y, z)`.
+  /// Uses `distance_style` to compute the internal distance to `(x, y, z)`, the
+  /// point's Cartesian coordinates in the planet model's units.
   /// Implementations should document how they measure distance when the
   /// starting point or route is ambiguous. An exterior point should yield
   /// positive infinity.
@@ -49,8 +53,8 @@ pub trait GeoDistance: Membership {
   ) -> Result<f64>;
 
   /// Returns the extra distance a traveler following the length of the
-  /// shape would cover to visit `point`. For a path this is a detour. A
-  /// circle has zero length, so the trip starts and ends at its center.
+  /// shape would cover to visit `point`, measured with `distance_style`.
+  /// For a path this is a detour. A circle has zero length, so the trip starts and ends at its center.
   /// An exterior point should yield positive infinity.
   fn compute_delta_distance<D: DistanceStyle>(
     &self,
@@ -60,7 +64,9 @@ pub trait GeoDistance: Membership {
     self.compute_delta_distance_xyz(distance_style, point.x, point.y, point.z)
   }
 
-  /// Computes the detour to `(x, y, z)` and back in the given metric.
+  /// Computes the extra distance along the shape to visit `(x, y, z)` and return,
+  /// using `distance_style` and the planet model's Cartesian units. For a circle
+  /// the trip starts at its center. An exterior point should yield positive infinity.
   /// The default doubles the internal distance and propagates any error
   /// from that calculation. Shapes with a route can supply their own detour.
   fn compute_delta_distance_xyz<D: DistanceStyle>(

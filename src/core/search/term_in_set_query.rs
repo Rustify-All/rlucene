@@ -49,11 +49,36 @@ use std::sync::LazyLock;
 static EMPTY_TERM_DATA: LazyLock<PrefixCodedTermsArc> =
   LazyLock::new(|| PrefixCodedTermsBuilder::new().finish_arc());
 
+/// Matches any of a set of terms. By default, the score is the query boost,
+/// just as for a constant-score Boolean query containing only optional clauses.
+/// The two queries below produce the same scores.
+///
+/// ```rust
+/// use rlucene::core::index::term::Term;
+/// use rlucene::core::search::{boolean_clause::Occur, boolean_query::Builder};
+/// use rlucene::core::search::{constant_score_query::ConstantScoreQuery, term_in_set_query::TermInSetQuery, term_query::TermQuery};
+///
+/// let first = TermInSetQuery::new("field", ["foo", "bar"])?;
+/// let mut clauses = Builder::new();
+/// for word in ["foo", "bar"] {
+///     clauses.add(TermQuery::new(Term::from_text("field", word)), Occur::Should)?;
+/// }
+/// let second = ConstantScoreQuery::new(clauses.build());
+/// # let _ = (first, second);
+/// # Ok::<(), rlucene::core::util::error::lucene_error::LuceneError>(())
+/// ```
+///
+/// The default blended constant-score rewrite uses a regular disjunction
+/// for a few terms. For many terms it collects the least costly matches in
+/// a bit set and merges a bounded number of more expensive iterators as it
+/// goes. Use [`Self::new_with_rewrite_method`] to select a doc values rewrite
+/// or to score individual terms with a scoring Boolean rewrite.
 #[derive(Clone)]
 pub struct TermInSetQuery {
   id: Identity,
   field: String,
   term_data: PrefixCodedTermsArc,
+  // Cache the hash of the packed term data for reuse in equality and hashing.
   term_data_hash_code: u64,
   rewrite_method: RewriteMethodEnum,
 }
@@ -126,12 +151,14 @@ impl TermInSetQuery {
     if terms.is_empty() {
       return Ok(EMPTY_TERM_DATA.clone());
     }
+    // Preserve the fast path for input already in byte order.
     if !terms.is_sorted() {
       terms.sort_unstable();
     }
     let mut builder = PrefixCodedTermsBuilder::new();
     let mut previous: Option<BytesRef<Vec<u8>>> = None;
     for term in terms {
+      // Equal terms are adjacent after sorting, so keep only the first.
       if previous.as_ref().is_some_and(|previous| previous == &term) {
         continue;
       }
@@ -158,11 +185,15 @@ impl TermInSetQuery {
     }
   }
 
+  /// Returns an iterator over the encoded query terms for inspection.
+  ///
+  /// This API is experimental.
   pub fn get_bytes_ref_iterator(&self) -> Result<TermIteratorArc> {
     self.term_data.iterator()
   }
 
   fn equals_to(&self, other: &TermInSetQuery) -> bool {
+    // Packed terms already encode the field, so it needs no separate comparison.
     self.term_data_hash_code == other.term_data_hash_code && self.term_data == other.term_data
   }
 }
@@ -256,6 +287,7 @@ impl QueryBase for TermInSetQuery {
 
 impl TermInSetQuery {
   fn as_byte_run_automaton(&self) -> Result<ByteRunAutomaton> {
+    // TODO: Reuse a compiled automaton to avoid rebuilding the union just for the visitor.
     let mut iterator = self.term_data.iterator()?;
     ByteRunAutomaton::with_bool(
       Automata::make_binary_string_union_from_iter(&mut iterator)?,
@@ -322,6 +354,8 @@ impl MultiTermQuery for TermInSetQuery {
   }
 }
 
+/// Intersects the encoded query terms with the term dictionary by
+/// alternately seeking each sequence to the next possible match.
 pub struct SetEnum {
   iterator: TermIteratorArc,
   has_seek_term: bool,
@@ -350,6 +384,7 @@ impl SetEnum {
 impl FilteredTermsEnumBase for SetEnum {
   fn accept(&mut self, term: &BytesRef<&[u8]>, _ord: i64) -> Result<AcceptStatus> {
     let mut cmp = std::cmp::Ordering::Equal;
+    // Catch up to the dictionary term. Equality is a match.
     while self.has_seek_term && {
       cmp = self.iterator.builder.bytes().compare_to(term);
       cmp.is_lt()
@@ -370,6 +405,7 @@ impl FilteredTermsEnumBase for SetEnum {
     &mut self,
     current: Option<&BytesRef<&[u8]>>,
   ) -> Result<Option<Cow<'_, BytesRef<Vec<u8>>>>> {
+    // A new seek must advance strictly past the current dictionary term.
     if let Some(current) = current {
       while self.has_seek_term && !self.iterator.builder.bytes().compare_to(current).is_gt() {
         self.has_seek_term = self.iterator.set_next()?;

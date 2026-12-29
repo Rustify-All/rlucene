@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Quantization methods for scaling vectors to smaller value types and,
+//! optionally, fewer dimensions.
+
 pub mod quantized_byte_vector_values;
 pub mod quantized_vectors_reader;
 pub mod scalar_quantizer;

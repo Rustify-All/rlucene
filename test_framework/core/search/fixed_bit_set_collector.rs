@@ -43,6 +43,8 @@ impl FixedBitSetCollector {
     }
   }
 
+  /// Creates a manager for collecting matching documents concurrently in a
+  /// fixed bit set.
   pub fn create_manager(max_doc: i32) -> FixedBitSetCollectorManager {
     FixedBitSetCollectorManager {
       max_doc: max_doc as usize,

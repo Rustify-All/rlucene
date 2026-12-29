@@ -241,6 +241,7 @@ fn test_add_document() -> Result<()> {
       w.add_document(Document::new())?;
     }
 
+    // The eleventh document must exceed the configured limit.
     let err = w.add_document(Document::new());
     assert!(matches!(
       err.as_ref().map_err(LuceneError::kind),
@@ -266,6 +267,7 @@ fn test_add_documents() -> Result<()> {
       w.add_document(Document::new())?;
     }
 
+    // The eleventh document must exceed the configured limit.
     let err = w.add_documents([Document::new()]);
     assert!(matches!(
       err.as_ref().map_err(LuceneError::kind),
@@ -291,6 +293,7 @@ fn test_update_document() -> Result<()> {
       w.add_document(Document::new())?;
     }
 
+    // The eleventh document must exceed the configured limit.
     let err = w.update_document_with_term(Term::from_text("field", "foo"), Document::new());
     assert!(matches!(
       err.as_ref().map_err(LuceneError::kind),
@@ -316,6 +319,7 @@ fn test_update_documents() -> Result<()> {
       w.add_document(Document::new())?;
     }
 
+    // The eleventh document must exceed the configured limit.
     let err = w.update_documents_with_term(Term::from_text("field", "foo"), [Document::new()]);
     assert!(matches!(
       err.as_ref().map_err(LuceneError::kind),
@@ -351,6 +355,7 @@ fn test_reclaimed_deletes() -> Result<()> {
       w.add_document(doc)?;
     }
 
+    // Delete half of the documents.
     for i in 0..5 {
       w.delete_documents_with_terms(vec![Term::from_text("id", i.to_string())])?;
     }
@@ -359,10 +364,12 @@ fn test_reclaimed_deletes() -> Result<()> {
 
     assert_eq!(5, w.get_doc_stats()?.max_doc);
 
+    // Add five replacements to fill the reclaimed space.
     for _ in 0..5 {
       w.add_document(Document::new())?;
     }
 
+    // The eleventh document must exceed the configured limit.
     let err = w.add_document(Document::new());
     assert!(matches!(
       err.as_ref().map_err(LuceneError::kind),
@@ -376,6 +383,8 @@ fn test_reclaimed_deletes() -> Result<()> {
   set_max_docs(MAX_DOCS)?;
   result
 }
+// Fully deleted segments can be dropped immediately. Check that their documents are reclaimed
+// exactly once.
 #[test]
 fn test_reclaimed_deletes_whole_segments() -> Result<()> {
   set_max_docs(10)?;
@@ -398,10 +407,12 @@ fn test_reclaimed_deletes_whole_segments() -> Result<()> {
       )?);
       w.add_document(doc)?;
       if i % 2 == 0 {
+        // Commit in pairs so some segments will be entirely deleted.
         w.commit()?;
       }
     }
 
+    // Delete half of the documents.
     for i in 0..5 {
       w.delete_documents_with_terms(vec![Term::from_text("id", i.to_string())])?;
     }
@@ -410,10 +421,12 @@ fn test_reclaimed_deletes_whole_segments() -> Result<()> {
 
     assert_eq!(5, w.get_doc_stats()?.max_doc);
 
+    // Add five replacements to fill the reclaimed space.
     for _ in 0..5 {
       w.add_document(Document::new())?;
     }
 
+    // The eleventh document must exceed the configured limit.
     let err = w.add_document(Document::new());
     assert!(matches!(
       err.as_ref().map_err(LuceneError::kind),
@@ -469,6 +482,7 @@ fn test_add_indexes() -> Result<()> {
   set_max_docs(MAX_DOCS)?;
   result
 }
+// Searching across readers should work at the exact document limit.
 #[test]
 fn test_multi_reader_exact_limit() -> Result<()> {
   let mut random = random();
@@ -504,6 +518,7 @@ fn test_multi_reader_exact_limit() -> Result<()> {
   Ok(())
 }
 
+// Reject readers whose combined document count exceeds the limit.
 #[test]
 fn test_multi_reader_beyond_limit() -> Result<()> {
   let mut random = random();
@@ -517,6 +532,7 @@ fn test_multi_reader_beyond_limit() -> Result<()> {
   w.close()?;
 
   let mut remainder = MAX_DOCS % 100000;
+  // Exceed the limit by one.
   remainder += 1;
 
   let dir2 = new_directory_shared(&mut random)?;
@@ -547,9 +563,11 @@ fn test_multi_reader_beyond_limit() -> Result<()> {
 #[test]
 #[ignore = "nightly"]
 fn test_add_too_many_indexes_dir() -> Result<()> {
+  // TODO: Use a reduced document limit to shrink this fixture.
   let mut random = random();
 
-  // we cheat and add the same one over again... IW wants a write lock on each
+  // Reuse one source directory many times. Disable locking because the writer would otherwise try
+  // to acquire the same write lock repeatedly.
   let source = Arc::new(new_directory_with_lock_factory(&mut random, NoLockFactory)?);
   let mut doc = Document::new();
   let w = IndexWriter::new(source.clone(), IndexWriterConfig::new()?)?;
@@ -602,6 +620,7 @@ fn test_add_too_many_indexes_dir() -> Result<()> {
 fn test_add_too_many_indexes_codec_reader() -> Result<()> {
   let mut random = random();
 
+  // Disable locking so the same source can stand in for many separate indexes.
   let source = Arc::new(new_directory_with_lock_factory(&mut random, NoLockFactory)?);
   let mut doc = Document::new();
   let w = IndexWriter::new(source.clone(), IndexWriterConfig::new()?)?;
@@ -655,6 +674,7 @@ fn test_too_large_max_docs() {
   ));
 }
 
+// Check how delete_all affects the document limit (LUCENE-6299).
 #[test]
 fn test_delete_all() -> Result<()> {
   set_max_docs(1)?;
@@ -688,6 +708,7 @@ fn test_delete_all() -> Result<()> {
   set_max_docs(MAX_DOCS)?;
   result
 }
+// Check how delete_all affects the document limit (LUCENE-6299).
 #[test]
 fn test_delete_all_after_flush() -> Result<()> {
   set_max_docs(2)?;
@@ -726,6 +747,7 @@ fn test_delete_all_after_flush() -> Result<()> {
   result
 }
 
+// Check how delete_all affects the document limit (LUCENE-6299).
 #[test]
 fn test_delete_all_after_commit() -> Result<()> {
   set_max_docs(2)?;
@@ -764,6 +786,7 @@ fn test_delete_all_after_commit() -> Result<()> {
   result
 }
 
+// Check how delete_all affects the document limit (LUCENE-6299).
 #[test]
 fn test_delete_all_multiple_threads() -> Result<()> {
   let mut random = random();
@@ -820,6 +843,7 @@ fn test_delete_all_multiple_threads() -> Result<()> {
   result
 }
 
+// Check how delete_all affects the document limit (LUCENE-6299).
 #[test]
 fn test_delete_all_after_close() -> Result<()> {
   set_max_docs(2)?;
@@ -856,6 +880,7 @@ fn test_delete_all_after_close() -> Result<()> {
   result
 }
 
+// Exercise the document limit across two writers (LUCENE-6299).
 #[test]
 fn test_across_two_index_writers() -> Result<()> {
   set_max_docs(1)?;
@@ -882,6 +907,7 @@ fn test_across_two_index_writers() -> Result<()> {
   result
 }
 
+// Detect indexes exceeding the document limit as corrupt (LUCENE-6299).
 #[test]
 fn test_corrupt_index_exception_too_large() -> Result<()> {
   let mut random = random();
@@ -905,6 +931,7 @@ fn test_corrupt_index_exception_too_large() -> Result<()> {
   result
 }
 
+// Detect indexes exceeding the document limit as corrupt (LUCENE-6299).
 #[test]
 fn test_corrupt_index_exception_too_large_writer() -> Result<()> {
   let mut random = random();

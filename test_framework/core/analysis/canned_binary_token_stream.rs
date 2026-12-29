@@ -20,7 +20,7 @@ use crate::core::index::BytesRef;
 use crate::core::util::attribute_source::{AttributeSource, Attributes};
 use crate::core::util::error::lucene_error::Result;
 
-/// TokenStream from a canned list of binary (BytesRef-based) tokens.
+/// A [`TokenStream`] backed by a fixed list of binary, [`BytesRef`]-based tokens.
 pub struct CannedBinaryTokenStream {
   attr: Attributes,
   tokens: Vec<BinaryToken>,
@@ -46,6 +46,7 @@ impl TokenStream for CannedBinaryTokenStream {
     if self.upto < self.tokens.len() {
       self.clear_attributes()?;
 
+      // TODO: Could capture_state and restore_state replay every attribute instead?
       let token = &self.tokens[self.upto];
       self
         .attr

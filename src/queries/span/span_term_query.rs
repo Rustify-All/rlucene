@@ -56,7 +56,8 @@ impl SpanTermQuery {
     Self::with_term_states(term, None)
   }
 
-  /// Constructs a query matching the named term's spans using the provided states.
+  /// **Expert** Matches the spans of `term` using the supplied [`TermStates`]
+  /// if they were built for the searcher's top-level reader.
   pub fn with_term_states<T: Into<Arc<Term>>>(
     term: T,
     term_states: Option<Arc<TermStates>>,
@@ -73,7 +74,9 @@ impl SpanTermQuery {
     &self.term
   }
 
-  /// Returns the term states provided to the constructor, if any.
+  /// Returns the [`TermStates`] supplied to the constructor, or `None` if omitted.
+  ///
+  /// This API is experimental.
   pub fn get_term_states(&self) -> Option<&TermStates> {
     self.term_states.as_deref()
   }
@@ -134,7 +137,9 @@ impl QueryBase for SpanTermQuery {
   }
 }
 
-/// Creates scorer instances for a `SpanTermQuery`.
+/// Creates scorer instances for a [`SpanTermQuery`].
+///
+/// This API is for internal use.
 pub struct SpanTermWeight {
   query: SpanTermQuery,
   term_states: Arc<TermStates>,
@@ -187,6 +192,7 @@ impl SpanWeightBase for SpanTermWeight {
       Some(mut supplier) => self.term_states.resolve(&mut supplier)?,
       None => None,
     };
+    // No term state means the term is absent from this reader.
     let Some(state) = state else {
       debug_assert!(
         LeafReader::doc_freq(context.reader(), term)? == 0,
@@ -229,10 +235,13 @@ const PHRASE_TO_SPAN_TERM_POSITIONS_COST: f32 = 4.0;
 const TERM_POSNS_SEEK_OPS_PER_DOC: i32 = 128;
 const TERM_OPS_PER_POS: i32 = 7;
 
-/// Estimates the work of processing the occurrences of the current term in a matching document.
+/// Estimates the number of simple operations needed to process all occurrences
+/// of the term at which `terms_enum` is positioned in a document containing it.
 ///
-/// Java copies this method from PhraseQuery and keeps it here until SpanTermQuery moves
-/// to the same package.
+/// This copies [`term_positions_cost`](crate::core::search::phrase_query::term_positions_cost)
+/// from `PhraseQuery`.
+/// TODO: Share that helper and its two constants when consolidating the
+/// span and phrase position cost estimates.
 fn term_positions_cost<TE: TermsEnum>(terms_enum: &mut TE) -> Result<f32> {
   let doc_freq = terms_enum.doc_freq()?;
   debug_assert!(doc_freq > 0);

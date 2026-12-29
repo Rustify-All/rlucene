@@ -21,7 +21,8 @@ use crate::core::util::error::lucene_error::Result;
 
 const DEFAULT_FRAGMENT_SIZE: i32 = 100;
 
-/// Breaks text into equal-sized fragments without regard for sentence boundaries.
+/// A [`Fragmenter`] that breaks text into equal-sized fragments without regard for
+/// sentence boundaries.
 pub struct SimpleFragmenter {
   current_num_frags: i32,
   fragment_size: i32,
@@ -52,6 +53,7 @@ impl SimpleFragmenter {
 }
 
 impl<S> Fragmenter<S> for SimpleFragmenter {
+  // See Fragmenter::start.
   fn start<TS: TokenStream + ?Sized>(&mut self, _original_text: &str, stream: &mut TS) {
     stream
       .get_attribute_source_mut()
@@ -59,6 +61,7 @@ impl<S> Fragmenter<S> for SimpleFragmenter {
     self.current_num_frags = 1;
   }
 
+  // See Fragmenter::is_new_fragment.
   fn is_new_fragment<A: TokenStreamAttributes + ?Sized>(
     &mut self,
     attributes: &A,

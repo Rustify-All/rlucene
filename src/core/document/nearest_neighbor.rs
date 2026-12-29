@@ -190,15 +190,15 @@ where
       self.min_lat = box_.min_lat;
       self.max_lat = box_.max_lat;
       if box_.crosses_dateline() {
-        // box1
+        // The first interval extends from the dateline to max_lon.
         self.min_lon = f64::NEG_INFINITY;
         self.max_lon = box_.max_lon;
-        // box2
+        // The second extends from min_lon2 to the dateline.
         self.min_lon2 = box_.min_lon;
       } else {
         self.min_lon = box_.min_lon;
         self.max_lon = box_.max_lon;
-        // disable box2
+        // Disable the second interval for a box that does not cross the dateline.
         self.min_lon2 = f64::INFINITY;
       }
     }
@@ -308,9 +308,11 @@ where
   PV: PointValues,
   B: Bits,
 {
-  // Holds all cells, sorted by closest to the point:
+  // Visit cells in order of increasing estimated distance to the query point.
   let mut cell_queue = BinaryHeap::with_capacity(readers.len());
 
+  // TODO: Consider sharing distance and competitive-bound calculations with
+  // LatLonPointDistanceComparator.
   let mut hit_queue = BinaryHeap::new();
   let mut visitor = NearestVisitor::new(&mut hit_queue, n, point_lat, point_lon);
 
@@ -345,6 +347,8 @@ where
       continue;
     }
 
+    // TODO: With an exact minimum distance for each cell, stop when even the closest remaining
+    // cell is outside the hit queue's radius.
     if !cell.index.move_to_child()? {
       // Leaf block: visit all points and possibly collect them:
       visitor.cur_doc_base = doc_bases[cell.reader_index];
@@ -368,6 +372,7 @@ where
         distance_sort_key,
       ));
 
+      // The binary point tree has at most one more child after the first.
       let move_to_sibling = cell.index.move_to_sibling()?;
       if move_to_sibling {
         match cell.index.get_min_packed_value()? {
@@ -426,6 +431,8 @@ fn approx_best_distance(
   point_lat: f64,
   point_lon: f64,
 ) -> f64 {
+  // TODO: Compute the true minimum distance to any point in the box so uncompetitive cells can
+  // be omitted from the queue.
   if point_lat >= min_lat && point_lat <= max_lat && point_lon >= min_lon && point_lon <= max_lon {
     // point is inside the cell!
     return 0.0;

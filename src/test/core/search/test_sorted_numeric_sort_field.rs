@@ -169,6 +169,7 @@ fn test_reverse() -> Result<()> {
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(2, td.total_hits().value());
 
+  // Descending order puts 5 before 3, the smaller of document 1's two values.
   let doc0 = searcher
     .stored_fields()?
     .document(td.score_docs()[0].doc())?;
@@ -215,6 +216,7 @@ fn test_missing_first() -> Result<()> {
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(3, td.total_hits().value());
 
+  // The missing value sorts first, then the selected minimum 3, then 5.
   let d0 = searcher
     .stored_fields()?
     .document(td.score_docs()[0].doc())?;
@@ -276,6 +278,7 @@ fn test_missing_last() -> Result<()> {
     .document(td.score_docs()[1].doc())?;
   assert_eq!("2", d1.get("id")?.unwrap().as_ref());
 
+  // The maximum replacement value puts the missing document last.
   let d2 = searcher
     .stored_fields()?
     .document(td.score_docs()[2].doc())?;
@@ -355,6 +358,7 @@ fn test_float() -> Result<()> {
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(2, td.total_hits().value());
 
+  // The selected minimum -5 precedes -3 in numeric order.
   let d0 = searcher
     .stored_fields()?
     .document(td.score_docs()[0].doc())?;
@@ -397,6 +401,7 @@ fn test_double() -> Result<()> {
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(2, td.total_hits().value());
 
+  // The same minimum ordering applies to doubles, with -5 before -3.
   let d0 = searcher
     .stored_fields()?
     .document(td.score_docs()[0].doc())?;

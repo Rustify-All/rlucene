@@ -80,6 +80,8 @@ fn test() -> Result<()> {
               w.add_document(doc)?;
               exists.insert(id, true);
             } else {
+              // Depending on the mode, always delete by term, always delete by query or choose
+              // between them at random.
               if delete_mode == 0 {
                 w.delete_documents_with_terms(vec![Term::from_text("id", id.to_string())])?;
               } else if delete_mode == 1 {

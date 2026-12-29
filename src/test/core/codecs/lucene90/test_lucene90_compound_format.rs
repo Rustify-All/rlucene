@@ -191,8 +191,9 @@ impl TestLucene90CompoundFormat {
     R: Rng + RngExt + ?Sized,
   {
     let dir = new_directory_shared(random)?;
+    // Build a segment with a known ordering of file sizes.
     let segment = "_123";
-    let chunk = 1024; // internal buffer size used by the stream
+    let chunk = 1024; // File-size step for the stream buffer test.
     let mut si = new_segment_info(random, dir.clone(), segment)?;
 
     let seg_id = si.get_id();
@@ -202,6 +203,7 @@ impl TestLucene90CompoundFormat {
     for i in 0..10 {
       let filename = format!("{}.{}", segment, i);
       create_random_file(random, dir.as_ref(), &filename, random_file_size, seg_id)?;
+      // Increase each successive file length by a positive random amount.
       random_file_size += random.random_range(1..100);
       ordered_files.push(filename);
     }
@@ -217,6 +219,8 @@ impl TestLucene90CompoundFormat {
       IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?,
     )?;
 
+    // Despite the shuffled input, the entries file must list subfiles in order of
+    // increasing size.
     let entries_file_name =
       IndexFileNames::segment_file_name(&si.name, "", Lucene90CompoundFormat::ENTRIES_EXTENSION);
     let mut entries_stream = dir.open_checksum_input(&entries_file_name)?;

@@ -24,7 +24,7 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::io_utils::IOUtils;
 use std::fmt::{Display, Formatter};
 
-/// Corrupts on bit of a file after close.
+/// Flips one bit in a file after closing the output.
 pub(crate) struct CorruptingIndexOutput<'a, D>
 where
   D: Directory,
@@ -73,9 +73,8 @@ where
   fn close(&mut self) -> Result<()> {
     if !self.closed {
       self.out.close()?;
-      // NOTE: must corrupt after file is closed, because if we corrupt "inlined" (as bytes are
-      // being written) the checksum sees the wrong
-      // bytes and is "correct"!!
+      // Wait until the checksum is final. Flipping a bit during the write would
+      // produce a valid checksum for the corrupted bytes.
       self.corrupt_file()?;
       self.closed = true;
     }

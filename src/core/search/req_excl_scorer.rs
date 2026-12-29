@@ -43,6 +43,8 @@ impl<S1: Scorer, S2: Scorer> ReqExclScorer<TwoPhaseIteratorImpl1<S1, S2>> {
   pub(crate) fn prepare(mut req_scorer: S1, mut excl_scorer: S2) -> Result<Tpi<S1, S2>> {
     let match_cost = match_cost(&mut req_scorer, &mut excl_scorer)?;
 
+    // The scorers provide their own approximations. For a single-phase scorer the approximation
+    // is exact, so check it before an expensive confirmation.
     let check_req = match req_scorer.has_two_phase_iterator() {
       TwoPhaseState::Yes => match excl_scorer.has_two_phase_iterator() {
         TwoPhaseState::Yes => req_scorer.match_cost() <= excl_scorer.match_cost(),
@@ -92,6 +94,8 @@ impl<T: ReqExclState> Scorable for ReqExclScorer<T> {
   where
     Self: 'a;
   fn score(&mut self) -> Result<f32> {
+    // Exclusion only removes matches. For a surviving document the required scorer supplies the
+    // entire score.
     self.disi.two_phase_iterator.req_scorer_mut().score()
   }
   fn set_min_competitive_score(&mut self, min_score: f32) -> Result<()> {
@@ -279,7 +283,7 @@ where
 {
   fn matches(&mut self) -> Result<bool> {
     let doc = self.req_scorer.approx_doc_id();
-    // check if the doc is not excluded
+    // Align the exclusion approximation. If it skips this document, only the required check remains.
     {
       let mut excl_doc = self.excl_scorer.approx_doc_id();
       if excl_doc < doc {
@@ -289,6 +293,7 @@ where
         return self.req_scorer.matches();
       }
     }
+    // Check the cheaper required clause first. If it fails, the exclusion result is irrelevant.
     let req_match = self.req_scorer.matches()?;
     match req_match {
       true => {
@@ -373,7 +378,7 @@ where
   fn matches(&mut self) -> Result<bool> {
     let doc = self.req_scorer.approx_doc_id();
 
-    // check if doc is excluded
+    // Align the exclusion approximation to see whether this document could be prohibited.
     {
       let excl_approximation = &mut self.excl_scorer;
       let mut excl_doc = excl_approximation.approx_doc_id();
@@ -386,6 +391,7 @@ where
       }
     }
 
+    // Check exclusion first here so a prohibited hit avoids the more expensive required check.
     let excl_not_match = !self.excl_scorer.matches()?;
 
     if !excl_not_match {
@@ -414,6 +420,8 @@ where
   S1: Scorer,
   S2: Scorer,
 {
+  // Account for the two document-ID comparisons involved in advancing the exclusion
+  // approximation.
   let mut match_cost: f32 = 2.0;
 
   if req_scorer.has_two_phase_iterator() == TwoPhaseState::Yes {
@@ -431,6 +439,7 @@ where
   let req_cost = req_scorer.approx_cost()?;
   let excl_cost = excl_scorer.approx_cost()?;
 
+  // Upper bound on the fraction of required candidates that can also reach an exclusion check.
   let ratio = if req_cost <= 0 {
     1.0
   } else if excl_cost <= 0 {

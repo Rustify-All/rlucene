@@ -55,6 +55,8 @@ pub trait Outputs: Display + Clone + Default {
 
   /// `output` is a disposable slot. Its value may be moved into `prefix`.
   fn add_assign(&self, prefix: &mut Option<Self::V>, output: &mut Option<Self::V>) {
+    // Reuse an existing payload when addition returns a borrowed value. Allocating a fresh
+    // output for every label would be expensive during enumeration.
     let take_output = match self.add(prefix, output) {
       None => {
         *prefix = None;
@@ -93,6 +95,7 @@ pub trait Outputs: Display + Clone + Default {
   where
     DO: DataOutput;
 
+  /// Encodes a final node's output. By default this delegates to [`Self::write`].
   fn write_final_output<DO>(&self, output: &Option<Self::V>, out: &mut DO) -> Result<()>
   where
     DO: DataOutput,
@@ -105,6 +108,7 @@ pub trait Outputs: Display + Clone + Default {
   where
     DI: DataInput;
 
+  /// Skips an output. By default this calls [`Self::read`] and discards the value.
   fn skip_output<DI>(&self, input: &mut DI) -> Result<()>
   where
     DI: DataInput,
@@ -113,6 +117,8 @@ pub trait Outputs: Display + Clone + Default {
     Ok(())
   }
 
+  /// Decodes a final output written with [`Self::write_final_output`].
+  /// By default this delegates to [`Self::read`].
   fn read_final_output<DI>(&self, input: &mut DI) -> Result<Option<Self::V>>
   where
     DI: DataInput,
@@ -120,6 +126,8 @@ pub trait Outputs: Display + Clone + Default {
     self.read(input)
   }
 
+  /// Skips a final output. By default this calls [`Self::read_final_output`]
+  /// and discards the value.
   fn skip_final_output<DI>(&self, input: &mut DI) -> Result<()>
   where
     DI: DataInput,
@@ -127,12 +135,14 @@ pub trait Outputs: Display + Clone + Default {
     self.skip_output(input)
   }
 
+  // TODO: Consider an output validation method for debug assertions.
   fn output_to_string(&self, output: &Option<Self::V>) -> String;
 
   fn merge(&self, _first: &Option<Self::V>, _second: &Option<Self::V>) -> Result<Option<Self::V>> {
     Err(LuceneError::unsupported_operation(""))
   }
 
+  /// Returns the estimated memory usage of the supplied output in bytes.
   fn ram_bytes_used(&self, output: &Option<Self::V>) -> i64;
 }
 

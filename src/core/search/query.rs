@@ -246,6 +246,13 @@ impl_into_box_query!(
   XYShapeDocValuesQuery,
 );
 
+/// Operations shared by search queries.
+///
+/// Term and phrase queries include `TermQuery`, `PhraseQuery`, and `MultiPhraseQuery`.
+/// Use `PrefixQuery`, `WildcardQuery`, `FuzzyQuery`, `RegexpQuery`, or `TermRangeQuery`
+/// to select multiple terms, and `PointRangeQuery` for point values. Other choices
+/// include `BooleanQuery`, `ConstantScoreQuery`, `DisjunctionMaxQuery`, and
+/// `MatchAllDocsQuery`. See also the [`queries` module](mod@crate::queries).
 pub trait QueryBase: Debug + HasIdentity + Accountable {
   /// The concrete weight produced for this reader context.
   type Weight<IRC, SIM>: crate::core::search::weight::Weight<IRC, SIM>
@@ -253,8 +260,13 @@ pub trait QueryBase: Debug + HasIdentity + Accountable {
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
+  /// Formats the query, omitting the field name when it matches the default
+  /// `field`. Pass an empty string to include nonempty field names.
   fn to_string(&self, field: &str) -> Result<String>;
 
+  /// Builds a weight for a primitive query after rewriting has finished.
+  /// The score mode specifies how the scorers will be used. The boost is
+  /// the multiplier propagated by the enclosing queries.
   fn create_weight<IRC, SIM>(
     self,
     _searcher: &IndexSearcher<IRC, SIM>,
@@ -267,6 +279,11 @@ pub trait QueryBase: Debug + HasIdentity + Accountable {
     IndexSearcher<IRC, SIM>: Sync,
     Self: Sized;
 
+  /// Performs one step toward a primitive query. For example, a prefix
+  /// query using a Boolean rewrite can expand into term queries joined by OR.
+  /// `IndexSearcher::rewrite` repeats this operation until the query stops
+  /// changing. A rewrite may use the searcher's executor to run in parallel.
+  ///
   /// Returns `None` when this query is unchanged, or a replacement query otherwise.
   /// The default leaves this query unchanged. An unchanged result still performs
   /// the rewrite call and its observable side effects.
@@ -280,6 +297,7 @@ pub trait QueryBase: Debug + HasIdentity + Accountable {
     Ok(None)
   }
 
+  /// Visits the query tree recursively, passing the visitor to each child.
   fn visit<QV>(&self, visitor: &mut QV) -> Result<()>
   where
     QV: QueryVisitor;
@@ -289,6 +307,10 @@ pub trait QueryBase: Debug + HasIdentity + Accountable {
 macro_rules! define_queries {
   ($d:tt; owned { $( $(#[$attrs:meta])* $variant:ident => $query:ty, )* }
    multi_term { $( $(#[$multi_attrs:meta])* $multi:ident => $multi_query:ty, )* }) => {
+    /// An owned search query. The query cache relies on equality and hashing
+    /// to identify equivalent queries. Equal queries normally have the same
+    /// variant and the same criteria for matching documents. Their hashes must
+    /// agree as well.
     #[derive(Clone, Debug, PartialEq, Eq, Hash)]
     pub enum Query {
       $( $(#[$attrs])* $variant($query), )*
@@ -325,6 +347,7 @@ macro_rules! define_queries {
       }
     }
     impl QueryRef<'_> {
+      /// Formats the borrowed query relative to the default field.
       pub fn to_string(self, field: &str) -> Result<String> {
         match self {
           $( $(#[$attrs])* Self::$variant(query) => QueryBase::to_string(query, field), )*
@@ -674,6 +697,8 @@ impl QueryBase for Query {
   }
 }
 
+/// A query keyed by the identity of its shared allocation. Clones of
+/// the same `Arc` compare equal even when the query is expensive to compare.
 #[derive(Clone, Debug)]
 pub struct IdentityQuery {
   pub(crate) query: Arc<Query>,

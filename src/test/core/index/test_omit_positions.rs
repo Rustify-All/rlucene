@@ -88,6 +88,7 @@ fn test_basic() -> Result<()> {
   }
   Ok(())
 }
+// Check that field metadata records the correct level of postings detail.
 #[test]
 fn test_positions() -> Result<()> {
   let mut random = random();
@@ -97,6 +98,7 @@ fn test_positions() -> Result<()> {
   let iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
   let writer = IndexWriter::new(ram.clone(), iwc)?;
 
+  // Store only document IDs for f1.
   let mut field_to_type = HashMap::new();
 
   let mut d = Document::new();
@@ -114,6 +116,7 @@ fn test_positions() -> Result<()> {
 
   let mut ft2 = FieldType::from_ref(&*crate::core::document::text_field::TYPE_NOT_STORED)?;
   ft2.set_index_options(IndexOptions::DocsAndFreqs)?;
+  // Add frequencies for f2.
   let f2 = new_field(
     &mut random,
     "f2",
@@ -125,6 +128,7 @@ fn test_positions() -> Result<()> {
 
   let mut ft3 = FieldType::from_ref(&*crate::core::document::text_field::TYPE_NOT_STORED)?;
   ft3.set_index_options(IndexOptions::DocsAndFreqsAndPositions)?;
+  // Include positions for f3.
   let f3 = new_field(
     &mut random,
     "f3",
@@ -136,6 +140,7 @@ fn test_positions() -> Result<()> {
 
   writer.add_document(d)?;
   writer.force_merge(1)?;
+  // Flush before inspecting the field metadata.
   writer.close()?;
 
   let reader = directory_reader::open(ram.clone())?;
@@ -143,6 +148,7 @@ fn test_positions() -> Result<()> {
 
   let fi = leaf.get_field_infos()?;
 
+  // Repeated occurrences of each field should preserve its original index options.
   assert_eq!(
     IndexOptions::Docs,
     *fi.field_info_by_name("f1")?.unwrap().get_index_options()
@@ -166,6 +172,7 @@ fn assert_no_prx(dir: &DirEnum) -> Result<()> {
   }
   Ok(())
 }
+// Omitting positions on all fields should leave no proximity file.
 #[test]
 fn test_no_prx_file() -> Result<()> {
   let mut random = random();
