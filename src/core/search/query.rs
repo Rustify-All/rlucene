@@ -85,6 +85,7 @@ use crate::core::search::wildcard_query::WildcardQuery;
 use crate::core::util::accountable::Accountable;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::join::point_in_set_including_score_query::PointInSetIncludingScoreQuery;
 use crate::join::terms_including_score_query::TermsIncludingScoreQuery;
 use crate::join::terms_query::TermsQuery;
 use crate::join::{ParentChildrenBlockJoinQuery, ToChildBlockJoinQuery, ToParentBlockJoinQuery};
@@ -226,6 +227,7 @@ impl_into_box_query!(
   ParentChildrenBlockJoinQuery,
   PhraseQuery,
   PhraseWildcardQuery,
+  PointInSetIncludingScoreQuery,
   PointInSetQuery,
   PointInGeo3DShapeQuery,
   PointRangeQuery,
@@ -428,6 +430,7 @@ define_queries! {
     ParentChildrenBlockJoin => ParentChildrenBlockJoinQuery,
     Phrase => PhraseQuery,
     PhraseWildcard => PhraseWildcardQuery,
+    PointInSetIncludingScore => PointInSetIncludingScoreQuery,
     PointInSet => PointInSetQuery,
     PointInGeo3DShape => PointInGeo3DShapeQuery,
     PointRange => PointRangeQuery,
@@ -618,6 +621,9 @@ impl QueryBase for Query {
       },
       Self::Phrase(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::PhraseWildcard(q) => q.create_weight(searcher, score_mode, boost),
+      Self::PointInSetIncludingScore(q) => {
+        q.create_weight(searcher, score_mode, boost).map(Into::into)
+      },
       Self::PointInSet(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::PointInGeo3DShape(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::PointRange(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),

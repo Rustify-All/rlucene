@@ -23,6 +23,7 @@ mod doc_values_terms_collector;
 mod generic_terms_collector;
 pub mod join_util;
 pub mod parent_children_block_join_query;
+pub mod point_in_set_including_score_query;
 pub mod query_bit_set_producer;
 pub mod score_mode;
 pub mod seeking_term_set_terms_enum;

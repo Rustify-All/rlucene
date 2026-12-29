@@ -54,6 +54,7 @@ use crate::core::util::bytes_ref_iterator::BytesRefIterator;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::doc_id_set_builder::DocIdSetBuilder;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::join::point_in_set_including_score_query::NumericPointInSetQuery;
 use crate::sandbox::document::big_integer_point::BigIntegerPointInSetQuery;
 use crate::sandbox::document::half_float_point::HalfFloatPointInSetQuery;
 #[cfg(test)]
@@ -972,6 +973,7 @@ pub enum PointInSetBaseEnum {
   HalfFloat(HalfFloatPointInSetQuery),
   InetAddress(InetAddressPointInSetQuery),
   Int(IntPointInSetQuery),
+  Join(NumericPointInSetQuery),
   Long(LongPointInSetQuery),
   #[cfg(test)]
   MultiDimInt(MultiDimIntPointInSetQuery),
@@ -1025,6 +1027,12 @@ impl From<IntPointInSetQuery> for PointInSetBaseEnum {
   }
 }
 
+impl From<NumericPointInSetQuery> for PointInSetBaseEnum {
+  fn from(value: NumericPointInSetQuery) -> Self {
+    Self::Join(value)
+  }
+}
+
 impl From<LongPointInSetQuery> for PointInSetBaseEnum {
   fn from(value: LongPointInSetQuery) -> Self {
     Self::Long(value)
@@ -1042,6 +1050,7 @@ impl PointInSetBase for PointInSetBaseEnum {
       PointInSetBaseEnum::HalfFloat(q) => q.to_string(value),
       PointInSetBaseEnum::InetAddress(q) => q.to_string(value),
       PointInSetBaseEnum::Int(q) => q.to_string(value),
+      PointInSetBaseEnum::Join(q) => q.to_string(value),
       PointInSetBaseEnum::Long(q) => q.to_string(value),
       #[cfg(test)]
       PointInSetBaseEnum::MultiDimInt(q) => q.to_string(value),
