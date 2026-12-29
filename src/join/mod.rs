@@ -20,6 +20,7 @@ pub(crate) mod base_global_ordinal_scorer;
 pub mod bit_set_producer;
 pub mod block_join_selector;
 pub mod check_join_index;
+pub mod diversifying_nearest_children_knn_collector;
 mod doc_values_terms_collector;
 mod generic_terms_collector;
 mod global_ordinals_collector;

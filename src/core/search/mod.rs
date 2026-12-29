@@ -230,7 +230,7 @@
 //!    simple OR combines the subscorers for its terms and sums the matching
 //!    contributions, the role of `DisjunctionSumScorer` in that walkthrough.
 
-mod abstract_knn_collector;
+pub(crate) mod abstract_knn_collector;
 pub mod approximation_disi;
 pub mod boost_attribute;
 pub mod bulk_scorer;
