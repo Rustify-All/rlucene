@@ -1126,6 +1126,7 @@ impl Monitor for TestCountingMonitor {
   }
 }
 
+#[cfg(feature = "nightly")]
 fn check_multi_polygon(wkt: &str) -> Result<()> {
   let Some(WKTShape::MultiPolygon(polygons)) = SimpleWKTShapeParser::parse(wkt)? else {
     panic!("expected an array of polygons");
