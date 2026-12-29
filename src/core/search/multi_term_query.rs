@@ -36,6 +36,7 @@ use crate::core::util::HasIdentity;
 use crate::core::util::accountable::Accountable;
 use crate::core::util::error::lucene_error::Result;
 use crate::impl_from_for_enum;
+use crate::join::terms_query::TermsQuery;
 #[cfg(test)]
 use crate::test_framework::core::search::multi_term::BoostCheckingQuery;
 #[cfg(test)]
@@ -251,6 +252,7 @@ macro_rules! dispatch_multi_term_query {
       MultiTermQuerySet::Automaton($inner) => $body,
       MultiTermQuerySet::Fuzzy($inner) => $body,
       MultiTermQuerySet::TermInSet($inner) => $body,
+      MultiTermQuerySet::Terms($inner) => $body,
       MultiTermQuerySet::Wildcard($inner) => $body,
       MultiTermQuerySet::Regexp($inner) => $body,
       #[cfg(test)]
@@ -500,6 +502,7 @@ pub enum MultiTermQuerySet {
   Regexp(RegexpQuery),
   TermInSet(TermInSetQuery),
   TermRange(TermRangeQuery),
+  Terms(TermsQuery),
   Wildcard(WildcardQuery),
 
   #[cfg(test)]
@@ -588,6 +591,7 @@ impl_from_for_enum!(
     RegexpQuery => Regexp,
     TermInSetQuery => TermInSet,
     TermRangeQuery => TermRange,
+    TermsQuery => Terms,
     WildcardQuery => Wildcard,
 );
 
@@ -618,6 +622,7 @@ impl_into_query_for_multi_term_query!(
   RegexpQuery,
   TermInSetQuery,
   TermRangeQuery,
+  TermsQuery,
   WildcardQuery,
 );
 

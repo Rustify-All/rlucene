@@ -64,6 +64,7 @@ use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::dummy::dummy_attribute_source::DummyAttributeSource;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::long_bit_set::LongBitSet;
+use crate::join::terms_query::TermsQuery;
 use std::borrow::Borrow;
 use std::cell::RefCell;
 use std::fmt::{Debug, Formatter};
@@ -443,6 +444,9 @@ where
     MultiTermQuerySet::TermRange(q) => Ok(MultiTermQueryDocValuesTermsEnum::Automaton(
       q.get_terms_enum(terms)?,
     )),
+    MultiTermQuerySet::Terms(q) => Ok(MultiTermQueryDocValuesTermsEnum::Terms(
+      q.get_terms_enum(terms)?,
+    )),
     MultiTermQuerySet::Wildcard(q) => Ok(MultiTermQueryDocValuesTermsEnum::Automaton(
       q.get_terms_enum(terms)?,
     )),
@@ -806,6 +810,7 @@ where
   Automaton(<AutomatonQuery as MultiTermQuery>::TermsEnum<DocValuesTerms<S, V>>),
   Fuzzy(<FuzzyQuery as MultiTermQuery>::TermsEnum<DocValuesTerms<S, V>>),
   TermInSet(<TermInSetQuery as MultiTermQuery>::TermsEnum<DocValuesTerms<S, V>>),
+  Terms(<TermsQuery as MultiTermQuery>::TermsEnum<DocValuesTerms<S, V>>),
   #[cfg(test)]
   BoostChecking(
     <crate::test_framework::core::search::multi_term::BoostCheckingQuery as MultiTermQuery>::TermsEnum<
@@ -832,6 +837,7 @@ macro_rules! dispatch_doc_values_terms_enum {
       MultiTermQueryDocValuesTermsEnum::Automaton($inner) => $body,
       MultiTermQueryDocValuesTermsEnum::Fuzzy($inner) => $body,
       MultiTermQueryDocValuesTermsEnum::TermInSet($inner) => $body,
+      MultiTermQueryDocValuesTermsEnum::Terms($inner) => $body,
       #[cfg(test)]
       MultiTermQueryDocValuesTermsEnum::BoostChecking($inner) => $body,
       #[cfg(test)]
@@ -890,6 +896,7 @@ where
     Automaton(<AutomatonQuery as MultiTermQuery>::TermsEnum<DocValuesTerms<S, V>>) => A,
     Fuzzy(<FuzzyQuery as MultiTermQuery>::TermsEnum<DocValuesTerms<S, V>>) => B,
     TermInSet(<TermInSetQuery as MultiTermQuery>::TermsEnum<DocValuesTerms<S, V>>) => C,
+    Terms(<TermsQuery as MultiTermQuery>::TermsEnum<DocValuesTerms<S, V>>) => D,
   );
 
   #[cfg(test)]
@@ -900,6 +907,7 @@ where
     BoostChecking(<crate::test_framework::core::search::multi_term::BoostCheckingQuery as MultiTermQuery>::TermsEnum<DocValuesTerms<S, V>>) => D,
     DumbPrefix(<crate::test_framework::core::search::multi_term::DumbPrefixQuery as MultiTermQuery>::TermsEnum<DocValuesTerms<S, V>>) => E,
     DumbRegexp(<crate::test_framework::core::search::multi_term::DumbRegexpQuery as MultiTermQuery>::TermsEnum<DocValuesTerms<S, V>>) => F,
+    Terms(<TermsQuery as MultiTermQuery>::TermsEnum<DocValuesTerms<S, V>>) => G,
   );
 
   fn seek_ceil<BS: ByteSource>(&mut self, text: &BytesRef<BS>) -> Result<SeekStatus> {

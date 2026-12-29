@@ -215,13 +215,14 @@ impl<T: TermsEnum + ?Sized, BS: ByteSource> IOBooleanSupplier<T, BS> for SeekExa
 }
 
 #[doc(hidden)]
-pub enum SeekSupplierEnum<A, B, C = (), D = (), E = (), F = ()> {
+pub enum SeekSupplierEnum<A, B, C = (), D = (), E = (), F = (), G = ()> {
   A(A),
   B(B),
   C(C),
   D(D),
   E(E),
   F(F),
+  G(G),
 }
 
 macro_rules! prepare_seek_exact_enum {

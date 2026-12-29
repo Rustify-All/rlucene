@@ -542,6 +542,7 @@ scorer_nodes! {
     #[cfg(test)] MaxScoreWrapper: crate::test_framework::core::search::query::MaxScoreWrapperScorer<BuiltinQueryScorer<ST>>,
     #[cfg(test)] NumericDocValuesScore: crate::test::join::test_join_util::NumericDocValuesScoreScorer<BuiltinQueryScorer<ST>, ST::Numeric>,
     ParentChildrenBlockJoin: crate::join::parent_children_block_join_query::ParentChildrenBlockJoinScorer<BuiltinQueryScorer<ST>>,
+    TermsIncludingScore: crate::join::terms_including_score_query::SVInOrderScorer,
     ToChildBlockJoin: crate::join::to_child_block_join_query::ToChildBlockJoinScorer<BuiltinQueryScorer<ST>>,
     ToParentBlockJoin: crate::join::to_parent_block_join_query::BlockJoinScorer<BuiltinQueryScorer<ST>, false>,
     ToParentBlockJoinTwoPhase: crate::join::to_parent_block_join_query::BlockJoinScorer<BuiltinQueryScorer<ST>, true>,

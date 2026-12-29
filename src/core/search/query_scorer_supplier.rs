@@ -115,6 +115,8 @@ define_nodes! {
     #[cfg(not(test))] BlendedRewriteTermRange: RewriteSupplier<IRC, search::term_range_query::TermRangeQuery, BlendedRewritingWeight>,
     #[cfg(not(test))] StandardRewriteTermSet: RewriteSupplier<IRC, search::term_in_set_query::TermInSetQuery, StandardRewritingWeight>,
     #[cfg(not(test))] BlendedRewriteTermSet: RewriteSupplier<IRC, search::term_in_set_query::TermInSetQuery, BlendedRewritingWeight>,
+    #[cfg(not(test))] StandardRewriteJoinTerms: RewriteSupplier<IRC, crate::join::terms_query::TermsQuery, StandardRewritingWeight>,
+    #[cfg(not(test))] BlendedRewriteJoinTerms: RewriteSupplier<IRC, crate::join::terms_query::TermsQuery, BlendedRewritingWeight>,
     VectorScores: search::abstract_vector_similarity_query::VectorSimilarityScorerSupplier<search::abstract_vector_similarity_query::DocsIteratorImpl>,
     VectorFilteredByte: FilteredVectorSupplier<IRC, search::byte_vector_similarity_query::ByteVectorSimilarityQuery>,
     VectorFilteredFloat: FilteredVectorSupplier<IRC, search::float_vector_similarity_query::FloatVectorSimilarityQuery>,

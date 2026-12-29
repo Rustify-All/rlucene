@@ -209,6 +209,7 @@ iterator_nodes! {
  #[cfg(not(test))] Fuzzy: RewriteIterator<LR, search::fuzzy_query::FuzzyQuery>,
  #[cfg(not(test))] TermSet: RewriteIterator<LR, search::term_in_set_query::TermInSetQuery>,
  #[cfg(test)] SharedRewrite: SharedRewriteIterator<LR>,
+ #[cfg(not(test))] JoinTerms: RewriteIterator<LR, crate::join::terms_query::TermsQuery>,
 }
 #[cfg(test)]
 pub trait TestMatchesIterator {
@@ -338,10 +339,6 @@ field_nodes! {
  #[cfg(not(test))] BlendedRewriteTermRange [IRC, SIM]: RewritingWeight<search::term_range_query::TermRangeQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
  #[cfg(not(test))] StandardRewriteWildcard [IRC, SIM]: RewritingWeight<search::wildcard_query::WildcardQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
  #[cfg(not(test))] BlendedRewriteWildcard [IRC, SIM]: RewritingWeight<search::wildcard_query::WildcardQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
-
-
-
-
-
-
+ #[cfg(not(test))] StandardRewriteJoinTerms [IRC, SIM]: RewritingWeight<crate::join::terms_query::TermsQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(not(test))] BlendedRewriteJoinTerms [IRC, SIM]: RewritingWeight<crate::join::terms_query::TermsQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
 }

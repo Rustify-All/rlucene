@@ -85,6 +85,8 @@ use crate::core::search::wildcard_query::WildcardQuery;
 use crate::core::util::accountable::Accountable;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::join::terms_including_score_query::TermsIncludingScoreQuery;
+use crate::join::terms_query::TermsQuery;
 use crate::join::{ParentChildrenBlockJoinQuery, ToChildBlockJoinQuery, ToParentBlockJoinQuery};
 use crate::queries::common_terms_query::CommonTermsQuery;
 use crate::queries::function::function_match_query::FunctionMatchQuery;
@@ -246,6 +248,7 @@ impl_into_box_query!(
   SynonymQuery,
   TermQuery,
   TermAutomatonQuery,
+  TermsIncludingScoreQuery,
   ToChildBlockJoinQuery,
   ToParentBlockJoinQuery,
   XYDocValuesPointInGeometryQuery,
@@ -447,6 +450,7 @@ define_queries! {
     Synonym => SynonymQuery,
     Term => TermQuery,
     TermAutomaton => TermAutomatonQuery,
+    TermsIncludingScore => TermsIncludingScoreQuery,
     ToChildBlockJoin => ToChildBlockJoinQuery,
     ToParentBlockJoin => ToParentBlockJoinQuery,
     XYDocValuesPointInGeometry => XYDocValuesPointInGeometryQuery,
@@ -500,6 +504,7 @@ define_queries! {
     Prefix => PrefixQuery,
     Regexp => RegexpQuery,
     TermInSet => TermInSetQuery,
+    Terms => TermsQuery,
     TermRange => TermRangeQuery,
     Wildcard => WildcardQuery,
     #[cfg(test)]
@@ -641,6 +646,7 @@ impl QueryBase for Query {
       Self::Synonym(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::Term(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::TermAutomaton(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::TermsIncludingScore(q) => q.create_weight(searcher, score_mode, boost),
       Self::ToChildBlockJoin(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::ToParentBlockJoin(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::XYDocValuesPointInGeometry(q) => {
