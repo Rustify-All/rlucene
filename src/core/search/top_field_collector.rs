@@ -56,6 +56,7 @@ use crate::core::search::weight::Weight;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::priority_queue::{CompareEnum2, PriorityQueue, add_by, down_heap_by};
 use crate::core::util::{CoreHelper, TryIntoInt};
+use crate::join::to_parent_block_join_sort_field::BlockJoinComparator;
 use smallvec::SmallVec;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
@@ -268,6 +269,11 @@ impl TopFieldCollector {
         FieldComparatorEnum::Long(cmp) => update!(cmp),
         FieldComparatorEnum::TermVal(cmp) => update!(cmp),
         FieldComparatorEnum::TermOrdValue(cmp) => update!(cmp),
+        FieldComparatorEnum::BlockJoin(BlockJoinComparator::String(c)) => update!(c.base),
+        FieldComparatorEnum::BlockJoin(BlockJoinComparator::Int(c)) => update!(c.base),
+        FieldComparatorEnum::BlockJoin(BlockJoinComparator::Long(c)) => update!(c.base),
+        FieldComparatorEnum::BlockJoin(BlockJoinComparator::Float(c)) => update!(c.base),
+        FieldComparatorEnum::BlockJoin(BlockJoinComparator::Double(c)) => update!(c.base),
         FieldComparatorEnum::SortedNumericInt(cmp) => update!(cmp),
         FieldComparatorEnum::SortedNumericLong(cmp) => update!(cmp),
         FieldComparatorEnum::SortedNumericFloat(cmp) => update!(cmp),

@@ -24,6 +24,7 @@ pub mod query_bit_set_producer;
 pub mod score_mode;
 pub mod to_child_block_join_query;
 pub mod to_parent_block_join_query;
+pub mod to_parent_block_join_sort_field;
 pub mod to_parent_doc_values;
 
 pub use bit_set_producer::BitSetProducer;
@@ -34,3 +35,4 @@ pub use query_bit_set_producer::QueryBitSetProducer;
 pub use score_mode::ScoreMode;
 pub use to_child_block_join_query::ToChildBlockJoinQuery;
 pub use to_parent_block_join_query::ToParentBlockJoinQuery;
+pub use to_parent_block_join_sort_field::ToParentBlockJoinSortField;

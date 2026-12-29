@@ -42,6 +42,7 @@ use crate::core::search::sorted_set_sort_field::{SProviderImpl1, SortedSetSortFi
 use crate::core::store::DataOutput;
 use crate::core::util::error::lucene_error::Result;
 use crate::impl_from_for_enum;
+use crate::join::ToParentBlockJoinSortField;
 use crate::queries::function::value_source::ValueSourceSortField;
 use crate::spatial3d::geo_3d_point_outside_sort_field::Geo3DPointOutsideSortField;
 use crate::spatial3d::geo_3d_point_sort_field::Geo3DPointSortField;
@@ -53,6 +54,7 @@ use std::hash::Hash;
 pub enum SortFieldEnum {
   SortedNumeric(SortedNumericSortField),
   SortedSet(SortedSetSortField),
+  ToParentBlockJoin(ToParentBlockJoinSortField),
   Sorter(SortField),
   XYPoint(XYPointSortField),
   Feature(FeatureSortField),
@@ -69,6 +71,7 @@ macro_rules! dispatch_sort_field {
     match $self {
       SortFieldEnum::SortedNumeric($sort_field) => $body,
       SortFieldEnum::SortedSet($sort_field) => $body,
+      SortFieldEnum::ToParentBlockJoin($sort_field) => $body,
       SortFieldEnum::Sorter($sort_field) => $body,
       SortFieldEnum::XYPoint($sort_field) => $body,
       SortFieldEnum::Feature($sort_field) => $body,
@@ -90,6 +93,10 @@ macro_rules! dispatch_sort_field_base {
         $body
       },
       SortFieldEnum::SortedSet(sort_field) => {
+        let $sort_field = &sort_field.base;
+        $body
+      },
+      SortFieldEnum::ToParentBlockJoin(sort_field) => {
         let $sort_field = &sort_field.base;
         $body
       },
@@ -138,6 +145,10 @@ macro_rules! dispatch_sort_field_base_mut {
         $body
       },
       SortFieldEnum::SortedSet(sort_field) => {
+        let $sort_field = &mut sort_field.base;
+        $body
+      },
+      SortFieldEnum::ToParentBlockJoin(sort_field) => {
         let $sort_field = &mut sort_field.base;
         $body
       },
@@ -236,6 +247,9 @@ impl SortFiledBase for SortFieldEnum {
         let sorter = sort_field.get_index_sorter()?;
         Ok(sorter.map(IndexSortEnum::SortedSet))
       },
+      SortFieldEnum::ToParentBlockJoin(sort_field) => {
+        Ok(sort_field.get_index_sorter()?.map(IndexSortEnum::Sorter))
+      },
       SortFieldEnum::Sorter(sort_field) => {
         let sorter = sort_field.get_index_sorter()?;
         Ok(sorter.map(IndexSortEnum::Sorter))
@@ -300,6 +314,7 @@ impl SortFiledBase for SortFieldEnum {
         Ok(comparator.into())
       },
       SortFieldEnum::DoubleValues(sort_field) => sort_field.get_comparator(num_hits, pruning),
+      SortFieldEnum::ToParentBlockJoin(sort_field) => sort_field.get_comparator(num_hits, pruning),
       SortFieldEnum::LongValues(sort_field) => sort_field.get_comparator(num_hits, pruning),
       SortFieldEnum::ValueSource(sort_field) => sort_field.get_comparator(num_hits, pruning),
       SortFieldEnum::Feature(sort_field) => {
@@ -345,6 +360,7 @@ impl_from_for_enum!(
     ValueSourceSortField => ValueSource,
     SortedNumericSortField => SortedNumeric,
     SortedSetSortField => SortedSet,
+    ToParentBlockJoinSortField => ToParentBlockJoin,
     XYPointSortField=> XYPoint,
     FeatureSortField=> Feature,
     LatLonPointSortField=> LatLonPoint,

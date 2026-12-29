@@ -57,6 +57,7 @@ use crate::core::search::sorted_set_selector::{
   MaxValue, MiddleMaxValue, MiddleMinValue, MinValue,
 };
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::join::to_parent_block_join_sort_field::{BlockJoinComparator, BlockJoinLeafComparator};
 use crate::queries::function::function_values::LeafFunctionValues;
 use crate::queries::function::index_reader_functions::TermFreqDoubleValues;
 use crate::queries::function::value_source::ValueSourceLeafComparator;
@@ -454,6 +455,7 @@ geo_3d_leaves!(define_leaf_field_comparators, {
   TermOrdSetMiddleMax(TermOrdValLeafComparator<LR, MiddleMaxValue<SortedSet<LR>>>),
   XYPointDistance(XYPointDistanceLeafComparator<SortedNumeric<LR>>),
   TermOrdSetEmpty(TermOrdValLeafComparator<LR, EmptySorted>),
+  BlockJoin(BlockJoinLeafComparator<LR>),
 });
 
 // Wrapped parents expose the same concrete comparator through their `base` field.
@@ -533,10 +535,17 @@ macro_rules! dispatch_comparator_pair {
       FeatureSort => Feature,
       LatLonPointDistance => LatLonPointDistance,
       XYPointDistance => XYPointDistance,
+    } {
+      String => StringMin, StringMax, StringEmpty;
+      Int => IntMin, IntMax, IntEmpty;
+      Long => LongMin, LongMax, LongEmpty;
+      Float => FloatMin, FloatMax, FloatEmpty;
+      Double => DoubleMin, DoubleMax, DoubleEmpty;
     })
   };
   (@pairs {($leaf:expr, $field:expr, $leaf_cmp:ident, $field_cmp:ident, $body:expr, $values:expr);
    $($leaf_variant:ident => $field_variant:ident $(.$base:ident)?),+ $(,)? }
+   { $($join_parent:ident => $($join_leaf:ident),+;)+ }
    $($parent:ident $leaf_kind:ident $shape_enum:ident $constructor:ident {
       $($module:ident::$shape:ident => $sorted:ident, $single:ident, $empty:ident;)+
     })+
@@ -557,6 +566,14 @@ macro_rules! dispatch_comparator_pair {
           $values
         },
       )+
+      // Bind the concrete Join pair here, before calling the leaf method.
+      $($(
+        (LeafFieldComparatorEnum::BlockJoin(BlockJoinLeafComparator::$join_leaf($leaf_cmp)),
+         FieldComparatorEnum::BlockJoin(BlockJoinComparator::$join_parent(field))) => {
+          let $field_cmp = &mut field.base;
+          $values
+        },
+      )+)+
       $($(
         (LeafFieldComparatorEnum::$sorted($leaf_cmp), FieldComparatorEnum::$parent($field_cmp)) => $values,
         (LeafFieldComparatorEnum::$single($leaf_cmp), FieldComparatorEnum::$parent($field_cmp)) => $values,

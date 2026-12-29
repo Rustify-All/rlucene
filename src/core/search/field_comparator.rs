@@ -54,6 +54,7 @@ use crate::core::search::sorted_set_sort_field::SortedDocValuesTermOrdValCompara
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::{CoreHelper, ToInt};
 use crate::impl_from_for_enum;
+use crate::join::to_parent_block_join_sort_field::BlockJoinComparator;
 use crate::queries::function::value_source::ValueSourceComparator;
 use crate::spatial3d::geo_3d_point_distance_comparator::Geo3DPointDistanceComparator;
 use crate::spatial3d::geo_3d_point_outside_distance_comparator::Geo3DPointOutsideDistanceComparator;
@@ -491,6 +492,7 @@ pub enum FieldComparatorEnum {
   Long(LongComparator),
   TermVal(TermValComparator),
   TermOrdValue(TermOrdValComparator),
+  BlockJoin(BlockJoinComparator),
   SortedNumericInt(SortedNumericIntComparator),
   SortedNumericLong(SortedNumericLongComparator),
   SortedNumericFloat(SortedNumericFloatComparator),
@@ -530,8 +532,8 @@ impl_from_for_enum!(
 );
 
 impl FieldComparatorEnum {
-  /// Query and function comparators need the searcher to open values for this leaf.
-  pub(crate) fn get_leaf_comparator_with_searcher<IRC, SIM>(
+  /// Opens leaf values for comparators that need the top-level searcher.
+  pub fn get_leaf_comparator_with_searcher<IRC, SIM>(
     &mut self,
     context: &LeafReaderContext<IRC::LeafReader>,
     searcher: &IndexSearcher<IRC, SIM>,
@@ -559,6 +561,11 @@ impl FieldComparatorEnum {
       return comparator
         .do_set_next_reader(context, searcher)
         .map(LeafFieldComparatorEnum::ValueSource);
+    }
+    if let Self::BlockJoin(comparator) = self {
+      return comparator
+        .get_leaf_comparator_with_searcher(context, searcher)
+        .map(LeafFieldComparatorEnum::BlockJoin);
     }
     self.get_leaf_comparator(context)
   }
@@ -603,6 +610,7 @@ impl FieldComparatorEnum {
         });
         Ok(())
       },
+      Self::BlockJoin(c) => c.set_top_value_from_after(after, field_index, value),
       _ => self.set_top_value(value.clone()),
     }
   }
@@ -625,6 +633,11 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::Long(comparator) => comparator.compare(slot1, slot2),
       FieldComparatorEnum::TermVal(comparator) => comparator.compare(slot1, slot2),
       FieldComparatorEnum::TermOrdValue(comparator) => comparator.compare(slot1, slot2),
+      Self::BlockJoin(BlockJoinComparator::String(c)) => c.base.compare(slot1, slot2),
+      Self::BlockJoin(BlockJoinComparator::Int(c)) => c.base.compare(slot1, slot2),
+      Self::BlockJoin(BlockJoinComparator::Long(c)) => c.base.compare(slot1, slot2),
+      Self::BlockJoin(BlockJoinComparator::Float(c)) => c.base.compare(slot1, slot2),
+      Self::BlockJoin(BlockJoinComparator::Double(c)) => c.base.compare(slot1, slot2),
       FieldComparatorEnum::SortedNumericInt(comparator) => comparator.compare(slot1, slot2),
       FieldComparatorEnum::SortedNumericLong(comparator) => comparator.compare(slot1, slot2),
       FieldComparatorEnum::SortedNumericFloat(comparator) => comparator.compare(slot1, slot2),
@@ -711,6 +724,7 @@ impl FieldComparator for FieldComparatorEnum {
           .ok_or_else(|| LuceneError::illegal_state("expected term ord value comparator value"))?;
         comparator.set_top_value(v)?;
       },
+      Self::BlockJoin(c) => c.set_top_value(value)?,
       FieldComparatorEnum::SortedNumericInt(comparator) => {
         let v = value.into_i32().ok_or_else(|| {
           LuceneError::illegal_state("expected sorted numeric int comparator value")
@@ -804,6 +818,7 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::TermOrdValue(comparator) => {
         comparator.value(slot).map(FieldComparatorValue::TermVal)
       },
+      Self::BlockJoin(c) => c.value(slot),
       FieldComparatorEnum::SortedNumericInt(comparator) => {
         comparator.value(slot).map(FieldComparatorValue::Int)
       },
@@ -946,6 +961,7 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::TermOrdValue(comparator) => comparator
         .get_leaf_comparator(context)
         .map(LeafFieldComparatorEnum::TermOrdSorted),
+      Self::BlockJoin(c) => c.get_leaf_comparator(context),
       FieldComparatorEnum::SortedNumericInt(comparator) => comparator.get_leaf_comparator(context),
       FieldComparatorEnum::SortedNumericLong(comparator) => comparator.get_leaf_comparator(context),
       FieldComparatorEnum::SortedNumericFloat(comparator) => floating_leaf!(
@@ -1035,6 +1051,7 @@ impl FieldComparator for FieldComparatorEnum {
         first.and_then(FieldComparatorValue::as_term_val),
         second.and_then(FieldComparatorValue::as_term_val),
       ),
+      Self::BlockJoin(c) => c.compare_values(first, second),
       FieldComparatorEnum::SortedNumericInt(comparator) => comparator.compare_values(
         first.and_then(FieldComparatorValue::as_i32),
         second.and_then(FieldComparatorValue::as_i32),
@@ -1091,6 +1108,7 @@ impl FieldComparator for FieldComparatorEnum {
           "float fallback comparison received non-float values",
         )),
       },
+      Self::BlockJoin(c) => c.fallback_compare(first, second),
       FieldComparatorEnum::SortedNumericDouble(comparator) => {
         match (first.as_f64(), second.as_f64()) {
           (Some(first), Some(second)) => comparator.fallback_compare(first, second),
@@ -1130,6 +1148,7 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::Long(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::TermVal(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::TermOrdValue(comparator) => comparator.set_single_sort(),
+      Self::BlockJoin(c) => c.set_single_sort(),
       FieldComparatorEnum::SortedNumericInt(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::SortedNumericLong(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::SortedNumericFloat(comparator) => comparator.set_single_sort(),
@@ -1157,6 +1176,7 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::Long(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::TermVal(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::TermOrdValue(comparator) => comparator.disable_skipping(),
+      Self::BlockJoin(c) => c.disable_skipping(),
       FieldComparatorEnum::SortedNumericInt(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::SortedNumericLong(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::SortedNumericFloat(comparator) => comparator.disable_skipping(),
