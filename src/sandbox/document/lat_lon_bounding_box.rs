@@ -335,13 +335,11 @@ impl IndexableField for LatLonBoundingBox {
   }
 
   fn take_reader_value(&mut self) -> Result<Option<ReaderEnum>> {
-    todo!()
+    self.parent_field.take_reader_value()
   }
 
   fn numeric_value(&self) -> Result<Option<Number>> {
-    Err(LuceneError::illegal_argument(
-      "cannot convert LatLonBoundingBox to a single numeric value",
-    ))
+    self.parent_field.numeric_value()
   }
 
   type StoredValue<'a>
