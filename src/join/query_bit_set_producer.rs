@@ -1,0 +1,175 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+use crate::core::index::index_reader::{CacheHelper, CacheKey, IndexReader};
+use crate::core::index::index_reader_context::IndexReaderContext;
+use crate::core::index::leaf_reader::LeafReader;
+use crate::core::index::leaf_reader_context::LeafReaderContext;
+use crate::core::index::reader_util::ReaderUtil;
+use crate::core::search::doc_id_set::DocIdSet;
+use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::query::{IntoQuery, Query, QueryBase};
+use crate::core::search::score_mode::ScoreMode;
+use crate::core::search::weight::Weight;
+use crate::core::util::TryIntoInt;
+use crate::core::util::bit_doc_id_set::BitDocIdSet;
+use crate::core::util::bit_set::{self, SparseFixedBitSetBitSet};
+use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::join::bit_set_producer::BitSetProducer;
+use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
+use std::collections::HashMap;
+use std::fmt::{self, Display, Formatter};
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
+/// A [`BitSetProducer`] that wraps a query and caches matching bit sets per segment.
+#[derive(Clone)]
+pub struct QueryBitSetProducer {
+  query: Query,
+  pub(crate) cache: Arc<Cache>,
+}
+
+impl QueryBitSetProducer {
+  /// Wraps another query's result and caches it into bit sets.
+  pub fn new<Q: IntoQuery>(query: Q) -> Self {
+    Self {
+      query: query.into_query(),
+      cache: Arc::default(),
+    }
+  }
+
+  /// Gets the contained query.
+  pub fn get_query(&self) -> &Query {
+    &self.query
+  }
+}
+
+impl BitSetProducer for QueryBitSetProducer {
+  type BitSet = Arc<SparseFixedBitSetBitSet>;
+
+  fn get_bit_set<IRC>(
+    &self,
+    context: &LeafReaderContext<IRC::LeafReader>,
+    top_level_context: &IRC,
+  ) -> Result<Option<Self::BitSet>>
+  where
+    IRC: IndexReaderContext + Clone + 'static,
+    IndexSearcher<IRC>: Sync,
+  {
+    let reader = context.reader();
+    let cache_helper = reader.get_core_cache_helper()?;
+
+    let mut doc_id_set = None;
+    if let Some(cache_helper) = &cache_helper {
+      doc_id_set = self.cache.get(&cache_helper.get_key());
+    }
+    let mut uncached = None;
+    if doc_id_set.is_none() {
+      if &ReaderUtil::get_top_level_context(context).id != top_level_context.base().id() {
+        return Err(LuceneError::illegal_argument(
+          "Leaf does not belong to the top-level context",
+        ));
+      }
+      let mut searcher = IndexSearcher::new(top_level_context.clone())?;
+      searcher.set_query_cache(None);
+      let rewritten = searcher.rewrite(self.query.clone())?;
+      let weight = searcher.create_weight(rewritten, ScoreMode::CompleteNoScores, 1.0)?;
+      let scorer = weight.scorer(context, &searcher)?;
+
+      let set = match scorer {
+        None => None, // DocIdSet.EMPTY
+        Some(mut scorer) => {
+          let bits = bit_set::of(&mut scorer, reader.max_doc()?.try_convert()?)?;
+          Some(BitDocIdSet::new(Some(bits))?)
+        },
+      };
+      if let Some(cache_helper) = cache_helper {
+        doc_id_set = Some(self.cache.put(&cache_helper, set)?);
+      } else {
+        uncached = set;
+      }
+    }
+    let doc_id_set = doc_id_set.as_deref().unwrap_or(&uncached);
+    Ok(doc_id_set.as_ref().and_then(DocIdSet::bits))
+  }
+}
+
+impl Display for QueryBitSetProducer {
+  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    write!(
+      f,
+      "QueryBitSetProducer({})",
+      self.query.to_string("").map_err(|_| fmt::Error)?
+    )
+  }
+}
+
+impl PartialEq for QueryBitSetProducer {
+  fn eq(&self, other: &Self) -> bool {
+    self.query == other.query
+  }
+}
+
+impl Eq for QueryBitSetProducer {}
+
+impl Hash for QueryBitSetProducer {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    std::any::type_name::<Self>().hash(state);
+    self.query.hash(state);
+  }
+}
+
+// A present key with no set represents DocIdSet.EMPTY.
+type CachedDocIdSet = Option<BitDocIdSet<SparseFixedBitSetBitSet>>;
+
+// The synchronized weak-key map in QueryBitSetProducer. Rust core keys are values,
+// so the last reader sharing a core evicts its entry on close.
+#[derive(Default)]
+pub(crate) struct Cache {
+  entries: Mutex<HashMap<CacheKey, CachedDocIdSet>>,
+}
+
+impl Cache {
+  fn get(&self, key: &CacheKey) -> Option<MappedMutexGuard<'_, CachedDocIdSet>> {
+    MutexGuard::try_map(self.entries.lock(), |entries| entries.get_mut(key)).ok()
+  }
+
+  fn put<H: CacheHelper>(
+    self: &Arc<Self>,
+    helper: &H,
+    doc_id_set: CachedDocIdSet,
+  ) -> Result<MappedMutexGuard<'_, CachedDocIdSet>> {
+    let key = helper.get_key();
+    let entries = self.entries.lock();
+    if !entries.contains_key(&key) {
+      let weak = Arc::downgrade(self);
+      helper.add_closed_listener(Arc::new(move |key: &CacheKey| {
+        if let Some(cache) = weak.upgrade() {
+          cache.entries.lock().remove(key);
+        }
+        Ok(())
+      }))?;
+    }
+    Ok(MutexGuard::map(entries, |entries| {
+      entries.entry(key).insert_entry(doc_id_set).into_mut()
+    }))
+  }
+
+  #[cfg(test)]
+  pub(crate) fn len(&self) -> usize {
+    self.entries.lock().len()
+  }
+}

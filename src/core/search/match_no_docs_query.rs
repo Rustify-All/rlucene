@@ -78,7 +78,7 @@ impl Hash for MatchNoDocsQuery {
   where
     H: Hasher,
   {
-    self.reason.hash(state);
+    std::any::type_name::<Self>().hash(state);
   }
 }
 

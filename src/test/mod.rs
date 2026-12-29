@@ -20,6 +20,7 @@ pub(crate) mod analysis;
 pub(crate) mod codec;
 pub(crate) mod core;
 pub(crate) mod highlighter;
+pub(crate) mod join;
 pub(crate) mod memory;
 pub(crate) mod queries;
 pub(crate) mod queryparser;
