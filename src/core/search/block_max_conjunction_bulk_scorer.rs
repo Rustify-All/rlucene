@@ -34,7 +34,7 @@ use smallvec::SmallVec;
 /// score anyway. This generally works well because computing a score is cheaper than decoding a
 /// block of postings.
 pub struct BlockMaxConjunctionBulkScorer<S> {
-  scorable: DocAndScore,
+  pub(super) scorable: DocAndScore,
   sum_of_other_clauses: Box<[f64]>,
   max_doc: i32,
   scorers: Vec<S>,

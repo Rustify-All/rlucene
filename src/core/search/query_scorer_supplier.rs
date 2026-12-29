@@ -88,6 +88,7 @@ define_nodes! {
     Term: search::term_query::TermScorerSupplier<IRCLeafReader<IRC>, SIM>,
     Boolean: search::boolean_scorer_supplier::BooleanScorerSupplier<IRC, SIM>,
     Constant: search::constant_score_query::ScorerSupplierImpl<IRC, SIM>,
+    ToParentBlockJoin: crate::join::to_parent_block_join_query::BlockJoinScorerSupplier<IRC, SIM>,
     DisjunctionMax: search::disjunction_max_query::ScorerSupplierImpl<IRC, SIM>,
     IndexOrDocValues: search::index_or_doc_values_query::IndexOrDocValuesQuerySs<IRC, SIM>,
     IndexSort: search::index_sort_sorted_numeric_doc_values_range_query::ScorerSupplierImpl<search::index_sort_sorted_numeric_doc_values_range_query::Disi<IRCLeafReader<IRC>>>,

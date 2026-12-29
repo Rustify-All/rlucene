@@ -85,7 +85,7 @@ use crate::core::search::wildcard_query::WildcardQuery;
 use crate::core::util::accountable::Accountable;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-use crate::join::{ParentChildrenBlockJoinQuery, ToChildBlockJoinQuery};
+use crate::join::{ParentChildrenBlockJoinQuery, ToChildBlockJoinQuery, ToParentBlockJoinQuery};
 use crate::queries::common_terms_query::CommonTermsQuery;
 use crate::queries::function::function_match_query::FunctionMatchQuery;
 use crate::queries::function::function_query::FunctionQuery;
@@ -247,6 +247,7 @@ impl_into_box_query!(
   TermQuery,
   TermAutomatonQuery,
   ToChildBlockJoinQuery,
+  ToParentBlockJoinQuery,
   XYDocValuesPointInGeometryQuery,
   XYPointInGeometryQuery,
   XYShapeQuery,
@@ -447,6 +448,7 @@ define_queries! {
     Term => TermQuery,
     TermAutomaton => TermAutomatonQuery,
     ToChildBlockJoin => ToChildBlockJoinQuery,
+    ToParentBlockJoin => ToParentBlockJoinQuery,
     XYDocValuesPointInGeometry => XYDocValuesPointInGeometryQuery,
     XYPointInGeometry => XYPointInGeometryQuery,
     XYShape => XYShapeQuery,
@@ -640,6 +642,7 @@ impl QueryBase for Query {
       Self::Term(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::TermAutomaton(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::ToChildBlockJoin(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::ToParentBlockJoin(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::XYDocValuesPointInGeometry(q) => {
         q.create_weight(searcher, score_mode, boost).map(Into::into)
       },

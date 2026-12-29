@@ -35,7 +35,7 @@ pub struct DisjunctionMaxBulkScorer<BS> {
   window_matches: FixedBitSet,
   window_scores: Box<[f32; WINDOW_SIZE]>,
   scorers: PriorityQueue<usize, BulkScorerAndNextCmp<BS>>,
-  top_level_scorable: SimpleScorable,
+  pub(super) top_level_scorable: SimpleScorable,
 }
 impl<BS> DisjunctionMaxBulkScorer<BS>
 where

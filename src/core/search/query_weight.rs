@@ -147,6 +147,7 @@ define_nodes! {
     IndexOrDocValues: search::index_or_doc_values_query::IndexOrDocValuesQueryWeight<IRC, SIM>,
     ParentChildrenBlockJoin: crate::join::parent_children_block_join_query::ParentChildrenBlockJoinWeight<IRC, SIM>,
     ToChildBlockJoin: crate::join::to_child_block_join_query::ToChildBlockJoinWeight<IRC, SIM>,
+    ToParentBlockJoin: crate::join::to_parent_block_join_query::BlockJoinWeight<IRC, SIM>,
     Synonym: search::synonym_query::SynonymWeight<SIM>,
     #[cfg(test)] StandardRewrite: RewritingWeight<MultiTermQuerySet, StandardRewritingWeight>,
     #[cfg(test)] BlendedRewrite: RewritingWeight<MultiTermQuerySet, BlendedRewritingWeight>,

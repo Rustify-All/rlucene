@@ -33,6 +33,9 @@ use crate::core::search::two_phase_iterator::TwoPhaseIterator;
 use crate::core::search::weight::DefaultBulkScorer;
 use crate::core::util::bits::Bits;
 use crate::core::util::error::lucene_error::Result;
+use crate::join::to_parent_block_join_query::{
+  BatchAwareLeafCollector, BlockJoinBulkScorer, JoinBatch,
+};
 #[cfg(test)]
 use crate::test_framework::core::search::test_collector::TestLeafCollector;
 
@@ -60,6 +63,7 @@ macro_rules! bulk_nodes {
       Default(DefaultQueryBulkScorer<ST>),
       $( $(#[$attrs])* $variant(Box<$ty>), )+
       $( $inline($inline_ty), )+
+      ToParent(Box<BlockJoinBulkScorer<BuiltinQueryBulkScorer<ST>>>),
       Constant { inner: Box<BuiltinQueryBulkScorer<ST>>, score: f32 },
       Disabled(Box<BuiltinQueryBulkScorer<ST>>),
       RequiredExcluded { required: Box<BuiltinQueryBulkScorer<ST>>, excluded: BuiltinQueryScorer<ST> },
@@ -89,13 +93,14 @@ macro_rules! bulk_nodes {
         #[cfg(test)] accept_docs: Option<&dyn Bits>,
         min: i32,
         max: i32,
-        overlay: CollectorOverlay,
+        overlay: CollectorOverlay<'_>,
       ) -> Result<i32> {
         match &mut self.inner {
           BulkNode::BooleanScoredTerm(scorer) => overlay.score(scorer, collector, accept_docs, min, max),
           $( $(#[$attrs])* BulkNode::$variant(scorer) => overlay.score(scorer, collector, accept_docs, min, max), )+
           $( BulkNode::$inline(scorer) => overlay.score(scorer, collector, accept_docs, min, max), )+
-          #[cfg(test)] BulkNode::Fixture(scorer) => scorer.score(&mut OverlayCollector { collector, overlay, fake: crate::core::search::score::Score::new(0.0) }, accept_docs, min, max),
+          #[cfg(test)] BulkNode::Fixture(scorer) => overlay.score(scorer.as_mut(), collector, accept_docs, min, max),
+          BulkNode::ToParent(scorer) => scorer.score_with_overlay(collector, accept_docs, min, max, overlay),
           BulkNode::Default(scorer) => overlay.score(scorer, collector, accept_docs, min, max),
           BulkNode::Constant { inner, score } => {
             let overlay = overlay.with_constant(*score);
@@ -123,12 +128,7 @@ macro_rules! bulk_nodes {
     }
     impl<ST: ScorerTypes> BulkScorer for BuiltinQueryBulkScorer<ST> {
       fn score<CLC: LeafCollector, AB: Bits + ?Sized>(&mut self, collector: &mut CLC, accept_docs: Option<&AB>, min: i32, max: i32) -> Result<i32> {
-        // Keep recursive test scorers from specializing on the caller's collector and bits.
-        #[cfg(test)]
-        let mut erased_collector = collector as &mut dyn TestLeafCollector;
-        #[cfg(test)]
-        let (collector, accept_docs) = (&mut erased_collector, accept_docs.as_ref().map(|bits| bits as &dyn Bits));
-        self.score_internal(collector, accept_docs, min, max, CollectorOverlay::default())
+        self.score_with_overlay(collector, accept_docs, min, max, CollectorOverlay::default())
       }
       fn cost(&mut self) -> Result<i64> {
         match &mut self.inner {
@@ -137,6 +137,7 @@ macro_rules! bulk_nodes {
           #[cfg(test)] BulkNode::Fixture(scorer) => scorer.cost(),
           $( BulkNode::$inline(scorer) => scorer.cost(), )+
           BulkNode::Default(scorer) => scorer.cost(),
+          BulkNode::ToParent(scorer) => scorer.cost(),
           BulkNode::Constant { inner, .. } | BulkNode::Disabled(inner) => inner.cost(),
           BulkNode::RequiredExcluded { required, .. } => required.cost(),
         }
@@ -149,7 +150,7 @@ macro_rules! bulk_nodes {
           BulkNode::Fixture(scorer) => scorer.kind(),
           $( $(#[$attrs])* BulkNode::$variant(_) => crate::core::search::bulk_scorer::BulkScorerKind::Default, )+
           $( BulkNode::$inline(_) => crate::core::search::bulk_scorer::BulkScorerKind::Default, )+
-          BulkNode::Default(_) => crate::core::search::bulk_scorer::BulkScorerKind::Default,
+          BulkNode::Default(_) | BulkNode::ToParent(_) => crate::core::search::bulk_scorer::BulkScorerKind::Default,
           BulkNode::Constant { inner, .. } | BulkNode::Disabled(inner) => inner.kind(),
           BulkNode::RequiredExcluded { .. } => crate::core::search::bulk_scorer::BulkScorerKind::ReqExcl,
         }
@@ -263,18 +264,149 @@ impl<ST: ScorerTypes, BS: IntoQueryBulkScorer<ST>, S: IntoQueryScorer<ST>> IntoQ
   }
 }
 
+impl<ST: ScorerTypes> BuiltinQueryBulkScorer<ST> {
+  // At the end of a join batch the borrow passed to LeafCollector::set_scorer
+  // has ended. Reach the same scorable before starting another scoring window.
+  pub(crate) fn set_min_competitive_score(&mut self, min_score: f32) -> Result<()> {
+    match &mut self.inner {
+      BulkNode::Default(scorer) => scorer.set_min_competitive_score(min_score),
+      BulkNode::BlockMaxConjunction(scorer) => scorer.scorable.set_min_competitive_score(min_score),
+      BulkNode::MaxScore(scorer) => scorer.scorable.set_min_competitive_score(min_score),
+      BulkNode::MaxScoreUnfiltered(scorer) => scorer.scorable.set_min_competitive_score(min_score),
+      BulkNode::DisjunctionMax(scorer) => scorer
+        .top_level_scorable
+        .set_min_competitive_score(min_score),
+      BulkNode::RequiredExcluded { required, .. } => required.set_min_competitive_score(min_score),
+      BulkNode::ToParent(scorer) => scorer.set_min_competitive_score(min_score),
+      // These collectors expose a scorable whose minimum-score setter is a no-op.
+      BulkNode::BooleanScoredTerm(_)
+      | BulkNode::Boolean(_)
+      | BulkNode::BooleanTerm(_)
+      | BulkNode::Conjunction(_)
+      | BulkNode::MatchAll(_)
+      | BulkNode::Constant { .. }
+      | BulkNode::Disabled(_) => Ok(()),
+      #[cfg(test)]
+      BulkNode::Fixture(_) => Ok(()),
+    }
+  }
+
+  pub(crate) fn score_with_overlay<C: LeafCollector, AB: Bits + ?Sized>(
+    &mut self,
+    collector: &mut C,
+    accept_docs: Option<&AB>,
+    min: i32,
+    max: i32,
+    overlay: CollectorOverlay<'_>,
+  ) -> Result<i32> {
+    // Keep recursive test scorers from specializing on the caller's collector and bits.
+    #[cfg(test)]
+    let mut erased_collector = collector as &mut dyn TestLeafCollector;
+    #[cfg(test)]
+    let (collector, accept_docs) = (
+      &mut erased_collector,
+      accept_docs.as_ref().map(|bits| bits as &dyn Bits),
+    );
+    self.score_internal(collector, accept_docs, min, max, overlay)
+  }
+}
+
+impl<ST: ScorerTypes> IntoQueryBulkScorer<ST> for BlockJoinBulkScorer<BuiltinQueryBulkScorer<ST>> {
+  fn into_query_bulk_scorer(self) -> BuiltinQueryBulkScorer<ST> {
+    BuiltinQueryBulkScorer {
+      inner: BulkNode::ToParent(Box::new(self)),
+    }
+  }
+}
+
+/// Keep the root collector type stable across nested parent joins. Each join
+/// borrows the enclosing overlay, so scores on either side stay independent.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CollectorOverlay<'a> {
+  scoring: ScoreOverlay,
+  parent: Option<&'a JoinBatch<'a>>,
+}
+
+impl<'a> CollectorOverlay<'a> {
+  pub(crate) fn with_parent(parent: &'a JoinBatch<'a>) -> Self {
+    Self {
+      scoring: ScoreOverlay::Plain,
+      parent: Some(parent),
+    }
+  }
+
+  fn with_constant(self, score: f32) -> Self {
+    Self {
+      scoring: self.scoring.with_constant(score),
+      ..self
+    }
+  }
+
+  fn with_disabled(self) -> Self {
+    Self {
+      scoring: self.scoring.with_disabled(),
+      ..self
+    }
+  }
+
+  fn score<BS: BulkScorer + ?Sized, C: LeafCollector, AB: Bits + ?Sized>(
+    self,
+    scorer: &mut BS,
+    collector: &mut C,
+    accept_docs: Option<&AB>,
+    min: i32,
+    max: i32,
+  ) -> Result<i32> {
+    if let Some(parent) = self.parent {
+      let mut wrapped = BatchAwareLeafCollector::new(collector, parent);
+      self
+        .scoring
+        .score(scorer, &mut wrapped, accept_docs, min, max)
+    } else {
+      self.scoring.score(scorer, collector, accept_docs, min, max)
+    }
+  }
+
+  pub(crate) fn set_scorer<C: LeafCollector, S: Scorable + ?Sized>(
+    self,
+    collector: &mut C,
+    scorer: &mut S,
+  ) -> Result<()> {
+    if let Some(parent) = self.parent {
+      let mut wrapped = BatchAwareLeafCollector::new(collector, parent);
+      self.scoring.wrap(&mut wrapped).set_scorer(scorer)
+    } else {
+      self.scoring.wrap(collector).set_scorer(scorer)
+    }
+  }
+
+  pub(crate) fn collect<C: LeafCollector, S: Scorable + ?Sized>(
+    self,
+    collector: &mut C,
+    doc: i32,
+    scorer: &mut S,
+  ) -> Result<()> {
+    if let Some(parent) = self.parent {
+      let mut wrapped = BatchAwareLeafCollector::new(collector, parent);
+      self.scoring.wrap(&mut wrapped).collect(doc, scorer)
+    } else {
+      self.scoring.wrap(collector).collect(doc, scorer)
+    }
+  }
+}
+
 /// Collapse recursive wrappers into state rather than growing the generic collector type.
 #[derive(Clone, Copy, Default)]
-enum CollectorOverlay {
+enum ScoreOverlay {
   #[default]
   Plain,
   Constant(f32),
   Disabled,
   DisabledWithConstant(f32),
 }
-impl CollectorOverlay {
+impl ScoreOverlay {
   #[inline]
-  fn score<BS: BulkScorer, C: LeafCollector, AB: Bits + ?Sized>(
+  fn score<BS: BulkScorer + ?Sized, C: LeafCollector, AB: Bits + ?Sized>(
     self,
     scorer: &mut BS,
     collector: &mut C,
@@ -285,12 +417,15 @@ impl CollectorOverlay {
     if matches!(self, Self::Plain) {
       return scorer.score(collector, accept_docs, min, max);
     }
-    let mut collector = OverlayCollector {
+    scorer.score(&mut self.wrap(collector), accept_docs, min, max)
+  }
+
+  fn wrap<C: LeafCollector>(self, collector: &mut C) -> OverlayCollector<'_, C> {
+    OverlayCollector {
       collector,
       overlay: self,
       fake: crate::core::search::score::Score::new(0.0),
-    };
-    scorer.score(&mut collector, accept_docs, min, max)
+    }
   }
 
   fn with_constant(self, score: f32) -> Self {
@@ -309,7 +444,7 @@ impl CollectorOverlay {
 }
 struct OverlayCollector<'a, C: LeafCollector> {
   collector: &'a mut C,
-  overlay: CollectorOverlay,
+  overlay: ScoreOverlay,
   fake: crate::core::search::score::Score,
 }
 impl<C: LeafCollector> LeafCollector for OverlayCollector<'_, C> {
@@ -319,27 +454,27 @@ impl<C: LeafCollector> LeafCollector for OverlayCollector<'_, C> {
     Self: 'a;
   fn set_scorer<SC: Scorable + ?Sized>(&mut self, scorer: &mut SC) -> Result<()> {
     match self.overlay {
-      CollectorOverlay::DisabledWithConstant(score) => self
+      ScoreOverlay::DisabledWithConstant(score) => self
         .collector
         .set_scorer(&mut FilterScorableImpl::new(score, &mut self.fake)),
-      CollectorOverlay::Disabled => self.collector.set_scorer(&mut self.fake),
-      CollectorOverlay::Constant(score) => self
+      ScoreOverlay::Disabled => self.collector.set_scorer(&mut self.fake),
+      ScoreOverlay::Constant(score) => self
         .collector
         .set_scorer(&mut FilterScorableImpl::new(score, scorer)),
-      CollectorOverlay::Plain => self.collector.set_scorer(scorer),
+      ScoreOverlay::Plain => self.collector.set_scorer(scorer),
     }
   }
   #[inline(always)]
   fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, scorer: &mut SC) -> Result<()> {
     match self.overlay {
-      CollectorOverlay::DisabledWithConstant(score) => self
+      ScoreOverlay::DisabledWithConstant(score) => self
         .collector
         .collect(doc, &mut FilterScorableImpl::new(score, &mut self.fake)),
-      CollectorOverlay::Disabled => self.collector.collect(doc, &mut self.fake),
-      CollectorOverlay::Constant(score) => self
+      ScoreOverlay::Disabled => self.collector.collect(doc, &mut self.fake),
+      ScoreOverlay::Constant(score) => self
         .collector
         .collect(doc, &mut FilterScorableImpl::new(score, scorer)),
-      CollectorOverlay::Plain => self.collector.collect(doc, scorer),
+      ScoreOverlay::Plain => self.collector.collect(doc, scorer),
     }
   }
   fn collect_stream<DS: DocIdStream + ?Sized, SC: Scorable + ?Sized>(
@@ -348,24 +483,24 @@ impl<C: LeafCollector> LeafCollector for OverlayCollector<'_, C> {
     scorer: &mut SC,
   ) -> Result<()> {
     match self.overlay {
-      CollectorOverlay::Disabled | CollectorOverlay::DisabledWithConstant(_) => {
+      ScoreOverlay::Disabled | ScoreOverlay::DisabledWithConstant(_) => {
         self.default_collect_stream(stream, scorer)
       },
-      CollectorOverlay::Constant(score) => self
+      ScoreOverlay::Constant(score) => self
         .collector
         .collect_stream(stream, &mut FilterScorableImpl::new(score, scorer)),
-      CollectorOverlay::Plain => self.collector.collect_stream(stream, scorer),
+      ScoreOverlay::Plain => self.collector.collect_stream(stream, scorer),
     }
   }
   fn competitive_iterator(&mut self) -> Result<Option<Self::CompetitiveIterator<'_>>> {
     match self.overlay {
-      CollectorOverlay::Disabled | CollectorOverlay::DisabledWithConstant(_) => Ok(None),
+      ScoreOverlay::Disabled | ScoreOverlay::DisabledWithConstant(_) => Ok(None),
       _ => self.collector.competitive_iterator(),
     }
   }
   fn finish(&mut self) -> Result<()> {
     match self.overlay {
-      CollectorOverlay::Disabled | CollectorOverlay::DisabledWithConstant(_) => Ok(()),
+      ScoreOverlay::Disabled | ScoreOverlay::DisabledWithConstant(_) => Ok(()),
       _ => self.collector.finish(),
     }
   }

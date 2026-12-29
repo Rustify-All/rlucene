@@ -191,11 +191,11 @@ impl QueryBase for ConstantScoreQuery {
     } else {
       ScoreMode::TopDocs
     };
-    let query = *self.query;
-    let inner_weight = searcher.create_weight(query, inner_score_mode, 1.0)?;
-    if score_mode.needs_scores() {
+    let scoring_query = score_mode.needs_scores().then(|| self.clone());
+    let inner_weight = searcher.create_weight(*self.query, inner_score_mode, 1.0)?;
+    if let Some(query) = scoring_query {
       Ok(ConstantScoreQueryWeightResult::Scoring(
-        ConstantScoreQueryWeight::new(boost, inner_weight, *score_mode),
+        ConstantScoreQueryWeight::with_query(query, boost, inner_weight, *score_mode),
       ))
     } else {
       Ok(ConstantScoreQueryWeightResult::Inner(inner_weight))
@@ -228,6 +228,7 @@ pub struct ConstantScoreQueryWeight<
   SIM: Similarity,
 {
   base: ConstantScoreWeight,
+  query: ConstantScoreQuery,
   inner_weight: QueryWeight<IRC, SIM>,
   score_mode: ScoreMode,
 }
@@ -237,8 +238,19 @@ where
   IRC: IndexReaderContext + 'static,
 {
   pub fn new(boost: f32, inner_weight: QueryWeight<IRC, SIM>, score_mode: ScoreMode) -> Self {
+    let query = ConstantScoreQuery::new(Query::from(inner_weight.get_query()));
+    Self::with_query(query, boost, inner_weight, score_mode)
+  }
+
+  fn with_query(
+    query: ConstantScoreQuery,
+    boost: f32,
+    inner_weight: QueryWeight<IRC, SIM>,
+    score_mode: ScoreMode,
+  ) -> Self {
     Self {
       base: ConstantScoreWeight::new(boost),
+      query,
       inner_weight,
       score_mode,
     }
@@ -283,11 +295,11 @@ where
     let scorer = self.scorer(context, searcher)?;
     self
       .base
-      .explain(scorer, doc, self.get_query().to_string("")?)
+      .explain_with(scorer, doc, || self.get_query().to_string(""))
   }
 
   fn get_query(&self) -> QueryRef<'_> {
-    self.inner_weight.get_query()
+    (&self.query).into()
   }
 
   type ScorerSupplier = ScorerSupplierImpl<IRC, SIM>;

@@ -365,6 +365,16 @@ macro_rules! scorer_nodes {
         Self::Fixture(crate::core::search::weight::DefaultBulkScorer::new(scorer))
       }
     }
+    impl<ST: ScorerTypes> DefaultQueryBulkScorer<ST> {
+      pub(super) fn set_min_competitive_score(&mut self, min_score: f32) -> Result<()> {
+        match self {
+          #[cfg(not(test))] Self::Shared(scorer) => Scorable::set_min_competitive_score(&mut scorer.scorer, min_score),
+          $( #[cfg(test)] $(#[$attrs])* $(#[cfg(not($erase_in))])? Self::$variant(scorer) => Scorable::set_min_competitive_score(&mut scorer.scorer, min_score), )+
+          $( #[cfg(not(test))] Self::$inline(scorer) => Scorable::set_min_competitive_score(&mut scorer.scorer, min_score), )+
+          #[cfg(test)] Self::Fixture(scorer) => Scorable::set_min_competitive_score(&mut scorer.scorer, min_score),
+        }
+      }
+    }
     impl<ST: ScorerTypes> crate::core::search::bulk_scorer::BulkScorer for DefaultQueryBulkScorer<ST> {
       fn score<CLC: crate::core::search::leaf_collector::LeafCollector, AB: crate::core::util::bits::Bits + ?Sized>(&mut self, collector: &mut CLC, accept_docs: Option<&AB>, min: i32, max: i32) -> Result<i32> {
         match self {
@@ -533,6 +543,8 @@ scorer_nodes! {
     #[cfg(test)] NumericDocValuesScore: crate::test::join::test_join_util::NumericDocValuesScoreScorer<BuiltinQueryScorer<ST>, ST::Numeric>,
     ParentChildrenBlockJoin: crate::join::parent_children_block_join_query::ParentChildrenBlockJoinScorer<BuiltinQueryScorer<ST>>,
     ToChildBlockJoin: crate::join::to_child_block_join_query::ToChildBlockJoinScorer<BuiltinQueryScorer<ST>>,
+    ToParentBlockJoin: crate::join::to_parent_block_join_query::BlockJoinScorer<BuiltinQueryScorer<ST>, false>,
+    ToParentBlockJoinTwoPhase: crate::join::to_parent_block_join_query::BlockJoinScorer<BuiltinQueryScorer<ST>, true>,
     Synonym: crate::core::search::synonym_query::SynonymScorer<ST, ST::Similarity>,
     SynonymTerm: crate::core::search::synonym_query::SynonymTermScorer<ST, ST::Similarity>,
     Interval: crate::queries::intervals::IntervalScorer<ST::Posting> => test,

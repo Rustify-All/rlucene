@@ -31,6 +31,16 @@ use crate::core::codecs::lucene90_doc_values_format::Lucene90DocValuesFormat;
 use crate::core::codecs::lucene99::lucene99_hnsw_vectors_format::Lucene99HnswVectorsFormat;
 use crate::core::codecs::lucene101::lucene101_postings_format::Lucene101PostingsFormat;
 use crate::core::codecs::lucene101_codec::Lucene101Codec;
+use crate::core::document::binary_doc_values_field::BinaryDocValuesField;
+use crate::core::document::binary_point::BinaryPoint;
+use crate::core::document::document::Document;
+use crate::core::document::field::{Field, Store};
+use crate::core::document::field_type::FieldType;
+use crate::core::document::fields::Fields;
+use crate::core::document::int_field::IntField;
+use crate::core::document::keyword_field::KeywordField;
+use crate::core::document::numeric_doc_values_field::NumericDocValuesField;
+use crate::core::document::sorted_doc_values_field::SortedDocValuesField;
 use crate::core::index::CODEC_FILE_PATTERN;
 use crate::core::index::check_index::{CheckIndex, Status};
 use crate::core::index::composite_reader::CompositeReader;
@@ -41,6 +51,8 @@ use crate::core::index::index_reader::{
 };
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::index_writer::IndexWriter;
+use crate::core::index::indexable_field::IndexableField;
+use crate::core::index::indexable_field_type::IndexableFieldType;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::live_index_writer_config::LiveIndexWriterConfig;
 use crate::core::index::merge_policy::{MergePolicy, MergePolicyEnum, OneMerge};
@@ -1100,6 +1112,102 @@ impl TestUtil {
       s
     }
   }
+
+  // TODO: is there a pre-existing way to do this!!!
+  pub fn clone_document(doc1: &Document) -> Result<Document> {
+    let mut doc2 = Document::new();
+    for field1 in doc1.get_fields() {
+      let field_type = field1.field_type();
+      let dv_type = *field_type.doc_values_type();
+      let dim_count = field_type.point_dimension_count();
+      let field2: Fields = if matches!(field1, Fields::Keyword(_)) {
+        KeywordField::from_string(
+          field1.name().to_owned(),
+          field1
+            .string_value()?
+            .ok_or_else(|| LuceneError::illegal_argument("value cannot be null"))?
+            .into_owned(),
+          if field_type.stored() {
+            Store::Yes
+          } else {
+            Store::No
+          },
+        )?
+        .into()
+      } else if matches!(field1, Fields::IntField(_)) {
+        IntField::new(
+          field1.name().to_owned(),
+          field1
+            .numeric_value()?
+            .and_then(|n| n.to_i32())
+            .ok_or_else(|| LuceneError::illegal_state("missing integer value"))?,
+          if field_type.stored() {
+            Store::Yes
+          } else {
+            Store::No
+          },
+        )?
+        .into()
+      } else if dv_type != DocValuesType::None {
+        match dv_type {
+          DocValuesType::Numeric => NumericDocValuesField::new(
+            field1.name().to_owned(),
+            field1
+              .numeric_value()?
+              .and_then(|n| n.to_i64())
+              .ok_or_else(|| LuceneError::illegal_state("missing numeric value"))?,
+          )
+          .into(),
+          DocValuesType::Binary => BinaryDocValuesField::new(
+            field1.name().to_owned(),
+            field1
+              .binary_value()?
+              .ok_or_else(|| LuceneError::illegal_state("missing binary value"))?
+              .into_owned(),
+          )
+          .into(),
+          DocValuesType::Sorted => SortedDocValuesField::new(
+            field1.name().to_owned(),
+            field1
+              .binary_value()?
+              .ok_or_else(|| LuceneError::illegal_state("missing binary value"))?
+              .into_owned(),
+          )
+          .into(),
+          DocValuesType::None | DocValuesType::SortedSet | DocValuesType::SortedNumeric => {
+            return Err(LuceneError::illegal_state(format!(
+              "unknown Type: {}",
+              dv_type.name()
+            )));
+          },
+        }
+      } else if dim_count != 0 {
+        let br = field1
+          .binary_value()?
+          .ok_or_else(|| LuceneError::illegal_state("missing binary value"))?;
+        let bytes = br.as_byte_slice().to_vec();
+        BinaryPoint::with_type(
+          field1.name().to_owned(),
+          bytes,
+          FieldType::from_ref(&field_type)?,
+        )?
+        .into()
+      } else {
+        Field::from_string(
+          field1.name().to_owned(),
+          field1
+            .string_value()?
+            .ok_or_else(|| LuceneError::illegal_argument("value cannot be null"))?,
+          FieldType::from_ref(&field_type)?,
+        )?
+        .into()
+      };
+      doc2.add(field2);
+    }
+
+    Ok(doc2)
+  }
+
   pub fn docs_with_reader<R, IR>(
     random: &mut R,
     r: IR,

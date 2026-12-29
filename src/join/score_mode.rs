@@ -32,3 +32,10 @@ pub enum ScoreMode {
   /// Parent hit's score is the min of all child scores.
   Min,
 }
+
+impl ScoreMode {
+  /// All score modes in declaration order.
+  pub const fn values() -> &'static [Self] {
+    &[Self::None, Self::Avg, Self::Max, Self::Total, Self::Min]
+  }
+}

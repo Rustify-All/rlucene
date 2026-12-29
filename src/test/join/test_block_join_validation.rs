@@ -39,13 +39,17 @@ use crate::core::util::bits::Bits;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::io_utils::IOUtils;
-use crate::join::{BitSetProducer, QueryBitSetProducer, ToChildBlockJoinQuery};
+use crate::join::{
+  BitSetProducer, QueryBitSetProducer, ScoreMode as JoinScoreMode, ToChildBlockJoinQuery,
+  ToParentBlockJoinQuery,
+};
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::util::DefaultIndexSearchCR;
 use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_merge_policy_with_mock_mp, new_string_field, random,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
+use rand::prelude::IndexedRandom;
 use rand::{Rng, RngExt};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -94,10 +98,40 @@ impl TestBlockJoinValidation {
 }
 
 #[test]
-#[ignore = "requires ToParentBlockJoinQuery"]
-fn test_next_doc_validation_for_to_parent_bjq() {
-  // TODO: This test is broken when score mode is None because BlockJoinScorer#scoreChildDocs does
-  // not advance the child approximation. Adjust this test once that is fixed.
+fn test_next_doc_validation_for_to_parent_bjq() -> Result<()> {
+  let mut random = random();
+  let test = TestBlockJoinValidation::set_up(&mut random)?;
+  let test_result = catch_unwind(AssertUnwindSafe(|| {
+    // TODO: This test is broken when score mode is None because BlockJoinScorer#scoreChildDocs does
+    // not advance the child approximation. Adjust this test once that is fixed.
+    let valid_score_modes = [
+      JoinScoreMode::Avg,
+      JoinScoreMode::Max,
+      JoinScoreMode::Total,
+      JoinScoreMode::Min,
+    ];
+    let parent_query_with_random_child =
+      create_children_query_with_one_parent(get_random_child_number(0, &mut random), &mut random)?;
+    let block_join_query = ToParentBlockJoinQuery::new(
+      parent_query_with_random_child,
+      test.parents_filter.clone(),
+      *valid_score_modes.choose(&mut random).unwrap(),
+    );
+    let expected = test
+      .index_searcher
+      .search(block_join_query, 1)
+      .map(|_| ())
+      .unwrap_err();
+    assert!(expected.is_illegal_state_error());
+    assert!(
+      expected
+        .to_string()
+        .contains("Child query must not match same docs with parent filter")
+    );
+    Ok(())
+  }));
+  let tear_down_result = catch_unwind(AssertUnwindSafe(|| test.tear_down()));
+  IOUtils::use_or_suppress_caught_result(test_result, tear_down_result)
 }
 
 #[test]
@@ -293,7 +327,6 @@ fn create_field_value(document_numbers: &[usize]) -> String {
   string_builder
 }
 
-#[allow(dead_code)]
 fn create_children_query_with_one_parent(
   child_number: usize,
   random: &mut impl Rng,
