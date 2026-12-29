@@ -80,6 +80,7 @@ pub mod io_function;
 pub mod io_supplier;
 pub mod io_utils;
 pub mod iterator;
+pub(crate) mod java_random;
 pub mod long_bit_set;
 pub mod long_heap;
 pub mod long_supplier;

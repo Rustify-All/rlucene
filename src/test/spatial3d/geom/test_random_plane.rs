@@ -16,6 +16,7 @@
  */
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::number::format_java_float;
+use crate::spatial3d::geom::geo_polygon_factory::GeoPolygonFactory;
 use crate::spatial3d::geom::membership::Membership;
 use crate::spatial3d::geom::sided_plane::SidedPlane;
 use crate::spatial3d::geom::vector::Vector;
@@ -99,6 +100,20 @@ fn test_plane_three_points_accuracy() -> Result<()> {
   Ok(())
 }
 
-/// Construct a polygon from three nearby points. Requires a general polygon builder.
+/// Construct a polygon from three nearby points.
 #[test]
-fn test_polygon_accuracy() {}
+fn test_polygon_accuracy() -> Result<()> {
+  let mut random = random();
+  for _ in 0..10 {
+    let planet_model = random_planet_model(&mut random)?;
+    let point1 = random_geo_point(&mut random, &planet_model)?;
+    for _ in 0..1000 {
+      let dist = random.random::<f64>() * 1e-6 + Vector::MINIMUM_ANGULAR_RESOLUTION;
+      let point2 = planet_model.surface_point_on_bearing(&point1, dist, 0.)?;
+      let point3 = planet_model.surface_point_on_bearing(&point1, dist, 0.5 * PI)?;
+      let points = vec![point1.clone(), point2, point3];
+      GeoPolygonFactory::make_geo_polygon(planet_model.clone(), points)?;
+    }
+  }
+  Ok(())
+}

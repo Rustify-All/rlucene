@@ -399,6 +399,9 @@ macro_rules! shape_classes {
         geo_degenerate_path::GeoDegeneratePath,
       }
       polygons {
+        geo_convex_polygon::GeoConvexPolygon,
+        geo_concave_polygon::GeoConcavePolygon,
+        geo_complex_polygon::GeoComplexPolygon,
         geo_s2_shape::GeoS2Shape,
       }
       solids {
@@ -583,6 +586,20 @@ macro_rules! register_shapes {
       }
     }
 
+    // A serialized area is a planet object, including composite areas.
+    impl From<GeoAreaShapeEnum> for PlanetObjectEnum {
+      fn from(area: GeoAreaShapeEnum) -> Self {
+        match area {
+          GeoAreaShapeEnum::GeoCompositePolygon(p) => Self::GeoCompositePolygon(p),
+          GeoAreaShapeEnum::GeoCompositeAreaShape(s) => Self::GeoCompositeAreaShape(s),
+          $(GeoAreaShapeEnum::$bbox(s) => Self::$bbox(s),)+
+          $(GeoAreaShapeEnum::$circle(s) => Self::$circle(s),)+
+          $(GeoAreaShapeEnum::$path(s) => Self::$path(s),)+
+          $(GeoAreaShapeEnum::$polygon(s) => Self::$polygon(s),)+
+        }
+      }
+    }
+
     sizeable_members! {
       /// A bounding box selected from latitude and longitude limits.
       GeoBBoxEnum: GeoBBox { $($bbox,)+ }
@@ -624,7 +641,7 @@ macro_rules! register_shapes {
       }
     }
 
-    area_members! {
+    factory_members! {
       /// The member types accepted by [`GeoCompositePolygon`].
       #[allow(clippy::large_enum_variant)] // Store S2 cells inline without allocating per cell.
       GeoPolygonEnum: GeoPolygon {

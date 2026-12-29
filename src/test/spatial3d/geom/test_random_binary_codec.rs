@@ -15,10 +15,12 @@
  * limitations under the License.
  */
 use crate::core::util::error::lucene_error::Result;
-use crate::spatial3d::geom::serializable_object::{read_object_with_planet_model, write_object};
-use crate::spatial3d::geom::standard_objects::SpatialObject;
+use crate::spatial3d::geom::serializable_object::{
+  read_object_with_planet_model, read_planet_object, write_object, write_planet_object,
+};
+use crate::spatial3d::geom::standard_objects::{GeoAreaShapeEnum, PlanetObjectEnum, SpatialObject};
 use crate::test::spatial3d::random_geo_3d_shape_generator::{
-  random_geo_point, random_planet_model,
+  random_geo_point, random_geo_shape, random_planet_model, random_shape_type,
 };
 use crate::test_framework::core::util::lucene_test_case::random;
 
@@ -47,11 +49,37 @@ fn test_random_point_codec() -> Result<()> {
 }
 
 /// Round-trip a shape with its planet model.
-/// Requires random shape selection and generation.
 #[test]
-fn test_random_planet_object_codec() {}
+fn test_random_planet_object_codec() -> Result<()> {
+  let mut random = random();
+  for _ in 0..100 {
+    let planet_model = random_planet_model(&mut random)?;
+    let shape_type = random_shape_type(&mut random);
+    let shape = random_geo_shape(&mut random, shape_type, &planet_model)?;
+    let mut output_stream = Vec::new();
+    write_planet_object(&mut output_stream, &shape)?;
+    let mut input_stream = output_stream.as_slice();
+    let shape_copy = read_planet_object(&mut input_stream)?;
+    let msg = shape.to_string();
+    assert_eq!(PlanetObjectEnum::from(shape), shape_copy, "{msg}");
+  }
+  Ok(())
+}
 
 /// Round-trip a shape using the supplied planet model.
-/// Requires random shape selection and generation.
 #[test]
-fn test_random_shape_codec() {}
+fn test_random_shape_codec() -> Result<()> {
+  let mut random = random();
+  for _ in 0..100 {
+    let planet_model = random_planet_model(&mut random)?;
+    let shape_type = random_shape_type(&mut random);
+    let shape = random_geo_shape(&mut random, shape_type, &planet_model)?;
+    let mut output_stream = Vec::new();
+    write_object(&mut output_stream, &shape)?;
+    let mut input_stream = output_stream.as_slice();
+    let shape_copy = read_object_with_planet_model(planet_model, &mut input_stream)?;
+    let msg = shape.to_string();
+    assert_eq!(shape, GeoAreaShapeEnum::try_from(shape_copy)?, "{msg}");
+  }
+  Ok(())
+}

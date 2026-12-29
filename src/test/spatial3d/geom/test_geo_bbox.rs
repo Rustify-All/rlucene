@@ -25,6 +25,7 @@ use crate::spatial3d::geom::geo_bbox_factory::GeoBBoxFactory;
 use crate::spatial3d::geom::geo_north_rectangle::GeoNorthRectangle;
 use crate::spatial3d::geom::geo_outside_distance::GeoOutsideDistance;
 use crate::spatial3d::geom::geo_point::GeoPoint;
+use crate::spatial3d::geom::geo_polygon_factory::GeoPolygonFactory;
 use crate::spatial3d::geom::geo_rectangle::GeoRectangle;
 use crate::spatial3d::geom::lat_lon_bounds::LatLonBounds;
 use crate::spatial3d::geom::membership::Membership;
@@ -42,14 +43,39 @@ use std::sync::Arc;
 #[allow(dead_code)] // for quick search
 struct TestGeoBBox;
 
-#[allow(dead_code)]
 const DEGREES_TO_RADIANS: f64 = PI / 180.0;
 
 /// Check a polygon against a latitude line and a rectangle.
-/// This test still requires a general polygon builder.
 /// To inspect both shapes, use `println!("Shape = {shape} Rect = {bbox}")`.
 #[test]
-fn test_bbox_degenerate() {}
+fn test_bbox_degenerate() -> Result<()> {
+  const RAD: f64 = DEGREES_TO_RADIANS;
+  let points = vec![
+    GeoPoint::new(&SPHERE, -49. * RAD, -176. * RAD)?,
+    GeoPoint::new(&SPHERE, -11. * RAD, 101. * RAD)?,
+    GeoPoint::new(&SPHERE, 24. * RAD, -30. * RAD)?,
+  ];
+  let shape = GeoPolygonFactory::make_geo_polygon(Arc::clone(&SPHERE), points)?.unwrap();
+  let bbox = GeoBBoxFactory::make_geo_bbox(
+    Arc::clone(&SPHERE),
+    -64. * RAD,
+    -64. * RAD,
+    -180. * RAD,
+    180. * RAD,
+  )?;
+  let relationship = bbox.get_relationship(&shape)?;
+  assert_eq!(CONTAINS, relationship);
+  let bbox = GeoBBoxFactory::make_geo_bbox(
+    Arc::clone(&SPHERE),
+    -61.85 * RAD,
+    -67.5 * RAD,
+    -180. * RAD,
+    -168.75 * RAD,
+  )?;
+  let relationship = bbox.get_relationship(&shape)?;
+  assert_eq!(CONTAINS, relationship);
+  Ok(())
+}
 
 /// Check membership across the date line and measure distances to a rectangle's edge.
 #[test]

@@ -18,4 +18,4 @@
 //! Geometry tests share a generator for planet models and constrained points.
 
 pub(crate) mod geom;
-mod random_geo_3d_shape_generator;
+pub(super) mod random_geo_3d_shape_generator;

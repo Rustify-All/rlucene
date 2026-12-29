@@ -21,6 +21,7 @@ use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, NO_MORE_DOCS};
 use crate::core::search::hit_queue;
 use crate::core::search::score_doc::ScoreDoc;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::java_random::JavaRandom;
 use crate::core::util::selector::Selector;
 use crate::core::util::vector_util::{VECTOR_UTIL, VectorUtil};
 use crate::core::util::{
@@ -1042,44 +1043,5 @@ fn dot_product_by_bits(stored_vector: &[u8], query_vector: &[u8], bits: u8) -> R
     VECTOR_UTIL.int4_dot_product(stored_vector, query_vector)
   } else {
     VECTOR_UTIL.dot_product_u8(stored_vector, query_vector)
-  }
-}
-
-struct JavaRandom {
-  seed: u64,
-}
-
-impl JavaRandom {
-  const MULTIPLIER: u64 = 0x5DEECE66D;
-  const ADDEND: u64 = 0xB;
-  const MASK: u64 = (1u64 << 48) - 1;
-
-  fn new(seed: i64) -> Self {
-    Self {
-      seed: ((seed as u64) ^ Self::MULTIPLIER) & Self::MASK,
-    }
-  }
-
-  fn next(&mut self, bits: u32) -> i32 {
-    self.seed = self
-      .seed
-      .wrapping_mul(Self::MULTIPLIER)
-      .wrapping_add(Self::ADDEND)
-      & Self::MASK;
-    (self.seed >> (48 - bits)) as i32
-  }
-
-  fn next_int(&mut self, bound: i32) -> i32 {
-    debug_assert!(bound > 0);
-    if bound.isolate_lowest_one() == bound {
-      return (((bound as i64) * (self.next(31) as i64)) >> 31) as i32;
-    }
-    loop {
-      let bits = self.next(31);
-      let value = bits % bound;
-      if bits.wrapping_sub(value).wrapping_add(bound - 1) >= 0 {
-        return value;
-      }
-    }
   }
 }
