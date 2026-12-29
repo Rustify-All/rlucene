@@ -17,6 +17,7 @@
 pub(crate) mod test_block_join;
 pub(crate) mod test_block_join_bulk_scorer;
 pub(crate) mod test_block_join_scorer;
+pub(crate) mod test_block_join_selector;
 pub(crate) mod test_block_join_validation;
 pub(crate) mod test_check_join_index;
 pub(crate) mod test_join_util;
