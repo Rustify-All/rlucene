@@ -3,6 +3,9 @@ ignore-interior-mutability = [
     "bytes::Bytes",
     # Publishing a leaf cache leaves the private identity unchanged.
     "rlucene::core::index::term_states::TermStates",
+    # QueryBitSetProducer compares and hashes only its query. Caching or
+    # evicting a segment's bit set cannot change the query key.
+    "rlucene::join::query_bit_set_producer::Cache",
     # Geometry keys use coordinates and path vertices. Derived angles, lengths,
     # bounding boxes and centers are filled lazily and never participate in identity.
     "rlucene::spatial3d::geom::geo_point::GeoPoint",

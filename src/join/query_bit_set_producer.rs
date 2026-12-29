@@ -23,6 +23,7 @@ use crate::core::search::doc_id_set::DocIdSet;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::query::{IntoQuery, Query, QueryBase};
 use crate::core::search::score_mode::ScoreMode;
+use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::weight::Weight;
 use crate::core::util::TryIntoInt;
 use crate::core::util::bit_doc_id_set::BitDocIdSet;
@@ -60,14 +61,15 @@ impl QueryBitSetProducer {
 impl BitSetProducer for QueryBitSetProducer {
   type BitSet = Arc<SparseFixedBitSetBitSet>;
 
-  fn get_bit_set<IRC>(
+  fn get_bit_set<IRC, SIM>(
     &self,
     context: &LeafReaderContext<IRC::LeafReader>,
-    top_level_context: &IRC,
+    searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<Option<Self::BitSet>>
   where
-    IRC: IndexReaderContext + Clone + 'static,
-    IndexSearcher<IRC>: Sync,
+    IRC: IndexReaderContext + 'static,
+    SIM: Similarity,
+    IndexSearcher<IRC, SIM>: Sync,
   {
     let reader = context.reader();
     let cache_helper = reader.get_core_cache_helper()?;
@@ -78,16 +80,16 @@ impl BitSetProducer for QueryBitSetProducer {
     }
     let mut uncached = None;
     if doc_id_set.is_none() {
+      let top_level_context = searcher.get_top_reader_context();
       if &ReaderUtil::get_top_level_context(context).id != top_level_context.base().id() {
         return Err(LuceneError::illegal_argument(
           "Leaf does not belong to the top-level context",
         ));
       }
-      let mut searcher = IndexSearcher::new(top_level_context.clone())?;
-      searcher.set_query_cache(None);
       let rewritten = searcher.rewrite(self.query.clone())?;
-      let weight = searcher.create_weight(rewritten, ScoreMode::CompleteNoScores, 1.0)?;
-      let scorer = weight.scorer(context, &searcher)?;
+      // Bypass the searcher's query cache for this weight without changing the caller's settings.
+      let weight = rewritten.create_weight(searcher, &ScoreMode::CompleteNoScores, 1.0)?;
+      let scorer = weight.scorer(context, searcher)?;
 
       let set = match scorer {
         None => None, // DocIdSet.EMPTY
@@ -104,6 +106,14 @@ impl BitSetProducer for QueryBitSetProducer {
     }
     let doc_id_set = doc_id_set.as_deref().unwrap_or(&uncached);
     Ok(doc_id_set.as_ref().and_then(DocIdSet::bits))
+  }
+}
+
+impl fmt::Debug for QueryBitSetProducer {
+  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    f.debug_struct("QueryBitSetProducer")
+      .field("query", &self.query)
+      .finish_non_exhaustive()
   }
 }
 

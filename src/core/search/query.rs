@@ -85,6 +85,7 @@ use crate::core::search::wildcard_query::WildcardQuery;
 use crate::core::util::accountable::Accountable;
 use crate::core::util::core_helper::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::join::ParentChildrenBlockJoinQuery;
 use crate::queries::common_terms_query::CommonTermsQuery;
 use crate::queries::function::function_match_query::FunctionMatchQuery;
 use crate::queries::function::function_query::FunctionQuery;
@@ -111,6 +112,8 @@ use crate::spatial3d::point_in_geo_3d_shape_query::PointInGeo3DShapeQuery;
 use crate::test::highlighter::search::highlight::custom::test_highlight_custom_query::HighlightCustomQuery;
 #[cfg(test)]
 use crate::test::highlighter::search::highlight::test_highlighter::HighlightUnknownQuery;
+#[cfg(test)]
+use crate::test::join::test_join_util::NumericDocValuesScoreQuery;
 #[cfg(test)]
 use crate::test::queries::span::asserting_span_query::AssertingSpanQuery;
 #[cfg(test)]
@@ -218,6 +221,7 @@ impl_into_box_query!(
   MultiTermQueryConstantScoreBlendedWrapper,
   MultiTermQueryConstantScoreWrapper,
   NGramPhraseQuery,
+  ParentChildrenBlockJoinQuery,
   PhraseQuery,
   PhraseWildcardQuery,
   PointInSetQuery,
@@ -416,6 +420,7 @@ define_queries! {
     MultiTermQueryConstantScoreBlendedWrapper => MultiTermQueryConstantScoreBlendedWrapper,
     MultiTermQueryConstantScoreWrapper => MultiTermQueryConstantScoreWrapper,
     NGramPhrase => NGramPhraseQuery,
+    ParentChildrenBlockJoin => ParentChildrenBlockJoinQuery,
     Phrase => PhraseQuery,
     PhraseWildcard => PhraseWildcardQuery,
     PointInSet => PointInSetQuery,
@@ -474,6 +479,8 @@ define_queries! {
     DVCache => DVCacheQuery,
     #[cfg(test)]
     MaxScoreWrapper => MaxScoreWrapperQuery,
+    #[cfg(test)]
+    NumericDocValuesScore => NumericDocValuesScoreQuery,
     #[cfg(test)]
     Random => RandomQuery,
     #[cfg(test)]
@@ -597,6 +604,9 @@ impl QueryBase for Query {
       },
       Self::MultiTermQueryConstantScoreWrapper(q) => q.create_weight(searcher, score_mode, boost),
       Self::NGramPhrase(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      Self::ParentChildrenBlockJoin(q) => {
+        q.create_weight(searcher, score_mode, boost).map(Into::into)
+      },
       Self::Phrase(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       Self::PhraseWildcard(q) => q.create_weight(searcher, score_mode, boost),
       Self::PointInSet(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
@@ -673,6 +683,10 @@ impl QueryBase for Query {
       Self::DVCache(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       #[cfg(test)]
       Self::MaxScoreWrapper(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
+      #[cfg(test)]
+      Self::NumericDocValuesScore(q) => {
+        q.create_weight(searcher, score_mode, boost).map(Into::into)
+      },
       #[cfg(test)]
       Self::Random(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),
       #[cfg(test)]

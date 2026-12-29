@@ -23,12 +23,12 @@ use crate::core::index::composite_reader::CompositeReader;
 use crate::core::index::directory_reader::{DirectoryReader, DirectoryReaderBase};
 use crate::core::index::filter_directory_reader::{FilterDirectoryReader, SubReaderWrapper};
 use crate::core::index::index_reader::{CompositeReaderContextKind, IndexReader, IndexReaderBase};
-use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::index_writer::IndexWriter;
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::no_merge_policy::NoMergePolicy;
 use crate::core::index::sorting_codec_reader::FilterCodecReaderImpl;
 use crate::core::index::term::Term;
+use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::match_all_docs_query::MatchAllDocsQuery;
 use crate::core::search::match_no_docs_query::MatchNoDocsQuery;
 use crate::core::util::bits::Bits;
@@ -58,18 +58,25 @@ fn test_simple() -> Result<()> {
   let reader = w.get_reader(&mut random)?;
 
   let producer = QueryBitSetProducer::new(MatchNoDocsQuery::new());
-  let top = Arc::new(reader.get_context()?);
-  assert!(producer.get_bit_set(&top.leaves()?[0], &top)?.is_none());
+  let mut searcher = IndexSearcher::new(reader.get_context()?)?;
+  searcher.set_query_cache(None);
+  assert!(
+    producer
+      .get_bit_set(&searcher.get_leaf_contexts()?[0], &searcher)?
+      .is_none()
+  );
   assert_eq!(1, producer.cache.len());
 
   let producer = QueryBitSetProducer::new(MatchAllDocsQuery::new());
-  let bit_set = producer.get_bit_set(&top.leaves()?[0], &top)?.unwrap();
+  let bit_set = producer
+    .get_bit_set(&searcher.get_leaf_contexts()?[0], &searcher)?
+    .unwrap();
   assert_eq!(1, bit_set.length());
   assert!(bit_set.get(0)?);
   assert_eq!(1, producer.cache.len());
 
   IOUtils::close_with(0..3, |i| match i {
-    0 => top.reader().close(),
+    0 => searcher.get_index_reader().close(),
     1 => w.close(&mut random),
     _ => dir.close(),
   })
@@ -86,18 +93,25 @@ fn test_reader_not_suited_for_caching() -> Result<()> {
   let reader = DummyDirectoryReader::new(w.get_reader(&mut random)?)?;
 
   let producer = QueryBitSetProducer::new(MatchNoDocsQuery::new());
-  let top = Arc::new(reader.get_context()?);
-  assert!(producer.get_bit_set(&top.leaves()?[0], &top)?.is_none());
+  let mut searcher = IndexSearcher::new(reader.get_context()?)?;
+  searcher.set_query_cache(None);
+  assert!(
+    producer
+      .get_bit_set(&searcher.get_leaf_contexts()?[0], &searcher)?
+      .is_none()
+  );
   assert_eq!(0, producer.cache.len());
 
   let producer = QueryBitSetProducer::new(MatchAllDocsQuery::new());
-  let bit_set = producer.get_bit_set(&top.leaves()?[0], &top)?.unwrap();
+  let bit_set = producer
+    .get_bit_set(&searcher.get_leaf_contexts()?[0], &searcher)?
+    .unwrap();
   assert_eq!(1, bit_set.length());
   assert!(bit_set.get(0)?);
   assert_eq!(0, producer.cache.len());
 
   IOUtils::close_with(0..3, |i| match i {
-    0 => top.reader().close(),
+    0 => searcher.get_index_reader().close(),
     1 => w.close(&mut random),
     _ => dir.close(),
   })

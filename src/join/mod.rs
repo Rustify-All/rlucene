@@ -18,10 +18,12 @@
 
 pub mod bit_set_producer;
 pub mod check_join_index;
+pub mod parent_children_block_join_query;
 pub mod query_bit_set_producer;
 pub mod score_mode;
 
 pub use bit_set_producer::BitSetProducer;
 pub use check_join_index::CheckJoinIndex;
+pub use parent_children_block_join_query::ParentChildrenBlockJoinQuery;
 pub use query_bit_set_producer::QueryBitSetProducer;
 pub use score_mode::ScoreMode;

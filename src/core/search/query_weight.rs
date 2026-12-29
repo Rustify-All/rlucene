@@ -145,6 +145,7 @@ define_nodes! {
     SpanTerm: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_term_query::SpanTermWeight, SIM>,
     SpanWithin: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_within_query::SpanWithinWeight<SIM>, SIM>,
     IndexOrDocValues: search::index_or_doc_values_query::IndexOrDocValuesQueryWeight<IRC, SIM>,
+    ParentChildrenBlockJoin: crate::join::parent_children_block_join_query::ParentChildrenBlockJoinWeight<IRC, SIM>,
     Synonym: search::synonym_query::SynonymWeight<SIM>,
     #[cfg(test)] StandardRewrite: RewritingWeight<MultiTermQuerySet, StandardRewritingWeight>,
     #[cfg(test)] BlendedRewrite: RewritingWeight<MultiTermQuerySet, BlendedRewritingWeight>,
@@ -188,6 +189,7 @@ define_nodes! {
     #[cfg(test)] TestLRUWeight: crate::test_framework::core::search::query::TestLRUWeight,
     #[cfg(test)] DVCacheWeight: crate::test_framework::core::search::query::DVCacheWeight,
     #[cfg(test)] MaxScoreWrapperQueryWeight: crate::test_framework::core::search::query::MaxScoreWrapperQueryWeight<IRC, SIM>,
+    #[cfg(test)] NumericDocValuesScore: crate::test::join::test_join_util::NumericDocValuesScoreWeight,
     #[cfg(test)] BlockScoreWeight: crate::test_framework::core::search::block_score_query_wrapper::BlockScoreWeight<IRC, SIM>,
     #[cfg(test)] RandomApproximationWeight: crate::test_framework::core::search::random_approximation_query::RandomApproximationWeight<IRC, SIM>,
 

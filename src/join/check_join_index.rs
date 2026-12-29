@@ -25,7 +25,6 @@ use crate::core::util::bit_set_iterator::BitSetIterator;
 use crate::core::util::bits::Bits;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::join::bit_set_producer::BitSetProducer;
-use std::sync::Arc;
 
 /// Utility class to check a block join index.
 pub struct CheckJoinIndex;
@@ -39,16 +38,17 @@ impl CheckJoinIndex {
   where
     IR: IndexReader,
     IndexReaderContextType<IR>: 'static,
-    IndexSearcher<Arc<IndexReaderContextType<IR>>>: Sync,
+    IndexSearcher<IndexReaderContextType<IR>>: Sync,
     P: BitSetProducer,
   {
-    let top_level_context = Arc::new(reader.get_context()?);
-    for context in top_level_context.leaves()? {
+    let mut searcher = IndexSearcher::new(reader.get_context()?)?;
+    searcher.set_query_cache(None);
+    for context in searcher.get_leaf_contexts()? {
       let reader = context.reader();
       if reader.max_doc()? == 0 {
         continue;
       }
-      let parents = match parents_filter.get_bit_set(context, &top_level_context)? {
+      let parents = match parents_filter.get_bit_set(context, &searcher)? {
         Some(parents) if parents.cardinality() != 0 => parents,
         _ => {
           return Err(LuceneError::illegal_state(format!(

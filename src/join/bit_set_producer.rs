@@ -17,6 +17,7 @@
 use crate::core::index::index_reader_context::IndexReaderContext;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::search::index_searcher::IndexSearcher;
+use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::util::bit_set::BitSet;
 use crate::core::util::error::lucene_error::Result;
 
@@ -27,14 +28,14 @@ pub trait BitSetProducer {
   /// Produce a bit set matching the expected documents on the given segment.
   /// This may return `None` if no documents match.
   ///
-  /// Pass the root that owns `context` (typically an `Arc` to the reader context).
-  /// The leaf itself only retains metadata about its root.
-  fn get_bit_set<IRC>(
+  /// Pass the searcher whose top-level reader contains `context`.
+  fn get_bit_set<IRC, SIM>(
     &self,
     context: &LeafReaderContext<IRC::LeafReader>,
-    top_level_context: &IRC,
+    searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<Option<Self::BitSet>>
   where
-    IRC: IndexReaderContext + Clone + 'static,
-    IndexSearcher<IRC>: Sync;
+    IRC: IndexReaderContext + 'static,
+    SIM: Similarity,
+    IndexSearcher<IRC, SIM>: Sync;
 }
