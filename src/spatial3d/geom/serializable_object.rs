@@ -79,18 +79,21 @@ pub fn read_object_with_planet_model<R: Read + ?Sized>(
   planet_model: Arc<PlanetModel>,
   input_stream: &mut R,
 ) -> Result<SpatialObject> {
-  let class = read_class(input_stream)?;
+  let class = read_class(input_stream)?
+    .ok_or_else(|| LuceneError::illegal_state("Missing spatial3d class for deserialization"))?;
   read_object_of_class_with_planet_model(planet_model, input_stream, class)
 }
 
 /// Reads a tagged value from `input_stream` without a separate planet model.
 pub fn read_object<R: Read + ?Sized>(input_stream: &mut R) -> Result<SpatialObject> {
-  let class = read_class(input_stream)?;
+  let class = read_class(input_stream)?
+    .ok_or_else(|| LuceneError::illegal_state("Missing spatial3d class for deserialization"))?;
   read_object_of_class(input_stream, class)
 }
 
 /// Selects a decoder that takes both `planet_model` and `input_stream`.
-fn read_object_of_class_with_planet_model<R: Read + ?Sized>(
+/// The caller has already read the class header.
+pub fn read_object_of_class_with_planet_model<R: Read + ?Sized>(
   planet_model: Arc<PlanetModel>,
   input_stream: &mut R,
   class: StandardObjects,
@@ -126,7 +129,8 @@ fn read_object_of_class_with_planet_model<R: Read + ?Sized>(
 }
 
 /// Selects the decoder that needs only `input_stream`.
-fn read_object_of_class<R: Read + ?Sized>(
+/// The caller has already read the class header.
+pub fn read_object_of_class<R: Read + ?Sized>(
   input_stream: &mut R,
   class: StandardObjects,
 ) -> Result<SpatialObject> {
@@ -174,8 +178,9 @@ fn invoke_constructor<T, F: FnOnce() -> Result<T>>(
   )
 }
 
-/// A registered type uses its one-byte code. Named types use their fully qualified name.
-fn write_class<W: Write + ?Sized>(output_stream: &mut W, class: ObjectClass) -> Result<()> {
+/// Writes a class header. A standard class uses its one-byte code.
+/// Other classes use their fully qualified name.
+pub fn write_class<W: Write + ?Sized>(output_stream: &mut W, class: ObjectClass) -> Result<()> {
   match class {
     ObjectClass::Standard(index) => {
       write_boolean(output_stream, true)?;
@@ -189,28 +194,26 @@ fn write_class<W: Write + ?Sized>(output_stream: &mut W, class: ObjectClass) -> 
   }
 }
 
-/// Resolves the code or full name in the type tag before choosing a decoder.
-fn read_class<R: Read + ?Sized>(input_stream: &mut R) -> Result<StandardObjects> {
+/// Reads a class header without consuming the object's fields.
+///
+/// A missing or unknown standard code has no registry entry and returns `None`.
+/// A class name must resolve to a registered class.
+pub fn read_class<R: Read + ?Sized>(input_stream: &mut R) -> Result<Option<StandardObjects>> {
   if read_boolean(input_stream)? {
     let mut index = [0];
-    if input_stream.read(&mut index)? != 0
-      && let Some(class) = StandardObjects::from_code(index[0])
-    {
-      return Ok(class);
+    if input_stream.read(&mut index)? == 0 {
+      return Ok(None);
     }
-    // A missing code and an unknown code both leave the registry lookup empty.
-    Err(LuceneError::illegal_state(
-      "Missing spatial3d class for deserialization",
-    ))
+    Ok(StandardObjects::from_code(index[0]))
   } else {
     let class_name = read_string(input_stream)?;
-    StandardObjects::from_name(&class_name).ok_or_else(|| {
+    let class = StandardObjects::from_name(&class_name).ok_or_else(|| {
       Error::new(
         ErrorKind::InvalidData,
         format!("Can't find class for deserialization: {class_name}"),
       )
-      .into()
-    })
+    })?;
+    Ok(Some(class))
   }
 }
 

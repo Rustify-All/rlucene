@@ -39,7 +39,7 @@ use crate::core::index::stored_fields::StoredFields;
 use crate::core::index::term::Term;
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::index_searcher::IndexSearcher;
-use crate::core::search::query::Query;
+use crate::core::search::query::{Query, QueryBase};
 use crate::core::search::score_doc::ScoreDoc;
 use crate::core::search::sort::Sort;
 use crate::core::search::top_docs::{TopDocs, TopDocsLike};
@@ -49,8 +49,10 @@ use crate::core::util::bits::Bits;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::fixed_bit_set::FixedBitSet;
+use crate::core::util::number::format_java_float;
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::geo::ShapeTestUtil;
+use crate::test_framework::core::geo::base_geo_point_test_case::expect_illegal_argument;
 use crate::test_framework::core::geo::random_distance_codec::RandomDistanceCodec;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::fixed_bit_set_collector::FixedBitSetCollector;
@@ -127,34 +129,40 @@ pub trait BaseXYPointTestCase {
   fn test_index_nan_values(&self) -> Result<()> {
     let mut document = Document::new();
 
-    let expected = self.add_point_to_doc("foo", &mut document, f32::NAN, 50.0);
-    assert!(matches!(expected, Err(err) if err.to_string().contains("invalid value")));
+    let expected =
+      expect_illegal_argument(self.add_point_to_doc("foo", &mut document, f32::NAN, 50.0));
+    assert!(expected.message.contains("invalid value"));
 
-    let expected = self.add_point_to_doc("foo", &mut document, 50.0, f32::NAN);
-    assert!(matches!(expected, Err(err) if err.to_string().contains("invalid value")));
+    let expected =
+      expect_illegal_argument(self.add_point_to_doc("foo", &mut document, 50.0, f32::NAN));
+    assert!(expected.message.contains("invalid value"));
 
     Ok(())
   }
 
-  /// Inf: illegal.
   /// Inf: illegal.
   fn test_index_inf_values(&self) -> Result<()> {
     let mut document = Document::new();
 
-    let expected = self.add_point_to_doc("foo", &mut document, f32::INFINITY, 0.0);
-    assert!(matches!(expected, Err(err) if err.to_string().contains("invalid value")));
+    let expected =
+      expect_illegal_argument(self.add_point_to_doc("foo", &mut document, f32::INFINITY, 0.0));
+    assert!(expected.message.contains("invalid value"));
 
-    let expected = self.add_point_to_doc("foo", &mut document, f32::NEG_INFINITY, 0.0);
-    assert!(matches!(expected, Err(err) if err.to_string().contains("invalid value")));
+    let expected =
+      expect_illegal_argument(self.add_point_to_doc("foo", &mut document, f32::NEG_INFINITY, 0.0));
+    assert!(expected.message.contains("invalid value"));
 
-    let expected = self.add_point_to_doc("foo", &mut document, 0.0, f32::INFINITY);
-    assert!(matches!(expected, Err(err) if err.to_string().contains("invalid value")));
+    let expected =
+      expect_illegal_argument(self.add_point_to_doc("foo", &mut document, 0.0, f32::INFINITY));
+    assert!(expected.message.contains("invalid value"));
 
-    let expected = self.add_point_to_doc("foo", &mut document, 0.0, f32::NEG_INFINITY);
-    assert!(matches!(expected, Err(err) if err.to_string().contains("invalid value")));
+    let expected =
+      expect_illegal_argument(self.add_point_to_doc("foo", &mut document, 0.0, f32::NEG_INFINITY));
+    assert!(expected.message.contains("invalid value"));
 
     Ok(())
   }
+
   /// Add a single point and search for it in a box.
   fn test_box_basics<R>(&self, random: &mut R) -> Result<()>
   where
@@ -232,37 +240,38 @@ pub trait BaseXYPointTestCase {
 
   /// Negative distance queries are not allowed.
   fn test_distance_negative(&self) -> Result<()> {
-    let expected = self.new_distance_query("field", 18.0, 19.0, -1.0);
-    assert!(matches!(expected, Err(err) if err.to_string().contains("radius")));
+    let expected = expect_illegal_argument(self.new_distance_query("field", 18.0, 19.0, -1.0));
+    assert!(expected.message.contains("radius"));
     Ok(())
   }
 
   /// NaN distance queries are not allowed.
   fn test_distance_nan(&self) -> Result<()> {
-    let expected = self.new_distance_query("field", 18.0, 19.0, f32::NAN);
-    assert!(matches!(expected, Err(err) if {
-      let message = err.to_string();
-      message.contains("radius") && message.contains("NaN")
-    }));
+    let expected = expect_illegal_argument(self.new_distance_query("field", 18.0, 19.0, f32::NAN));
+    assert!(expected.message.contains("radius"));
+    assert!(expected.message.contains("NaN"));
     Ok(())
   }
 
   /// Inf distance queries are not allowed.
   fn test_distance_inf(&self) -> Result<()> {
-    let expected = self.new_distance_query("field", 18.0, 19.0, f32::INFINITY);
-    assert!(matches!(expected, Err(err) if {
-      let message = err.to_string();
-      message.contains("radius") && message.contains("finite")
-    }));
+    let expected =
+      expect_illegal_argument(self.new_distance_query("field", 18.0, 19.0, f32::INFINITY));
+    assert!(expected.message.contains("radius"), "{}", expected.message);
+    assert!(expected.message.contains("finite"), "{}", expected.message);
 
-    let expected = self.new_distance_query("field", 18.0, 19.0, f32::NEG_INFINITY);
-    assert!(matches!(expected, Err(err) if {
-      let message = err.to_string();
-      message.contains("radius") && message.contains("bigger than 0")
-    }));
+    let expected =
+      expect_illegal_argument(self.new_distance_query("field", 18.0, 19.0, f32::NEG_INFINITY));
+    assert!(expected.message.contains("radius"), "{}", expected.message);
+    assert!(
+      expected.message.contains("bigger than 0"),
+      "{}",
+      expected.message
+    );
 
     Ok(())
   }
+
   /// Test we can search for a polygon.
   fn test_polygon_basics<R>(&self, random: &mut R) -> Result<()>
   where
@@ -567,11 +576,11 @@ pub trait BaseXYPointTestCase {
     let s = new_searcher_with_reader(r)?;
 
     let iters = at_least(random, 25);
-    for _ in 0..iters {
+    for iter in 0..iters {
       let rect = self.next_box(random)?;
 
       if cfg!(feature = "test_log_verbose") {
-        println!("\nTEST: rect={rect}");
+        println!("\nTEST: iter={iter} rect={rect}");
       }
 
       let query =
@@ -579,9 +588,9 @@ pub trait BaseXYPointTestCase {
 
       let hits = self.search_index(&s, query, max_doc)?;
 
-      let fail = false;
+      let mut fail = false;
 
-      let _stored_fields = s.stored_fields()?;
+      let mut stored_fields = s.stored_fields()?;
       for doc_id in 0..ys.len() / 2 {
         let y_doc1 = ys[2 * doc_id];
         let x_doc1 = xs[2 * doc_id];
@@ -594,17 +603,33 @@ pub trait BaseXYPointTestCase {
         let expected = result1 || result2;
 
         if hits.get(doc_id)? != expected {
-          unreachable!("")
+          let document = stored_fields.document(doc_id as i32)?;
+          let id = document.get("id")?;
+          let id = id.as_deref().unwrap_or("null");
+          if expected {
+            println!("TEST: id={id} docID={doc_id} should match but did not");
+          } else {
+            println!("TEST: id={id} docID={doc_id} should not match but did");
+          }
+          println!("  rect={rect}");
+          println!(
+            "  x={} y={}\n  x={} y={}",
+            format_java_float(x_doc1),
+            format_java_float(y_doc1),
+            format_java_float(x_doc2),
+            format_java_float(y_doc2)
+          );
+          println!("  result1={result1} result2={result2}");
+          fail = true;
         }
       }
 
-      if fail {
-        panic!("some hits were wrong");
-      }
+      assert!(!fail, "some hits were wrong");
     }
 
     Ok(())
   }
+
   fn test_random_tiny<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -771,19 +796,19 @@ pub trait BaseXYPointTestCase {
       let query =
         self.new_rect_query(FIELD_NAME, rect.min_x, rect.max_x, rect.min_y, rect.max_y)?;
 
-      let hits = self.search_index(&s, query, max_doc)?;
+      let hits = self.search_index(&s, query.clone(), max_doc)?;
 
+      let mut fail = false;
       let mut doc_id_to_id =
         MultiDocValues::get_numeric_values(s.reader_context.reader(), "id")?.unwrap();
       for doc_id in 0..max_doc {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
-        #[allow(clippy::if_same_then_else)]
         // Deleted documents must be absent even if their coordinates match.
-        let expected = if live_docs
-          .as_ref()
-          .is_some_and(|live_docs| !live_docs.get(doc_index).expect(""))
+        #[allow(clippy::if_same_then_else)]
+        let expected = if let Some(live_docs) = &live_docs
+          && !live_docs.get(doc_index)?
         {
           false
         } else if xs[id].is_nan() || ys[id].is_nan() {
@@ -793,9 +818,20 @@ pub trait BaseXYPointTestCase {
         };
 
         if hits.get(doc_index)? != expected {
-          unreachable!("")
+          self.build_error(
+            doc_id,
+            expected,
+            id,
+            xs,
+            ys,
+            &query,
+            live_docs.as_ref(),
+            |b| b.push_str(&format!("  rect={rect}")),
+          )?;
+          fail = true;
         }
       }
+      assert!(!fail, "some hits were wrong");
     }
 
     s.reader_context.reader().close()?;
@@ -853,19 +889,19 @@ pub trait BaseXYPointTestCase {
 
       let query = self.new_distance_query(FIELD_NAME, center_x, center_y, radius)?;
 
-      let hits = self.search_index(&s, query, max_doc)?;
+      let hits = self.search_index(&s, query.clone(), max_doc)?;
 
+      let mut fail = false;
       let mut doc_id_to_id =
         MultiDocValues::get_numeric_values(s.reader_context.reader(), "id")?.unwrap();
       for doc_id in 0..max_doc {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
-        #[allow(clippy::if_same_then_else)]
         // Deleted documents must be absent even if their coordinates match.
-        let expected = if live_docs
-          .as_ref()
-          .is_some_and(|live_docs| !live_docs.get(doc_index).expect(""))
+        #[allow(clippy::if_same_then_else)]
+        let expected = if let Some(live_docs) = &live_docs
+          && !live_docs.get(doc_index)?
         {
           false
         } else if xs[id].is_nan() || ys[id].is_nan() {
@@ -880,9 +916,36 @@ pub trait BaseXYPointTestCase {
         };
 
         if hits.get(doc_index)? != expected {
-          unreachable!();
+          self.build_error(
+            doc_id,
+            expected,
+            id,
+            xs,
+            ys,
+            &query,
+            live_docs.as_ref(),
+            |b| {
+              if !xs[id].is_nan() {
+                let distance = Self::cartesian_distance(
+                  center_x as f64,
+                  center_y as f64,
+                  xs[id] as f64,
+                  ys[id] as f64,
+                );
+                b.push_str(&format!(
+                  "  centerX={} centerY={} distance={} vs radius={}",
+                  format_java_float(center_x),
+                  format_java_float(center_y),
+                  format_java_float(distance),
+                  format_java_float(radius)
+                ));
+              }
+            },
+          )?;
+          fail = true;
         }
       }
+      assert!(!fail, "some hits were wrong");
     }
 
     s.reader_context.reader().close()?;
@@ -934,19 +997,19 @@ pub trait BaseXYPointTestCase {
       let polygon = self.next_polygon(random)?;
       let query = self.new_polygon_query(FIELD_NAME, vec![polygon.clone()])?;
 
-      let hits = self.search_index(&s, query, max_doc)?;
+      let hits = self.search_index(&s, query.clone(), max_doc)?;
 
+      let mut fail = false;
       let mut doc_id_to_id =
         MultiDocValues::get_numeric_values(s.reader_context.reader(), "id")?.unwrap();
       for doc_id in 0..max_doc {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
-        #[allow(clippy::if_same_then_else)]
         // Deleted documents must be absent even if their coordinates match.
-        let expected = if live_docs
-          .as_ref()
-          .is_some_and(|live_docs| !live_docs.get(doc_index).expect(""))
+        #[allow(clippy::if_same_then_else)]
+        let expected = if let Some(live_docs) = &live_docs
+          && !live_docs.get(doc_index)?
         {
           false
         } else if xs[id].is_nan() || ys[id].is_nan() {
@@ -956,9 +1019,20 @@ pub trait BaseXYPointTestCase {
         };
 
         if hits.get(doc_index)? != expected {
-          unreachable!();
+          self.build_error(
+            doc_id,
+            expected,
+            id,
+            xs,
+            ys,
+            &query,
+            live_docs.as_ref(),
+            |b| b.push_str(&format!("  polygon={polygon}")),
+          )?;
+          fail = true;
         }
       }
+      assert!(!fail, "some hits were wrong");
     }
 
     s.reader_context.reader().close()?;
@@ -1011,19 +1085,19 @@ pub trait BaseXYPointTestCase {
       let query = self.new_geometry_query(FIELD_NAME, geometries.clone())?;
       let component_2d = xy_geometry::create(&geometries)?;
 
-      let hits = self.search_index(&s, query, max_doc)?;
+      let hits = self.search_index(&s, query.clone(), max_doc)?;
 
+      let mut fail = false;
       let mut doc_id_to_id =
         MultiDocValues::get_numeric_values(s.reader_context.reader(), "id")?.unwrap();
       for doc_id in 0..max_doc {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
-        #[allow(clippy::if_same_then_else)]
         // Deleted documents must be absent even if their coordinates match.
-        let expected = if live_docs
-          .as_ref()
-          .is_some_and(|live_docs| !live_docs.get(doc_index).expect(""))
+        #[allow(clippy::if_same_then_else)]
+        let expected = if let Some(live_docs) = &live_docs
+          && !live_docs.get(doc_index)?
         {
           false
         } else if xs[id].is_nan() || ys[id].is_nan() {
@@ -1033,15 +1107,34 @@ pub trait BaseXYPointTestCase {
         };
 
         if hits.get(doc_index)? != expected {
-          unreachable!();
+          self.build_error(
+            doc_id,
+            expected,
+            id,
+            xs,
+            ys,
+            &query,
+            live_docs.as_ref(),
+            |b| {
+              let geometries = geometries
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+              b.push_str(&format!("  geometry=[{geometries}]"));
+            },
+          )?;
+          fail = true;
         }
       }
+      assert!(!fail, "some hits were wrong");
     }
 
     s.reader_context.reader().close()?;
     dir.close()?;
     Ok(())
   }
+
   fn index_points<R, D>(
     &self,
     random: &mut R,
@@ -1092,6 +1185,46 @@ pub trait BaseXYPointTestCase {
   {
     s.search_with_collector_manager(query, &FixedBitSetCollector::create_manager(max_doc))
   }
+
+  #[allow(clippy::too_many_arguments)]
+  fn build_error<E, AB: Bits + ?Sized>(
+    &self,
+    doc_id: i32,
+    expected: bool,
+    id: usize,
+    xs: &[f32],
+    ys: &[f32],
+    query: &Query,
+    live_docs: Option<&AB>,
+    explain: E,
+  ) -> Result<()>
+  where
+    E: FnOnce(&mut String),
+  {
+    let mut b = String::new();
+    if expected {
+      b.push_str(&format!("FAIL: id={id} should match but did not\n"));
+    } else {
+      b.push_str(&format!("FAIL: id={id} should not match but did\n"));
+    }
+    b.push_str(&format!(
+      "  query={} docID={doc_id}\n",
+      query.to_string("")?
+    ));
+    b.push_str(&format!(
+      "  x={} y={}\n",
+      format_java_float(xs[id]),
+      format_java_float(ys[id])
+    ));
+    let deleted = match live_docs {
+      Some(live_docs) => !live_docs.get(doc_id as usize)?,
+      None => false,
+    };
+    b.push_str(&format!("  deleted?={deleted}"));
+    explain(&mut b);
+    panic!("wrong hit (first of possibly more):\n\n{b}");
+  }
+
   fn test_rect_boundaries_are_inclusive<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1303,7 +1436,38 @@ pub trait BaseXYPointTestCase {
       }
 
       if expected != actual {
-        unreachable!("")
+        println!(
+          "center: ({},{}), radius={}",
+          format_java_float(x),
+          format_java_float(y),
+          format_java_float(radius)
+        );
+        for doc in 0..max_doc {
+          let doc_x = stored_fields
+            .document(doc)?
+            .get_field("x")
+            .unwrap()
+            .numeric_value()?
+            .unwrap()
+            .to_f32()
+            .unwrap();
+          let doc_y = stored_fields
+            .document(doc)?
+            .get_field("y")
+            .unwrap()
+            .numeric_value()?
+            .unwrap()
+            .to_f32()
+            .unwrap();
+          let distance = Self::cartesian_distance(x as f64, y as f64, doc_x as f64, doc_y as f64);
+          println!(
+            "{doc}: ({},{}), distance={}",
+            format_java_float(x),
+            format_java_float(y),
+            format_java_float(distance)
+          );
+        }
+        assert_eq!(expected, actual);
       }
     }
 

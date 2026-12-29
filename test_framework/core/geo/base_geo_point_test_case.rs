@@ -41,14 +41,16 @@ use crate::core::index::stored_fields::StoredFields;
 use crate::core::index::term::Term;
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::index_searcher::IndexSearcher;
-use crate::core::search::query::Query;
+use crate::core::search::query::{Query, QueryBase};
 use crate::core::search::score_doc::ScoreDoc;
 use crate::core::search::top_docs::TopDocs;
 use crate::core::store::directory::Directory;
 use crate::core::util::bit_set::BitSet;
 use crate::core::util::bits::Bits;
-use crate::core::util::error::lucene_error::Result;
+use crate::core::util::error::IllegalArgumentError;
+use crate::core::util::error::lucene_error::{LuceneErrorKind, Result};
 use crate::core::util::fixed_bit_set::FixedBitSet;
+use crate::core::util::number::format_java_float;
 use crate::core::util::sloppy_math::SloppyMath;
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::geo::geo_test_util::GeoTestUtil;
@@ -63,7 +65,20 @@ use crate::test_framework::core::util::lucene_test_case::{
 use crate::test_framework::core::util::test_util::TestUtil;
 use rand::{Rng, RngExt};
 use std::collections::HashSet;
+
 const FIELD_NAME: &str = "point";
+
+/// The point tests use expectThrows(IllegalArgumentException.class, ...) before checking the message.
+#[track_caller]
+pub(super) fn expect_illegal_argument<T: std::fmt::Debug>(
+  result: Result<T>,
+) -> IllegalArgumentError {
+  match result.unwrap_err().into_kind() {
+    LuceneErrorKind::IllegalArgument(expected) => expected,
+    other => panic!("expected IllegalArgumentException, got {other:?}"),
+  }
+}
+
 /// Base test support for geospatial implementations (high-level fields and queries). NOTE: This
 /// test focuses on geospatial (distance queries, polygon queries, etc) indexing and search, not any
 /// underlying storage format or encoding: it merely supplies two hooks for the encoding so that
@@ -139,34 +154,33 @@ pub trait BaseGeoPointTestCase {
   fn test_index_out_of_range_values(&self) -> Result<()> {
     let mut document = Document::new();
 
-    self.assert_add_point_error_contains(
-      "foo",
-      &mut document,
-      90.0f64.next_up(),
-      50.0,
-      "invalid latitude",
-    );
-    self.assert_add_point_error_contains(
+    let expected =
+      expect_illegal_argument(self.add_point_to_doc("foo", &mut document, 90.0f64.next_up(), 50.0));
+    assert!(expected.message.contains("invalid latitude"));
+
+    let expected = expect_illegal_argument(self.add_point_to_doc(
       "foo",
       &mut document,
       (-90.0f64).next_down(),
       50.0,
-      "invalid latitude",
-    );
-    self.assert_add_point_error_contains(
+    ));
+    assert!(expected.message.contains("invalid latitude"));
+
+    let expected = expect_illegal_argument(self.add_point_to_doc(
       "foo",
       &mut document,
       90.0,
       180.0f64.next_up(),
-      "invalid longitude",
-    );
-    self.assert_add_point_error_contains(
+    ));
+    assert!(expected.message.contains("invalid longitude"));
+
+    let expected = expect_illegal_argument(self.add_point_to_doc(
       "foo",
       &mut document,
       90.0,
       (-180.0f64).next_down(),
-      "invalid longitude",
-    );
+    ));
+    assert!(expected.message.contains("invalid longitude"));
     Ok(())
   }
 
@@ -174,8 +188,13 @@ pub trait BaseGeoPointTestCase {
   fn test_index_nan_values(&self) -> Result<()> {
     let mut document = Document::new();
 
-    self.assert_add_point_error_contains("foo", &mut document, f64::NAN, 50.0, "invalid latitude");
-    self.assert_add_point_error_contains("foo", &mut document, 50.0, f64::NAN, "invalid longitude");
+    let expected =
+      expect_illegal_argument(self.add_point_to_doc("foo", &mut document, f64::NAN, 50.0));
+    assert!(expected.message.contains("invalid latitude"));
+
+    let expected =
+      expect_illegal_argument(self.add_point_to_doc("foo", &mut document, 50.0, f64::NAN));
+    assert!(expected.message.contains("invalid longitude"));
     Ok(())
   }
 
@@ -183,34 +202,21 @@ pub trait BaseGeoPointTestCase {
   fn test_index_inf_values(&self) -> Result<()> {
     let mut document = Document::new();
 
-    self.assert_add_point_error_contains(
-      "foo",
-      &mut document,
-      f64::INFINITY,
-      50.0,
-      "invalid latitude",
-    );
-    self.assert_add_point_error_contains(
-      "foo",
-      &mut document,
-      f64::NEG_INFINITY,
-      50.0,
-      "invalid latitude",
-    );
-    self.assert_add_point_error_contains(
-      "foo",
-      &mut document,
-      50.0,
-      f64::INFINITY,
-      "invalid longitude",
-    );
-    self.assert_add_point_error_contains(
-      "foo",
-      &mut document,
-      50.0,
-      f64::NEG_INFINITY,
-      "invalid longitude",
-    );
+    let expected =
+      expect_illegal_argument(self.add_point_to_doc("foo", &mut document, f64::INFINITY, 50.0));
+    assert!(expected.message.contains("invalid latitude"));
+
+    let expected =
+      expect_illegal_argument(self.add_point_to_doc("foo", &mut document, f64::NEG_INFINITY, 50.0));
+    assert!(expected.message.contains("invalid latitude"));
+
+    let expected =
+      expect_illegal_argument(self.add_point_to_doc("foo", &mut document, 50.0, f64::INFINITY));
+    assert!(expected.message.contains("invalid longitude"));
+
+    let expected =
+      expect_illegal_argument(self.add_point_to_doc("foo", &mut document, 50.0, f64::NEG_INFINITY));
+    assert!(expected.message.contains("invalid longitude"));
     Ok(())
   }
 
@@ -257,19 +263,6 @@ pub trait BaseGeoPointTestCase {
     Ok(())
   }
 
-  fn assert_add_point_error_contains(
-    &self,
-    field: &str,
-    doc: &mut Document,
-    lat: f64,
-    lon: f64,
-    expected_message: &str,
-  ) {
-    let expected = self.add_point_to_doc(field, doc, lat, lon);
-    assert!(expected.is_err());
-    assert!(expected.unwrap_err().to_string().contains(expected_message));
-  }
-
   /// Checks a basic geographic point search.
   fn test_distance_basics<R>(&self, random: &mut R) -> Result<()>
   where
@@ -313,55 +306,36 @@ pub trait BaseGeoPointTestCase {
 
   /// Negative distance queries are not allowed.
   fn test_distance_negative(&self) -> Result<()> {
-    self.assert_distance_error_contains("field", 18.0, 19.0, -1.0, &["radiusMeters", "invalid"]);
+    let expected = expect_illegal_argument(self.new_distance_query("field", 18.0, 19.0, -1.0));
+    assert!(expected.message.contains("radiusMeters"));
+    assert!(expected.message.contains("invalid"));
     Ok(())
   }
 
   /// NaN distance queries are not allowed.
   fn test_distance_nan(&self) -> Result<()> {
-    self.assert_distance_error_contains(
-      "field",
-      18.0,
-      19.0,
-      f64::NAN,
-      &["radiusMeters", "invalid"],
-    );
+    let expected = expect_illegal_argument(self.new_distance_query("field", 18.0, 19.0, f64::NAN));
+    assert!(expected.message.contains("radiusMeters"));
+    assert!(expected.message.contains("invalid"));
     Ok(())
   }
 
   /// Inf distance queries are not allowed.
   fn test_distance_inf(&self) -> Result<()> {
-    self.assert_distance_error_contains(
-      "field",
-      18.0,
-      19.0,
-      f64::INFINITY,
-      &["radiusMeters", "invalid"],
-    );
-    self.assert_distance_error_contains(
-      "field",
-      18.0,
-      19.0,
-      f64::NEG_INFINITY,
-      &["radiusMeters", "invalid"],
-    );
-    Ok(())
-  }
+    let expected =
+      expect_illegal_argument(self.new_distance_query("field", 18.0, 19.0, f64::INFINITY));
+    assert!(expected.message.contains("radiusMeters"));
+    assert!(expected.message.contains("invalid"));
 
-  fn assert_distance_error_contains(
-    &self,
-    field: &str,
-    center_lat: f64,
-    center_lon: f64,
-    radius_meters: f64,
-    expected_messages: &[&str],
-  ) {
-    let expected = self.new_distance_query(field, center_lat, center_lon, radius_meters);
-    assert!(expected.is_err());
-    let message = expected.unwrap_err().to_string();
-    for expected_message in expected_messages {
-      assert!(message.contains(expected_message));
-    }
+    let expected =
+      expect_illegal_argument(self.new_distance_query("field", 18.0, 19.0, f64::NEG_INFINITY));
+    assert!(
+      expected.message.contains("radiusMeters"),
+      "{}",
+      expected.message
+    );
+    assert!(expected.message.contains("invalid"));
+    Ok(())
   }
 
   /// Test we can search for a polygon.
@@ -687,26 +661,28 @@ pub trait BaseGeoPointTestCase {
         let expected = result1 || result2;
 
         if hits.get(doc_id)? != expected {
-          let id = stored_fields
-            .document(doc_id as i32)?
-            .get("id")?
-            .map(|id| id.into_owned())
-            .unwrap_or_default();
+          let document = stored_fields.document(doc_id as i32)?;
+          let id = document.get("id")?;
+          let id = id.as_deref().unwrap_or("null");
           if expected {
             println!("TEST: id={id} docID={doc_id} should match but did not");
           } else {
             println!("TEST: id={id} docID={doc_id} should not match but did");
           }
           println!("  rect={rect}");
-          println!("  lat={lat_doc1} lon={lon_doc1}\n  lat={lat_doc2} lon={lon_doc2}");
+          println!(
+            "  lat={} lon={}\n  lat={} lon={}",
+            format_java_float(lat_doc1),
+            format_java_float(lon_doc1),
+            format_java_float(lat_doc2),
+            format_java_float(lon_doc2)
+          );
           println!("  result1={result1} result2={result2}");
           fail = true;
         }
       }
 
-      if fail {
-        unreachable!("some hits were wrong");
-      }
+      assert!(!fail, "some hits were wrong");
     }
     Ok(())
   }
@@ -878,12 +854,14 @@ pub trait BaseGeoPointTestCase {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
-        let is_live = live_docs
-          .as_ref()
-          .is_none_or(|live_docs| live_docs.get(doc_index).expect(""));
-
         // A deleted document or a missing point can never match.
-        let expected = if !is_live || lats[id].is_nan() {
+        #[allow(clippy::if_same_then_else)]
+        let expected = if let Some(live_docs) = &live_docs
+          && !live_docs.get(doc_index)?
+        {
+          // Document is deleted.
+          false
+        } else if lats[id].is_nan() {
           false
         } else {
           self.rect_contains_point(&rect, lats[id], lons[id])
@@ -899,13 +877,11 @@ pub trait BaseGeoPointTestCase {
             &query,
             live_docs.as_ref(),
             |b| b.push_str(&format!("  rect={rect}")),
-          );
+          )?;
           fail = true;
         }
       }
-      if fail {
-        unreachable!("some hits were wrong");
-      }
+      assert!(!fail, "some hits were wrong");
     }
 
     Ok(())
@@ -970,12 +946,14 @@ pub trait BaseGeoPointTestCase {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
-        let is_live = live_docs
-          .as_ref()
-          .is_none_or(|live_docs| live_docs.get(doc_index).expect(""));
-
         // A deleted document or a missing point can never match.
-        let expected = if !is_live || lats[id].is_nan() {
+        #[allow(clippy::if_same_then_else)]
+        let expected = if let Some(live_docs) = &live_docs
+          && !live_docs.get(doc_index)?
+        {
+          // Document is deleted.
+          false
+        } else if lats[id].is_nan() {
           false
         } else {
           SloppyMath::haversin_meters(center_lat, center_lon, lats[id], lons[id]) <= radius_meters
@@ -995,17 +973,19 @@ pub trait BaseGeoPointTestCase {
                 let distance_meters =
                   SloppyMath::haversin_meters(center_lat, center_lon, lats[id], lons[id]);
                 b.push_str(&format!(
-                  "  centerLat={center_lat} centerLon={center_lon} distanceMeters={distance_meters} vs radiusMeters={radius_meters}"
+                  "  centerLat={} centerLon={} distanceMeters={} vs radiusMeters={}",
+                  format_java_float(center_lat),
+                  format_java_float(center_lon),
+                  format_java_float(distance_meters),
+                  format_java_float(radius_meters)
                 ));
               }
             },
-          );
+          )?;
           fail = true;
         }
       }
-      if fail {
-        unreachable!("some hits were wrong");
-      }
+      assert!(!fail, "some hits were wrong");
     }
 
     Ok(())
@@ -1064,12 +1044,14 @@ pub trait BaseGeoPointTestCase {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
-        let is_live = live_docs
-          .as_ref()
-          .is_none_or(|live_docs| live_docs.get(doc_index).expect(""));
-
         // A deleted document or a missing point can never match.
-        let expected = if !is_live || lats[id].is_nan() {
+        #[allow(clippy::if_same_then_else)]
+        let expected = if let Some(live_docs) = &live_docs
+          && !live_docs.get(doc_index)?
+        {
+          // Document is deleted.
+          false
+        } else if lats[id].is_nan() {
           false
         } else {
           GeoTestUtil::contains_slowly(&polygon, lats[id], lons[id])
@@ -1085,13 +1067,11 @@ pub trait BaseGeoPointTestCase {
             &query,
             live_docs.as_ref(),
             |b| b.push_str(&format!("  polygon={polygon}")),
-          );
+          )?;
           fail = true;
         }
       }
-      if fail {
-        unreachable!("some hits were wrong");
-      }
+      assert!(!fail, "some hits were wrong");
     }
 
     Ok(())
@@ -1153,12 +1133,14 @@ pub trait BaseGeoPointTestCase {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
-        let is_live = live_docs
-          .as_ref()
-          .is_none_or(|live_docs| live_docs.get(doc_index).expect(""));
-
         // A deleted document or a missing point can never match.
-        let expected = if !is_live || lats[id].is_nan() {
+        #[allow(clippy::if_same_then_else)]
+        let expected = if let Some(live_docs) = &live_docs
+          && !live_docs.get(doc_index)?
+        {
+          // Document is deleted.
+          false
+        } else if lats[id].is_nan() {
           false
         } else {
           component2d.contains(self.quantize_lon(lons[id]), self.quantize_lat(lats[id]))
@@ -1177,16 +1159,15 @@ pub trait BaseGeoPointTestCase {
               let geometries = geometries
                 .iter()
                 .map(ToString::to_string)
-                .collect::<Vec<_>>();
-              b.push_str(&format!("  geometry={geometries:?}"));
+                .collect::<Vec<_>>()
+                .join(", ");
+              b.push_str(&format!("  geometry=[{geometries}]"));
             },
-          );
+          )?;
           fail = true;
         }
       }
-      if fail {
-        unreachable!("some hits were wrong");
-      }
+      assert!(!fail, "some hits were wrong");
     }
 
     Ok(())
@@ -1249,7 +1230,8 @@ pub trait BaseGeoPointTestCase {
     query: &Query,
     live_docs: Option<&AB>,
     explain: E,
-  ) where
+  ) -> Result<()>
+  where
     E: FnOnce(&mut String),
   {
     let mut b = String::new();
@@ -1258,11 +1240,19 @@ pub trait BaseGeoPointTestCase {
     } else {
       b.push_str(&format!("FAIL: id={id} should not match but did\n"));
     }
-    b.push_str(&format!("  query={query:?} docID={doc_id}\n"));
-    b.push_str(&format!("  lat={} lon={}\n", lats[id], lons[id]));
-    let deleted = live_docs
-      .map(|live_docs| !live_docs.get(doc_id as usize).unwrap_or(false))
-      .unwrap_or(false);
+    b.push_str(&format!(
+      "  query={} docID={doc_id}\n",
+      query.to_string("")?
+    ));
+    b.push_str(&format!(
+      "  lat={} lon={}\n",
+      format_java_float(lats[id]),
+      format_java_float(lons[id])
+    ));
+    let deleted = match live_docs {
+      Some(live_docs) => !live_docs.get(doc_id as usize)?,
+      None => false,
+    };
     b.push_str(&format!("  deleted?={deleted}"));
     explain(&mut b);
     panic!("wrong hit (first of possibly more):\n\n{b}");
@@ -1501,7 +1491,12 @@ pub trait BaseGeoPointTestCase {
       }
 
       if expected != actual {
-        println!("center: ({lat},{lon}), radius={radius}");
+        println!(
+          "center: ({},{}), radius={}",
+          format_java_float(lat),
+          format_java_float(lon),
+          format_java_float(radius)
+        );
         for doc in 0..max_doc {
           let stored_doc = stored_fields.document(doc as i32)?;
           let doc_latitude = stored_doc
@@ -1519,7 +1514,12 @@ pub trait BaseGeoPointTestCase {
             .to_f64()
             .expect("lon field should be f64");
           let distance = SloppyMath::haversin_meters(lat, lon, doc_latitude, doc_longitude);
-          println!("{doc}: ({doc_latitude},{doc_longitude}), distance={distance}");
+          println!(
+            "{doc}: ({},{}), distance={}",
+            format_java_float(doc_latitude),
+            format_java_float(doc_longitude),
+            format_java_float(distance)
+          );
         }
         assert_eq!(expected, actual);
       }

@@ -20,15 +20,31 @@ use crate::core::geo::line::Line;
 use crate::core::geo::point::Point;
 use crate::core::geo::polygon::Polygon;
 use crate::core::geo::rectangle::Rectangle;
-use crate::core::util::error::lucene_error::{LuceneErrorKind, Result};
+use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
+use crate::core::util::number::format_java_float;
 use crate::core::util::numeric_utils::NumericUtils;
 use crate::core::util::{CoreHelper, SloppyMath};
 use crate::test_framework::core::util::test_util::TestUtil;
 use flate2::read::MultiGzDecoder;
 use rand::{Rng, RngExt};
+use std::fmt::Write;
 use std::fs::File;
 use std::io;
 use std::path::Path;
+
+/// Objects accepted by [`GeoTestUtil::to_svg`] for debugging.
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+pub enum SvgObject<'a> {
+  /// A polygon with optional holes.
+  Polygon(&'a Polygon),
+  /// An array of polygons, expanded in place.
+  Polygons(&'a [Polygon]),
+  /// A box.
+  Rectangle(&'a Rectangle),
+  /// A point in latitude, longitude order.
+  Point([f64; 2]),
+}
 
 /// Generates random coordinates and geometries for spatial tests.
 pub struct GeoTestUtil;
@@ -653,6 +669,141 @@ impl GeoTestUtil {
       return Polygon::new(lats, lons, vec![]);
     }
   }
+
+  /// Returns an SVG of polygons for debugging.
+  ///
+  /// Pass any number of polygons, polygon arrays, rectangles and points.
+  /// At least one polygon is required. The viewBox encloses all the polygons
+  /// in the arguments.
+  #[allow(dead_code)]
+  pub fn to_svg(objects: &[SvgObject<'_>]) -> Result<String> {
+    let mut flattened = Vec::with_capacity(objects.len());
+    for &object in objects {
+      if let SvgObject::Polygons(polygons) = object {
+        flattened.extend(polygons.iter().map(SvgObject::Polygon));
+      } else {
+        flattened.push(object);
+      }
+    }
+
+    // First compute the bounding area of all the polygons.
+    let mut min_lat = f64::INFINITY;
+    let mut max_lat = f64::NEG_INFINITY;
+    let mut min_lon = f64::INFINITY;
+    let mut max_lon = f64::NEG_INFINITY;
+    for &object in &flattened {
+      if let SvgObject::Polygon(polygon) = object {
+        let r = Rectangle::from_polygon(std::slice::from_ref(polygon))?;
+        min_lat = CoreHelper::min_f64(min_lat, r.min_lat);
+        max_lat = CoreHelper::max_f64(max_lat, r.max_lat);
+        min_lon = CoreHelper::min_f64(min_lon, r.min_lon);
+        max_lon = CoreHelper::max_f64(max_lon, r.max_lon);
+      }
+    }
+    if !min_lat.is_finite() || !max_lat.is_finite() || !min_lon.is_finite() || !max_lon.is_finite()
+    {
+      return Err(LuceneError::illegal_argument(
+        "you must pass at least one polygon",
+      ));
+    }
+
+    // Add some additional padding so we can really see what happens on the edges too.
+    let xpadding = (max_lon - min_lon) / 64.0;
+    let ypadding = (max_lat - min_lat) / 64.0;
+    // Expand points to be this large.
+    let point_x = xpadding * 0.1;
+    let point_y = ypadding * 0.1;
+    let mut sb = String::new();
+    writeln!(
+      sb,
+      r#"<svg xmlns="http://www.w3.org/2000/svg" height="640" width="480" viewBox="{} {} {} {}">"#,
+      format_java_float(min_lon - xpadding),
+      format_java_float(90.0 - max_lat - ypadding),
+      format_java_float(max_lon - min_lon + 2.0 * xpadding),
+      format_java_float(max_lat - min_lat + 2.0 * ypadding)
+    )?;
+
+    // Encode each object.
+    for object in flattened {
+      let box_polygon;
+      let (gon, style, opacity) = match object {
+        SvgObject::Rectangle(rectangle) => {
+          writeln!(sb, "<!-- Rectangle: \n{rectangle}\n-->")?;
+          box_polygon = Self::box_polygon(rectangle)?;
+          (
+            &box_polygon,
+            "fill:lightskyblue;stroke:black;stroke-width:0.2%;stroke-dasharray:0.5%,1%;",
+            "0.3",
+          )
+        },
+        SvgObject::Point([lat, lon]) => {
+          writeln!(
+            sb,
+            "<!-- point: {},{} -->",
+            format_java_float(lat),
+            format_java_float(lon)
+          )?;
+          box_polygon = Self::box_polygon(&Rectangle::new(
+            CoreHelper::max_f64(-90.0, lat - point_y),
+            CoreHelper::min_f64(90.0, lat + point_y),
+            CoreHelper::max_f64(-180.0, lon - point_x),
+            CoreHelper::min_f64(180.0, lon + point_x),
+          )?)?;
+          (
+            &box_polygon,
+            "fill:red;stroke:red;stroke-width:0.1%;",
+            "0.7",
+          )
+        },
+        SvgObject::Polygon(polygon) => {
+          writeln!(sb, "<!-- Polygon: \n{polygon}\n-->")?;
+          (
+            polygon,
+            "fill:lawngreen;stroke:black;stroke-width:0.3%;",
+            "0.5",
+          )
+        },
+        SvgObject::Polygons(_) => unreachable!("polygon arrays have already been flattened"),
+      };
+
+      // Polygon.
+      let poly_lats = gon.get_poly_lats();
+      let poly_lons = gon.get_poly_lons();
+      write!(sb, "<polygon fill-opacity=\"{opacity}\" points=\"")?;
+      for (i, (&lat, &lon)) in poly_lats.iter().zip(poly_lons).enumerate() {
+        if i > 0 {
+          sb.push(' ');
+        }
+        write!(
+          sb,
+          "{},{}",
+          format_java_float(lon),
+          format_java_float(90.0 - lat)
+        )?;
+      }
+      writeln!(sb, "\" style=\"{style}\"/>")?;
+      for hole in gon.get_holes() {
+        let hole_lats = hole.get_poly_lats();
+        let hole_lons = hole.get_poly_lons();
+        sb.push_str("<polygon points=\"");
+        for (i, (&lat, &lon)) in hole_lats.iter().zip(hole_lons).enumerate() {
+          if i > 0 {
+            sb.push(' ');
+          }
+          write!(
+            sb,
+            "{},{}",
+            format_java_float(lon),
+            format_java_float(90.0 - lat)
+          )?;
+        }
+        sb.push_str("\" style=\"fill:lightgray\"/>\n");
+      }
+    }
+    sb.push_str("</svg>\n");
+    Ok(sb)
+  }
+
   /// Simple slow point in polygon check (for testing)
   // direct port of PNPOLY C code (https://www.ecse.rpi.edu/~wrf/Research/Short_Notes/pnpoly.html)
   // this allows us to improve the code yet still ensure we have its properties
