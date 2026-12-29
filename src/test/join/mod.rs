@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+pub(crate) mod test_block_join;
+pub(crate) mod test_block_join_validation;
 pub(crate) mod test_check_join_index;
 pub(crate) mod test_join_util;
 pub(crate) mod test_parent_children_block_join_query;

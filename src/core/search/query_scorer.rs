@@ -532,6 +532,7 @@ scorer_nodes! {
     #[cfg(test)] MaxScoreWrapper: crate::test_framework::core::search::query::MaxScoreWrapperScorer<BuiltinQueryScorer<ST>>,
     #[cfg(test)] NumericDocValuesScore: crate::test::join::test_join_util::NumericDocValuesScoreScorer<BuiltinQueryScorer<ST>, ST::Numeric>,
     ParentChildrenBlockJoin: crate::join::parent_children_block_join_query::ParentChildrenBlockJoinScorer<BuiltinQueryScorer<ST>>,
+    ToChildBlockJoin: crate::join::to_child_block_join_query::ToChildBlockJoinScorer<BuiltinQueryScorer<ST>>,
     Synonym: crate::core::search::synonym_query::SynonymScorer<ST, ST::Similarity>,
     SynonymTerm: crate::core::search::synonym_query::SynonymTermScorer<ST, ST::Similarity>,
     Interval: crate::queries::intervals::IntervalScorer<ST::Posting> => test,
