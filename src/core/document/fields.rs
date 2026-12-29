@@ -75,6 +75,7 @@ use crate::impl_from_for_enum;
 use crate::sandbox::document::big_integer_point::BigIntegerPoint;
 use crate::sandbox::document::half_float_point::HalfFloatPoint;
 use crate::sandbox::document::lat_lon_bounding_box::LatLonBoundingBox;
+use crate::spatial3d::geo_3d_doc_values_field::Geo3DDocValuesField;
 use crate::spatial3d::geo_3d_point::Geo3DPoint;
 #[cfg(test)]
 use crate::test_framework::core::document::FieldImpl;
@@ -121,6 +122,7 @@ pub enum Fields {
   KnnFloatVector(KnnFloatVectorField),
   LatLonBoundingBox(LatLonBoundingBox),
   LatLonDocValues(LatLonDocValuesField),
+  Geo3DDocValues(Geo3DDocValuesField),
   LatLonShapeDocValues(LatLonShapeDocValuesField),
   LatLonPoint(LatLonPoint),
   Geo3DPoint(Geo3DPoint),
@@ -180,6 +182,7 @@ macro_rules! dispatch_fields {
       Fields::KnnFloatVector($inner) => $body,
       Fields::LatLonBoundingBox($inner) => $body,
       Fields::LatLonDocValues($inner) => $body,
+      Fields::Geo3DDocValues($inner) => $body,
       Fields::LatLonShapeDocValues($inner) => $body,
       Fields::LatLonPoint($inner) => $body,
       Fields::Geo3DPoint($inner) => $body,
@@ -234,6 +237,7 @@ impl_from_for_enum!(
     KnnFloatVectorField => KnnFloatVector,
     LatLonBoundingBox => LatLonBoundingBox,
     LatLonDocValuesField => LatLonDocValues,
+    Geo3DDocValuesField => Geo3DDocValues,
     LatLonShapeDocValuesField => LatLonShapeDocValues,
     LatLonPoint => LatLonPoint,
     Geo3DPoint => Geo3DPoint,

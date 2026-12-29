@@ -19,9 +19,11 @@ use crate::core::document::feature_sort_field::FeatureLeafComparator;
 use crate::core::document::lat_lon_point_distance_comparator::LatLonPointDistanceLeafComparator;
 use crate::core::document::xy_point_distance_comparator::XYPointDistanceLeafComparator;
 use crate::core::index::doc_values::{
-  Binary, EmptyNumeric, EmptySorted, Sorted, SortedNumeric, SortedSet,
+  Binary, EmptyNumeric, EmptySorted, Sorted, SortedNumeric, SortedNumericDocValuesEnum3WithEmpty,
+  SortedSet,
 };
 use crate::core::index::leaf_reader::LeafReader;
+use crate::core::index::singleton_sorted_numeric_doc_values::SingletonSortedNumericDocValues;
 use crate::core::index::sorted_numeric_doc_values::SortedNumericDocValues;
 use crate::core::index::sorted_set_doc_values::SortedSetDocValues;
 use crate::core::index::terms::TermsPosting;
@@ -58,6 +60,11 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::queries::function::function_values::LeafFunctionValues;
 use crate::queries::function::index_reader_functions::TermFreqDoubleValues;
 use crate::queries::function::value_source::ValueSourceLeafComparator;
+use crate::spatial3d::geo_3d_point_distance_comparator::Geo3DPointDistanceLeafComparator;
+use crate::spatial3d::geo_3d_point_outside_distance_comparator::Geo3DPointOutsideDistanceLeafComparator;
+use crate::spatial3d::geom;
+use crate::spatial3d::geom::standard_objects::{GeoDistanceSortShape, GeoOutsideDistanceSortShape};
+use std::sync::Arc;
 
 /// Expert: comparator that gets instantiated on each leaf from a top-level
 /// [`FieldComparator`]
@@ -254,10 +261,97 @@ type SortableCastFieldLeaf<LR, D> = LongLeafComparator<
 type TermFreqValues<LR> = TermFreqDoubleValues<TermsPosting<<LR as LeafReader>::Terms>>;
 type FeatureValues<LR> = FeatureDoubleValues<TermsPosting<<LR as LeafReader>::Terms>>;
 
-pub enum LeafFieldComparatorEnum<LR>
-where
-  LR: LeafReader,
-{
+// The two distance comparators reuse the existing leaf/parent dispatch. Each
+// row names the sorted, singleton and empty cursor variants for one shape.
+// Keeping the two axes flat avoids a second shape switch in the document loop.
+macro_rules! geo_3d_leaves {
+  ($consumer:ident, $($args:tt)*) => {
+    $consumer! {
+      $($args)*
+      Geo3DPointDistance Geo3DPointDistanceLeafComparator GeoDistanceSortShape geo_3d_distance {
+        geo_degenerate_point::GeoDegeneratePoint => GeoDistanceDegeneratePoint, GeoDistanceDegeneratePointSingle, GeoDistanceDegeneratePointEmpty;
+        geo_standard_circle::GeoStandardCircle => GeoDistanceStandardCircle, GeoDistanceStandardCircleSingle, GeoDistanceStandardCircleEmpty;
+        geo_exact_circle::GeoExactCircle => GeoDistanceExactCircle, GeoDistanceExactCircleSingle, GeoDistanceExactCircleEmpty;
+        geo_standard_path::GeoStandardPath => GeoDistanceStandardPath, GeoDistanceStandardPathSingle, GeoDistanceStandardPathEmpty;
+        geo_degenerate_path::GeoDegeneratePath => GeoDistanceDegeneratePath, GeoDistanceDegeneratePathSingle, GeoDistanceDegeneratePathEmpty;
+      }
+      Geo3DPointOutsideDistance Geo3DPointOutsideDistanceLeafComparator GeoOutsideDistanceSortShape geo_3d_outside_distance {
+        geo_rectangle::GeoRectangle => GeoOutsideRectangle, GeoOutsideRectangleSingle, GeoOutsideRectangleEmpty;
+        geo_degenerate_point::GeoDegeneratePoint => GeoOutsideDegeneratePoint, GeoOutsideDegeneratePointSingle, GeoOutsideDegeneratePointEmpty;
+        geo_degenerate_horizontal_line::GeoDegenerateHorizontalLine => GeoOutsideDegenerateHorizontalLine, GeoOutsideDegenerateHorizontalLineSingle, GeoOutsideDegenerateHorizontalLineEmpty;
+        geo_degenerate_latitude_zone::GeoDegenerateLatitudeZone => GeoOutsideDegenerateLatitudeZone, GeoOutsideDegenerateLatitudeZoneSingle, GeoOutsideDegenerateLatitudeZoneEmpty;
+        geo_degenerate_longitude_slice::GeoDegenerateLongitudeSlice => GeoOutsideDegenerateLongitudeSlice, GeoOutsideDegenerateLongitudeSliceSingle, GeoOutsideDegenerateLongitudeSliceEmpty;
+        geo_degenerate_vertical_line::GeoDegenerateVerticalLine => GeoOutsideDegenerateVerticalLine, GeoOutsideDegenerateVerticalLineSingle, GeoOutsideDegenerateVerticalLineEmpty;
+        geo_latitude_zone::GeoLatitudeZone => GeoOutsideLatitudeZone, GeoOutsideLatitudeZoneSingle, GeoOutsideLatitudeZoneEmpty;
+        geo_longitude_slice::GeoLongitudeSlice => GeoOutsideLongitudeSlice, GeoOutsideLongitudeSliceSingle, GeoOutsideLongitudeSliceEmpty;
+        geo_north_latitude_zone::GeoNorthLatitudeZone => GeoOutsideNorthLatitudeZone, GeoOutsideNorthLatitudeZoneSingle, GeoOutsideNorthLatitudeZoneEmpty;
+        geo_north_rectangle::GeoNorthRectangle => GeoOutsideNorthRectangle, GeoOutsideNorthRectangleSingle, GeoOutsideNorthRectangleEmpty;
+        geo_south_latitude_zone::GeoSouthLatitudeZone => GeoOutsideSouthLatitudeZone, GeoOutsideSouthLatitudeZoneSingle, GeoOutsideSouthLatitudeZoneEmpty;
+        geo_south_rectangle::GeoSouthRectangle => GeoOutsideSouthRectangle, GeoOutsideSouthRectangleSingle, GeoOutsideSouthRectangleEmpty;
+        geo_wide_degenerate_horizontal_line::GeoWideDegenerateHorizontalLine => GeoOutsideWideDegenerateHorizontalLine, GeoOutsideWideDegenerateHorizontalLineSingle, GeoOutsideWideDegenerateHorizontalLineEmpty;
+        geo_wide_longitude_slice::GeoWideLongitudeSlice => GeoOutsideWideLongitudeSlice, GeoOutsideWideLongitudeSliceSingle, GeoOutsideWideLongitudeSliceEmpty;
+        geo_wide_north_rectangle::GeoWideNorthRectangle => GeoOutsideWideNorthRectangle, GeoOutsideWideNorthRectangleSingle, GeoOutsideWideNorthRectangleEmpty;
+        geo_wide_rectangle::GeoWideRectangle => GeoOutsideWideRectangle, GeoOutsideWideRectangleSingle, GeoOutsideWideRectangleEmpty;
+        geo_wide_south_rectangle::GeoWideSouthRectangle => GeoOutsideWideSouthRectangle, GeoOutsideWideSouthRectangleSingle, GeoOutsideWideSouthRectangleEmpty;
+        geo_world::GeoWorld => GeoOutsideWorld, GeoOutsideWorldSingle, GeoOutsideWorldEmpty;
+        geo_standard_circle::GeoStandardCircle => GeoOutsideStandardCircle, GeoOutsideStandardCircleSingle, GeoOutsideStandardCircleEmpty;
+        geo_exact_circle::GeoExactCircle => GeoOutsideExactCircle, GeoOutsideExactCircleSingle, GeoOutsideExactCircleEmpty;
+        geo_standard_path::GeoStandardPath => GeoOutsideStandardPath, GeoOutsideStandardPathSingle, GeoOutsideStandardPathEmpty;
+        geo_degenerate_path::GeoDegeneratePath => GeoOutsideDegeneratePath, GeoOutsideDegeneratePathSingle, GeoOutsideDegeneratePathEmpty;
+        geo_composite_polygon::GeoCompositePolygon => GeoOutsideCompositePolygon, GeoOutsideCompositePolygonSingle, GeoOutsideCompositePolygonEmpty;
+        geo_convex_polygon::GeoConvexPolygon => GeoOutsideConvexPolygon, GeoOutsideConvexPolygonSingle, GeoOutsideConvexPolygonEmpty;
+        geo_concave_polygon::GeoConcavePolygon => GeoOutsideConcavePolygon, GeoOutsideConcavePolygonSingle, GeoOutsideConcavePolygonEmpty;
+        geo_complex_polygon::GeoComplexPolygon => GeoOutsideComplexPolygon, GeoOutsideComplexPolygonSingle, GeoOutsideComplexPolygonEmpty;
+        geo_s2_shape::GeoS2Shape => GeoOutsideS2Shape, GeoOutsideS2ShapeSingle, GeoOutsideS2ShapeEmpty;
+      }
+    }
+  };
+}
+
+macro_rules! define_leaf_field_comparators {
+  (
+    { $($other:tt)* }
+    $($parent:ident $leaf:ident $shape_enum:ident $constructor:ident {
+      $($module:ident::$shape:ident => $sorted:ident, $single:ident, $empty:ident;)+
+    })+
+  ) => {
+    pub enum LeafFieldComparatorEnum<LR: LeafReader> {
+      $($other)*
+      $($(
+        $sorted($leaf<LR::SortedNumericDocValues, geom::$module::$shape>),
+        $single($leaf<SingletonSortedNumericDocValues<LR::NumericDocValues>, geom::$module::$shape>),
+        $empty($leaf<SingletonSortedNumericDocValues<EmptyNumeric>, geom::$module::$shape>),
+      )+)+
+    }
+
+    impl<LR: LeafReader> LeafFieldComparatorEnum<LR> {
+      $(
+        // Select the shape once per leaf. Moving the cursor preserves its
+        // position and shares the geometry without borrowing the parent.
+        pub(crate) fn $constructor(shape: &$shape_enum, values: SortedNumeric<LR>) -> Self {
+          match shape {
+            $($shape_enum::$shape(s) => {
+              let distance_shape = Arc::clone(s);
+              match values {
+                SortedNumericDocValuesEnum3WithEmpty::A(current_docs) => {
+                  Self::$sorted($leaf { current_docs, distance_shape })
+                },
+                SortedNumericDocValuesEnum3WithEmpty::B(current_docs) => {
+                  Self::$single($leaf { current_docs, distance_shape })
+                },
+                SortedNumericDocValuesEnum3WithEmpty::C(current_docs) => {
+                  Self::$empty($leaf { current_docs, distance_shape })
+                },
+              }
+            },)+
+          }
+        }
+      )+
+    }
+  };
+}
+
+geo_3d_leaves!(define_leaf_field_comparators, {
   Relevance(RelevanceLeafComparator),
   Doc(DocLeafComparator),
   Double(DoubleLeafComparator<LR>),
@@ -360,7 +454,7 @@ where
   TermOrdSetMiddleMax(TermOrdValLeafComparator<LR, MiddleMaxValue<SortedSet<LR>>>),
   XYPointDistance(XYPointDistanceLeafComparator<SortedNumeric<LR>>),
   TermOrdSetEmpty(TermOrdValLeafComparator<LR, EmptySorted>),
-}
+});
 
 // Wrapped parents expose the same concrete comparator through their `base` field.
 macro_rules! dispatch_comparator_pair {
@@ -370,8 +464,8 @@ macro_rules! dispatch_comparator_pair {
   ($leaf:expr, $field:expr, |$leaf_cmp:ident, $field_cmp:ident| $body:expr, values = $values:expr) => {
     // Score-dependent and opaque sources keep the caller's scorer. Only the
     // concrete value-only pairs below can share compare and copy across scorers.
-    dispatch_comparator_pair! {
-      @pairs ($leaf, $field, $leaf_cmp, $field_cmp, $body, $values);
+    geo_3d_leaves!(dispatch_comparator_pair, @pairs {
+      ($leaf, $field, $leaf_cmp, $field_cmp, $body, $values);
       Doc => Doc,
       Double => Double,
       DoubleField => Double,
@@ -439,10 +533,14 @@ macro_rules! dispatch_comparator_pair {
       FeatureSort => Feature,
       LatLonPointDistance => LatLonPointDistance,
       XYPointDistance => XYPointDistance,
-    }
+    })
   };
-  (@pairs ($leaf:expr, $field:expr, $leaf_cmp:ident, $field_cmp:ident, $body:expr, $values:expr);
-   $($leaf_variant:ident => $field_variant:ident $(.$base:ident)?),+ $(,)?) => {
+  (@pairs {($leaf:expr, $field:expr, $leaf_cmp:ident, $field_cmp:ident, $body:expr, $values:expr);
+   $($leaf_variant:ident => $field_variant:ident $(.$base:ident)?),+ $(,)? }
+   $($parent:ident $leaf_kind:ident $shape_enum:ident $constructor:ident {
+      $($module:ident::$shape:ident => $sorted:ident, $single:ident, $empty:ident;)+
+    })+
+  ) => {
     match ($leaf, $field) {
       #[cfg(test)]
       (LeafFieldComparatorEnum::Elevation($leaf_cmp),FieldComparatorEnum::Elevation($field_cmp)) => $body,
@@ -459,6 +557,11 @@ macro_rules! dispatch_comparator_pair {
           $values
         },
       )+
+      $($(
+        (LeafFieldComparatorEnum::$sorted($leaf_cmp), FieldComparatorEnum::$parent($field_cmp)) => $values,
+        (LeafFieldComparatorEnum::$single($leaf_cmp), FieldComparatorEnum::$parent($field_cmp)) => $values,
+        (LeafFieldComparatorEnum::$empty($leaf_cmp), FieldComparatorEnum::$parent($field_cmp)) => $values,
+      )+)+
       _ => Err(LuceneError::illegal_state("Mismatched comparator types")),
     }
   };

@@ -18,8 +18,16 @@
 //!
 //! The [`geom`] module supplies the geometry underlying Lucene's spatial fields and queries.
 
+/// Multi-valued Cartesian coordinates for distance sorting.
+pub mod geo_3d_doc_values_field;
 /// Indexed point fields and factories for queries over a planet surface.
 pub mod geo_3d_point;
+pub(crate) mod geo_3d_point_distance_comparator;
+pub(crate) mod geo_3d_point_outside_distance_comparator;
+/// Sort by distance to the outside of a shape.
+pub mod geo_3d_point_outside_sort_field;
+/// Sort by distance inside a circle or path.
+pub mod geo_3d_point_sort_field;
 pub(crate) mod geo_3d_util;
 
 /// Cartesian vectors, points on a planet, their coordinate encodings and surface shapes.

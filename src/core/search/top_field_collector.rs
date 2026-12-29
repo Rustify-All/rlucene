@@ -263,6 +263,8 @@ impl TopFieldCollector {
         FieldComparatorEnum::Float(cmp) => update!(cmp),
         FieldComparatorEnum::Int(cmp) => update!(cmp),
         FieldComparatorEnum::LatLonPointDistance(cmp) => update!(cmp),
+        FieldComparatorEnum::Geo3DPointDistance(cmp) => update!(cmp),
+        FieldComparatorEnum::Geo3DPointOutsideDistance(cmp) => update!(cmp),
         FieldComparatorEnum::Long(cmp) => update!(cmp),
         FieldComparatorEnum::TermVal(cmp) => update!(cmp),
         FieldComparatorEnum::TermOrdValue(cmp) => update!(cmp),

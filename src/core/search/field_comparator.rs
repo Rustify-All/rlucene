@@ -55,6 +55,8 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::{CoreHelper, ToInt};
 use crate::impl_from_for_enum;
 use crate::queries::function::value_source::ValueSourceComparator;
+use crate::spatial3d::geo_3d_point_distance_comparator::Geo3DPointDistanceComparator;
+use crate::spatial3d::geo_3d_point_outside_distance_comparator::Geo3DPointOutsideDistanceComparator;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -484,6 +486,8 @@ pub enum FieldComparatorEnum {
   #[cfg(test)]
   Elevation(crate::test::core::search::test_elevation_comparator::ElevationComparator),
   LatLonPointDistance(LatLonPointDistanceComparator),
+  Geo3DPointDistance(Geo3DPointDistanceComparator),
+  Geo3DPointOutsideDistance(Geo3DPointOutsideDistanceComparator),
   Long(LongComparator),
   TermVal(TermValComparator),
   TermOrdValue(TermOrdValComparator),
@@ -519,6 +523,8 @@ impl_from_for_enum!(
     FeatureComparator => Feature,
     ValueSourceComparator => ValueSource,
     LatLonPointDistanceComparator => LatLonPointDistance,
+    Geo3DPointDistanceComparator => Geo3DPointDistance,
+    Geo3DPointOutsideDistanceComparator => Geo3DPointOutsideDistance,
     XYPointDistanceComparator => XYPointDistance,
     DummyFieldComparator => Dummy,
 );
@@ -627,6 +633,10 @@ impl FieldComparator for FieldComparatorEnum {
         comparator.compare(slot1, slot2)
       },
       FieldComparatorEnum::LatLonPointDistance(comparator) => comparator.compare(slot1, slot2),
+      FieldComparatorEnum::Geo3DPointDistance(comparator) => comparator.compare(slot1, slot2),
+      FieldComparatorEnum::Geo3DPointOutsideDistance(comparator) => {
+        comparator.compare(slot1, slot2)
+      },
       FieldComparatorEnum::XYPointDistance(comparator) => comparator.compare(slot1, slot2),
       FieldComparatorEnum::Dummy(comparator) => comparator.compare(slot1, slot2),
     }
@@ -737,6 +747,18 @@ impl FieldComparator for FieldComparatorEnum {
         })?;
         comparator.set_top_value(v)?;
       },
+      FieldComparatorEnum::Geo3DPointDistance(comparator) => {
+        let v = value.into_f64().ok_or_else(|| {
+          LuceneError::illegal_state("expected geo 3d point distance comparator value")
+        })?;
+        comparator.set_top_value(v)?;
+      },
+      FieldComparatorEnum::Geo3DPointOutsideDistance(comparator) => {
+        let v = value.into_f64().ok_or_else(|| {
+          LuceneError::illegal_state("expected geo 3d point outside distance comparator value")
+        })?;
+        comparator.set_top_value(v)?;
+      },
       FieldComparatorEnum::XYPointDistance(comparator) => {
         let v = value.into_f64().ok_or_else(|| {
           LuceneError::illegal_state("expected xy point distance comparator value")
@@ -798,6 +820,12 @@ impl FieldComparator for FieldComparatorEnum {
         comparator.value(slot).map(FieldComparatorValue::TermVal)
       },
       FieldComparatorEnum::LatLonPointDistance(comparator) => {
+        comparator.value(slot).map(FieldComparatorValue::Double)
+      },
+      FieldComparatorEnum::Geo3DPointDistance(comparator) => {
+        comparator.value(slot).map(FieldComparatorValue::Double)
+      },
+      FieldComparatorEnum::Geo3DPointOutsideDistance(comparator) => {
         comparator.value(slot).map(FieldComparatorValue::Double)
       },
       FieldComparatorEnum::XYPointDistance(comparator) => {
@@ -942,6 +970,12 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::LatLonPointDistance(comparator) => comparator
         .get_leaf_comparator(context)
         .map(LeafFieldComparatorEnum::LatLonPointDistance),
+      FieldComparatorEnum::Geo3DPointDistance(comparator) => {
+        comparator.get_leaf_comparator(context)
+      },
+      FieldComparatorEnum::Geo3DPointOutsideDistance(comparator) => {
+        comparator.get_leaf_comparator(context)
+      },
       FieldComparatorEnum::XYPointDistance(comparator) => comparator
         .get_leaf_comparator(context)
         .map(LeafFieldComparatorEnum::XYPointDistance),
@@ -1025,6 +1059,14 @@ impl FieldComparator for FieldComparatorEnum {
         first.and_then(FieldComparatorValue::as_f64),
         second.and_then(FieldComparatorValue::as_f64),
       ),
+      FieldComparatorEnum::Geo3DPointDistance(comparator) => comparator.compare_values(
+        first.and_then(FieldComparatorValue::as_f64),
+        second.and_then(FieldComparatorValue::as_f64),
+      ),
+      FieldComparatorEnum::Geo3DPointOutsideDistance(comparator) => comparator.compare_values(
+        first.and_then(FieldComparatorValue::as_f64),
+        second.and_then(FieldComparatorValue::as_f64),
+      ),
       FieldComparatorEnum::XYPointDistance(comparator) => comparator.compare_values(
         first.and_then(FieldComparatorValue::as_f64),
         second.and_then(FieldComparatorValue::as_f64),
@@ -1094,6 +1136,8 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::SortedNumericDouble(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::SortedDocValuesTermOrdVal(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::LatLonPointDistance(comparator) => comparator.set_single_sort(),
+      FieldComparatorEnum::Geo3DPointDistance(comparator) => comparator.set_single_sort(),
+      FieldComparatorEnum::Geo3DPointOutsideDistance(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::XYPointDistance(comparator) => comparator.set_single_sort(),
       FieldComparatorEnum::Dummy(comparator) => comparator.set_single_sort(),
     }
@@ -1119,6 +1163,8 @@ impl FieldComparator for FieldComparatorEnum {
       FieldComparatorEnum::SortedNumericDouble(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::SortedDocValuesTermOrdVal(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::LatLonPointDistance(comparator) => comparator.disable_skipping(),
+      FieldComparatorEnum::Geo3DPointDistance(comparator) => comparator.disable_skipping(),
+      FieldComparatorEnum::Geo3DPointOutsideDistance(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::XYPointDistance(comparator) => comparator.disable_skipping(),
       FieldComparatorEnum::Dummy(comparator) => comparator.disable_skipping(),
     }

@@ -524,6 +524,38 @@ macro_rules! circle_members {
   };
 }
 
+// The sort and its leaves share geometry. Keeping the Arc inside the variant
+// lets each leaf retain the concrete shape without copying its points or tree.
+macro_rules! distance_sort_shapes {
+  ($name:ident { $($shape:ident),+ $(,)? }) => {
+    #[allow(clippy::enum_variant_names)] // Match the Geo3D registry's concrete class names.
+    #[derive(Clone, PartialEq, Hash)]
+    pub(crate) enum $name {
+      $($shape(Arc<$shape>),)+
+    }
+
+    impl fmt::Display for $name {
+      fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+          $(Self::$shape(shape) => fmt::Display::fmt(shape, f),)+
+        }
+      }
+    }
+  };
+}
+
+macro_rules! sort_from_factory {
+  ($source:ident => $target:ident { $($variant:ident),+ $(,)? }) => {
+    impl From<$source> for $target {
+      fn from(shape: $source) -> Self {
+        match shape {
+          $($source::$variant(s) => Self::$variant(Arc::new(s)),)+
+        }
+      }
+    }
+  };
+}
+
 macro_rules! register_shapes {
   (
     boxes { $($box_mod:ident::$bbox:ident),+ $(,)? }
@@ -617,8 +649,28 @@ macro_rules! register_shapes {
 
     circle_members!(GeoDegeneratePoint, $($circle,)+);
 
-    // Select the concrete shape before visiting a point tree or scanning a
-    // document's sorted values. Use the same variants as the stream registry.
+    distance_sort_shapes! {
+      GeoDistanceSortShape { GeoDegeneratePoint, $($circle,)+ $($path,)+ }
+    }
+    distance_sort_shapes! {
+      GeoOutsideDistanceSortShape {
+        GeoCompositePolygon, $($bbox,)+ $($circle,)+ $($path,)+ $($polygon,)+
+      }
+    }
+    sort_from_factory!(GeoCircleEnum => GeoDistanceSortShape { GeoDegeneratePoint, $($circle,)+ });
+    sort_from_factory!(GeoPathEnum => GeoDistanceSortShape { $($path,)+ });
+    sort_from_factory!(GeoCircleEnum => GeoOutsideDistanceSortShape { GeoDegeneratePoint, $($circle,)+ });
+    sort_from_factory!(GeoPathEnum => GeoOutsideDistanceSortShape { $($path,)+ });
+    sort_from_factory!(GeoBBoxEnum => GeoOutsideDistanceSortShape { $($bbox,)+ });
+    sort_from_factory!(GeoPolygonEnum => GeoOutsideDistanceSortShape { GeoCompositePolygon, $($polygon,)+ });
+
+    impl From<GeoComplexPolygon> for GeoOutsideDistanceSortShape {
+      fn from(shape: GeoComplexPolygon) -> Self {
+        Self::GeoComplexPolygon(Arc::new(shape))
+      }
+    }
+
+    // Select the concrete shape before visiting a point tree.
     macro_rules! with_geo_membership_shape {
       ($shape:expr, |$value:ident| $visit:expr) => {{
         use $crate::spatial3d::geom::standard_objects::GeoMembershipShapeEnum as Shape;

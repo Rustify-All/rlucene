@@ -43,6 +43,8 @@ use crate::core::store::DataOutput;
 use crate::core::util::error::lucene_error::Result;
 use crate::impl_from_for_enum;
 use crate::queries::function::value_source::ValueSourceSortField;
+use crate::spatial3d::geo_3d_point_outside_sort_field::Geo3DPointOutsideSortField;
+use crate::spatial3d::geo_3d_point_sort_field::Geo3DPointSortField;
 use std::fmt;
 use std::fmt::Display;
 use std::hash::Hash;
@@ -55,6 +57,8 @@ pub enum SortFieldEnum {
   XYPoint(XYPointSortField),
   Feature(FeatureSortField),
   LatLonPoint(LatLonPointSortField),
+  Geo3DPoint(Geo3DPointSortField),
+  Geo3DPointOutside(Geo3DPointOutsideSortField),
   DoubleValues(DoubleValuesSortField),
   LongValues(LongValuesSortField),
   ValueSource(ValueSourceSortField),
@@ -69,6 +73,8 @@ macro_rules! dispatch_sort_field {
       SortFieldEnum::XYPoint($sort_field) => $body,
       SortFieldEnum::Feature($sort_field) => $body,
       SortFieldEnum::LatLonPoint($sort_field) => $body,
+      SortFieldEnum::Geo3DPoint($sort_field) => $body,
+      SortFieldEnum::Geo3DPointOutside($sort_field) => $body,
       SortFieldEnum::DoubleValues($sort_field) => $body,
       SortFieldEnum::LongValues($sort_field) => $body,
       SortFieldEnum::ValueSource($sort_field) => $body,
@@ -112,6 +118,14 @@ macro_rules! dispatch_sort_field_base {
         let $sort_field = &sort_field.base;
         $body
       },
+      SortFieldEnum::Geo3DPoint(sort_field) => {
+        let $sort_field = &sort_field.base;
+        $body
+      },
+      SortFieldEnum::Geo3DPointOutside(sort_field) => {
+        let $sort_field = &sort_field.base;
+        $body
+      },
     }
   }};
 }
@@ -149,6 +163,14 @@ macro_rules! dispatch_sort_field_base_mut {
         $body
       },
       SortFieldEnum::LatLonPoint(sort_field) => {
+        let $sort_field = &mut sort_field.base;
+        $body
+      },
+      SortFieldEnum::Geo3DPoint(sort_field) => {
+        let $sort_field = &mut sort_field.base;
+        $body
+      },
+      SortFieldEnum::Geo3DPointOutside(sort_field) => {
         let $sort_field = &mut sort_field.base;
         $body
       },
@@ -239,6 +261,14 @@ impl SortFiledBase for SortFieldEnum {
         let sorter = sort_field.get_index_sorter()?;
         Ok(sorter.map(IndexSortEnum::Sorter))
       },
+      SortFieldEnum::Geo3DPoint(sort_field) => {
+        let sorter = sort_field.get_index_sorter()?;
+        Ok(sorter.map(IndexSortEnum::Sorter))
+      },
+      SortFieldEnum::Geo3DPointOutside(sort_field) => {
+        let sorter = sort_field.get_index_sorter()?;
+        Ok(sorter.map(IndexSortEnum::Sorter))
+      },
     }
   }
 
@@ -280,6 +310,14 @@ impl SortFiledBase for SortFieldEnum {
         let comparator = sort_field.get_comparator(num_hits, pruning)?;
         Ok(comparator.into())
       },
+      SortFieldEnum::Geo3DPoint(sort_field) => {
+        let comparator = sort_field.get_comparator(num_hits, pruning)?;
+        Ok(comparator.into())
+      },
+      SortFieldEnum::Geo3DPointOutside(sort_field) => {
+        let comparator = sort_field.get_comparator(num_hits, pruning)?;
+        Ok(comparator.into())
+      },
     }
   }
 }
@@ -310,6 +348,8 @@ impl_from_for_enum!(
     XYPointSortField=> XYPoint,
     FeatureSortField=> Feature,
     LatLonPointSortField=> LatLonPoint,
+    Geo3DPointSortField=> Geo3DPoint,
+    Geo3DPointOutsideSortField=> Geo3DPointOutside,
 );
 pub enum CPType<LR>
 where
