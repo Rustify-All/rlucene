@@ -519,13 +519,12 @@ where
       }
       FieldPositions::Dense(positions.into_boxed_slice())
     } else {
-      let mut positions: Vec<_> = fields
+      let positions = fields
         .iter()
         .enumerate()
         .map(|(position, (info, _))| (info.get_field_number(), position as u32))
         .collect();
-      positions.sort_unstable_by_key(|&(number, _)| number);
-      FieldPositions::Sparse(positions.into_boxed_slice())
+      FieldPositions::sparse(positions)
     };
 
     Ok(Self {

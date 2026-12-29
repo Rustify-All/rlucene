@@ -460,11 +460,18 @@ where
       None => return Ok(None),
     };
 
-    match &self.comparator {
-      ByteArrayComparatorEnum::U64(c) => self.scorer_supplier_with_comparator(reader, values, c),
-      ByteArrayComparatorEnum::U32(c) => self.scorer_supplier_with_comparator(reader, values, c),
-      ByteArrayComparatorEnum::Byte(c) => self.scorer_supplier_with_comparator(reader, values, c),
-      c => self.scorer_supplier_with_comparator(reader, values, c),
+    #[cfg(test)]
+    {
+      self.scorer_supplier_with_comparator(reader, values, &self.comparator)
+    }
+    #[cfg(not(test))]
+    {
+      match &self.comparator {
+        ByteArrayComparatorEnum::U64(c) => self.scorer_supplier_with_comparator(reader, values, c),
+        ByteArrayComparatorEnum::U32(c) => self.scorer_supplier_with_comparator(reader, values, c),
+        ByteArrayComparatorEnum::Byte(c) => self.scorer_supplier_with_comparator(reader, values, c),
+        c => self.scorer_supplier_with_comparator(reader, values, c),
+      }
     }
   }
 

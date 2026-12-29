@@ -289,11 +289,18 @@ where
     };
     query.check_field_info(field_info.as_ref())?;
 
-    match &query.comparator {
-      ByteArrayComparatorEnum::U64(c) => self.scorer_supplier_with_comparator(reader, values, c),
-      ByteArrayComparatorEnum::U32(c) => self.scorer_supplier_with_comparator(reader, values, c),
-      ByteArrayComparatorEnum::Byte(c) => self.scorer_supplier_with_comparator(reader, values, c),
-      c => self.scorer_supplier_with_comparator(reader, values, c),
+    #[cfg(test)]
+    {
+      self.scorer_supplier_with_comparator(reader, values, &query.comparator)
+    }
+    #[cfg(not(test))]
+    {
+      match &query.comparator {
+        ByteArrayComparatorEnum::U64(c) => self.scorer_supplier_with_comparator(reader, values, c),
+        ByteArrayComparatorEnum::U32(c) => self.scorer_supplier_with_comparator(reader, values, c),
+        ByteArrayComparatorEnum::Byte(c) => self.scorer_supplier_with_comparator(reader, values, c),
+        c => self.scorer_supplier_with_comparator(reader, values, c),
+      }
     }
   }
 }

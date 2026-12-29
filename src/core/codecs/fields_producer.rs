@@ -44,6 +44,13 @@ pub(crate) enum FieldPositions {
   Sparse(Box<[(i32, u32)]>),
 }
 
+impl FieldPositions {
+  pub(crate) fn sparse(mut positions: Vec<(i32, u32)>) -> Self {
+    positions.sort_unstable_by_key(|&(number, _)| number);
+    Self::Sparse(positions.into_boxed_slice())
+  }
+}
+
 /// Reuse a field already resolved by the segment reader.
 pub(crate) trait ResolvedTerms: Fields {
   fn terms_for_field(

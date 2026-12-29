@@ -65,41 +65,41 @@ macro_rules! record_close_result {
   };
 }
 
-macro_rules! finish_close_result {
-  ($failures:ident) => {{
-    let mut failures = $failures.into_iter();
-    match failures.next() {
-      Some(CloseFailure::Panic(primary)) => {
-        let suppressed = failures
-          .map(CloseFailure::into_suppressed)
-          .collect::<Vec<_>>();
-        if suppressed.is_empty() {
-          std::panic::resume_unwind(primary);
-        }
-        std::panic::resume_unwind(Box::new(PanicWithSuppressed::with_suppressed(
-          primary, suppressed,
-        )));
-      },
-      Some(CloseFailure::Exception(primary)) => {
-        let mut errors = failures
-          .map(CloseFailure::into_exception)
-          .collect::<Vec<_>>();
-        let mut error = None;
-        while let Some(mut current) = errors.pop() {
-          if let Some(error) = error {
-            current.add_suppressed(error);
-          }
-          error = Some(current);
-        }
-        let mut primary = primary;
+#[cfg_attr(test, inline(never))]
+#[cfg_attr(not(test), inline(always))]
+fn finish_close_result(failures: Vec<CloseFailure>) -> Result<()> {
+  let mut failures = failures.into_iter();
+  match failures.next() {
+    Some(CloseFailure::Panic(primary)) => {
+      let suppressed = failures
+        .map(CloseFailure::into_suppressed)
+        .collect::<Vec<_>>();
+      if suppressed.is_empty() {
+        std::panic::resume_unwind(primary);
+      }
+      std::panic::resume_unwind(Box::new(PanicWithSuppressed::with_suppressed(
+        primary, suppressed,
+      )));
+    },
+    Some(CloseFailure::Exception(primary)) => {
+      let mut errors = failures
+        .map(CloseFailure::into_exception)
+        .collect::<Vec<_>>();
+      let mut error = None;
+      while let Some(mut current) = errors.pop() {
         if let Some(error) = error {
-          primary.add_suppressed(error);
+          current.add_suppressed(error);
         }
-        Err(primary)
-      },
-      None => Ok(()),
-    }
-  }};
+        error = Some(current);
+      }
+      let mut primary = primary;
+      if let Some(error) = error {
+        primary.add_suppressed(error);
+      }
+      Err(primary)
+    },
+    None => Ok(()),
+  }
 }
 
 /// One or more resources that can be passed directly to [`IOUtils::close`].
@@ -147,7 +147,7 @@ where
     for resource in self {
       record_close_result!(resource.close_resources(), failures);
     }
-    finish_close_result!(failures)
+    finish_close_result(failures)
   }
 }
 
@@ -160,7 +160,7 @@ where
     for resource in self {
       record_close_result!(resource.close_resources(), failures);
     }
-    finish_close_result!(failures)
+    finish_close_result(failures)
   }
 }
 
@@ -175,7 +175,7 @@ macro_rules! impl_close_resources_tuple {
         $(
           record_close_result!(self.$index.close_resources(), failures);
         )+
-        finish_close_result!(failures)
+        finish_close_result(failures)
       }
     }
   };
@@ -370,7 +370,7 @@ impl IOUtils {
     for object in objects {
       record_close_result!(close(object), failures);
     }
-    finish_close_result!(failures)
+    finish_close_result(failures)
   }
 
   /// Closes one or more resources while preserving an error already in flight.

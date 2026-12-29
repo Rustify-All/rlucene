@@ -58,6 +58,7 @@ use crate::core::util::io_utils::IOUtils;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::dummy_total_hit_count_collector::DummyTotalHitCountCollector;
 use crate::test_framework::core::search::query_utils::QueryUtils;
+use crate::test_framework::core::search::similarity::search_similarity;
 use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_index_writer_config, new_searcher_with_reader, random,
 };
@@ -291,7 +292,7 @@ fn test_with_with_different_score_modes() -> Result<()> {
     let searcher =
       crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
         searcher.get_index_reader().clone(),
-        Arc::new(s),
+        search_similarity(s),
       )?;
     let term_query = TermQuery::new(term.clone());
     term_query.create_weight(&searcher, score_mode, 1f32)?;

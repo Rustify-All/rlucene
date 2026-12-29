@@ -20,10 +20,15 @@ use crate::core::index::leaf_reader::{LRPosting, LeafReader};
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::terms::Terms;
 use crate::core::search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight;
+#[cfg(test)]
+use crate::core::search::abstract_multi_term_query_constant_score_wrapper::TestRewriteMatchesCursor;
 use crate::core::search::disjunction_matches_iterator::{
   DisjunctionMatchesIterator, TermBytesRefIterator, TermsEnumDisjunctionMatchesIterator,
 };
+#[cfg(not(test))]
 use crate::core::search::multi_term_query::MultiTermQuery;
+#[cfg(test)]
+use crate::core::search::multi_term_query::MultiTermQuerySet;
 use crate::core::search::multi_term_query_constant_score_blended_wrapper::BlendedRewritingWeight;
 use crate::core::search::multi_term_query_constant_score_wrapper::StandardRewritingWeight;
 use crate::core::search::phrase_weight::PhraseMatchesIterator;
@@ -46,10 +51,14 @@ type LeafTermsEnum<LR> =
   crate::core::index::terms_enum::TermsEnumWithUnsupportedPostingsAndAttributesWithEmpty<
     <<LR as LeafReader>::Terms as Terms>::TermsEnum,
   >;
+#[cfg(not(test))]
 pub(crate) type RewriteIterator<LR, Q> = TermsEnumDisjunctionMatchesIterator<
   LeafTermsEnum<LR>,
   <Q as MultiTermQuery>::TermsEnum<Rc<<LR as LeafReader>::Terms>>,
 >;
+#[cfg(test)]
+type SharedRewriteIterator<LR> =
+  TermsEnumDisjunctionMatchesIterator<LeafTermsEnum<LR>, TestRewriteMatchesCursor<LRPosting<LR>>>;
 type DocValuesIterator<LR> = TermsEnumDisjunctionMatchesIterator<
   LeafTermsEnum<LR>,
   search::doc_values_rewrite_method::MultiTermQueryDocValuesTermsEnum<
@@ -196,12 +205,10 @@ iterator_nodes! {
  Terms: TermsEnumDisjunctionMatchesIterator<LeafTermsEnum<LR>, TermBytesRefIterator>,
  Synonym: TermsEnumDisjunctionMatchesIterator<LeafTermsEnum<LR>, search::synonym_query::SynonymTermBytesRefIterator<'a>>,
  DocValues: DocValuesIterator<LR>,
- Automaton: RewriteIterator<LR, search::automaton_query::AutomatonQuery>,
- Fuzzy: RewriteIterator<LR, search::fuzzy_query::FuzzyQuery>,
- TermSet: RewriteIterator<LR, search::term_in_set_query::TermInSetQuery>,
- #[cfg(test)] BoostChecking: RewriteIterator<LR, crate::test_framework::core::search::multi_term::BoostCheckingQuery>,
- #[cfg(test)] DumbPrefix: RewriteIterator<LR, crate::test_framework::core::search::multi_term::DumbPrefixQuery>,
- #[cfg(test)] DumbRegexp: RewriteIterator<LR, crate::test_framework::core::search::multi_term::DumbRegexpQuery>,
+ #[cfg(not(test))] Automaton: RewriteIterator<LR, search::automaton_query::AutomatonQuery>,
+ #[cfg(not(test))] Fuzzy: RewriteIterator<LR, search::fuzzy_query::FuzzyQuery>,
+ #[cfg(not(test))] TermSet: RewriteIterator<LR, search::term_in_set_query::TermInSetQuery>,
+ #[cfg(test)] SharedRewrite: SharedRewriteIterator<LR>,
 }
 #[cfg(test)]
 pub trait TestMatchesIterator {
@@ -315,24 +322,26 @@ field_nodes! {
  PhraseWildcard [IRC]: search::phrase_weight::PhraseWeight<crate::sandbox::search::phrase_wildcard_query::PhraseWildcardQueryWeightBase<SIM>, SIM> {},
  DocValues [IRC, SIM]: search::doc_values_rewrite_method::MultiTermQueryDocValuesWeight {},
  Synonym [IRC]: search::synonym_query::SynonymWeight<SIM> {},
- StandardRewriteAutomaton [IRC, SIM]: RewritingWeight<search::automaton_query::AutomatonQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- BlendedRewriteAutomaton [IRC, SIM]: RewritingWeight<search::automaton_query::AutomatonQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- StandardRewriteFuzzy [IRC, SIM]: RewritingWeight<search::fuzzy_query::FuzzyQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- BlendedRewriteFuzzy [IRC, SIM]: RewritingWeight<search::fuzzy_query::FuzzyQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- StandardRewritePrefix [IRC, SIM]: RewritingWeight<search::prefix_query::PrefixQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- BlendedRewritePrefix [IRC, SIM]: RewritingWeight<search::prefix_query::PrefixQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- StandardRewriteRegexp [IRC, SIM]: RewritingWeight<search::regexp_query::RegexpQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- BlendedRewriteRegexp [IRC, SIM]: RewritingWeight<search::regexp_query::RegexpQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- StandardRewriteTermSet [IRC, SIM]: RewritingWeight<search::term_in_set_query::TermInSetQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- BlendedRewriteTermSet [IRC, SIM]: RewritingWeight<search::term_in_set_query::TermInSetQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- StandardRewriteTermRange [IRC, SIM]: RewritingWeight<search::term_range_query::TermRangeQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- BlendedRewriteTermRange [IRC, SIM]: RewritingWeight<search::term_range_query::TermRangeQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- StandardRewriteWildcard [IRC, SIM]: RewritingWeight<search::wildcard_query::WildcardQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- BlendedRewriteWildcard [IRC, SIM]: RewritingWeight<search::wildcard_query::WildcardQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- #[cfg(test)] StandardRewriteBoostChecking [IRC, SIM]: RewritingWeight<crate::test_framework::core::search::multi_term::BoostCheckingQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- #[cfg(test)] BlendedRewriteBoostChecking [IRC, SIM]: RewritingWeight<crate::test_framework::core::search::multi_term::BoostCheckingQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- #[cfg(test)] StandardRewriteDumbPrefix [IRC, SIM]: RewritingWeight<crate::test_framework::core::search::multi_term::DumbPrefixQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- #[cfg(test)] BlendedRewriteDumbPrefix [IRC, SIM]: RewritingWeight<crate::test_framework::core::search::multi_term::DumbPrefixQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- #[cfg(test)] StandardRewriteDumbRegexp [IRC, SIM]: RewritingWeight<crate::test_framework::core::search::multi_term::DumbRegexpQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
- #[cfg(test)] BlendedRewriteDumbRegexp [IRC, SIM]: RewritingWeight<crate::test_framework::core::search::multi_term::DumbRegexpQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(test)] StandardRewrite [IRC, SIM]: RewritingWeight<MultiTermQuerySet, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(test)] BlendedRewrite [IRC, SIM]: RewritingWeight<MultiTermQuerySet, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(not(test))] StandardRewriteAutomaton [IRC, SIM]: RewritingWeight<search::automaton_query::AutomatonQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(not(test))] BlendedRewriteAutomaton [IRC, SIM]: RewritingWeight<search::automaton_query::AutomatonQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(not(test))] StandardRewriteFuzzy [IRC, SIM]: RewritingWeight<search::fuzzy_query::FuzzyQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(not(test))] BlendedRewriteFuzzy [IRC, SIM]: RewritingWeight<search::fuzzy_query::FuzzyQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(not(test))] StandardRewritePrefix [IRC, SIM]: RewritingWeight<search::prefix_query::PrefixQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(not(test))] BlendedRewritePrefix [IRC, SIM]: RewritingWeight<search::prefix_query::PrefixQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(not(test))] StandardRewriteRegexp [IRC, SIM]: RewritingWeight<search::regexp_query::RegexpQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(not(test))] BlendedRewriteRegexp [IRC, SIM]: RewritingWeight<search::regexp_query::RegexpQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(not(test))] StandardRewriteTermSet [IRC, SIM]: RewritingWeight<search::term_in_set_query::TermInSetQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(not(test))] BlendedRewriteTermSet [IRC, SIM]: RewritingWeight<search::term_in_set_query::TermInSetQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(not(test))] StandardRewriteTermRange [IRC, SIM]: RewritingWeight<search::term_range_query::TermRangeQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(not(test))] BlendedRewriteTermRange [IRC, SIM]: RewritingWeight<search::term_range_query::TermRangeQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(not(test))] StandardRewriteWildcard [IRC, SIM]: RewritingWeight<search::wildcard_query::WildcardQuery, StandardRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+ #[cfg(not(test))] BlendedRewriteWildcard [IRC, SIM]: RewritingWeight<search::wildcard_query::WildcardQuery, BlendedRewritingWeight> { terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms> },
+
+
+
+
+
+
 }

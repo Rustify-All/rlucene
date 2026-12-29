@@ -34,7 +34,7 @@ use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::check_hits::CheckHits;
 use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
-use crate::test_framework::core::util::DefaultIndexSearchCR;
+use crate::test_framework::core::util::DefaultIndexSearchCRShared;
 use crate::test_framework::core::util::lucene_test_case::{
   new_directory_shared, new_index_writer_config_with_analyzer, new_log_merge_policy,
   new_searcher_with_similarity, random,
@@ -43,7 +43,7 @@ use std::sync::Arc;
 
 struct TestLongNormValueSource {
   dir: Arc<DirEnum>,
-  searcher: DefaultIndexSearchCR<SearchSimilarity>,
+  searcher: DefaultIndexSearchCRShared<SearchSimilarity>,
 }
 
 impl TestLongNormValueSource {
@@ -70,7 +70,7 @@ impl TestLongNormValueSource {
 
     let reader = iw.get_reader(&mut random)?;
     let searcher =
-      new_searcher_with_similarity(&mut random, reader, search_similarity(similarity))?;
+      new_searcher_with_similarity(&mut random, Arc::new(reader), search_similarity(similarity))?;
     iw.close(&mut random)?;
     Ok(Self { dir, searcher })
   }
@@ -95,7 +95,7 @@ fn test_norm() -> Result<()> {
 }
 
 fn assert_hits(
-  searcher: &DefaultIndexSearchCR<SearchSimilarity>,
+  searcher: &DefaultIndexSearchCRShared<SearchSimilarity>,
   q: Query,
   scores: [f32; 2],
 ) -> Result<()> {

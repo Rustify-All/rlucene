@@ -1852,16 +1852,15 @@ pub trait LegacyBaseDocValuesFormatTestCase:
     self.do_test_numerics_vs_stored_fields_with_min_docs(random, density, longs, 256)
   }
 
-  fn do_test_numerics_vs_stored_fields_with_min_docs<R, F>(
+  fn do_test_numerics_vs_stored_fields_with_min_docs<R>(
     &self,
     random: &mut R,
     density: f64,
-    longs: &mut F,
+    longs: &mut dyn FnMut(&mut R) -> i64,
     min_docs: i32,
   ) -> Result<()>
   where
     R: Rng + ?Sized,
-    F: FnMut(&mut R) -> i64,
   {
     let dir = new_directory_shared(random)?;
     let analyzer = MockAnalyzer::new(random);

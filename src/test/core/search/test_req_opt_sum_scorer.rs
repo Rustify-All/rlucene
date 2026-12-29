@@ -54,6 +54,7 @@ use crate::test_framework::core::util::lucene_test_case::{
 };
 use rand::Rng;
 use rand::RngExt;
+use std::sync::Arc;
 
 #[allow(dead_code)]
 struct TestReqOptSumScorer;
@@ -222,7 +223,7 @@ fn test_max_block() -> Result<()> {
   let reader = directory_reader::open(dir)?;
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
-      reader,
+      Arc::new(reader),
       search_similarity(new_simple_similarity()),
     )?;
 

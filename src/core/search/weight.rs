@@ -455,6 +455,13 @@ impl<S> DefaultScorerSupplier<S> {
       scorer: Some(scorer),
     }
   }
+
+  fn take_scorer(&mut self) -> Result<S> {
+    self
+      .scorer
+      .take()
+      .ok_or_else(|| LuceneError::illegal_state("ScorerSupplier::get returned None"))
+  }
 }
 impl<S, IRC, SIM> ScorerSupplier<IRC, SIM> for DefaultScorerSupplier<S>
 where
@@ -475,11 +482,7 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let v = self
-      .scorer
-      .take()
-      .ok_or_else(|| LuceneError::illegal_state("ScorerSupplier::get returned None"))?;
-    Ok(v)
+    self.take_scorer()
   }
 
   fn bulk_scorer(
@@ -491,10 +494,7 @@ where
     IndexSearcher<IRC, SIM>: Sync,
   {
     // Select the concrete bulk scorer before document iteration.
-    let scorer = self
-      .scorer
-      .take()
-      .ok_or_else(|| LuceneError::illegal_state("ScorerSupplier::get returned None"))?;
+    let scorer = self.take_scorer()?;
     Ok(Some(DefaultBulkScorer::new(scorer)))
   }
 

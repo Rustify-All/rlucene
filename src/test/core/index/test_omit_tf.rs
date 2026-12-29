@@ -55,7 +55,7 @@ use crate::test_framework::core::util::lucene_test_case::{
 };
 use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 #[allow(dead_code)] // for quick search
 pub struct TestOmitTF;
@@ -248,7 +248,7 @@ fn test_basic() -> Result<()> {
   let reader = directory_reader::open(dir.clone())?;
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
-      reader,
+      Arc::new(reader),
       search_similarity(new_simple_similarity1()),
     )?;
 

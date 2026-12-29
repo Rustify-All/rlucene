@@ -23,6 +23,7 @@ use crate::test_framework::core::util::lucene_test_case::{
   new_searcher_with_reader, random,
 };
 use std::fmt::{Display, Formatter};
+use std::sync::Arc;
 
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
 use crate::core::index::leaf_reader::LeafReader;
@@ -83,7 +84,7 @@ fn test_similarity() -> Result<()> {
 
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
-      reader,
+      Arc::new(reader),
       search_similarity(new_simple_similarity()),
     )?;
 

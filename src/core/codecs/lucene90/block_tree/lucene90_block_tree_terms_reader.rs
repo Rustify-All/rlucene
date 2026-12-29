@@ -340,13 +340,12 @@ where
         }
         FieldPositions::Dense(positions.into_boxed_slice())
       } else {
-        let mut positions: Vec<_> = field_list
+        let positions = field_list
           .iter()
           .enumerate()
           .map(|(position, info)| (info.get_field_number(), position as u32))
           .collect();
-        positions.sort_unstable_by_key(|&(number, _)| number);
-        FieldPositions::Sparse(positions.into_boxed_slice())
+        FieldPositions::sparse(positions)
       };
       reader = Some(Lucene90BlockTreeTermsReader {
         terms_reader: terms_reader

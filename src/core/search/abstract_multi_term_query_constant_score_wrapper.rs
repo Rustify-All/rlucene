@@ -14,15 +14,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#[cfg(test)]
+use crate::core::index::BytesRefValueEnum;
 use crate::core::index::index_reader::{Identity, IndexReader};
 use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
 use crate::core::index::leaf_reader::LeafReader;
 use crate::core::index::leaf_reader_context::LeafReaderContext;
+#[cfg(test)]
+use crate::core::index::postings_enum::PostingsEnum;
 use crate::core::index::term::Term;
 use crate::core::index::term_states::{TermStateEnum, TermStates};
 use crate::core::index::terms::{Terms, TermsPosting};
 #[cfg(not(test))]
 pub(crate) use crate::core::index::terms_enum as rewrite;
+#[cfg(not(test))]
 use crate::core::index::terms_enum::TermsEnum;
 use crate::core::index::{BytesRef, BytesRefValue};
 use crate::core::search::boolean_clause::Occur;
@@ -37,6 +42,8 @@ use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, EmptyDISI};
 use crate::core::search::explanation::Explanation;
 use crate::core::search::index_searcher::{IndexSearcher, get_max_clause_count};
 use crate::core::search::matches_utils::for_field;
+#[cfg(test)]
+use crate::core::search::multi_term_query::dispatch_multi_term_query;
 use crate::core::search::multi_term_query::{MultiTermQuery, MultiTermQuerySet};
 use crate::core::search::query::QueryRef;
 use crate::core::search::query::QueryWeightMatches;
@@ -44,7 +51,9 @@ use crate::core::search::query::QueryWeightMatchesIterator;
 use crate::core::search::query::{
   QueryBase, QueryWeight, QueryWeightSsBulkScorer, QueryWeightSsScorer,
 };
-use crate::core::search::query_matches::{FieldMatchesSupplier, RewriteIterator};
+use crate::core::search::query_matches::FieldMatchesSupplier;
+#[cfg(not(test))]
+use crate::core::search::query_matches::RewriteIterator;
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
 use crate::core::search::scorer::ScorerEnum3;
@@ -266,7 +275,7 @@ impl<Q, R> RewritingWeight<Q, R> {
     terms: &mut Vec<TermAndState>,
   ) -> Result<bool>
   where
-    TE: TermsEnum,
+    TE: rewrite::TermsEnum,
   {
     let threshold = std::cmp::min(BOOLEAN_REWRITE_TERM_COUNT_THRESHOLD, get_max_clause_count());
     terms.reserve(threshold);
@@ -309,144 +318,172 @@ impl<Q, R> RewritingWeight<Q, R> {
   }
 }
 
-impl<IRC, Q, R, SIM> Weight<IRC, SIM> for RewritingWeight<Q, R>
-where
-  SIM: Similarity,
-  IRC: IndexReaderContext + 'static,
-  Q: MultiTermQuery,
-  R: RewritingWeightBase + Copy,
-  for<'a> QueryRef<'a>: From<&'a Q>,
-  Q::TermsEnum<Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>>: 'static,
-  for<'a> FieldMatchesSupplier<'a, IRC, SIM>: From<(
-    &'a Self,
-    &'a LeafReaderContext<IRCLeafReader<IRC>>,
-    i32,
-    Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>,
-  )>,
-{
-  fn matches<'a>(
-    &'a self,
-    context: &'a LeafReaderContext<IRCLeafReader<IRC>>,
-    doc: i32,
-    _searcher: &'a IndexSearcher<IRC, SIM>,
-  ) -> Result<Option<QueryWeightMatches<'a, IRC, SIM>>>
-  where
-    IndexSearcher<IRC, SIM>: Sync,
-  {
-    let field = self.q.get_field();
-    let Some(terms) = context.reader().terms(field)? else {
-      return Ok(None);
-    };
-    let terms = Rc::new(terms);
-    for_field(field.to_owned(), (self, context, doc, terms).into())
-  }
-
-  fn explain(
-    &self,
-    context: &LeafReaderContext<IRCLeafReader<IRC>>,
-    doc: i32,
-    searcher: &IndexSearcher<IRC, SIM>,
-  ) -> Result<Explanation>
-  where
-    IndexSearcher<IRC, SIM>: Sync,
-  {
-    let scorer = self.scorer(context, searcher)?;
-    self.base.explain(scorer, doc, self.q.to_string("")?)
-  }
-
-  fn get_query(&self) -> QueryRef<'_> {
-    (&self.q).into()
-  }
-
-  #[cfg(test)]
-  type ScorerSupplier = crate::test_framework::core::search::multi_term::RewriteSupplier<
-    Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>,
-    R,
-  >;
-  #[cfg(not(test))]
-  type ScorerSupplier = ScorerSupplierImpl<
-    Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>,
-    Q::TermsEnum<Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>>,
-    Q,
-    R,
-  >;
-
-  fn scorer_supplier(
-    &self,
-    context: &LeafReaderContext<IRCLeafReader<IRC>>,
-    _searcher: &IndexSearcher<IRC, SIM>,
-  ) -> Result<Option<Self::ScorerSupplier>>
-  where
-    IndexSearcher<IRC, SIM>: Sync,
-  {
-    let terms = match context.reader().terms(self.q.get_field())? {
-      Some(t) => t,
-      None => return Ok(None),
-    };
-    let terms = Rc::new(terms);
-    let field_doc_count = terms.get_doc_count()?;
-    let mut terms_enum = self.q.get_terms_enum(terms.clone())?;
-    let mut collected_terms = Vec::new();
-
-    let collect_result =
-      Self::collect_terms(field_doc_count, &mut terms_enum, &mut collected_terms)?;
-
-    let cost = if collect_result {
-      // Return a null supplier if no query terms were in the segment.
-      if collected_terms.is_empty() {
-        return Ok(None);
+// Keep one rewrite algorithm while tests share a weight across concrete query kinds.
+macro_rules! impl_rewriting_weight {
+  ([$($generic:ident),*] $query:ty, $context:ident [$($query_bounds:tt)*]) => {
+    impl<$context, $($generic,)* R, SIM> Weight<$context, SIM> for RewritingWeight<$query, R>
+    where
+      SIM: Similarity,
+      $context: IndexReaderContext + 'static,
+      R: RewritingWeightBase + Copy,
+      $($query_bounds)*
+      for<'a> FieldMatchesSupplier<'a, $context, SIM>: From<(
+        &'a Self,
+        &'a LeafReaderContext<IRCLeafReader<$context>>,
+        i32,
+        Rc<<IRCLeafReader<$context> as LeafReader>::Terms>,
+      )>,
+    {
+      fn matches<'a>(
+        &'a self,
+        context: &'a LeafReaderContext<IRCLeafReader<$context>>,
+        doc: i32,
+        _searcher: &'a IndexSearcher<$context, SIM>,
+      ) -> Result<Option<QueryWeightMatches<'a, $context, SIM>>>
+      where
+        IndexSearcher<$context, SIM>: Sync,
+      {
+        let field = self.q.get_field();
+        let Some(terms) = context.reader().terms(field)? else {
+          return Ok(None);
+        };
+        let terms = Rc::new(terms);
+        for_field(field.to_owned(), (self, context, doc, terms).into())
       }
 
-      // Estimate the Boolean query's cost here and defer rewriting until get() or bulk_scorer().
-      let mut sum_term_cost: i64 = 0;
-      for collected_term in &collected_terms {
-        sum_term_cost += collected_term.doc_freq as i64;
+      fn explain(
+        &self,
+        context: &LeafReaderContext<IRCLeafReader<$context>>,
+        doc: i32,
+        searcher: &IndexSearcher<$context, SIM>,
+      ) -> Result<Explanation>
+      where
+        IndexSearcher<$context, SIM>: Sync,
+      {
+        let scorer = self.scorer(context, searcher)?;
+        self.base.explain(scorer, doc, self.q.to_string("")?)
       }
-      sum_term_cost
-    } else {
-      Self::estimate_cost(&terms, self.q.get_terms_count())?
-    };
-    let v = Self::ScorerSupplier::new(
-      cost,
-      self.score_mode,
-      terms,
-      collected_terms,
+
       #[cfg(not(test))]
-      terms_enum,
+      fn get_query(&self) -> QueryRef<'_> {
+        (&self.q).into()
+      }
+
       #[cfg(test)]
-      Box::new(terms_enum),
-      self.base.score(),
-      collect_result,
-      self.q.get_field().to_string(),
-      self.rewrite,
-    );
-    Ok(Some(v))
-  }
+      fn get_query(&self) -> QueryRef<'_> {
+        dispatch_multi_term_query!(&self.q, |query| query.into())
+      }
 
-  fn default_count(&self, context: &LeafReaderContext<IRCLeafReader<IRC>>) -> Result<i32> {
-    let reader = context.reader();
-    if reader.has_deletions()? {
-      return Ok(-1);
-    }
-    let Some(terms) = reader.terms(self.q.get_field())? else {
-      return Ok(0);
-    };
-    let doc_count = terms.get_doc_count()?;
-    if doc_count < 0 || terms.get_sum_doc_freq()? != i64::from(doc_count) {
-      return Ok(-1);
-    }
+      #[cfg(test)]
+      type ScorerSupplier = crate::test_framework::core::search::multi_term::RewriteSupplier<
+        Rc<<IRCLeafReader<$context> as LeafReader>::Terms>,
+        R,
+      >;
+      #[cfg(not(test))]
+      type ScorerSupplier = ScorerSupplierImpl<
+        Rc<<IRCLeafReader<$context> as LeafReader>::Terms>,
+        <$query as MultiTermQuery>::TermsEnum<Rc<<IRCLeafReader<$context> as LeafReader>::Terms>>,
+        $query,
+        R,
+      >;
 
-    // Each document with the field contributes to exactly one term's doc frequency.
-    // Summing matching frequencies therefore counts the union without reading postings.
-    let mut terms_enum = self.q.get_terms_enum(Rc::new(terms))?;
-    let mut count = 0;
-    while terms_enum.next()?.is_some() {
-      count += terms_enum.doc_freq()?;
+      fn scorer_supplier(
+        &self,
+        context: &LeafReaderContext<IRCLeafReader<$context>>,
+        _searcher: &IndexSearcher<$context, SIM>,
+      ) -> Result<Option<Self::ScorerSupplier>>
+      where
+        IndexSearcher<$context, SIM>: Sync,
+      {
+        let terms = match context.reader().terms(self.q.get_field())? {
+          Some(t) => t,
+          None => return Ok(None),
+        };
+        let terms = Rc::new(terms);
+        let field_doc_count = terms.get_doc_count()?;
+        #[cfg(not(test))]
+        let mut terms_enum = self.q.get_terms_enum(terms.clone())?;
+        #[cfg(test)]
+        let mut terms_enum = test_query_cursor(&self.q, terms.clone())?;
+        let mut collected_terms = Vec::new();
+
+        let collect_result =
+          Self::collect_terms(field_doc_count, &mut terms_enum, &mut collected_terms)?;
+
+        let cost = if collect_result {
+          // Return a null supplier if no query terms were in the segment.
+          if collected_terms.is_empty() {
+            return Ok(None);
+          }
+
+          // Estimate the Boolean query's cost here and defer rewriting until get() or bulk_scorer().
+          let mut sum_term_cost: i64 = 0;
+          for collected_term in &collected_terms {
+            sum_term_cost += collected_term.doc_freq as i64;
+          }
+          sum_term_cost
+        } else {
+          #[cfg(not(test))]
+          let query_terms_count = self.q.get_terms_count();
+          #[cfg(test)]
+          let query_terms_count = dispatch_multi_term_query!(&self.q, |query| MultiTermQuery::get_terms_count(query));
+          Self::estimate_cost(&terms, query_terms_count)?
+        };
+        let v = Self::ScorerSupplier::new(
+          cost,
+          self.score_mode,
+          terms,
+          collected_terms,
+          terms_enum,
+          self.base.score(),
+          collect_result,
+          self.q.get_field().to_string(),
+          self.rewrite,
+        );
+        Ok(Some(v))
+      }
+
+      fn default_count(&self, context: &LeafReaderContext<IRCLeafReader<$context>>) -> Result<i32> {
+        let reader = context.reader();
+        if reader.has_deletions()? {
+          return Ok(-1);
+        }
+        let Some(terms) = reader.terms(self.q.get_field())? else {
+          return Ok(0);
+        };
+        let doc_count = terms.get_doc_count()?;
+        if doc_count < 0 || terms.get_sum_doc_freq()? != i64::from(doc_count) {
+          return Ok(-1);
+        }
+
+        // Each document with the field contributes to exactly one term's doc frequency.
+        // Summing matching frequencies therefore counts the union without reading postings.
+        #[cfg(not(test))]
+        let mut terms_enum = self.q.get_terms_enum(Rc::new(terms))?;
+        #[cfg(test)]
+        let mut terms_enum = test_query_cursor(&self.q, Rc::new(terms))?;
+        let mut count = 0;
+        #[cfg(test)]
+        use rewrite::TermsEnum as _;
+        while terms_enum.next()?.is_some() {
+          count += terms_enum.doc_freq()?;
+        }
+        Ok(count)
+      }
     }
-    Ok(count)
-  }
+  };
 }
 
+#[cfg(not(test))]
+impl_rewriting_weight!([Q] Q, IRC [
+  Q: MultiTermQuery,
+  for<'a> QueryRef<'a>: From<&'a Q>,
+  Q::TermsEnum<Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>>: 'static,
+]);
+#[cfg(test)]
+impl_rewriting_weight!([] MultiTermQuerySet, IRC []);
+
+#[cfg(not(test))]
 impl<Q: MultiTermQuery, R> RewritingWeight<Q, R> {
   pub(crate) fn matches_iterator<'a, IRC: IndexReaderContext + 'static, SIM: Similarity>(
     &'a self,
@@ -461,6 +498,55 @@ impl<Q: MultiTermQuery, R> RewritingWeight<Q, R> {
     let field = self.q.get_field();
     let terms_enum = self.q.get_terms_enum(terms)?;
     from_terms_enum(context, doc, Arc::new(self.q.to_query()), field, terms_enum)
+      .map(|value| value.map(|iterator| Box::new(iterator).into()))
+  }
+}
+
+#[cfg(test)]
+type TestQueryCursor<T> = Box<dyn rewrite::TermsEnum<PostingsEnum = TermsPosting<T>>>;
+
+#[cfg(test)]
+fn test_query_cursor<T>(query: &MultiTermQuerySet, terms: T) -> Result<TestQueryCursor<T>>
+where
+  T: Terms + Clone + 'static,
+  T::TermsEnum: 'static,
+  T::IntersectIter: 'static,
+{
+  dispatch_multi_term_query!(query, |query| {
+    let cursor: TestQueryCursor<T> = Box::new(query.get_terms_enum(terms)?);
+    Ok(cursor)
+  })
+}
+
+#[cfg(test)]
+pub(crate) struct TestRewriteMatchesCursor<P: PostingsEnum>(
+  Box<dyn rewrite::TermsEnum<PostingsEnum = P>>,
+);
+
+#[cfg(test)]
+impl<P: PostingsEnum> BytesRefIterator for TestRewriteMatchesCursor<P> {
+  type Value<'a>
+    = BytesRefValueEnum<'a>
+  where
+    Self: 'a;
+
+  fn next(&mut self) -> Result<Option<Self::Value<'_>>> {
+    self.0.as_mut().next()
+  }
+}
+
+#[cfg(test)]
+impl<R> RewritingWeight<MultiTermQuerySet, R> {
+  pub(crate) fn matches_iterator<'a, IRC: IndexReaderContext + 'static, SIM: Similarity>(
+    &'a self,
+    context: &'a LeafReaderContext<IRCLeafReader<IRC>>,
+    doc: i32,
+    terms: Rc<<IRCLeafReader<IRC> as LeafReader>::Terms>,
+  ) -> Result<Option<QueryWeightMatchesIterator<'a, IRCLeafReader<IRC>, SIM>>> {
+    let field = self.q.get_field();
+    let cursor = TestRewriteMatchesCursor(test_query_cursor(&self.q, terms)?);
+    let query = dispatch_multi_term_query!(&self.q, |query| query.to_query());
+    from_terms_enum(context, doc, Arc::new(query), field, cursor)
       .map(|value| value.map(|iterator| Box::new(iterator).into()))
   }
 }

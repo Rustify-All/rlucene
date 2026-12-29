@@ -33,7 +33,7 @@ use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
-use crate::test_framework::core::util::DefaultIndexSearchCR;
+use crate::test_framework::core::util::DefaultIndexSearchCRShared;
 use crate::test_framework::core::util::lucene_test_case::{
   at_least_usize, new_directory_shared, new_index_writer_config, new_searcher,
   new_searcher_with_reader_and_similarity, new_string_field, new_text_field, random,
@@ -44,7 +44,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 struct TestSortRescorer {
-  searcher: DefaultIndexSearchCR<SearchSimilarity>,
+  searcher: DefaultIndexSearchCRShared<SearchSimilarity>,
   dir: Arc<DirEnum>,
 }
 impl TestSortRescorer {
@@ -112,7 +112,8 @@ impl TestSortRescorer {
 
     let reader = iw.get_reader(&mut random)?;
     // TODO: Use a randomized searcher once the fixed score order is reliable.
-    let searcher = new_searcher_with_reader_and_similarity(reader, search_similarity(similarity))?;
+    let searcher =
+      new_searcher_with_reader_and_similarity(Arc::new(reader), search_similarity(similarity))?;
     iw.close(&mut random)?;
     Ok(Self { searcher, dir })
   }

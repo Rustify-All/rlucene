@@ -626,7 +626,7 @@ fn test_single_query_exact_match_scores_highest() -> Result<()> {
   let reader = writer.get_reader(&mut random)?;
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
-      reader,
+      Arc::new(reader),
       search_similarity(classic_similarity::new()),
     )?;
 
@@ -676,7 +676,7 @@ fn test_multiple_queries_idf_works() -> Result<()> {
   let reader = writer.get_reader(&mut random)?;
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
-      reader,
+      Arc::new(reader),
       search_similarity(classic_similarity::new()),
     )?;
 

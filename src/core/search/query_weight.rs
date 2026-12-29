@@ -19,6 +19,8 @@ use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::search::abstract_multi_term_query_constant_score_wrapper::RewritingWeight;
 use crate::core::search::index_searcher::IndexSearcher;
+#[cfg(test)]
+use crate::core::search::multi_term_query::MultiTermQuerySet;
 use crate::core::search::multi_term_query_constant_score_blended_wrapper::BlendedRewritingWeight;
 use crate::core::search::multi_term_query_constant_score_wrapper::StandardRewritingWeight;
 use crate::core::search::query::QueryRef;
@@ -144,20 +146,22 @@ define_nodes! {
     SpanWithin: crate::queries::span::span_weight::SpanWeight<crate::queries::span::span_within_query::SpanWithinWeight<SIM>, SIM>,
     IndexOrDocValues: search::index_or_doc_values_query::IndexOrDocValuesQueryWeight<IRC, SIM>,
     Synonym: search::synonym_query::SynonymWeight<SIM>,
-    StandardRewritePrefix: RewritingWeight<search::prefix_query::PrefixQuery, StandardRewritingWeight>,
-    BlendedRewritePrefix: RewritingWeight<search::prefix_query::PrefixQuery, BlendedRewritingWeight>,
-    StandardRewriteFuzzy: RewritingWeight<search::fuzzy_query::FuzzyQuery, StandardRewritingWeight>,
-    BlendedRewriteFuzzy: RewritingWeight<search::fuzzy_query::FuzzyQuery, BlendedRewritingWeight>,
-    StandardRewriteAutomaton: RewritingWeight<search::automaton_query::AutomatonQuery, StandardRewritingWeight>,
-    BlendedRewriteAutomaton: RewritingWeight<search::automaton_query::AutomatonQuery, BlendedRewritingWeight>,
-    StandardRewriteRegexp: RewritingWeight<search::regexp_query::RegexpQuery, StandardRewritingWeight>,
-    BlendedRewriteRegexp: RewritingWeight<search::regexp_query::RegexpQuery, BlendedRewritingWeight>,
-    StandardRewriteWildcard: RewritingWeight<search::wildcard_query::WildcardQuery, StandardRewritingWeight>,
-    BlendedRewriteWildcard: RewritingWeight<search::wildcard_query::WildcardQuery, BlendedRewritingWeight>,
-    StandardRewriteTermRange: RewritingWeight<search::term_range_query::TermRangeQuery, StandardRewritingWeight>,
-    BlendedRewriteTermRange: RewritingWeight<search::term_range_query::TermRangeQuery, BlendedRewritingWeight>,
-    StandardRewriteTermSet: RewritingWeight<search::term_in_set_query::TermInSetQuery, StandardRewritingWeight>,
-    BlendedRewriteTermSet: RewritingWeight<search::term_in_set_query::TermInSetQuery, BlendedRewritingWeight>,
+    #[cfg(test)] StandardRewrite: RewritingWeight<MultiTermQuerySet, StandardRewritingWeight>,
+    #[cfg(test)] BlendedRewrite: RewritingWeight<MultiTermQuerySet, BlendedRewritingWeight>,
+    #[cfg(not(test))] StandardRewritePrefix: RewritingWeight<search::prefix_query::PrefixQuery, StandardRewritingWeight>,
+    #[cfg(not(test))] BlendedRewritePrefix: RewritingWeight<search::prefix_query::PrefixQuery, BlendedRewritingWeight>,
+    #[cfg(not(test))] StandardRewriteFuzzy: RewritingWeight<search::fuzzy_query::FuzzyQuery, StandardRewritingWeight>,
+    #[cfg(not(test))] BlendedRewriteFuzzy: RewritingWeight<search::fuzzy_query::FuzzyQuery, BlendedRewritingWeight>,
+    #[cfg(not(test))] StandardRewriteAutomaton: RewritingWeight<search::automaton_query::AutomatonQuery, StandardRewritingWeight>,
+    #[cfg(not(test))] BlendedRewriteAutomaton: RewritingWeight<search::automaton_query::AutomatonQuery, BlendedRewritingWeight>,
+    #[cfg(not(test))] StandardRewriteRegexp: RewritingWeight<search::regexp_query::RegexpQuery, StandardRewritingWeight>,
+    #[cfg(not(test))] BlendedRewriteRegexp: RewritingWeight<search::regexp_query::RegexpQuery, BlendedRewritingWeight>,
+    #[cfg(not(test))] StandardRewriteWildcard: RewritingWeight<search::wildcard_query::WildcardQuery, StandardRewritingWeight>,
+    #[cfg(not(test))] BlendedRewriteWildcard: RewritingWeight<search::wildcard_query::WildcardQuery, BlendedRewritingWeight>,
+    #[cfg(not(test))] StandardRewriteTermRange: RewritingWeight<search::term_range_query::TermRangeQuery, StandardRewritingWeight>,
+    #[cfg(not(test))] BlendedRewriteTermRange: RewritingWeight<search::term_range_query::TermRangeQuery, BlendedRewritingWeight>,
+    #[cfg(not(test))] StandardRewriteTermSet: RewritingWeight<search::term_in_set_query::TermInSetQuery, StandardRewritingWeight>,
+    #[cfg(not(test))] BlendedRewriteTermSet: RewritingWeight<search::term_in_set_query::TermInSetQuery, BlendedRewritingWeight>,
     DoubleRangeSlowRange: document::binary_range_field_range_query::BinaryRangeFieldRangeWeight<document::double_range_slow_range_query::DoubleRangeSlowRangeQuery>,
     FloatRangeSlowRange: document::binary_range_field_range_query::BinaryRangeFieldRangeWeight<document::float_range_slow_range_query::FloatRangeSlowRangeQuery>,
     IntRangeSlowRange: document::binary_range_field_range_query::BinaryRangeFieldRangeWeight<document::int_range_slow_range_query::IntRangeSlowRangeQuery>,
@@ -185,12 +189,12 @@ define_nodes! {
     #[cfg(test)] MaxScoreWrapperQueryWeight: crate::test_framework::core::search::query::MaxScoreWrapperQueryWeight<IRC, SIM>,
     #[cfg(test)] BlockScoreWeight: crate::test_framework::core::search::block_score_query_wrapper::BlockScoreWeight<IRC, SIM>,
     #[cfg(test)] RandomApproximationWeight: crate::test_framework::core::search::random_approximation_query::RandomApproximationWeight<IRC, SIM>,
-    #[cfg(test)] StandardRewriteBoostCheckingQuery: RewritingWeight<crate::test_framework::core::search::multi_term::BoostCheckingQuery, StandardRewritingWeight>,
-    #[cfg(test)] BlendedRewriteBoostCheckingQuery: RewritingWeight<crate::test_framework::core::search::multi_term::BoostCheckingQuery, BlendedRewritingWeight>,
-    #[cfg(test)] StandardRewriteDumbPrefixQuery: RewritingWeight<crate::test_framework::core::search::multi_term::DumbPrefixQuery, StandardRewritingWeight>,
-    #[cfg(test)] BlendedRewriteDumbPrefixQuery: RewritingWeight<crate::test_framework::core::search::multi_term::DumbPrefixQuery, BlendedRewritingWeight>,
-    #[cfg(test)] StandardRewriteDumbRegexpQuery: RewritingWeight<crate::test_framework::core::search::multi_term::DumbRegexpQuery, StandardRewritingWeight>,
-    #[cfg(test)] BlendedRewriteDumbRegexpQuery: RewritingWeight<crate::test_framework::core::search::multi_term::DumbRegexpQuery, BlendedRewritingWeight>,
+
+
+
+
+
+
   }
   unified {
     FunctionMatch: crate::queries::function::function_match_query::FunctionMatchWeight<IRC, SIM>,
@@ -234,6 +238,17 @@ where
     ))
   }
 }
+// Convert only present scorers and preserve errors from the concrete weight.
+macro_rules! convert_optional_scorer {
+  ($result:expr, $convert:path) => {
+    match $result {
+      Ok(Some(scorer)) => Ok(Some($convert(scorer))),
+      Ok(None) => Ok(None),
+      Err(error) => Err(error),
+    }
+  };
+}
+
 impl<IRC: IndexReaderContext + 'static, SIM> Weight<IRC, SIM> for BuiltinQueryWeight<IRC, SIM>
 where
   SIM: Similarity,
@@ -279,8 +294,10 @@ where
     dispatch_weight!(
       &self.inner,
       |inner| Weight::<IRC, SIM>::scorer(inner, context, searcher),
-      |inner| Weight::<IRC, SIM>::scorer(inner, context, searcher)
-        .map(|scorer| scorer.map(QueryWeightSsScorer::<IRC, SIM>::new))
+      |inner| convert_optional_scorer!(
+        Weight::<IRC, SIM>::scorer(inner, context, searcher),
+        QueryWeightSsScorer::<IRC, SIM>::new
+      )
     )
   }
   fn scorer_supplier(
@@ -294,8 +311,10 @@ where
     dispatch_weight!(
       &self.inner,
       |inner| Weight::<IRC, SIM>::scorer_supplier(inner, context, searcher),
-      |inner| Weight::<IRC, SIM>::scorer_supplier(inner, context, searcher)
-        .map(|supplier| supplier.map(Into::into))
+      |inner| convert_optional_scorer!(
+        Weight::<IRC, SIM>::scorer_supplier(inner, context, searcher),
+        Into::into
+      )
     )
   }
   fn bulk_scorer(
@@ -309,8 +328,10 @@ where
     dispatch_weight!(
       &self.inner,
       |inner| Weight::<IRC, SIM>::bulk_scorer(inner, context, searcher),
-      |inner| Weight::<IRC, SIM>::bulk_scorer(inner, context, searcher)
-        .map(|scorer| scorer.map(QueryWeightSsBulkScorer::<IRC, SIM>::new))
+      |inner| convert_optional_scorer!(
+        Weight::<IRC, SIM>::bulk_scorer(inner, context, searcher),
+        QueryWeightSsBulkScorer::<IRC, SIM>::new
+      )
     )
   }
   fn count(

@@ -38,7 +38,7 @@ use crate::core::store::DataInput;
 use crate::core::store::IndexInput;
 use crate::core::store::IndexOutput;
 use crate::core::store::check_sum_index_input::ChecksumIndexInput;
-use crate::core::store::directory::Directory;
+use crate::core::store::directory::{DirEnum, Directory};
 use crate::core::store::random_access_input::RandomAccessInput;
 use crate::core::store::{DataOutput, ReadAdvice, write_group_vints_i64};
 use crate::core::util::clone::TryClone as OtherClone;
@@ -1179,7 +1179,7 @@ pub trait BaseDirectoryTestCase {
     let path = temp_dir.path().to_path_buf();
     temp_dir.close()?;
     let dir = Arc::new(self.get_directory(path, random)?);
-    match (directory_reader::open(dir.clone())).map_err(LuceneError::into_kind) {
+    match directory_reader::open(DirEnum::for_test(dir.clone())).map_err(LuceneError::into_kind) {
       Ok(_) => panic!("expected IndexNotFound or NoSuchFile"),
       Err(LuceneErrorKind::IndexNotFound(_)) | Err(LuceneErrorKind::NoSuchFile(_)) => {},
       Err(LuceneErrorKind::IoWithPath { source, .. }) | Err(LuceneErrorKind::Io { source, .. })

@@ -28,9 +28,10 @@ use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::multi_term_query::MultiTermQuery;
 use crate::core::search::query::Query;
 use crate::core::search::similarities_impl::similarities::Similarity;
-use crate::core::search::term_collecting_rewrite::{TermCollectingRewrite, TermCollector};
+use crate::core::search::term_collecting_rewrite::{
+  RewriteCursor, RewriteTermStateContext, TermCollectingRewrite, TermCollector,
+};
 use crate::core::util::CoreHelper;
-use crate::core::util::attribute_source::AttributeSource;
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use std::collections::HashMap;
@@ -62,16 +63,17 @@ pub trait TopTermsRewrite: TermCollectingRewrite {
       query,
       &mut collector,
     )?;
-    let mut keys = collector.st_queue.take_heap_array();
-    keys.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let keys = collector.take_sorted_terms();
 
     let mut visited_terms = collector.st_queue.compare.visited_terms;
 
     for (bytes, _) in keys {
-      let st = visited_terms
-        .remove(&bytes)
-        .ok_or_else(|| LuceneError::illegal_state("term not found in visited_terms"))?;
-      let bytes = Arc::try_unwrap(bytes).unwrap_or_else(|shared| shared.as_ref().clone());
+      let Some(st) = visited_terms.remove(&bytes) else {
+        return Err(LuceneError::illegal_state(
+          "term not found in visited_terms",
+        ));
+      };
+      let bytes = Arc::unwrap_or_clone(bytes);
       let term = Term::new(query.get_field(), bytes);
 
       self.add_clause_with_states(
@@ -146,6 +148,12 @@ impl TermCollectorImpl {
   }
 }
 impl TermCollectorImpl {
+  fn take_sorted_terms(&mut self) -> Vec<ScoreTermQueueEntry> {
+    let mut keys = self.st_queue.take_heap_array();
+    keys.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    keys
+  }
+
   #[cfg(debug_assertions)]
   fn compare_to_last_term(&mut self, t: Option<&BytesRef<Vec<u8>>>) -> Result<bool> {
     match (&mut self.last_term, t) {
@@ -167,29 +175,19 @@ impl TermCollectorImpl {
   }
 }
 
-impl TermCollector for TermCollectorImpl {
-  fn set_reader_context<LR>(&mut self, context: &LeafReaderContext<LR>) -> Result<()>
-  where
-    LR: LeafReader,
-  {
-    self.ord = context.ord;
-    Ok(())
-  }
-
-  fn collect<TE, IRC>(
+impl TermCollectorImpl {
+  #[cfg_attr(not(test), inline)]
+  fn collect_from_cursor<C, IRC>(
     &mut self,
     bytes: &BytesRef<Vec<u8>>,
-    terms_enum: &mut TE,
+    terms_enum: &mut C,
     top_reader_context: &IRC,
   ) -> Result<bool>
   where
-    TE: TermsEnum,
-    IRC: IndexReaderContext,
+    C: RewriteCursor + ?Sized,
+    IRC: RewriteTermStateContext + ?Sized,
   {
-    let boost = match (|| -> Result<f32> {
-      let attr = terms_enum.attributes()?;
-      attr.get_boost()
-    })() {
+    let boost = match terms_enum.current_boost() {
       Ok(boost) => boost,
       Err(error) if matches!(error.kind(), LuceneErrorKind::UnsupportedOperation(_)) => {
         DEFAULT_BOOST
@@ -222,29 +220,29 @@ impl TermCollector for TermCollectorImpl {
       }
     }
 
-    let state = terms_enum.term_state()?;
+    let state = terms_enum.current_term_state()?;
     if let Some(t) = self.st_queue.compare.visited_terms.get_mut(bytes) {
       debug_assert!(t.boost == boost);
       t.term_state.register_with_stats(
         state,
         self.ord,
-        terms_enum.doc_freq()?,
-        terms_enum.total_term_freq()?,
+        terms_enum.current_doc_freq()?,
+        terms_enum.current_total_term_freq()?,
       );
     } else {
       let mut st = if let Some(mut st) = self.reusable_term.take() {
-        st.term_state.rebind_cleared(top_reader_context)?;
+        top_reader_context.rebind_term_states(&mut st.term_state)?;
         st
       } else {
-        ScoreTerm::new(TermStates::new(top_reader_context)?)
+        ScoreTerm::new(top_reader_context.new_term_states()?)
       };
       st.boost = boost;
       debug_assert!(st.term_state.doc_freq()? == 0);
       st.term_state.register_with_stats(
         state,
         self.ord,
-        terms_enum.doc_freq()?,
-        terms_enum.total_term_freq()?,
+        terms_enum.current_doc_freq()?,
+        terms_enum.current_total_term_freq()?,
       );
       let owned = Arc::new(bytes.clone());
       self
@@ -283,13 +281,7 @@ impl TermCollector for TermCollectorImpl {
             .map(|term| term.boost.to_bits()),
           Some(threshold_boost.to_bits())
         );
-        let result: Result<()> = (|| {
-          let mut attr = terms_enum.attributes_mut()?;
-          attr.set_max_non_competitive_boost(*threshold_boost)?;
-          attr.set_competitive_term(Some(key.as_ref().clone()))?;
-          Ok(())
-        })();
-        match result {
+        match terms_enum.set_competitive_threshold(*threshold_boost, key.as_ref()) {
           Ok(_) => {},
           Err(error) if matches!(error.kind(), LuceneErrorKind::UnsupportedOperation(_)) => {},
           Err(e) => return Err(e),
@@ -298,6 +290,33 @@ impl TermCollector for TermCollectorImpl {
     }
 
     Ok(true)
+  }
+}
+
+impl TermCollector for TermCollectorImpl {
+  fn set_reader_context<LR>(&mut self, context: &LeafReaderContext<LR>) -> Result<()>
+  where
+    LR: LeafReader,
+  {
+    self.ord = context.ord;
+    Ok(())
+  }
+
+  fn collect<TE, IRC>(
+    &mut self,
+    bytes: &BytesRef<Vec<u8>>,
+    terms_enum: &mut TE,
+    top_reader_context: &IRC,
+  ) -> Result<bool>
+  where
+    TE: TermsEnum,
+    IRC: IndexReaderContext,
+  {
+    #[cfg(test)]
+    let terms_enum: &mut dyn RewriteCursor = terms_enum;
+    #[cfg(test)]
+    let top_reader_context: &dyn RewriteTermStateContext = top_reader_context;
+    self.collect_from_cursor(bytes, terms_enum, top_reader_context)
   }
 
   fn set_next_enum<TE>(&mut self, _terms_enum: &mut TE) -> Result<()>

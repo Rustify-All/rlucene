@@ -61,7 +61,7 @@ fn test_query() -> Result<()> {
   add_doc(&mut random, "three four", &iw, &mut field_types)?;
 
   let ir = directory_reader::open_from_writer(&iw)?;
-  let mut searcher = new_searcher_with_reader(ir)?;
+  let mut searcher = new_searcher_with_reader(Arc::new(ir))?;
 
   let mut hits = searcher.search(MatchAllDocsQuery::new(), 1000)?.score_docs;
   assert_eq!(3, hits.len());
@@ -110,7 +110,7 @@ fn test_query() -> Result<()> {
   iw.delete_documents_with_terms(vec![Term::from_text("key", "one")])?;
 
   let reader = directory_reader::open_from_writer(&iw)?;
-  searcher = new_searcher_with_reader(reader)?;
+  searcher = new_searcher_with_reader(Arc::new(reader))?;
 
   hits = searcher.search(MatchAllDocsQuery::new(), 1000)?.score_docs;
   assert_eq!(2, hits.len());

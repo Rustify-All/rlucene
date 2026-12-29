@@ -480,6 +480,19 @@ pub trait BaseNormsFormatTestCase:
       norms.push(longs(random));
     }
 
+    self.check_generated_norms(random, num_docs, &docs_with_field, norms)
+  }
+
+  fn check_generated_norms<R>(
+    &self,
+    random: &mut R,
+    num_docs: usize,
+    docs_with_field: &FixedBitSet,
+    norms: Vec<i64>,
+  ) -> Result<()>
+  where
+    R: Rng + ?Sized,
+  {
     let dir = new_directory(random)?;
     let dir = Arc::new(self.apply_created_version_major(random, dir)?);
     let analyzer = MockAnalyzer::new(random);

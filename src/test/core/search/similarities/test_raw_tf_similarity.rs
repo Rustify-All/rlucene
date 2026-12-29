@@ -33,19 +33,19 @@ use crate::core::search::similarities_impl::raw_tf_similarity::RawTFSimilarity;
 use crate::core::search::term_query::TermQuery;
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::search::base_similarity_test_case::BaseSimilarityTestCase;
-use crate::test_framework::core::util::DefaultIndexSearchCR;
+use crate::test_framework::core::util::DefaultIndexSearchCRShared;
 use rand::Rng;
 
 #[allow(dead_code)]
 struct TestRawTFSimilarity;
 
-static LIGHT_SEARCHER: LazyLock<Arc<DefaultIndexSearchCR<SearchSimilarity>>> =
+static LIGHT_SEARCHER: LazyLock<Arc<DefaultIndexSearchCRShared<SearchSimilarity>>> =
   LazyLock::new(|| {
     let mut random = random();
     Arc::new(build_set_up(&mut random).expect("failed to initialize TestRawTFSimilarity"))
   });
 
-fn set_up<R>(random: &mut R) -> Result<Arc<DefaultIndexSearchCR<SearchSimilarity>>>
+fn set_up<R>(random: &mut R) -> Result<Arc<DefaultIndexSearchCRShared<SearchSimilarity>>>
 where
   R: Rng + ?Sized,
 {
@@ -56,7 +56,7 @@ where
   Ok(Arc::new(build_set_up(random)?))
 }
 
-fn build_set_up<R>(random: &mut R) -> Result<DefaultIndexSearchCR<SearchSimilarity>>
+fn build_set_up<R>(random: &mut R) -> Result<DefaultIndexSearchCRShared<SearchSimilarity>>
 where
   R: Rng + ?Sized,
 {
@@ -100,7 +100,7 @@ where
   let index_reader = directory_reader::open(directory)?;
   let index_searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
-      index_reader,
+      Arc::new(index_reader),
       search_similarity(RawTFSimilarity::default()),
     )?;
 
@@ -131,7 +131,7 @@ fn test_three() -> Result<()> {
 }
 
 fn impl_test(
-  index_searcher: &DefaultIndexSearchCR<SearchSimilarity>,
+  index_searcher: &DefaultIndexSearchCRShared<SearchSimilarity>,
   text: &str,
   expected_score: f32,
 ) -> Result<()> {

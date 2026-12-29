@@ -25,6 +25,7 @@ use crate::core::search::multi_term_query_constant_score_wrapper::StandardRewrit
 use crate::core::search::query::{QueryWeightSsBulkScorer, QueryWeightSsScorer};
 use crate::core::search::scorer_supplier::ScorerSupplier;
 use crate::core::search::similarities_impl::similarities::Similarity;
+#[cfg(not(test))]
 use crate::core::util::array_util::{
   ByteByteArrayComparator, U32byteArrayComparator, U64byteArrayComparator,
 };
@@ -91,9 +92,9 @@ define_nodes! {
     IndexOrDocValues: search::index_or_doc_values_query::IndexOrDocValuesQuerySs<IRC, SIM>,
     IndexSort: search::index_sort_sorted_numeric_doc_values_range_query::ScorerSupplierImpl<search::index_sort_sorted_numeric_doc_values_range_query::Disi<IRCLeafReader<IRC>>>,
     PointRange: search::point_range_query::ScorerSupplierImpl1<PointValues<IRC>>,
-    PointRangeU64: search::point_range_query::ScorerSupplierImpl1<PointValues<IRC>, U64byteArrayComparator>,
-    PointRangeU32: search::point_range_query::ScorerSupplierImpl1<PointValues<IRC>, U32byteArrayComparator>,
-    PointRangeBytes: search::point_range_query::ScorerSupplierImpl1<PointValues<IRC>, ByteByteArrayComparator>,
+    #[cfg(not(test))] PointRangeU64: search::point_range_query::ScorerSupplierImpl1<PointValues<IRC>, U64byteArrayComparator>,
+    #[cfg(not(test))] PointRangeU32: search::point_range_query::ScorerSupplierImpl1<PointValues<IRC>, U32byteArrayComparator>,
+    #[cfg(not(test))] PointRangeBytes: search::point_range_query::ScorerSupplierImpl1<PointValues<IRC>, ByteByteArrayComparator>,
     MergePoint: search::point_in_set_query::MergePointScorerSupplier<PointValues<IRC>>,
     SinglePoint: search::point_in_set_query::SinglePointScorerSupplier<PointValues<IRC>>,
     Synonym: search::synonym_query::SynonymScorerSupplier<IRCLeafReader<IRC>, SIM>,
@@ -119,9 +120,9 @@ define_nodes! {
     CacheMiss: search::lru_query_cache::ScorerSupplierImpl1<<IRCLeafReader<IRC> as LeafReader>::CacheHelper, IRC, SIM>,
     CacheHit: search::lru_query_cache::ScorerSupplierImpl2,
     RangeField: document::range_field_query::RangeFieldScorerSupplier<PointValues<IRC>>,
-    RangeFieldU64: document::range_field_query::RangeFieldScorerSupplier<PointValues<IRC>, U64byteArrayComparator>,
-    RangeFieldU32: document::range_field_query::RangeFieldScorerSupplier<PointValues<IRC>, U32byteArrayComparator>,
-    RangeFieldBytes: document::range_field_query::RangeFieldScorerSupplier<PointValues<IRC>, ByteByteArrayComparator>,
+    #[cfg(not(test))] RangeFieldU64: document::range_field_query::RangeFieldScorerSupplier<PointValues<IRC>, U64byteArrayComparator>,
+    #[cfg(not(test))] RangeFieldU32: document::range_field_query::RangeFieldScorerSupplier<PointValues<IRC>, U32byteArrayComparator>,
+    #[cfg(not(test))] RangeFieldBytes: document::range_field_query::RangeFieldScorerSupplier<PointValues<IRC>, ByteByteArrayComparator>,
     SortedSetRange: document::sorted_set_doc_values_range_query::ScorerSupplierImpl3<crate::core::index::doc_values::SortedSet<IRCLeafReader<IRC>>>,
     LatLonDistance: document::lat_lon_point_distance_query::ScorerSupplierImpl<PointValues<IRC>>,
     LatLonFeature: document::lat_lon_point_distance_feature_query::ScorerSupplierImpl<document::lat_lon_point_distance_feature_query::SelectValue<IRC>>,

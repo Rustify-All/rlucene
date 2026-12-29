@@ -1253,7 +1253,7 @@ pub trait BaseIndexFileFormatTestCase: Sized {
     writer.close()?;
 
     let read_bytes_directory = Arc::new(ReadBytesDirectoryWrapper::new(directory.clone()));
-    let reader = directory_reader::open(read_bytes_directory.clone())?;
+    let reader = directory_reader::open(DirEnum::for_test(read_bytes_directory.clone()))?;
     let leaf_reader = get_only_leaf_reader(&reader)?;
     leaf_reader.check_integrity()?;
 

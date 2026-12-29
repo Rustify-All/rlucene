@@ -34,7 +34,9 @@ use crate::core::search::disi_wrapper::DisiWrapper;
 use crate::core::search::disjunction_disi_approximation::DisjunctionDISIApproximation;
 use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, DocIdSetIteratorEnum2};
 use crate::core::search::index_searcher::IndexSearcher;
-use crate::core::search::multi_term_query::{MultiTermQuerySet, dispatch_multi_term_query};
+use crate::core::search::multi_term_query::MultiTermQuerySet;
+#[cfg(not(test))]
+use crate::core::search::multi_term_query::dispatch_multi_term_query;
 use crate::core::search::query::{QueryBase, QueryWeight};
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_mode::ScoreMode;
@@ -122,9 +124,14 @@ impl QueryBase for MultiTermQueryConstantScoreBlendedWrapper {
     IRC: IndexReaderContext + 'static,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    Ok(dispatch_multi_term_query!(self.base.query, |query| {
+    #[cfg(not(test))]
+    let weight = dispatch_multi_term_query!(self.base.query, |query| {
       RewritingWeight::new(query, boost, *score_mode, BlendedRewritingWeight).into()
-    }))
+    });
+    #[cfg(test)]
+    let weight =
+      RewritingWeight::new(self.base.query, boost, *score_mode, BlendedRewritingWeight).into();
+    Ok(weight)
   }
 }
 

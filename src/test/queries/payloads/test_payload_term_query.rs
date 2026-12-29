@@ -53,6 +53,7 @@ use crate::test_framework::core::analysis::mock_tokenizer::{MockTokenizer, SIMPL
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::search::check_hits::CheckHits;
 use crate::test_framework::core::search::query_utils::QueryUtils;
+use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
 use crate::test_framework::core::util::english::English;
 use crate::test_framework::core::util::lucene_test_case::{
   get_only_leaf_reader, new_directory_shared, new_index_writer_config_with_analyzer,
@@ -63,7 +64,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 struct TestPayloadTermQuery {
-  searcher: DefaultIndexSearchLR<TFIDFSimilarity>,
+  searcher: DefaultIndexSearchLR<SearchSimilarity>,
   reader: DefaultCRReader,
   directory: Arc<DirEnum>,
 }
@@ -226,7 +227,7 @@ impl TestPayloadTermQuery {
     let searcher = new_searcher_with_similarity(
       &mut random,
       get_only_leaf_reader(&reader)?,
-      Arc::new(similarity),
+      search_similarity(similarity),
     )?;
     Ok(Self {
       searcher,

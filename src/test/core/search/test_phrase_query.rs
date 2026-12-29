@@ -66,7 +66,7 @@ use rand::prelude::SliceRandom;
 use rand::{Rng, RngExt};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 #[allow(dead_code)]
 struct TestPhraseQuery;
@@ -506,7 +506,7 @@ fn test_slop_scoring() -> Result<()> {
 
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
-      reader,
+      Arc::new(reader),
       search_similarity(classic_similarity::new()),
     )?;
 

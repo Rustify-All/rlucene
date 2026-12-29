@@ -145,7 +145,7 @@ impl TestFileSwitchDirectory {
       second_dir.path().to_path_buf(),
       HashSet::new(),
     )?);
-    match directory_reader::open(dir.clone()) {
+    match directory_reader::open(DirEnum::for_test(dir.clone())) {
       Ok(_) => panic!("expected IndexNotFound"),
       Err(error) if matches!(error.kind(), LuceneErrorKind::IndexNotFound(_)) => {},
       Err(err) => return Err(err),

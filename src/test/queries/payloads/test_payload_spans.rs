@@ -45,6 +45,7 @@ use crate::queries::span::span_weight::Postings;
 use crate::queries::span::spans::{NO_MORE_POSITIONS, Spans};
 use crate::test_framework::core::analysis::mock_tokenizer::{MockTokenizer, SIMPLE};
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
+use crate::test_framework::core::search::similarity::SearchSimilarity;
 use crate::test_framework::core::util::lucene_test_case::{
   get_only_leaf_reader, new_directory_shared, new_index_writer_config_with_analyzer,
   new_searcher_with_wrap, new_text_field, random,
@@ -54,7 +55,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 struct TestPayloadSpans {
-  searcher: DefaultIndexSearchLR<TFIDFSimilarity>,
+  searcher: DefaultIndexSearchLR<SearchSimilarity>,
   similarity: Arc<TFIDFSimilarity>,
   helper: PayloadHelper,
 }

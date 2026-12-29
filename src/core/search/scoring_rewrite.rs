@@ -30,12 +30,13 @@ use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::multi_term_query::{MultiTermQuery, MultiTermQuerySet, RewriteMethod};
 use crate::core::search::query::Query;
 use crate::core::search::similarities_impl::similarities::Similarity;
-use crate::core::search::term_collecting_rewrite::{TermCollectingRewrite, TermCollector};
+use crate::core::search::term_collecting_rewrite::{
+  RewriteCursor, RewriteTermStateContext, TermCollectingRewrite, TermCollector,
+};
 use crate::core::search::term_query::TermQuery;
 use crate::core::search::{boolean_query, index_searcher};
 use crate::core::util::allocator_byte::DirectAllocatorByte;
 use crate::core::util::array_util::ArrayUtil;
-use crate::core::util::attribute_source::AttributeSource;
 use crate::core::util::bytes_ref_hash::{BytesRefHash, BytesStartArray, DirectBytesStartArray};
 use crate::core::util::error::lucene_error::{LuceneErrorKind, Result};
 use crate::core::util::{ByteBlockPool, SharedCounter};
@@ -58,7 +59,12 @@ pub trait ScoringRewrite: TermCollectingRewrite {
     let reader = index_searcher.get_index_reader();
     let mut builder = self.get_top_level_builder()?;
 
-    let mut col = ParallelArraysTermCollector::new(|size| self.check_max_clause_count(size))?;
+    let check_max_clause_count = |size| self.check_max_clause_count(size);
+    #[cfg(test)]
+    let mut check_max_clause_count = check_max_clause_count;
+    #[cfg(test)]
+    let check_max_clause_count: &mut dyn FnMut(usize) -> Result<()> = &mut check_max_clause_count;
+    let mut col = ParallelArraysTermCollector::new(check_max_clause_count)?;
 
     self.collect_terms(index_searcher.get_top_reader_context(), query, &mut col)?;
 
@@ -202,6 +208,72 @@ impl<F> ParallelArraysTermCollector<F> {
     })
   }
 }
+impl<F> ParallelArraysTermCollector<F>
+where
+  F: FnMut(usize) -> Result<()>,
+{
+  #[cfg_attr(not(test), inline)]
+  fn collect_from_cursor<C, IRC>(
+    &mut self,
+    bytes: &BytesRef<Vec<u8>>,
+    terms_enum: &mut C,
+    top_reader_context: &IRC,
+  ) -> Result<bool>
+  where
+    C: RewriteCursor + ?Sized,
+    IRC: RewriteTermStateContext + ?Sized,
+  {
+    let e = self.terms.add(bytes, &mut self.block_pool)?;
+    let state = terms_enum.current_term_state()?;
+
+    if e < 0 {
+      let pos = (-e - 1) as usize;
+
+      let array = &mut self.terms.bytes_start_array;
+
+      array.term_state[pos].register_with_stats(
+        state,
+        self.ord,
+        terms_enum.current_doc_freq()?,
+        terms_enum.current_total_term_freq()?,
+      );
+      debug_assert_eq!(
+        array.boost[pos],
+        match terms_enum.current_boost() {
+          Ok(boost) => boost,
+          Err(error) if matches!(error.kind(), LuceneErrorKind::UnsupportedOperation(_)) =>
+            DEFAULT_BOOST,
+          Err(e) => return Err(e),
+        },
+        "boost should be equal in all segment TermsEnums"
+      );
+    } else {
+      let pos = e as usize;
+      let array = &mut self.terms.bytes_start_array;
+      let boost = match terms_enum.current_boost() {
+        Ok(boost) => boost,
+        Err(error) if matches!(error.kind(), LuceneErrorKind::UnsupportedOperation(_)) => {
+          DEFAULT_BOOST
+        },
+        Err(e) => return Err(e),
+      };
+      debug_assert_eq!(pos, array.boost.len());
+      array.boost.push(boost);
+      array
+        .term_state
+        .push(top_reader_context.term_states_with_stats(
+          state,
+          self.ord,
+          terms_enum.current_doc_freq()?,
+          terms_enum.current_total_term_freq()?,
+        )?);
+      (self.check_max_clause_count)(self.terms.size())?;
+    }
+
+    Ok(true)
+  }
+}
+
 impl<F> TermCollector for ParallelArraysTermCollector<F>
 where
   F: FnMut(usize) -> Result<()>,
@@ -224,59 +296,11 @@ where
     TE: TermsEnum,
     IRC: IndexReaderContext,
   {
-    let e = self.terms.add(bytes, &mut self.block_pool)?;
-    let state = terms_enum.term_state()?;
-
-    if e < 0 {
-      let pos = (-e - 1) as usize;
-
-      let array = &mut self.terms.bytes_start_array;
-
-      array.term_state[pos].register_with_stats(
-        state,
-        self.ord,
-        terms_enum.doc_freq()?,
-        terms_enum.total_term_freq()?,
-      );
-      debug_assert_eq!(
-        array.boost[pos],
-        match (|| -> Result<f32> {
-          let attr = terms_enum.attributes()?;
-          attr.get_boost()
-        })() {
-          Ok(boost) => boost,
-          Err(error) if matches!(error.kind(), LuceneErrorKind::UnsupportedOperation(_)) =>
-            DEFAULT_BOOST,
-          Err(e) => return Err(e),
-        },
-        "boost should be equal in all segment TermsEnums"
-      );
-    } else {
-      let pos = e as usize;
-      let array = &mut self.terms.bytes_start_array;
-      let boost = match (|| -> Result<f32> {
-        let attr = terms_enum.attributes()?;
-        attr.get_boost()
-      })() {
-        Ok(boost) => boost,
-        Err(error) if matches!(error.kind(), LuceneErrorKind::UnsupportedOperation(_)) => {
-          DEFAULT_BOOST
-        },
-        Err(e) => return Err(e),
-      };
-      debug_assert_eq!(pos, array.boost.len());
-      array.boost.push(boost);
-      array.term_state.push(TermStates::with_state_and_stats(
-        top_reader_context,
-        state,
-        self.ord,
-        terms_enum.doc_freq()?,
-        terms_enum.total_term_freq()?,
-      )?);
-      (self.check_max_clause_count)(self.terms.size())?;
-    }
-
-    Ok(true)
+    #[cfg(test)]
+    let terms_enum: &mut dyn RewriteCursor = terms_enum;
+    #[cfg(test)]
+    let top_reader_context: &dyn RewriteTermStateContext = top_reader_context;
+    self.collect_from_cursor(bytes, terms_enum, top_reader_context)
   }
 
   fn set_next_enum<TE>(&mut self, _terms_enum: &mut TE) -> Result<()>

@@ -269,14 +269,16 @@ where
     reverse_mul: i8,
     mut providers: Vec<CP>,
   ) -> Result<Option<Vec<MergeStateDocMap<CR>>>> {
-    MultiSorter::sort_with_providers::<CR, _, true>(
-      readers,
-      &[reverse_mul],
-      |reader, doc, values| {
-        values[0] = providers[reader].get_as_comparable_long(doc)?;
-        Ok(())
-      },
-    )
+    let get_values = |reader: usize, doc, values: &mut [i64]| {
+      values[0] = providers[reader].get_as_comparable_long(doc)?;
+      Ok(())
+    };
+    #[cfg(test)]
+    let mut get_values = get_values;
+    #[cfg(test)]
+    let get_values: &mut dyn FnMut(usize, i32, &mut [i64]) -> Result<()> = &mut get_values;
+
+    MultiSorter::sort_with_providers::<CR, _, true>(readers, &[reverse_mul], get_values)
   }
 }
 

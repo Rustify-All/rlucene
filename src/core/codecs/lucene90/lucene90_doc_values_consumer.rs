@@ -62,6 +62,41 @@ use crate::core::util::{IOUtils, StringHelper, TryIntoInt};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+trait NumericWriteCursor: DocIdSetIterator {
+  fn numeric_value_count(&mut self) -> Result<i32>;
+  fn next_numeric_value(&mut self) -> Result<i64>;
+}
+
+impl<T: SortedNumericDocValues> NumericWriteCursor for T {
+  fn numeric_value_count(&mut self) -> Result<i32> {
+    self.doc_value_count()
+  }
+
+  fn next_numeric_value(&mut self) -> Result<i64> {
+    self.next_value()
+  }
+}
+
+#[cfg(test)]
+impl NumericWriteCursor for Box<dyn NumericWriteCursor + '_> {
+  fn numeric_value_count(&mut self) -> Result<i32> {
+    (**self).numeric_value_count()
+  }
+
+  fn next_numeric_value(&mut self) -> Result<i64> {
+    (**self).next_numeric_value()
+  }
+}
+
+// Keep each open lazy and retain ownership for the duration of its write pass.
+#[cfg(test)]
+fn open_numeric_write_cursor<'a, T: DocValuesProducer>(
+  producer: &'a T,
+  field: &Arc<FieldInfo>,
+) -> Result<Box<dyn NumericWriteCursor + 'a>> {
+  Ok(Box::new(producer.get_sorted_numeric(field)?))
+}
+
 /// writer for [`Lucene90DocValuesFormat`].
 pub struct Lucene90DocValuesConsumer<O>
 where
@@ -171,9 +206,21 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
   where
     T: DocValuesProducer,
   {
+    #[cfg(not(test))]
+    let open_values = &|| values_producer.get_sorted_numeric(field);
+    #[cfg(test)]
+    let open_values: &dyn Fn() -> _ = &|| open_numeric_write_cursor(values_producer, field);
+    self.write_skip_index_from(field, open_values)
+  }
+
+  fn write_skip_index_from<C, F>(&mut self, field: &Arc<FieldInfo>, open_values: &F) -> Result<()>
+  where
+    C: NumericWriteCursor,
+    F: Fn() -> Result<C> + ?Sized,
+  {
     debug_assert!(*field.doc_values_skip_index_type() != DocValuesSkipIndexType::None);
     let start = self.data.get_file_pointer()?;
-    let mut values = values_producer.get_sorted_numeric(field)?;
+    let mut values = open_values()?;
     let mut global_max_value = i64::MIN;
     let mut global_min_value = i64::MAX;
     let mut global_doc_count = 0;
@@ -189,12 +236,12 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
     let mut accumulator: Option<SkipAccumulator> = None;
     let mut doc = values.next_doc()?;
     while doc != NO_MORE_DOCS {
-      let first_value = values.next_value()?;
+      let first_value = values.next_numeric_value()?;
       let completed_accumulator = match accumulator.as_ref() {
         Some(acc)
           if acc.is_done(
             self.skip_index_interval_size,
-            values.doc_value_count()?,
+            values.numeric_value_count()?,
             first_value,
             doc,
           ) =>
@@ -218,8 +265,8 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
       let acc = accumulator.get_or_insert_with(|| SkipAccumulator::new(doc));
       acc.next_doc(doc);
       acc.accumulate_value(first_value);
-      for _ in 1..values.doc_value_count()? {
-        let v = values.next_value()?;
+      for _ in 1..values.numeric_value_count()? {
+        let v = values.next_numeric_value()?;
         acc.accumulate_value(v);
       }
 
@@ -324,14 +371,26 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
   where
     T: DocValuesProducer,
   {
-    let mut values = values_producer.get_sorted_numeric(field)?;
+    #[cfg(not(test))]
+    let open_values = &|| values_producer.get_sorted_numeric(field);
+    #[cfg(test)]
+    let open_values: &dyn Fn() -> _ = &|| open_numeric_write_cursor(values_producer, field);
+    self.write_values_from(open_values, ords)
+  }
+
+  fn write_values_from<C, F>(&mut self, open_values: &F, ords: bool) -> Result<(i32, i64)>
+  where
+    C: NumericWriteCursor,
+    F: Fn() -> Result<C> + ?Sized,
+  {
+    let mut values = open_values()?;
     let first_value = if values.next_doc()? != NO_MORE_DOCS {
-      values.next_value()?
+      values.next_numeric_value()?
     } else {
       0
     };
 
-    values = values_producer.get_sorted_numeric(field)?;
+    values = open_values()?;
     let mut num_docs_with_value = 0;
     let mut min_max = MinMaxTracker::new();
     let mut block_min_max = MinMaxTracker::new();
@@ -345,8 +404,8 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
 
     let mut doc = values.next_doc()?;
     while doc != NO_MORE_DOCS {
-      for _ in 0..values.doc_value_count()? {
-        let v = values.next_value()?;
+      for _ in 0..values.numeric_value_count()? {
+        let v = values.next_numeric_value()?;
 
         if gcd != 1 {
           if !(i64::MIN / 2..=i64::MAX / 2).contains(&v) {
@@ -429,7 +488,7 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
       let offset = self.data.get_file_pointer()?;
       self.meta.write_long(offset as i64)?; // docsWithFieldOffset
 
-      let mut values = values_producer.get_sorted_numeric(field)?;
+      let mut values = open_values()?;
       let jump_table_entry_count =
         write_bitset_with_dense_rank_power(&mut values, &mut self.data, DEFAULT_DENSE_RANK_POWER)?;
 
@@ -521,10 +580,10 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
     let mut jump_table_offset = -1;
 
     if do_blocks {
-      let mut values = values_producer.get_sorted_numeric(field)?;
+      let mut values = open_values()?;
       jump_table_offset = self.write_values_multiple_blocks(&mut values, gcd, num_values)?;
     } else if num_bits_per_value != 0 {
-      let mut values = values_producer.get_sorted_numeric(field)?;
+      let mut values = open_values()?;
       self.write_values_single_block(
         &mut values,
         num_values,
@@ -556,7 +615,7 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
     encode: Option<&HashMap<i64, u8>>,
   ) -> Result<()>
   where
-    T: SortedNumericDocValues,
+    T: NumericWriteCursor,
   {
     DirectWriter::write_with_scratch(
       &mut self.data,
@@ -578,13 +637,13 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
     mut encode_value: E,
   ) -> Result<()>
   where
-    T: SortedNumericDocValues,
+    T: NumericWriteCursor,
     E: FnMut(i64) -> i64,
   {
     let mut doc = values.next_doc()?;
     while doc != NO_MORE_DOCS {
-      for _ in 0..values.doc_value_count()? {
-        let v = values.next_value()?;
+      for _ in 0..values.numeric_value_count()? {
+        let v = values.next_numeric_value()?;
         let encoded = encode_value(v);
         writer.add(encoded)?;
       }
@@ -601,7 +660,7 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
     num_values: i64,
   ) -> Result<i64>
   where
-    T: SortedNumericDocValues,
+    T: NumericWriteCursor,
   {
     const NUMERIC_BLOCK_SIZE: usize = Lucene90DocValuesFormat::NUMERIC_BLOCK_SIZE as usize;
     let block_count = usize::try_from(num_values)
@@ -616,8 +675,8 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
 
     let mut doc = values.next_doc()?;
     while doc != NO_MORE_DOCS {
-      for _ in 0..values.doc_value_count()? {
-        buffer[upto] = values.next_value()?;
+      for _ in 0..values.numeric_value_count()? {
+        buffer[upto] = values.next_numeric_value()?;
         upto += 1;
 
         if upto == NUMERIC_BLOCK_SIZE {
@@ -972,15 +1031,32 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
   where
     T: DocValuesProducer,
   {
+    #[cfg(not(test))]
+    let open_values = &|| values_producer.get_sorted_numeric(field);
+    #[cfg(test)]
+    let open_values: &dyn Fn() -> _ = &|| open_numeric_write_cursor(values_producer, field);
+    self.do_add_sorted_numeric_field_from(field, open_values, ords)
+  }
+
+  fn do_add_sorted_numeric_field_from<C, F>(
+    &mut self,
+    field: &Arc<FieldInfo>,
+    open_values: &F,
+    ords: bool,
+  ) -> Result<()>
+  where
+    C: NumericWriteCursor,
+    F: Fn() -> Result<C> + ?Sized,
+  {
     if *field.doc_values_skip_index_type() != DocValuesSkipIndexType::None {
-      self.write_skip_index(field, values_producer)?;
+      self.write_skip_index_from(field, open_values)?;
     }
 
     if ords {
       self.meta.write_byte(1)?; // multiValued (1 = multiValued)
     }
 
-    let (num_docs_with_field, num_values) = self.write_values(field, values_producer, ords)?;
+    let (num_docs_with_field, num_values) = self.write_values_from(open_values, ords)?;
     debug_assert!(num_values >= num_docs_with_field as i64);
 
     self.meta.write_int(num_docs_with_field)?;
@@ -1002,10 +1078,10 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
       let mut addr = 0i64;
       addresses_writer.add(addr)?;
 
-      let mut values = values_producer.get_sorted_numeric(field)?;
+      let mut values = open_values()?;
       let mut doc = values.next_doc()?;
       while doc != NO_MORE_DOCS {
-        addr += values.doc_value_count()? as i64;
+        addr += values.numeric_value_count()? as i64;
         addresses_writer.add(addr)?;
         doc = values.next_doc()?;
       }

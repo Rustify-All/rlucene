@@ -33,6 +33,7 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attribu
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::analysis::mock_tokenizer::{MockTokenizer, SIMPLE};
+use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
 use crate::test_framework::core::store::mock_directory_wrapper::MockDirectoryWrapper;
 use crate::test_framework::core::util::english::English;
 use crate::test_framework::core::util::lucene_test_case::{
@@ -169,7 +170,7 @@ impl PayloadHelper {
     random: &mut R,
     similarity: Arc<SIM>,
     num_docs: i32,
-  ) -> Result<(Self, DefaultIndexSearchLR<SIM>)> {
+  ) -> Result<(Self, DefaultIndexSearchLR<SearchSimilarity>)> {
     let directory = new_directory_impl(random, DirectoryImpl::ByteBuffersDirectory)?;
     let directory = MockDirectoryWrapper::new(random, MaybeNrtDirEnum::Raw(directory));
     let directory = Arc::new(DirEnum::B(directory));
@@ -202,8 +203,11 @@ impl PayloadHelper {
     let reader = directory_reader::open_from_writer(&writer)?;
     writer.close()?;
 
-    let searcher =
-      new_searcher_with_similarity(random, get_only_leaf_reader(&reader)?, similarity)?;
+    let searcher = new_searcher_with_similarity(
+      random,
+      get_only_leaf_reader(&reader)?,
+      search_similarity(similarity),
+    )?;
     Ok((Self { reader }, searcher))
   }
 

@@ -31,7 +31,7 @@ use crate::core::search::top_docs::TopDocsLike;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::search::similarity::{SearchSimilarity, search_similarity};
-use crate::test_framework::core::util::DefaultIndexSearchCR;
+use crate::test_framework::core::util::DefaultIndexSearchCRShared;
 use crate::test_framework::core::util::lucene_test_case::{
   is_light_mode, new_directory_shared, new_index_writer_config,
   new_index_writer_config_with_analyzer, new_log_merge_policy, new_searcher_with_reader,
@@ -46,13 +46,13 @@ pub struct TestConjunctions;
 const F1: &str = "title";
 const F2: &str = "body";
 
-static LIGHT_SEARCHER: LazyLock<Arc<DefaultIndexSearchCR<SearchSimilarity>>> =
+static LIGHT_SEARCHER: LazyLock<Arc<DefaultIndexSearchCRShared<SearchSimilarity>>> =
   LazyLock::new(|| {
     let mut random = random();
     Arc::new(build_set_up(&mut random).expect("failed to initialize TestConjunctions"))
   });
 
-fn set_up<R>(random: &mut R) -> Result<Arc<DefaultIndexSearchCR<SearchSimilarity>>>
+fn set_up<R>(random: &mut R) -> Result<Arc<DefaultIndexSearchCRShared<SearchSimilarity>>>
 where
   R: Rng + ?Sized,
 {
@@ -63,7 +63,7 @@ where
   Ok(Arc::new(build_set_up(random)?))
 }
 
-fn build_set_up<R>(random: &mut R) -> Result<DefaultIndexSearchCR<SearchSimilarity>>
+fn build_set_up<R>(random: &mut R) -> Result<DefaultIndexSearchCRShared<SearchSimilarity>>
 where
   R: Rng + ?Sized,
 {
@@ -92,7 +92,7 @@ where
 
   let searcher =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
-      reader,
+      Arc::new(reader),
       search_similarity(RawTFSimilarity::default()),
     )?;
 

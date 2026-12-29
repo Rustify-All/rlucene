@@ -339,7 +339,7 @@ fn test_null_or_sub_scorer() -> Result<()> {
   let reader = w.get_reader(&mut random)?;
   let s =
     crate::test_framework::core::util::lucene_test_case::new_searcher_with_reader_and_similarity(
-      reader,
+      Arc::new(reader),
       search_similarity(classic_similarity::new()),
     )?;
 
