@@ -38,7 +38,6 @@ use crate::core::search::filtered_doc_id_set_iterator::{
 };
 use crate::core::search::hit_queue;
 use crate::core::search::index_searcher::IndexSearcher;
-use crate::core::search::knn::knn_collector_manager::KnnCollectorManager;
 use crate::core::search::knn::top_knn_collector_manager::TopKnnCollectorManager;
 use crate::core::search::match_no_docs_query::MatchNoDocsQuery;
 use crate::core::search::query::{Query, QueryBase};
@@ -58,7 +57,7 @@ use crate::core::search::total_hits::TotalHits;
 use crate::core::search::two_phase_iterator::TwoPhaseIterator;
 use crate::core::search::vector_scorer::VectorScorer;
 use crate::core::search::weight::{DefaultScorerSupplier, Weight};
-use crate::core::util::bit_set::{BitSet, SparseFixedBitSetBitSet, of};
+use crate::core::util::bit_set::{BitSet, BitSetEnum2, SparseFixedBitSetBitSet, of};
 use crate::core::util::bit_set_iterator::BitSetIterator;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::bits::Bits;
@@ -223,17 +222,19 @@ pub trait AbstractKnnVectorQuery: QueryBase + Sync {
     let id = index_searcher.get_top_reader_context().base().id().clone();
     create_rewritten_query(leaf_reader_contexts, top_k, id)
   }
-  fn search_leaf<IRC, K, Q, W, SIM>(
+  fn search_leaf<IRC, Q, W, SIM>(
     &self,
     ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
     filter_weight: Option<&W>,
-    time_limiting_knn_collector_manager: &TimeLimitingKnnCollectorManager<K, Q>,
+    time_limiting_knn_collector_manager: &TimeLimitingKnnCollectorManager<
+      Self::KnnCollectorManager<'_>,
+      Q,
+    >,
     searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<TopDocs<ScoreDoc>>
   where
     SIM: Similarity,
     IRC: IndexReaderContext + 'static,
-    K: KnnCollectorManager,
     Q: QueryTimeout,
     W: Weight<IRC, SIM>,
     IndexSearcher<IRC, SIM>: Sync,
@@ -253,17 +254,19 @@ pub trait AbstractKnnVectorQuery: QueryBase + Sync {
 
     Ok(results)
   }
-  fn get_leaf_results<IRC, K, Q, W, SIM>(
+  fn get_leaf_results<IRC, Q, W, SIM>(
     &self,
     ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
     filter_weight: Option<&W>,
-    time_limiting_knn_collector_manager: &TimeLimitingKnnCollectorManager<K, Q>,
+    time_limiting_knn_collector_manager: &TimeLimitingKnnCollectorManager<
+      Self::KnnCollectorManager<'_>,
+      Q,
+    >,
     search: &IndexSearcher<IRC, SIM>,
   ) -> Result<TopDocs<ScoreDoc>>
   where
     SIM: Similarity,
     IRC: IndexReaderContext + 'static,
-    K: KnnCollectorManager,
     Q: QueryTimeout,
     W: Weight<IRC, SIM>,
     IndexSearcher<IRC, SIM>: Sync,
@@ -278,6 +281,7 @@ pub trait AbstractKnnVectorQuery: QueryBase + Sync {
           live_docs.as_ref(),
           i32::MAX as usize,
           time_limiting_knn_collector_manager,
+          search,
         );
       },
       Some(filter_weight) => filter_weight,
@@ -289,48 +293,84 @@ pub trait AbstractKnnVectorQuery: QueryBase + Sync {
     };
 
     let accept_docs = create_bit_set(&mut scorer, live_docs.as_ref(), reader.max_doc()?)?;
-    let cost = accept_docs.cardinality();
-    let query_timeout = time_limiting_knn_collector_manager.get_query_timeout();
 
-    if cost <= self.base().k {
-      // If there are <= k possible matches, short-circuit and perform exact search, since HNSW
-      // must always visit at least k documents
-      return self.exact_search(
-        ctx,
-        BitSetIterator::new(accept_docs, cost as i64)?,
-        query_timeout,
-      );
-    }
-    // Perform the approximate kNN search
-    // We pass cost + 1 here to account for the edge case when we explore exactly cost vectors
-    let results = self.approximate_search(
-      ctx,
-      Some(&accept_docs),
-      cost + 1,
-      time_limiting_knn_collector_manager,
-    )?;
-
-    // A timeout is the only reason to return partial results.
-    if results.total_hits.relation() == EqualTo || query_timeout.is_some_and(|qt| qt.should_exit())
+    fn search_filtered_leaf<A, IRC, SIM, T, Q>(
+      query: &A,
+      ctx: &LeafReaderContext<IRCLeafReader<IRC>>,
+      accept_docs: T,
+      time_limiting_knn_collector_manager: &TimeLimitingKnnCollectorManager<
+        A::KnnCollectorManager<'_>,
+        Q,
+      >,
+      search: &IndexSearcher<IRC, SIM>,
+    ) -> Result<TopDocs<ScoreDoc>>
+    where
+      A: AbstractKnnVectorQuery + ?Sized,
+      IRC: IndexReaderContext + 'static,
+      SIM: Similarity,
+      T: BitSet,
+      Q: QueryTimeout,
+      IndexSearcher<IRC, SIM>: Sync,
     {
-      Ok(results)
-    } else {
-      // The traversal hit its visit limit. Score all live filter matches exactly.
-      self.exact_search(
+      let cost = accept_docs.cardinality();
+      let query_timeout = time_limiting_knn_collector_manager.get_query_timeout();
+
+      if cost <= query.base().k {
+        // If there are <= k possible matches, short-circuit and perform exact search, since HNSW
+        // must always visit at least k documents
+        return query.exact_search(
+          ctx,
+          BitSetIterator::new(accept_docs, cost as i64)?,
+          query_timeout,
+          search,
+        );
+      }
+      // Perform the approximate kNN search
+      // We pass cost + 1 here to account for the edge case when we explore exactly cost vectors
+      let results = query.approximate_search(
         ctx,
-        BitSetIterator::new(accept_docs, cost as i64)?,
-        query_timeout,
-      )
+        Some(&accept_docs),
+        cost + 1,
+        time_limiting_knn_collector_manager,
+        search,
+      )?;
+
+      // A timeout is the only reason to return partial results.
+      if results.total_hits.relation() == EqualTo
+        || query_timeout.is_some_and(|qt| qt.should_exit())
+      {
+        Ok(results)
+      } else {
+        // The traversal hit its visit limit. Score all live filter matches exactly.
+        query.exact_search(
+          ctx,
+          BitSetIterator::new(accept_docs, cost as i64)?,
+          query_timeout,
+          search,
+        )
+      }
+    }
+
+    // Resolve the bit set once per leaf, before vector and accepted-doc iteration.
+    match accept_docs {
+      BitSetEnum2::A(docs) => {
+        search_filtered_leaf(self, ctx, docs, time_limiting_knn_collector_manager, search)
+      },
+      BitSetEnum2::B(docs) => {
+        search_filtered_leaf(self, ctx, docs, time_limiting_knn_collector_manager, search)
+      },
     }
   }
 
-  type KnnCollectorManager: KnnCollectorManager + Sync;
+  type KnnCollectorManager<'a>: Sync
+  where
+    Self: 'a;
 
   fn get_knn_collector_manager<IRC, SIM>(
     &self,
     k: usize,
     searcher: &IndexSearcher<IRC, SIM>,
-  ) -> Result<Self::KnnCollectorManager>
+  ) -> Result<Self::KnnCollectorManager<'_>>
   where
     SIM: Similarity,
     IRC: IndexReaderContext + 'static,
@@ -348,17 +388,20 @@ pub trait AbstractKnnVectorQuery: QueryBase + Sync {
     TopKnnCollectorManager::new(k, searcher)
   }
 
-  fn approximate_search<LR, B, K>(
+  fn approximate_search<IRC, SIM, B, Q>(
     &self,
-    context: &LeafReaderContext<LR>,
+    context: &LeafReaderContext<IRCLeafReader<IRC>>,
     accept_docs: Option<B>,
     visited_limit: usize,
-    knn_collector_manager: &K,
+    knn_collector_manager: &TimeLimitingKnnCollectorManager<Self::KnnCollectorManager<'_>, Q>,
+    searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<TopDocs<ScoreDoc>>
   where
-    LR: LeafReader,
+    IRC: IndexReaderContext + 'static,
+    SIM: Similarity,
     B: Bits,
-    K: KnnCollectorManager;
+    Q: QueryTimeout,
+    IndexSearcher<IRC, SIM>: Sync;
 
   type VectorScorer<LR>: VectorScorer
   where
@@ -371,16 +414,19 @@ pub trait AbstractKnnVectorQuery: QueryBase + Sync {
   where
     LR: LeafReader;
   // Tests can override this hook to observe which search strategy ran.
-  fn exact_search<LR, T, Q>(
+  fn exact_search<IRC, SIM, T, Q>(
     &self,
-    context: &LeafReaderContext<LR>,
+    context: &LeafReaderContext<IRCLeafReader<IRC>>,
     accept_iterator: BitSetIterator<T>,
     query_timeout: Option<&Q>,
+    _searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<TopDocs<ScoreDoc>>
   where
-    LR: LeafReader,
+    IRC: IndexReaderContext + 'static,
+    SIM: Similarity,
     T: BitSet,
     Q: QueryTimeout,
+    IndexSearcher<IRC, SIM>: Sync,
   {
     AbstractKnnVectorQueryDefaults::exact_search(self, context, accept_iterator, query_timeout)
   }

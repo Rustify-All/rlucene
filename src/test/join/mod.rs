@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+pub(crate) mod parent_block_join_knn_vector_query_test_case;
 pub(crate) mod test_block_join;
 pub(crate) mod test_block_join_bulk_scorer;
 pub(crate) mod test_block_join_scorer;
@@ -22,6 +23,8 @@ pub(crate) mod test_block_join_sorting;
 pub(crate) mod test_block_join_validation;
 pub(crate) mod test_check_join_index;
 pub(crate) mod test_join_util;
+pub(crate) mod test_parent_block_join_byte_knn_vector_query;
+pub(crate) mod test_parent_block_join_float_knn_vector_query;
 pub(crate) mod test_parent_children_block_join_query;
 pub(crate) mod test_query_bit_set_producer;
 pub(crate) mod test_to_parent_join_knn_results;

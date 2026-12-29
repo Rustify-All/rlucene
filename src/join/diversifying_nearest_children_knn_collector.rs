@@ -24,15 +24,18 @@ use crate::core::util::array_util::ArrayUtil;
 use crate::core::util::bit_set::BitSet;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::numeric_utils::NumericUtils;
+use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt;
+use std::marker::PhantomData;
 
 /// Collects the nearest child vectors, returning at most one child per parent
 /// identified by the supplied parent filter.
-pub struct DiversifyingNearestChildrenKnnCollector<B> {
+pub struct DiversifyingNearestChildrenKnnCollector<B, P = B> {
   base: AbstractKnnCollectorBase,
-  parent_bit_set: B,
+  parent_bit_set: P,
+  _bits: PhantomData<fn() -> B>,
   heap: NodeIdCachingHeap,
 }
 
@@ -43,15 +46,27 @@ impl<B: BitSet> DiversifyingNearestChildrenKnnCollector<B> {
   /// * `visit_limit` - how many child vectors can be visited
   /// * `parent_bit_set` - the leaf's parent bit set
   pub fn new(k: usize, visit_limit: usize, parent_bit_set: B) -> Result<Self> {
+    Self::with_parent_bit_set(k, visit_limit, parent_bit_set)
+  }
+}
+
+impl<B: BitSet, P: Borrow<B>> DiversifyingNearestChildrenKnnCollector<B, P> {
+  // The manager can borrow the concrete bit set for the duration of a leaf search.
+  pub(super) fn with_parent_bit_set(
+    k: usize,
+    visit_limit: usize,
+    parent_bit_set: P,
+  ) -> Result<Self> {
     Ok(Self {
       base: AbstractKnnCollectorBase::new(k, visit_limit),
       parent_bit_set,
+      _bits: PhantomData,
       heap: NodeIdCachingHeap::new(k)?,
     })
   }
 }
 
-impl<B: BitSet> KnnCollector for DiversifyingNearestChildrenKnnCollector<B> {
+impl<B: BitSet, P: Borrow<B>> KnnCollector for DiversifyingNearestChildrenKnnCollector<B, P> {
   fn early_terminated(&self) -> bool {
     AbstractKnnCollector::early_terminated(self)
   }
@@ -77,8 +92,9 @@ impl<B: BitSet> KnnCollector for DiversifyingNearestChildrenKnnCollector<B> {
   ///
   /// If the parent is already present, only a higher score replaces its child.
   fn collect(&mut self, doc_id: usize, node_score: f32) -> Result<bool> {
-    debug_assert!(!self.parent_bit_set.get(doc_id)?);
-    let parent_node = self.parent_bit_set.next_set_bit(doc_id);
+    let parent_bit_set: &B = self.parent_bit_set.borrow();
+    debug_assert!(!parent_bit_set.get(doc_id)?);
+    let parent_node = parent_bit_set.next_set_bit(doc_id);
     self
       .heap
       .insert_with_overflow(doc_id, parent_node, node_score)
@@ -119,7 +135,9 @@ impl<B: BitSet> KnnCollector for DiversifyingNearestChildrenKnnCollector<B> {
   }
 }
 
-impl<B: BitSet> AbstractKnnCollector for DiversifyingNearestChildrenKnnCollector<B> {
+impl<B: BitSet, P: Borrow<B>> AbstractKnnCollector
+  for DiversifyingNearestChildrenKnnCollector<B, P>
+{
   fn num_collected(&self) -> usize {
     self.heap.size()
   }
@@ -133,7 +151,7 @@ impl<B: BitSet> AbstractKnnCollector for DiversifyingNearestChildrenKnnCollector
   }
 }
 
-impl<B: BitSet> fmt::Display for DiversifyingNearestChildrenKnnCollector<B> {
+impl<B: BitSet, P: Borrow<B>> fmt::Display for DiversifyingNearestChildrenKnnCollector<B, P> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     write!(
       f,

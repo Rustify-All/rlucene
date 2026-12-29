@@ -21,7 +21,7 @@ use std::sync::Arc;
 use crate::core::index::byte_vector_values::{ByteVectorValues, check_field};
 use crate::core::index::field_info::FieldInfo;
 use crate::core::index::index_reader::Identity;
-use crate::core::index::index_reader_context::IndexReaderContext;
+use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext};
 use crate::core::index::knn_vector_values::KnnVectorValues;
 use crate::core::index::leaf_reader::{LRByteVectorValues, LeafReader};
 use crate::core::index::leaf_reader_context::LeafReaderContext;
@@ -37,6 +37,7 @@ use crate::core::search::query::{Query, QueryBase, QueryWeight};
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::score_doc::ScoreDoc;
 use crate::core::search::score_mode::ScoreMode;
+use crate::core::search::time_limiting_knn_collector_manager::TimeLimitingKnnCollectorManager;
 use crate::core::search::top_docs::TopDocs;
 use crate::core::util::HasIdentity;
 use crate::core::util::bit_set::BitSet;
@@ -134,6 +135,10 @@ impl KnnByteVectorQuery {
   pub fn get_target_copy(&self) -> Vec<u8> {
     self.target.as_ref().clone()
   }
+
+  pub(crate) fn target(&self) -> &[u8] {
+    self.target.as_slice()
+  }
 }
 impl PartialEq for KnnByteVectorQuery {
   fn eq(&self, other: &Self) -> bool {
@@ -230,13 +235,13 @@ impl AbstractKnnVectorQuery for KnnByteVectorQuery {
     &self.base
   }
 
-  type KnnCollectorManager = TopKnnCollectorManager;
+  type KnnCollectorManager<'a> = TopKnnCollectorManager;
 
   fn get_knn_collector_manager<IRC, SIM>(
     &self,
     k: usize,
     searcher: &IndexSearcher<IRC, SIM>,
-  ) -> Result<Self::KnnCollectorManager>
+  ) -> Result<Self::KnnCollectorManager<'_>>
   where
     SIM: Similarity,
     IRC: IndexReaderContext + 'static,
@@ -245,17 +250,20 @@ impl AbstractKnnVectorQuery for KnnByteVectorQuery {
     self.default_get_knn_collector_manager(k, searcher)
   }
 
-  fn approximate_search<LR, B, K>(
+  fn approximate_search<IRC, SIM, B, Q>(
     &self,
-    context: &LeafReaderContext<LR>,
+    context: &LeafReaderContext<IRCLeafReader<IRC>>,
     accept_docs: Option<B>,
     visited_limit: usize,
-    knn_collector_manager: &K,
+    knn_collector_manager: &TimeLimitingKnnCollectorManager<Self::KnnCollectorManager<'_>, Q>,
+    _searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<TopDocs<ScoreDoc>>
   where
-    LR: LeafReader,
+    IRC: IndexReaderContext + 'static,
+    SIM: Similarity,
     B: Bits,
-    K: KnnCollectorManager,
+    Q: QueryTimeout,
+    IndexSearcher<IRC, SIM>: Sync,
   {
     let mut knn_collector = knn_collector_manager.new_collector(visited_limit, context)?;
     let reader = context.reader();
@@ -311,16 +319,19 @@ impl AbstractKnnVectorQuery for KnnByteVectorQuery {
     vector_values.scorer(self.target.as_ref().clone())
   }
 
-  fn exact_search<LR, T, Q>(
+  fn exact_search<IRC, SIM, T, Q>(
     &self,
-    context: &LeafReaderContext<LR>,
+    context: &LeafReaderContext<IRCLeafReader<IRC>>,
     accept_iterator: BitSetIterator<T>,
     query_timeout: Option<&Q>,
+    _searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<TopDocs<ScoreDoc>>
   where
-    LR: LeafReader,
+    IRC: IndexReaderContext + 'static,
+    SIM: Similarity,
     T: BitSet,
     Q: QueryTimeout,
+    IndexSearcher<IRC, SIM>: Sync,
   {
     match self.hook {
       KnnByteVectorQueryHook::Default => {

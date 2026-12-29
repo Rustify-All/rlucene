@@ -41,6 +41,7 @@ use crate::core::index::reader_util::ReaderUtil;
 use crate::core::index::stored_fields::StoredFields;
 use crate::core::index::term::Term;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
+use crate::core::index::vector_similarity_function::VectorSimilarityFunction;
 use crate::core::search::boolean_clause::{BooleanClause, Occur};
 use crate::core::search::boolean_query::Builder;
 use crate::core::search::boost_query::BoostQuery;
@@ -70,8 +71,9 @@ use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::number::Number;
 use crate::join::{
-  BitSetProducer, CheckJoinIndex, ParentChildrenBlockJoinQuery, QueryBitSetProducer,
-  ScoreMode as JoinScoreMode, ToChildBlockJoinQuery, ToParentBlockJoinQuery,
+  BitSetProducer, CheckJoinIndex, DiversifyingChildrenFloatKnnVectorQuery,
+  ParentChildrenBlockJoinQuery, QueryBitSetProducer, ScoreMode as JoinScoreMode,
+  ToChildBlockJoinQuery, ToParentBlockJoinQuery,
 };
 use crate::test_framework::core::analysis::mock_analyzer::MockAnalyzer;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
@@ -85,6 +87,7 @@ use crate::test_framework::core::util::lucene_test_case::{
   new_searcher_with_wrap, new_string_field, new_string_field_binary, new_text_field, random,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
+use crate::test_framework::f64_equals;
 use rand::prelude::{IndexedRandom, SliceRandom};
 use rand::{Rng, RngExt};
 use regex::Regex;
@@ -167,7 +170,6 @@ fn make_qualification<R: Rng + ?Sized, S: Into<String>>(
   Ok(job)
 }
 
-#[allow(dead_code)]
 fn make_vector(
   random: &mut impl Rng,
   vector_field: &str,
@@ -187,7 +189,6 @@ fn make_vector(
   Ok(vector_doc)
 }
 
-#[allow(dead_code)]
 fn make_parent(
   random: &mut impl Rng,
   parent_id: &str,
@@ -432,8 +433,82 @@ fn test_bq_should_joined_child() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires DiversifyingChildrenFloatKnnVectorQuery"]
-fn test_simple_knn() {}
+fn test_simple_knn() -> Result<()> {
+  let mut random = random();
+  let dir = new_directory_shared(&mut random)?;
+  let mut iwc = new_index_writer_config(&mut random)?;
+  iwc.set_merge_policy(new_merge_policy_with_mock_mp(&mut random, false)?);
+  let w = RandomIndexWriter::with_config(&mut random, dir.clone(), iwc);
+  let mut field_types = HashMap::new();
+
+  let mut docs = vec![
+    make_vector(
+      &mut random,
+      "vector",
+      "parent1",
+      [1.0, 2.0, 3.0],
+      &mut field_types,
+    )?,
+    make_vector(
+      &mut random,
+      "vector",
+      "parent1",
+      [3.0, 3.0, 3.0],
+      &mut field_types,
+    )?,
+    make_parent(&mut random, "parent1", &mut field_types)?,
+  ];
+  w.add_documents(&mut random, &mut docs)?;
+
+  docs.clear();
+  docs.push(make_vector(
+    &mut random,
+    "vector",
+    "parent2",
+    [0.0, 0.0, 1.0],
+    &mut field_types,
+  )?);
+  docs.push(make_vector(
+    &mut random,
+    "vector",
+    "parent2",
+    [1.0, 1.0, 1.0],
+    &mut field_types,
+  )?);
+  docs.push(make_parent(&mut random, "parent2", &mut field_types)?);
+  w.add_documents(&mut random, docs)?;
+
+  let r = Arc::new(w.get_reader(&mut random)?);
+  w.close(&mut random)?;
+  let s = new_searcher_with_wrap(&mut random, r.clone(), false)?;
+
+  // Create a filter that defines "parent" documents in the index
+  let parents_filter =
+    QueryBitSetProducer::new(TermQuery::new(Term::from_text("docType", "_parent")));
+  CheckJoinIndex::check(r.clone(), &parents_filter)?;
+
+  let child_knn_join = DiversifyingChildrenFloatKnnVectorQuery::new(
+    "vector",
+    vec![4.0, 4.0, 4.0],
+    None,
+    3,
+    Some(parents_filter),
+  )?;
+
+  let top_docs = s.search(child_knn_join, 5)?;
+  assert_eq!(2, top_docs.total_hits.value());
+  let child_doc = s.stored_fields()?.document(top_docs.score_docs[0].doc)?;
+  assert_eq!(Some("parent1"), child_doc.get("my_parent_id")?.as_deref());
+  assert!(f64_equals(
+    f64::from(top_docs.score_docs[0].score),
+    f64::from(VectorSimilarityFunction::Euclidean.compare_f32(&[4.0, 4.0, 4.0], &[3.0, 3.0, 3.0])?),
+    1e-7,
+  ));
+  let child_doc = s.stored_fields()?.document(top_docs.score_docs[1].doc)?;
+  assert_eq!(Some("parent2"), child_doc.get("my_parent_id")?.as_deref());
+  r.close()?;
+  dir.close()
+}
 
 #[test]
 fn test_simple() -> Result<()> {

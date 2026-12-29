@@ -278,9 +278,11 @@ where
       Ok(())
     };
     #[cfg(test)]
+    type GetValues<'a> = &'a mut dyn FnMut(usize, i32, &mut [i64]) -> Result<()>;
+    #[cfg(test)]
     let mut get_values = get_values;
     #[cfg(test)]
-    let get_values: &mut dyn FnMut(usize, i32, &mut [i64]) -> Result<()> = &mut get_values;
+    let get_values: GetValues<'_> = &mut get_values;
 
     MultiSorter::sort_with_providers::<CR, _, true>(readers, &[reverse_mul], get_values)
   }

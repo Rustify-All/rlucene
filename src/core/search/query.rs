@@ -90,7 +90,10 @@ use crate::join::global_ordinals_with_score_query::GlobalOrdinalsWithScoreQuery;
 use crate::join::point_in_set_including_score_query::PointInSetIncludingScoreQuery;
 use crate::join::terms_including_score_query::TermsIncludingScoreQuery;
 use crate::join::terms_query::TermsQuery;
-use crate::join::{ParentChildrenBlockJoinQuery, ToChildBlockJoinQuery, ToParentBlockJoinQuery};
+use crate::join::{
+  DiversifyingChildrenByteKnnVectorQuery, DiversifyingChildrenFloatKnnVectorQuery,
+  ParentChildrenBlockJoinQuery, ToChildBlockJoinQuery, ToParentBlockJoinQuery,
+};
 use crate::queries::common_terms_query::CommonTermsQuery;
 use crate::queries::function::function_match_query::FunctionMatchQuery;
 use crate::queries::function::function_query::FunctionQuery;
@@ -211,6 +214,8 @@ impl_into_box_query!(
   IndexOrDocValuesQuery,
   IndexSortSortedNumericDocValuesRangeQuery,
   IntervalQuery,
+  DiversifyingChildrenByteKnnVectorQuery,
+  DiversifyingChildrenFloatKnnVectorQuery,
   KnnByteVectorQuery,
   KnnFloatVectorQuery,
   LatLonDocValuesBoxQuery,
@@ -413,6 +418,8 @@ define_queries! {
     GlobalOrdinalsWithScore => GlobalOrdinalsWithScoreQuery,
     IndexOrDocValues => IndexOrDocValuesQuery,
     IndexSortSortedNumericDocValuesRange => IndexSortSortedNumericDocValuesRangeQuery,
+    DiversifyingChildrenByteKnnVector => DiversifyingChildrenByteKnnVectorQuery,
+    DiversifyingChildrenFloatKnnVector => DiversifyingChildrenFloatKnnVectorQuery,
     KnnByteVector => KnnByteVectorQuery,
     KnnFloatVector => KnnFloatVectorQuery,
     LatLonDocValues => LatLonDocValuesQuery,
@@ -596,6 +603,8 @@ impl QueryBase for Query {
       Self::IndexSortSortedNumericDocValuesRange(q) => {
         q.create_weight(searcher, score_mode, boost).map(Into::into)
       },
+      Self::DiversifyingChildrenByteKnnVector(q) => q.create_weight(searcher, score_mode, boost),
+      Self::DiversifyingChildrenFloatKnnVector(q) => q.create_weight(searcher, score_mode, boost),
       Self::KnnByteVector(q) => q.create_weight(searcher, score_mode, boost),
       Self::KnnFloatVector(q) => q.create_weight(searcher, score_mode, boost),
       Self::LatLonDocValues(q) => q.create_weight(searcher, score_mode, boost).map(Into::into),

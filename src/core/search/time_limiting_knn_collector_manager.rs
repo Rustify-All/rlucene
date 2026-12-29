@@ -41,6 +41,20 @@ impl<K, Q> TimeLimitingKnnCollectorManager<K, Q> {
   pub fn get_query_timeout(&self) -> Option<&Q> {
     self.query_timeout.as_ref()
   }
+
+  pub(crate) fn delegate(&self) -> &K {
+    &self.delegate
+  }
+
+  pub(crate) fn wrap_collector<C>(
+    &self,
+    collector: C,
+  ) -> KnnCollectorEnum<C, TimeLimitingKnnCollector<'_, C, Q>> {
+    match &self.query_timeout {
+      Some(timeout) => KnnCollectorEnum::B(TimeLimitingKnnCollector::new(collector, timeout)),
+      None => KnnCollectorEnum::A(collector),
+    }
+  }
 }
 impl<K, Q> KnnCollectorManager for TimeLimitingKnnCollectorManager<K, Q>
 where
@@ -61,12 +75,7 @@ where
     LR: LeafReader,
   {
     let collector = self.delegate.new_collector(visited_limit, context)?;
-    match self.query_timeout {
-      Some(ref timeout) => Ok(KnnCollectorEnum::B(TimeLimitingKnnCollector::new(
-        collector, timeout,
-      ))),
-      None => Ok(KnnCollectorEnum::A(collector)),
-    }
+    Ok(self.wrap_collector(collector))
   }
 }
 
