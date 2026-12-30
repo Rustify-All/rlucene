@@ -15,4 +15,5 @@
  * limitations under the License.
  */
 pub(crate) mod core;
+pub(crate) mod miscellaneous;
 pub(crate) mod ngram;

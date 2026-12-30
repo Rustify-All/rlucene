@@ -22,7 +22,7 @@
 //! consumption protocol and token attributes to catch errors that checking
 //! term text alone would miss.
 
-use crate::core::analysis::analyzer::{Analyzer, AnalyzerEnum, ReuseStrategy};
+use crate::core::analysis::analyzer::{Analyzer, AnalyzerEnum};
 use crate::core::analysis::reader::{ReaderEnum, StringReader};
 use crate::core::analysis::token_attributes::packed_token_attribute_impl::PackedTokenAttribute;
 use crate::core::analysis::token_attributes::{
@@ -1349,8 +1349,7 @@ where
     unreachable!("didn't get expected error when close() not called")
   }));
   let finally_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
-    a.stored_value()
-      .reuse_strategy()?
+    a.get_reuse_strategy()
       .get_reusable_components(field)?
       .ok_or_else(|| LuceneError::illegal_state("reusable components are missing"))?
       .get_token_stream()?

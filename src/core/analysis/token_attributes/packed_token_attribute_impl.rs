@@ -263,6 +263,10 @@ impl AttributeImpl for PackedTokenAttributeImpl {
     TypeAttribute::set_type(to, self.type_.as_ref());
     to.term_frequency = self.term_frequency;
     #[cfg(test)]
+    self
+      .check_clear_attributes
+      .copy_to(&mut to.check_clear_attributes)?;
+    #[cfg(test)]
     self.token.copy_to(&mut to.token)?;
     Ok(())
   }

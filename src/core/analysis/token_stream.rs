@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::analysis::common::analysis_impl::core::keyword_tokenizer::KeywordTokenizer;
 use crate::analysis::common::analysis_impl::core::simple_analyzer::SimpleAnalyzerTS;
 use crate::analysis::common::analysis_impl::core::unicode_whitespace_analyzer::UnicodeWhitespaceAnalyzerTS;
 use crate::analysis::common::analysis_impl::core::whitespace_analyzer::WhitespaceAnalyzerTS;
@@ -337,16 +338,20 @@ macro_rules! analyzer_token_streams {
   };
 }
 
-analyzer_token_streams!(TokenStreamEnum6 {
+analyzer_token_streams!(TokenStreamEnum7 {
   builtins {
     Whitespace: A => WhitespaceAnalyzerTS,
     Standard: B => StandardAnalyzerTS,
     UnicodeWhitespace: C => UnicodeWhitespaceAnalyzerTS,
     Simple: D => SimpleAnalyzerTS,
+    Keyword: E => KeywordTokenizer,
   }
-  Dummy: E,
-  Custom: F,
+  Dummy: F,
+  Custom: G,
 });
+
+/// Retains the six-parameter spelling with the built-in keyword tokenizer.
+pub type TokenStreamEnum6<A, B, C, D, E, F> = TokenStreamEnum7<A, B, C, D, KeywordTokenizer, E, F>;
 
 /// Retains the five-parameter spelling with the built-in simple analyzer stream.
 pub type TokenStreamEnum5<A, B, C, D, E> = TokenStreamEnum6<A, B, C, SimpleAnalyzerTS, D, E>;

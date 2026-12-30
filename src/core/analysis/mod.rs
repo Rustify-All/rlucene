@@ -638,12 +638,14 @@
 
 pub mod abstract_analysis_factory;
 pub mod analyzer;
+pub mod analyzer_wrapper;
 pub mod caching_token_filter;
 pub(crate) mod char_array_map;
 pub(crate) mod char_array_set;
 pub mod char_filter;
 pub(crate) mod character;
 pub mod character_utils;
+pub mod delegating_analyzer_wrapper;
 pub mod dummy;
 mod filtering_token_filter;
 pub(crate) mod lower_case_filter;

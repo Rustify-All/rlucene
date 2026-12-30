@@ -21,6 +21,8 @@ use std::sync::Arc;
 #[cfg(test)]
 use crate::core::analysis::char_filter::CharFilter;
 #[cfg(test)]
+use crate::test::core::analysis::test_delegating_analyzer_wrapper::DummyCharFilter;
+#[cfg(test)]
 use crate::test_framework::core::analysis::char_filter::{CharFilter1, CharFilter2};
 #[cfg(test)]
 use crate::test_framework::core::analysis::mock_char_filter::MockCharFilter;
@@ -60,6 +62,8 @@ pub enum ReaderEnum {
   /// A string reader backed by one immutable shared text allocation.
   SharedText(StringReader<Arc<str>>),
   #[cfg(test)]
+  DummyCharFilter(DummyCharFilter),
+  #[cfg(test)]
   CharFilter1(CharFilter1),
   #[cfg(test)]
   CharFilter2(CharFilter2),
@@ -80,6 +84,8 @@ impl ReaderEnum {
   pub fn correct_offset(&self, corrected: i32) -> i32 {
     match self {
       #[cfg(test)]
+      ReaderEnum::DummyCharFilter(r) => r.correct_offset(corrected),
+      #[cfg(test)]
       ReaderEnum::CharFilter1(r) => r.correct_offset(corrected),
       #[cfg(test)]
       ReaderEnum::CharFilter2(r) => r.correct_offset(corrected),
@@ -97,6 +103,8 @@ impl Reader for ReaderEnum {
       ReaderEnum::IllegalState(r) => r.read(),
       ReaderEnum::String(r) => r.read(),
       ReaderEnum::SharedText(r) => r.read(),
+      #[cfg(test)]
+      ReaderEnum::DummyCharFilter(r) => r.read(),
       #[cfg(test)]
       ReaderEnum::CharFilter1(r) => r.read(),
       #[cfg(test)]
@@ -117,6 +125,8 @@ impl Reader for ReaderEnum {
       ReaderEnum::String(r) => r.read_buf(cbuf),
       ReaderEnum::SharedText(r) => r.read_buf(cbuf),
       #[cfg(test)]
+      ReaderEnum::DummyCharFilter(r) => r.read_buf(cbuf),
+      #[cfg(test)]
       ReaderEnum::CharFilter1(r) => r.read_buf(cbuf),
       #[cfg(test)]
       ReaderEnum::CharFilter2(r) => r.read_buf(cbuf),
@@ -136,6 +146,8 @@ impl Reader for ReaderEnum {
       ReaderEnum::String(r) => r.read_range(buf, off, len),
       ReaderEnum::SharedText(r) => r.read_range(buf, off, len),
       #[cfg(test)]
+      ReaderEnum::DummyCharFilter(r) => r.read_range(buf, off, len),
+      #[cfg(test)]
       ReaderEnum::CharFilter1(r) => r.read_range(buf, off, len),
       #[cfg(test)]
       ReaderEnum::CharFilter2(r) => r.read_range(buf, off, len),
@@ -154,6 +166,8 @@ impl Reader for ReaderEnum {
       ReaderEnum::IllegalState(r) => r.close(),
       ReaderEnum::String(r) => r.close(),
       ReaderEnum::SharedText(r) => r.close(),
+      #[cfg(test)]
+      ReaderEnum::DummyCharFilter(r) => CharFilter::close(r),
       #[cfg(test)]
       ReaderEnum::CharFilter1(r) => CharFilter::close(r),
       #[cfg(test)]

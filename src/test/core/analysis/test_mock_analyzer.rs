@@ -14,7 +14,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::core::analysis::analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents};
+use crate::core::analysis::analyzer::{
+  Analyzer, AnalyzerEnum, AnalyzerReuseStrategy, AnalyzerStoredValue, TokenStreamComponents,
+};
+use crate::core::analysis::analyzer_wrapper::AnalyzerWrapper;
+use crate::core::analysis::delegating_analyzer_wrapper::DelegatingAnalyzerWrapper;
 use crate::core::analysis::reader::ReaderEnum;
 use crate::core::analysis::token_stream::TokenStream;
 use crate::core::document::document::Document;
@@ -22,11 +26,9 @@ use crate::core::document::field::Field;
 use crate::core::document::field_type::FieldType;
 use crate::core::index::BytesRef;
 use crate::core::index::BytesRefValue;
-use crate::core::index::directory_reader;
 use crate::core::index::fields::Fields;
 use crate::core::index::index_options::IndexOptions;
 use crate::core::index::index_reader::IndexReader;
-use crate::core::index::index_writer::IndexWriter;
 use crate::core::index::postings_enum::{ALL, PostingsEnum};
 use crate::core::index::term_vectors::TermVectors;
 use crate::core::index::terms::Terms;
@@ -50,10 +52,10 @@ use crate::test_framework::core::analysis::mock_char_filter::MockCharFilter;
 use crate::test_framework::core::analysis::mock_tokenizer::{
   KEYWORD, MockTokenizer, SIMPLE, WHITESPACE,
 };
+use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::util::automaton::automaton_test_util::AutomatonTestUtil;
 use crate::test_framework::core::util::lucene_test_case::{
-  at_least, get_only_leaf_reader, new_directory_shared, new_index_writer_config_with_analyzer,
-  random,
+  at_least, get_only_leaf_reader, new_directory_shared, random,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use parking_lot::Mutex;
@@ -404,28 +406,34 @@ fn test_forward_offsets() -> Result<()> {
 #[test]
 fn test_wrap_reader() -> Result<()> {
   let mut random = random();
+  let delegate = MockAnalyzer::new(&mut random);
   let analyzer = WrappingMockAnalyzer {
-    delegate: MockAnalyzer::new(&mut random),
-    stored_value: AnalyzerStoredValue::global(),
+    stored_value: AnalyzerStoredValue::with_reuse_strategy(delegate.get_reuse_strategy()),
+    delegate,
   };
   check_one_term(&mut random, &analyzer, "abc", "aabc")
 }
 
-/// LUCENE-5324. Index two values with the gaps configured on `MockAnalyzer`.
+/// LUCENE-5324. Index two values with the gaps configured on `AnalyzerWithGaps`.
 /// Check the second occurrence's position and end offset in the term vector.
 #[test]
 fn test_change_gaps() -> Result<()> {
   let mut random = random();
   let position_gap = random.random_range(0..1000);
   let offset_gap = random.random_range(0..1000);
-  // TODO: Port AnalyzerWrapper to exercise the wrapper itself.
-  let mut analyzer = MockAnalyzer::new(&mut random);
-  analyzer.set_position_increment_gap(position_gap);
-  analyzer.set_offset_gap(offset_gap);
-
+  let delegate = MockAnalyzer::new(&mut random);
+  let analyzer = AnalyzerWithGaps {
+    stored_value: AnalyzerStoredValue::with_reuse_strategy(delegate.get_reuse_strategy()),
+    delegate,
+    position_gap,
+    offset_gap,
+  };
   let dir = new_directory_shared(&mut random)?;
-  let config = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
-  let writer = IndexWriter::new(dir.clone(), config)?;
+  let writer = RandomIndexWriter::with_analyzer(
+    &mut random,
+    dir.clone(),
+    AnalyzerEnum::Custom(Box::new(analyzer)),
+  )?;
 
   let mut field_type = FieldType::new();
   field_type.set_index_options(IndexOptions::Docs)?;
@@ -437,9 +445,9 @@ fn test_change_gaps() -> Result<()> {
   let mut doc = Document::new();
   doc.add(Field::new("f", "a", field_type.clone()));
   doc.add(Field::new("f", "a", field_type));
-  writer.add_document(doc)?;
+  writer.add_document(&mut random, doc)?;
 
-  let reader = directory_reader::open_from_writer(&writer)?;
+  let reader = writer.get_reader(&mut random)?;
   let leaf = get_only_leaf_reader(&reader)?;
   let mut term_vectors = leaf.term_vectors()?;
   let fields = term_vectors.get(0)?.expect("term vectors should exist");
@@ -460,7 +468,7 @@ fn test_change_gaps() -> Result<()> {
   assert!(terms_enum.next()?.is_none());
 
   reader.close()?;
-  writer.close()?;
+  writer.close(&mut random)?;
   dir.as_ref().close()
 }
 
@@ -517,14 +525,19 @@ struct WrappingMockAnalyzer {
   stored_value: AnalyzerStoredValue,
 }
 
-impl Analyzer for WrappingMockAnalyzer {
-  fn create_components(&self, field_name: &str) -> Result<TokenStreamComponents> {
-    self.delegate.create_components(field_name)
+impl AnalyzerWrapper for WrappingMockAnalyzer {
+  type Wrapped = MockAnalyzer;
+  fn get_wrapped_analyzer(&self, _field_name: &str) -> &MockAnalyzer {
+    &self.delegate
   }
 
-  fn init_reader(&self, _field_name: &str, reader: ReaderEnum) -> ReaderEnum {
+  fn wrap_reader(&self, _field_name: &str, reader: ReaderEnum) -> ReaderEnum {
     ReaderEnum::MockCharFilter(MockCharFilter::new(reader, 7).expect("valid remainder"))
   }
+}
+
+impl Analyzer for WrappingMockAnalyzer {
+  crate::impl_analyzer_wrapper!();
 
   fn stored_value(&self) -> &AnalyzerStoredValue {
     &self.stored_value
@@ -532,6 +545,45 @@ impl Analyzer for WrappingMockAnalyzer {
 }
 
 crate::impl_analyzer_close!(WrappingMockAnalyzer);
+
+struct AnalyzerWithGaps {
+  delegate: MockAnalyzer,
+  position_gap: i32,
+  offset_gap: i32,
+  stored_value: AnalyzerStoredValue,
+}
+
+impl AnalyzerWrapper for AnalyzerWithGaps {
+  type Wrapped = MockAnalyzer;
+
+  fn get_wrapped_analyzer(&self, _field_name: &str) -> &MockAnalyzer {
+    &self.delegate
+  }
+}
+
+impl DelegatingAnalyzerWrapper for AnalyzerWithGaps {}
+
+impl Analyzer for AnalyzerWithGaps {
+  crate::impl_analyzer_wrapper!(custom_gaps);
+
+  fn get_position_increment_gap(&self, _field_name: &str) -> i32 {
+    self.position_gap
+  }
+
+  fn get_offset_gap(&self, _field_name: &str) -> i32 {
+    self.offset_gap
+  }
+
+  fn get_reuse_strategy(&self) -> &dyn AnalyzerReuseStrategy {
+    self
+  }
+
+  fn stored_value(&self) -> &AnalyzerStoredValue {
+    &self.stored_value
+  }
+}
+
+crate::impl_analyzer_close!(AnalyzerWithGaps);
 
 struct TooLongTokenAnalyzer {
   random: Mutex<StdRng>,

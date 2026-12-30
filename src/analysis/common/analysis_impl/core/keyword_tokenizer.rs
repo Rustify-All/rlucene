@@ -16,6 +16,10 @@
  */
 use crate::core::analysis::reader::{Reader, ReaderEnum};
 use crate::core::analysis::standard::standard_tokenizer::MAX_TOKEN_LENGTH_LIMIT;
+#[cfg(not(test))]
+use crate::core::analysis::token_attributes::packed_token_attribute_impl::PackedTokenAttribute;
+#[cfg(not(test))]
+use crate::core::analysis::token_stream::{BuiltinTokenStream, ConcreteTokenStream};
 use crate::core::analysis::token_stream::{TokenStream, default_attribute};
 use crate::core::analysis::tokenizer::{Tokenizer, TokenizerBase};
 use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attributes};
@@ -25,6 +29,11 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 /// Emits the complete input, including empty text, as one token.
 pub struct KeywordTokenizer {
   base: TokenizerBase,
+  state: KeywordTokenizerState,
+}
+
+#[derive(Default)]
+struct KeywordTokenizerState {
   done: bool,
   final_offset: i32,
 }
@@ -56,27 +65,24 @@ impl KeywordTokenizer {
     att.resize_buffer(buffer_size as usize)?;
     Ok(Self {
       base,
-      done: false,
-      final_offset: 0,
+      state: KeywordTokenizerState::default(),
     })
   }
 }
 
-impl TokenStream for KeywordTokenizer {
-  type Attrs = Attributes;
-
-  fn increment_token(&mut self) -> Result<bool> {
+impl KeywordTokenizerState {
+  fn increment_token<A: AttributeSource>(
+    &mut self,
+    input: &mut ReaderEnum,
+    att: &mut A,
+  ) -> Result<bool> {
     if !self.done {
-      let att = &mut self.base.token_stream_base.att;
       att.clear_attributes()?;
       self.done = true;
       let mut upto = 0;
       let mut buffer = att.buffer_mut()?;
       loop {
-        let length = self
-          .base
-          .input
-          .read_range(buffer, upto, buffer.len() - upto)?;
+        let length = input.read_range(buffer, upto, buffer.len() - upto)?;
         if length == -1 {
           break;
         }
@@ -89,29 +95,37 @@ impl TokenStream for KeywordTokenizer {
       // The term buffer stores scalar values, but offsets count UTF-16 units.
       let offset = buffer[..upto].iter().map(|ch| ch.len_utf16() as i32).sum();
       att.set_length(upto)?;
-      self.final_offset = self.correct_offset(offset);
-      let start = self.correct_offset(0);
-      self
-        .base
-        .get_attribute_source_mut()
-        .set_offset(start, self.final_offset)?;
+      self.final_offset = input.correct_offset(offset);
+      let start = input.correct_offset(0);
+      att.set_offset(start, self.final_offset)?;
       return Ok(true);
     }
     Ok(false)
   }
 
-  fn end(&mut self) -> Result<()> {
-    self.base.end()?;
+  fn end<A: AttributeSource>(&self, att: &mut A) -> Result<()> {
+    att.end_attributes();
     // Set the final offset.
+    att.set_offset(self.final_offset, self.final_offset)
+  }
+}
+
+impl TokenStream for KeywordTokenizer {
+  type Attrs = Attributes;
+
+  fn increment_token(&mut self) -> Result<bool> {
     self
-      .base
-      .get_attribute_source_mut()
-      .set_offset(self.final_offset, self.final_offset)
+      .state
+      .increment_token(&mut self.base.input, &mut self.base.token_stream_base.att)
+  }
+
+  fn end(&mut self) -> Result<()> {
+    self.state.end(self.base.get_attribute_source_mut())
   }
 
   fn reset(&mut self) -> Result<()> {
     self.base.reset()?;
-    self.done = false;
+    self.state.done = false;
     Ok(())
   }
 
@@ -141,5 +155,51 @@ impl Tokenizer for KeywordTokenizer {
 impl Closeable for KeywordTokenizer {
   fn close(&mut self) -> Result<()> {
     self.base.close()
+  }
+}
+
+#[cfg(not(test))]
+impl BuiltinTokenStream for KeywordTokenizer {
+  fn concrete_stream(&mut self) -> Option<impl ConcreteTokenStream + '_> {
+    Some(KeywordPackedStream {
+      state: &mut self.state,
+      input: &mut self.base.input,
+      att: self.base.token_stream_base.att.packed_token_mut()?,
+    })
+  }
+}
+
+#[cfg(not(test))]
+struct KeywordPackedStream<'a> {
+  state: &'a mut KeywordTokenizerState,
+  input: &'a mut ReaderEnum,
+  att: &'a mut PackedTokenAttribute,
+}
+
+// The owning tokenizer manages the reader's lifecycle.
+#[cfg(not(test))]
+impl Closeable for KeywordPackedStream<'_> {}
+
+#[cfg(not(test))]
+impl ConcreteTokenStream for KeywordPackedStream<'_> {}
+
+#[cfg(not(test))]
+impl TokenStream for KeywordPackedStream<'_> {
+  type Attrs = PackedTokenAttribute;
+
+  fn increment_token(&mut self) -> Result<bool> {
+    self.state.increment_token(self.input, self.att)
+  }
+
+  fn end(&mut self) -> Result<()> {
+    self.state.end(self.att)
+  }
+
+  fn get_attribute_source(&self) -> &Self::Attrs {
+    self.att
+  }
+
+  fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs {
+    self.att
   }
 }

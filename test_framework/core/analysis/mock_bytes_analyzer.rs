@@ -41,10 +41,18 @@ impl MockBytesAnalyzer {
 }
 
 impl Analyzer for MockBytesAnalyzer {
-  fn create_components(&self, _field_name: &str) -> Result<TokenStreamComponents> {
-    let tokenizer = MockTokenizer::with_default_max_token_length(random(), KEYWORD.clone(), false);
-    let stream = AnalyzerTokenStreams::Custom(Box::new(Utf16TermFilter::new(tokenizer)?));
+  fn create_components(&self, field_name: &str) -> Result<TokenStreamComponents> {
+    let mut tokenizer =
+      MockTokenizer::with_default_max_token_length(random(), KEYWORD.clone(), false);
+    *tokenizer.get_attribute_source_mut() = self.attribute_factory(field_name);
+    let stream = AnalyzerTokenStreams::Custom(Box::new(Utf16TermFilter::new(tokenizer)));
     Ok(TokenStreamComponents::new(stream, None))
+  }
+
+  fn attribute_factory(&self, _field_name: &str) -> Attributes {
+    BinaryTokenStreamAttributeImpl::new()
+      .expect("binary term attributes")
+      .into()
   }
 
   fn normalize_from_ts(
@@ -53,7 +61,7 @@ impl Analyzer for MockBytesAnalyzer {
     input: NormalizeTokenStream,
   ) -> Result<NormalizeTokenStream> {
     let stream: Box<dyn TokenStream<Attrs = Attributes> + Send + Sync> =
-      Box::new(Utf16TermFilter::new(input)?);
+      Box::new(Utf16TermFilter::new(input));
     Ok(stream.into())
   }
 
@@ -69,11 +77,10 @@ struct Utf16TermFilter<T> {
 }
 
 impl<T: TokenStream<Attrs = Attributes>> Utf16TermFilter<T> {
-  fn new(mut input: T) -> Result<Self> {
-    *input.get_attribute_source_mut() = BinaryTokenStreamAttributeImpl::new()?.into();
-    Ok(Self {
+  fn new(input: T) -> Self {
+    Self {
       base: TokenFilterBase::new(input),
-    })
+    }
   }
 }
 

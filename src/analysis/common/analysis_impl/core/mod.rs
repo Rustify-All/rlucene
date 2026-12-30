@@ -16,6 +16,7 @@
  */
 //! Basic, general-purpose analysis components.
 
+pub mod keyword_analyzer;
 pub mod keyword_tokenizer;
 pub mod keyword_tokenizer_factory;
 pub mod letter_tokenizer;

@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::analysis::common::analysis_impl::core::keyword_analyzer::KeywordAnalyzer;
 use crate::analysis::common::analysis_impl::core::simple_analyzer::SimpleAnalyzer;
 use crate::analysis::common::analysis_impl::core::unicode_whitespace_analyzer::UnicodeWhitespaceAnalyzer;
 use crate::analysis::common::analysis_impl::core::whitespace_analyzer::WhitespaceAnalyzer;
@@ -76,7 +77,8 @@ impl From<Arc<String>> for AnalyzerText<'_> {
 /// components for different fields.
 pub struct AnalyzerStoredValue {
   // Closing the analyzer clears the caches and disables further access by reuse strategies.
-  reuse_strategy: Option<ReuseStrategyFactory>,
+  reuse_strategy: ReuseStrategyFactory,
+  closed: bool,
   stored_value: ThreadLocal<RefCell<ReuseStrategyEnum>>,
   /// Internal reader storage used only by [`Analyzer::token_stream_from_text`].
   text_buffers: ThreadLocal<RefCell<Arc<String>>>,
@@ -91,17 +93,24 @@ impl AnalyzerStoredValue {
 
   /// Reuses the same components for every field on the current thread.
   pub fn global() -> Self {
-    Self {
-      reuse_strategy: Some(ReuseStrategyFactory::Global),
-      stored_value: ThreadLocal::new(),
-      text_buffers: ThreadLocal::new(),
-    }
+    Self::with_factory(ReuseStrategyFactory::Global)
   }
 
   /// Maintains a separate set of components for each field name on each thread.
   pub fn per_field() -> Self {
+    Self::with_factory(ReuseStrategyFactory::PerField)
+  }
+
+  /// Creates an independent cache with another analyzer's reuse policy.
+  /// A delegating strategy binds its fallback when adopted by a different owner.
+  pub fn with_reuse_strategy(strategy: &dyn AnalyzerReuseStrategy) -> Self {
+    Self::with_factory(strategy.fallback_strategy())
+  }
+
+  pub(super) fn with_factory(factory: ReuseStrategyFactory) -> Self {
     Self {
-      reuse_strategy: Some(ReuseStrategyFactory::PerField),
+      reuse_strategy: factory,
+      closed: false,
       stored_value: ThreadLocal::new(),
       text_buffers: ThreadLocal::new(),
     }
@@ -110,10 +119,10 @@ impl AnalyzerStoredValue {
   /// Gets or initializes the current thread's strategy. Access after close
   /// returns an already-closed error.
   fn get(&self) -> Result<&RefCell<ReuseStrategyEnum>> {
-    let reuse_strategy = self
-      .reuse_strategy
-      .as_ref()
-      .ok_or_else(|| LuceneError::already_closed("this Analyzer is closed"))?;
+    if self.closed {
+      return Err(LuceneError::already_closed("this Analyzer is closed"));
+    }
+    let reuse_strategy = &self.reuse_strategy;
     Ok(
       self
         .stored_value
@@ -126,22 +135,20 @@ impl AnalyzerStoredValue {
     Ok(self.get()?.borrow_mut())
   }
 
-  fn reader_for_text(&self, text: AnalyzerText<'_>) -> Result<ReaderEnum> {
-    if self.reuse_strategy.is_none() {
-      return Err(LuceneError::already_closed("this Analyzer is closed"));
-    }
+  // The component owner has already checked that its cache is open.
+  fn reader_for_text(&self, text: AnalyzerText<'_>) -> ReaderEnum {
     let text = match text {
-      AnalyzerText::Shared(text) => return Ok(ReaderEnum::from(text)),
+      AnalyzerText::Shared(text) => return ReaderEnum::from(text),
       AnalyzerText::SharedText(text) => {
-        return Ok(ReaderEnum::SharedText(StringReader {
+        return ReaderEnum::SharedText(StringReader {
           source: Some(text),
           next: 0,
-        }));
+        });
       },
       AnalyzerText::Borrowed(text) => text,
     };
     if text.len() > MAX_REUSABLE_TEXT_BYTES {
-      return Ok(ReaderEnum::from(text));
+      return ReaderEnum::from(text);
     }
     let mut buffer = self
       .text_buffers
@@ -164,15 +171,15 @@ impl AnalyzerStoredValue {
       // before replacing it, or change the contents visible to that reader.
       *buffer = Arc::new(text.to_owned());
     }
-    Ok(ReaderEnum::from(Arc::clone(&buffer)))
+    ReaderEnum::from(Arc::clone(&buffer))
   }
 
   /// Frees the persistent resources used by this analyzer.
   pub fn close(&mut self) -> Result<()> {
-    if self.reuse_strategy.is_some() {
+    if !self.closed {
       self.stored_value.clear();
       self.text_buffers.clear();
-      self.reuse_strategy = None;
+      self.closed = true;
     }
     Ok(())
   }
@@ -201,7 +208,9 @@ macro_rules! impl_analyzer_close {
   };
 }
 
-enum ReuseStrategyFactory {
+/// Determines how an analyzer creates a cache on each thread.
+#[derive(Clone, Copy)]
+pub enum ReuseStrategyFactory {
   Global,
   PerField,
 }
@@ -258,8 +267,8 @@ pub trait Analyzer: Closeable + Send + Sync {
   ///
   /// The first call creates and caches the components with [`Self::create_components`].
   /// Later calls under the same reuse key supply a new reader to the existing source.
-  /// Consume the result using the [`TokenStream`] workflow. Calling this method on
-  /// a closed analyzer returns an already-closed error.
+  /// Consume the result using the [`TokenStream`] workflow. Closing the analyzer
+  /// that owns the components causes subsequent lookups to fail.
   ///
   /// For string input, [`Self::token_stream_from_text`] can reuse reader storage.
   ///
@@ -270,32 +279,7 @@ pub trait Analyzer: Closeable + Send + Sync {
     field_name: &str,
     input: ReaderEnum,
   ) -> Result<ArcMutexGuard<RawMutex, AnalyzerTokenStreams>> {
-    let reuse_strategy = self.stored_value().get()?;
-    // Retain the component selected before init_reader. A callback can
-    // replace the cached entry while this request is in progress.
-    let components = reuse_strategy
-      .borrow_mut()
-      .get_reusable_components(field_name)?
-      .map(|components| TokenStreamComponents {
-        sink: Arc::clone(&components.sink),
-        max_token_length: components.max_token_length,
-      });
-    let reader = self.init_reader(field_name, input);
-    let mut components = match components {
-      Some(components) => components,
-      None => {
-        let components = self.create_components(field_name)?;
-        reuse_strategy.borrow_mut().set_reusable_components(
-          field_name,
-          TokenStreamComponents {
-            sink: Arc::clone(&components.sink),
-            max_token_length: components.max_token_length,
-          },
-        )?;
-        components
-      },
-    };
-    components.set_reader(reader)
+    token_stream_with_reader(self, field_name, || input)
   }
 
   /// Analyzes text supplied with `.into()` or an explicit [`AnalyzerText`].
@@ -308,13 +292,15 @@ pub trait Analyzer: Closeable + Send + Sync {
   /// As in [`Self::token_stream`], the analyzer installs the new reader
   /// on the selected components. Call [`TokenStream::reset`] before
   /// consuming the stream and drop the guard before reuse. A closed
-  /// analyzer returns an already-closed error.
+  /// component owner returns an already-closed error.
   fn token_stream_from_text(
     &self,
     field_name: &str,
     text: AnalyzerText<'_>,
   ) -> Result<ArcMutexGuard<RawMutex, AnalyzerTokenStreams>> {
-    self.token_stream(field_name, self.stored_value().reader_for_text(text)?)
+    token_stream_with_reader(self, field_name, || {
+      self.stored_value().reader_for_text(text)
+    })
   }
 
   /// Normalizes `text` to the bytes that would represent it in the index.
@@ -449,11 +435,44 @@ pub trait Analyzer: Closeable + Send + Sync {
     DEFAULT_OFFSET_GAP
   }
 
+  /// Returns the component reuse policy, which can also be adopted by a wrapper.
+  fn get_reuse_strategy(&self) -> &dyn AnalyzerReuseStrategy {
+    self.stored_value()
+  }
+
   /// Returns the analyzer's storage for the active reuse strategy.
   fn stored_value(&self) -> &AnalyzerStoredValue;
+
+  /// Formats this analyzer when it occurs inside a field-specific wrapper.
+  fn fmt_analyzer(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(std::any::type_name::<Self>())
+  }
 }
 pub const DEFAULT_OFFSET_GAP: i32 = 1;
 pub const DEFAULT_POSITION_INCREMENT_GAP: i32 = 0;
+
+// Both tokenStream overloads look up components before preparing the reader.
+// A delegating wrapper can own the text buffer while its delegate owns the cache.
+fn token_stream_with_reader<A: Analyzer + ?Sized>(
+  analyzer: &A,
+  field_name: &str,
+  input: impl FnOnce() -> ReaderEnum,
+) -> Result<ArcMutexGuard<RawMutex, AnalyzerTokenStreams>> {
+  let reuse_strategy = analyzer.get_reuse_strategy();
+  // Retain the component selected before init_reader. A callback can
+  // replace the cached entry while this request is in progress.
+  let components = reuse_strategy.get_reusable_components(field_name)?;
+  let reader = analyzer.init_reader(field_name, input());
+  let mut components = match components {
+    Some(components) => components,
+    None => {
+      let components = analyzer.create_components(field_name)?;
+      reuse_strategy.set_reusable_components(field_name, components.clone())?;
+      components
+    },
+  };
+  components.set_reader(reader)
+}
 
 impl<T> Analyzer for Arc<T>
 where
@@ -511,13 +530,22 @@ where
     (**self).get_offset_gap(field_name)
   }
 
+  fn get_reuse_strategy(&self) -> &dyn AnalyzerReuseStrategy {
+    (**self).get_reuse_strategy()
+  }
+
   fn stored_value(&self) -> &AnalyzerStoredValue {
     (**self).stored_value()
+  }
+
+  fn fmt_analyzer(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    (**self).fmt_analyzer(f)
   }
 }
 impl_from_for_enum!(
     AnalyzerEnum,
     WhitespaceAnalyzer=> Whitespace,
+    KeywordAnalyzer => Keyword,
     SimpleAnalyzer => Simple,
     UnicodeWhitespaceAnalyzer => UnicodeWhitespace,
     StandardAnalyzer => Standard,
@@ -536,6 +564,7 @@ impl From<Box<dyn Analyzer>> for AnalyzerEnum {
 
 pub enum AnalyzerEnum {
   Whitespace(WhitespaceAnalyzer),
+  Keyword(KeywordAnalyzer),
   Simple(SimpleAnalyzer),
   UnicodeWhitespace(UnicodeWhitespaceAnalyzer),
   Standard(StandardAnalyzer),
@@ -551,6 +580,7 @@ impl Closeable for AnalyzerEnum {
   fn close(&mut self) -> Result<()> {
     match self {
       AnalyzerEnum::Whitespace(v) => v.close(),
+      AnalyzerEnum::Keyword(v) => v.close(),
       AnalyzerEnum::Simple(v) => v.close(),
       AnalyzerEnum::UnicodeWhitespace(v) => v.close(),
       AnalyzerEnum::Standard(v) => v.close(),
@@ -569,6 +599,7 @@ impl Analyzer for AnalyzerEnum {
   fn create_components(&self, field: &str) -> Result<TokenStreamComponents> {
     match self {
       AnalyzerEnum::Whitespace(v) => v.create_components(field),
+      AnalyzerEnum::Keyword(v) => v.create_components(field),
       AnalyzerEnum::Simple(v) => v.create_components(field),
       AnalyzerEnum::UnicodeWhitespace(v) => v.create_components(field),
       AnalyzerEnum::Standard(v) => v.create_components(field),
@@ -576,9 +607,17 @@ impl Analyzer for AnalyzerEnum {
     }
   }
 
+  fn get_reuse_strategy(&self) -> &dyn AnalyzerReuseStrategy {
+    if let Self::Custom(analyzer) = self {
+      return analyzer.get_reuse_strategy();
+    }
+    self.stored_value()
+  }
+
   fn stored_value(&self) -> &AnalyzerStoredValue {
     match self {
       AnalyzerEnum::Whitespace(v) => v.stored_value(),
+      AnalyzerEnum::Keyword(v) => v.stored_value(),
       AnalyzerEnum::Simple(v) => v.stored_value(),
       AnalyzerEnum::UnicodeWhitespace(v) => v.stored_value(),
       AnalyzerEnum::Standard(v) => v.stored_value(),
@@ -593,6 +632,7 @@ impl Analyzer for AnalyzerEnum {
   ) -> Result<NormalizeTokenStream> {
     match self {
       AnalyzerEnum::Whitespace(v) => v.normalize_from_ts(field_name, in_),
+      AnalyzerEnum::Keyword(v) => v.normalize_from_ts(field_name, in_),
       AnalyzerEnum::Simple(v) => v.normalize_from_ts(field_name, in_),
       AnalyzerEnum::UnicodeWhitespace(v) => v.normalize_from_ts(field_name, in_),
       AnalyzerEnum::Standard(v) => v.normalize_from_ts(field_name, in_),
@@ -607,6 +647,7 @@ impl Analyzer for AnalyzerEnum {
   ) -> Result<ArcMutexGuard<RawMutex, AnalyzerTokenStreams>> {
     match self {
       AnalyzerEnum::Whitespace(v) => v.token_stream(field_name, input),
+      AnalyzerEnum::Keyword(v) => v.token_stream(field_name, input),
       AnalyzerEnum::Simple(v) => v.token_stream(field_name, input),
       AnalyzerEnum::UnicodeWhitespace(v) => v.token_stream(field_name, input),
       AnalyzerEnum::Standard(v) => v.token_stream(field_name, input),
@@ -621,6 +662,7 @@ impl Analyzer for AnalyzerEnum {
   ) -> Result<ArcMutexGuard<RawMutex, AnalyzerTokenStreams>> {
     match self {
       AnalyzerEnum::Whitespace(v) => v.token_stream_from_text(field_name, text),
+      AnalyzerEnum::Keyword(v) => v.token_stream_from_text(field_name, text),
       AnalyzerEnum::Simple(v) => v.token_stream_from_text(field_name, text),
       AnalyzerEnum::UnicodeWhitespace(v) => v.token_stream_from_text(field_name, text),
       AnalyzerEnum::Standard(v) => v.token_stream_from_text(field_name, text),
@@ -631,6 +673,7 @@ impl Analyzer for AnalyzerEnum {
   fn normalize(&self, field_name: &str, text: &str) -> Result<BytesRef<Vec<u8>>> {
     match self {
       AnalyzerEnum::Whitespace(v) => v.normalize(field_name, text),
+      AnalyzerEnum::Keyword(v) => v.normalize(field_name, text),
       AnalyzerEnum::Simple(v) => v.normalize(field_name, text),
       AnalyzerEnum::UnicodeWhitespace(v) => v.normalize(field_name, text),
       AnalyzerEnum::Standard(v) => v.normalize(field_name, text),
@@ -641,6 +684,7 @@ impl Analyzer for AnalyzerEnum {
   fn init_reader(&self, _filed_name: &str, reader: ReaderEnum) -> ReaderEnum {
     match self {
       AnalyzerEnum::Whitespace(v) => v.init_reader(_filed_name, reader),
+      AnalyzerEnum::Keyword(v) => v.init_reader(_filed_name, reader),
       AnalyzerEnum::Simple(v) => v.init_reader(_filed_name, reader),
       AnalyzerEnum::UnicodeWhitespace(v) => v.init_reader(_filed_name, reader),
       AnalyzerEnum::Standard(v) => v.init_reader(_filed_name, reader),
@@ -651,6 +695,7 @@ impl Analyzer for AnalyzerEnum {
   fn init_reader_for_normalization(&self, _filed_name: &str, reader: ReaderEnum) -> ReaderEnum {
     match self {
       AnalyzerEnum::Whitespace(v) => v.init_reader_for_normalization(_filed_name, reader),
+      AnalyzerEnum::Keyword(v) => v.init_reader_for_normalization(_filed_name, reader),
       AnalyzerEnum::Simple(v) => v.init_reader_for_normalization(_filed_name, reader),
       AnalyzerEnum::UnicodeWhitespace(v) => v.init_reader_for_normalization(_filed_name, reader),
       AnalyzerEnum::Standard(v) => v.init_reader_for_normalization(_filed_name, reader),
@@ -661,6 +706,7 @@ impl Analyzer for AnalyzerEnum {
   fn attribute_factory(&self, field_name: &str) -> Attributes {
     match self {
       AnalyzerEnum::Whitespace(v) => v.attribute_factory(field_name),
+      AnalyzerEnum::Keyword(v) => v.attribute_factory(field_name),
       AnalyzerEnum::Simple(v) => v.attribute_factory(field_name),
       AnalyzerEnum::UnicodeWhitespace(v) => v.attribute_factory(field_name),
       AnalyzerEnum::Standard(v) => v.attribute_factory(field_name),
@@ -671,6 +717,7 @@ impl Analyzer for AnalyzerEnum {
   fn get_position_increment_gap(&self, field_name: &str) -> i32 {
     match self {
       AnalyzerEnum::Whitespace(v) => v.get_position_increment_gap(field_name),
+      AnalyzerEnum::Keyword(v) => v.get_position_increment_gap(field_name),
       AnalyzerEnum::Simple(v) => v.get_position_increment_gap(field_name),
       AnalyzerEnum::UnicodeWhitespace(v) => v.get_position_increment_gap(field_name),
       AnalyzerEnum::Standard(v) => v.get_position_increment_gap(field_name),
@@ -681,11 +728,61 @@ impl Analyzer for AnalyzerEnum {
   fn get_offset_gap(&self, field_name: &str) -> i32 {
     match self {
       AnalyzerEnum::Whitespace(v) => v.get_offset_gap(field_name),
+      AnalyzerEnum::Keyword(v) => v.get_offset_gap(field_name),
       AnalyzerEnum::Simple(v) => v.get_offset_gap(field_name),
       AnalyzerEnum::UnicodeWhitespace(v) => v.get_offset_gap(field_name),
       AnalyzerEnum::Standard(v) => v.get_offset_gap(field_name),
       AnalyzerEnum::Custom(v) => v.get_offset_gap(field_name),
     }
+  }
+
+  fn fmt_analyzer(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::Whitespace(v) => v.fmt_analyzer(f),
+      Self::Keyword(v) => v.fmt_analyzer(f),
+      Self::Simple(v) => v.fmt_analyzer(f),
+      Self::UnicodeWhitespace(v) => v.fmt_analyzer(f),
+      Self::Standard(v) => v.fmt_analyzer(f),
+      Self::Custom(v) => v.fmt_analyzer(f),
+    }
+  }
+}
+
+/// An analyzer's bound strategy. The thread-local cache itself is a [ReuseStrategy].
+/// A component handle is cloned before any user callback can mutate that cache.
+pub trait AnalyzerReuseStrategy: Send + Sync {
+  /// Gets the components selected for this field on the current thread.
+  fn get_reusable_components(&self, field_name: &str) -> Result<Option<TokenStreamComponents>>;
+  /// Saves new components on the same analyzer that handles cache lookups.
+  fn set_reusable_components(
+    &self,
+    field_name: &str,
+    components: TokenStreamComponents,
+  ) -> Result<()>;
+  /// The strategy for a different analyzer that reuses this policy.
+  fn fallback_strategy(&self) -> ReuseStrategyFactory;
+}
+
+impl AnalyzerReuseStrategy for AnalyzerStoredValue {
+  fn get_reusable_components(&self, field_name: &str) -> Result<Option<TokenStreamComponents>> {
+    Ok(
+      self
+        .reuse_strategy()?
+        .get_reusable_components(field_name)?
+        .map(|c| c.clone()),
+    )
+  }
+  fn set_reusable_components(
+    &self,
+    field_name: &str,
+    components: TokenStreamComponents,
+  ) -> Result<()> {
+    self
+      .reuse_strategy()?
+      .set_reusable_components(field_name, components)
+  }
+  fn fallback_strategy(&self) -> ReuseStrategyFactory {
+    self.reuse_strategy
   }
 }
 
@@ -821,11 +918,15 @@ impl ReuseStrategy for PerFieldReuseStrategy {
 /// Holds both ends of an analysis chain. The source accepts a reader and
 /// the sink is the stream returned by [`Analyzer::token_stream`]. The sink
 /// owns the chain through which the source tokenizer is reached.
+#[derive(Clone)]
 pub struct TokenStreamComponents {
   /// The outermost filter, or the tokenizer itself when there are no filters.
   sink: Arc<Mutex<AnalyzerTokenStreams>>,
   max_token_length: Option<usize>,
+  source: Option<Arc<ReaderSource>>,
 }
+type ReaderSource = dyn Fn(ReaderEnum) -> Result<()> + Send + Sync;
+
 impl TokenStreamComponents {
   /// Creates components from the final stream, which may be a bare
   /// tokenizer. A standard stream requires `max_token_length` each time
@@ -838,8 +939,38 @@ impl TokenStreamComponents {
     Self {
       sink: Arc::new(Mutex::new(sink.into())),
       max_token_length,
+      source: None,
     }
   }
+
+  /// Uses an explicit reader consumer as the source of the component chain.
+  pub fn with_source<F, T>(source: F, sink: T) -> Self
+  where
+    F: Fn(ReaderEnum) -> Result<()> + Send + Sync + 'static,
+    T: Into<AnalyzerTokenStreams>,
+  {
+    let mut components = Self::new(sink, None);
+    components.source = Some(Arc::new(source));
+    components
+  }
+
+  /// Wraps a freshly created sink in a filter while preserving the reader source.
+  pub fn wrap<F, T>(self, wrap: F) -> Result<Self>
+  where
+    F: FnOnce(AnalyzerTokenStreams) -> T,
+    T: TokenStream<Attrs = Attributes> + Send + Sync + 'static,
+  {
+    let sink = Arc::try_unwrap(self.sink)
+      .map_err(|_| LuceneError::illegal_state("cannot wrap shared components"))?
+      .into_inner();
+    let filtered = wrap(sink);
+    Ok(Self {
+      sink: Arc::new(Mutex::new(AnalyzerTokenStreams::Custom(Box::new(filtered)))),
+      max_token_length: self.max_token_length,
+      source: self.source,
+    })
+  }
+
   /// Borrows the sink exclusively, installs `reader` on its source and
   /// returns the guard. For a standard stream, also apply the token length
   /// saved with these components. The caller still has to reset the stream.
@@ -851,6 +982,10 @@ impl TokenStreamComponents {
     reader: ReaderEnum,
   ) -> Result<ArcMutexGuard<RawMutex, AnalyzerTokenStreams>> {
     let mut sink = self.get_token_stream()?;
+    if let Some(source) = &self.source {
+      source(reader)?;
+      return Ok(sink);
+    }
     match &mut *sink {
       AnalyzerTokenStreams::Standard(ts) => {
         let src = &mut ts.base.input.token_filter_base.input;
@@ -861,6 +996,9 @@ impl TokenStreamComponents {
         src.set_max_token_length(max_token_length)?;
       },
       AnalyzerTokenStreams::Whitespace(ts) => {
+        ts.set_reader(reader)?;
+      },
+      AnalyzerTokenStreams::Keyword(ts) => {
         ts.set_reader(reader)?;
       },
       AnalyzerTokenStreams::Simple(ts) => {
