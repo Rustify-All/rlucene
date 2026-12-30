@@ -65,6 +65,16 @@ use std::thread;
 #[allow(dead_code)] // for quick search
 struct BaseTokenStreamTestCase;
 
+/// Creates attributes from a randomly chosen test factory.
+pub fn new_attribute_factory() -> Result<Attributes> {
+  let mut random = crate::test_framework::core::util::lucene_test_case::random();
+  match random.random_range(0..3) {
+    0 => crate::core::analysis::token_stream::default_attribute(),
+    1 => super::token::new().map(Into::into),
+    _ => Ok(Attributes::new()),
+  }
+}
+
 /// Records whether the attribute was cleared so tests can verify that
 /// `clear_attributes` was called correctly.
 pub trait CheckClearAttributesAttribute: AttributeImpl {

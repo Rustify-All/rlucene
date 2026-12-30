@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::analysis::common::analysis_impl::core::unicode_whitespace_analyzer::UnicodeWhitespaceAnalyzer;
 use crate::analysis::common::analysis_impl::core::whitespace_analyzer::WhitespaceAnalyzer;
 use crate::core::analysis::reader::{Reader, ReaderEnum, StringReader};
 use crate::core::analysis::reusable_string_reader::ReusableStringReader;
@@ -516,6 +517,7 @@ where
 impl_from_for_enum!(
     AnalyzerEnum,
     WhitespaceAnalyzer=> Whitespace,
+    UnicodeWhitespaceAnalyzer => UnicodeWhitespace,
     StandardAnalyzer => Standard,
 );
 #[cfg(test)]
@@ -532,6 +534,7 @@ impl From<Box<dyn Analyzer>> for AnalyzerEnum {
 
 pub enum AnalyzerEnum {
   Whitespace(WhitespaceAnalyzer),
+  UnicodeWhitespace(UnicodeWhitespaceAnalyzer),
   Standard(StandardAnalyzer),
   Custom(Box<dyn Analyzer>),
 }
@@ -545,6 +548,7 @@ impl Closeable for AnalyzerEnum {
   fn close(&mut self) -> Result<()> {
     match self {
       AnalyzerEnum::Whitespace(v) => v.close(),
+      AnalyzerEnum::UnicodeWhitespace(v) => v.close(),
       AnalyzerEnum::Standard(v) => v.close(),
       AnalyzerEnum::Custom(v) => v.as_mut().close(),
     }
@@ -561,6 +565,7 @@ impl Analyzer for AnalyzerEnum {
   fn create_components(&self, field: &str) -> Result<TokenStreamComponents> {
     match self {
       AnalyzerEnum::Whitespace(v) => v.create_components(field),
+      AnalyzerEnum::UnicodeWhitespace(v) => v.create_components(field),
       AnalyzerEnum::Standard(v) => v.create_components(field),
       AnalyzerEnum::Custom(v) => v.create_components(field),
     }
@@ -569,6 +574,7 @@ impl Analyzer for AnalyzerEnum {
   fn stored_value(&self) -> &AnalyzerStoredValue {
     match self {
       AnalyzerEnum::Whitespace(v) => v.stored_value(),
+      AnalyzerEnum::UnicodeWhitespace(v) => v.stored_value(),
       AnalyzerEnum::Standard(v) => v.stored_value(),
       AnalyzerEnum::Custom(v) => v.stored_value(),
     }
@@ -581,6 +587,7 @@ impl Analyzer for AnalyzerEnum {
   ) -> Result<NormalizeTokenStream> {
     match self {
       AnalyzerEnum::Whitespace(v) => v.normalize_from_ts(field_name, in_),
+      AnalyzerEnum::UnicodeWhitespace(v) => v.normalize_from_ts(field_name, in_),
       AnalyzerEnum::Standard(v) => v.normalize_from_ts(field_name, in_),
       AnalyzerEnum::Custom(v) => v.normalize_from_ts(field_name, in_),
     }
@@ -593,6 +600,7 @@ impl Analyzer for AnalyzerEnum {
   ) -> Result<ArcMutexGuard<RawMutex, AnalyzerTokenStreams>> {
     match self {
       AnalyzerEnum::Whitespace(v) => v.token_stream(field_name, input),
+      AnalyzerEnum::UnicodeWhitespace(v) => v.token_stream(field_name, input),
       AnalyzerEnum::Standard(v) => v.token_stream(field_name, input),
       AnalyzerEnum::Custom(v) => v.token_stream(field_name, input),
     }
@@ -605,6 +613,7 @@ impl Analyzer for AnalyzerEnum {
   ) -> Result<ArcMutexGuard<RawMutex, AnalyzerTokenStreams>> {
     match self {
       AnalyzerEnum::Whitespace(v) => v.token_stream_from_text(field_name, text),
+      AnalyzerEnum::UnicodeWhitespace(v) => v.token_stream_from_text(field_name, text),
       AnalyzerEnum::Standard(v) => v.token_stream_from_text(field_name, text),
       AnalyzerEnum::Custom(v) => v.token_stream_from_text(field_name, text),
     }
@@ -613,6 +622,7 @@ impl Analyzer for AnalyzerEnum {
   fn normalize(&self, field_name: &str, text: &str) -> Result<BytesRef<Vec<u8>>> {
     match self {
       AnalyzerEnum::Whitespace(v) => v.normalize(field_name, text),
+      AnalyzerEnum::UnicodeWhitespace(v) => v.normalize(field_name, text),
       AnalyzerEnum::Standard(v) => v.normalize(field_name, text),
       AnalyzerEnum::Custom(v) => v.normalize(field_name, text),
     }
@@ -621,6 +631,7 @@ impl Analyzer for AnalyzerEnum {
   fn init_reader(&self, _filed_name: &str, reader: ReaderEnum) -> ReaderEnum {
     match self {
       AnalyzerEnum::Whitespace(v) => v.init_reader(_filed_name, reader),
+      AnalyzerEnum::UnicodeWhitespace(v) => v.init_reader(_filed_name, reader),
       AnalyzerEnum::Standard(v) => v.init_reader(_filed_name, reader),
       AnalyzerEnum::Custom(v) => v.init_reader(_filed_name, reader),
     }
@@ -629,6 +640,7 @@ impl Analyzer for AnalyzerEnum {
   fn init_reader_for_normalization(&self, _filed_name: &str, reader: ReaderEnum) -> ReaderEnum {
     match self {
       AnalyzerEnum::Whitespace(v) => v.init_reader_for_normalization(_filed_name, reader),
+      AnalyzerEnum::UnicodeWhitespace(v) => v.init_reader_for_normalization(_filed_name, reader),
       AnalyzerEnum::Standard(v) => v.init_reader_for_normalization(_filed_name, reader),
       AnalyzerEnum::Custom(v) => v.init_reader_for_normalization(_filed_name, reader),
     }
@@ -637,6 +649,7 @@ impl Analyzer for AnalyzerEnum {
   fn attribute_factory(&self, field_name: &str) -> Attributes {
     match self {
       AnalyzerEnum::Whitespace(v) => v.attribute_factory(field_name),
+      AnalyzerEnum::UnicodeWhitespace(v) => v.attribute_factory(field_name),
       AnalyzerEnum::Standard(v) => v.attribute_factory(field_name),
       AnalyzerEnum::Custom(v) => v.attribute_factory(field_name),
     }
@@ -645,6 +658,7 @@ impl Analyzer for AnalyzerEnum {
   fn get_position_increment_gap(&self, field_name: &str) -> i32 {
     match self {
       AnalyzerEnum::Whitespace(v) => v.get_position_increment_gap(field_name),
+      AnalyzerEnum::UnicodeWhitespace(v) => v.get_position_increment_gap(field_name),
       AnalyzerEnum::Standard(v) => v.get_position_increment_gap(field_name),
       AnalyzerEnum::Custom(v) => v.get_position_increment_gap(field_name),
     }
@@ -653,6 +667,7 @@ impl Analyzer for AnalyzerEnum {
   fn get_offset_gap(&self, field_name: &str) -> i32 {
     match self {
       AnalyzerEnum::Whitespace(v) => v.get_offset_gap(field_name),
+      AnalyzerEnum::UnicodeWhitespace(v) => v.get_offset_gap(field_name),
       AnalyzerEnum::Standard(v) => v.get_offset_gap(field_name),
       AnalyzerEnum::Custom(v) => v.get_offset_gap(field_name),
     }
@@ -831,6 +846,9 @@ impl TokenStreamComponents {
         src.set_max_token_length(max_token_length)?;
       },
       AnalyzerTokenStreams::Whitespace(ts) => {
+        ts.set_reader(reader)?;
+      },
+      AnalyzerTokenStreams::UnicodeWhitespace(ts) => {
         ts.set_reader(reader)?;
       },
       AnalyzerTokenStreams::Custom(ts) => {

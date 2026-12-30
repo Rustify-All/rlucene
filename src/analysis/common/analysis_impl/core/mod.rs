@@ -16,5 +16,8 @@
  */
 //! Basic, general-purpose analysis components.
 
+pub mod unicode_whitespace_analyzer;
+pub mod unicode_whitespace_tokenizer;
 pub mod whitespace_analyzer;
 pub mod whitespace_tokenizer;
+pub mod whitespace_tokenizer_factory;

@@ -636,6 +636,7 @@
 //! }
 //! ```
 
+pub mod abstract_analysis_factory;
 pub mod analyzer;
 pub mod caching_token_filter;
 pub(crate) mod char_array_map;
@@ -654,4 +655,5 @@ pub mod token_attributes;
 pub mod token_filter;
 pub mod token_stream;
 pub mod tokenizer;
+pub mod tokenizer_factory;
 pub mod util;
